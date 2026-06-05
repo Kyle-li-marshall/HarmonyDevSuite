@@ -1,0 +1,389 @@
+2026-06-01 13:29:38,892 [INFO] webui [-] - WebSocket 管理器初始化完成
+2026-06-01 13:29:42,818 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:42,819 [INFO] webui [-] - 错误聚合完成，总失败数：2，错误类型：1
+.2026-06-01 13:29:42,822 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:42,822 [INFO] webui [-] - 错误聚合完成，总失败数：1，错误类型：1
+.2026-06-01 13:29:42,824 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:42,824 [INFO] webui [-] - 错误聚合完成，总失败数：0，错误类型：0
+.D:\Projects\AutoTestAgent\web-ui\backend\tests\test_analytics_service.py:80: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Users\\p_fsTest\\AppData\\Local\\Temp\\tmpl2zh4efd\\plan_task\\task_results.jsonl' mode='a' encoding='cp936'>
+  json.dump({"status": "FAIL", "reason": "超时", "case_name": "c", "start_time": "2026-01-01 10:00:00"}, jsonl.open("a"))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Projects\AutoTestAgent\web-ui\backend\tests\test_analytics_service.py:81: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Users\\p_fsTest\\AppData\\Local\\Temp\\tmpl2zh4efd\\plan_task\\task_results.jsonl' mode='a' encoding='cp936'>
+  jsonl.open("a").write("\n")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+2026-06-01 13:29:42,833 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:42,835 [INFO] webui [-] - 错误聚合完成，总失败数：3，错误类型：1
+.2026-06-01 13:29:42,835 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:42,837 [INFO] webui [-] - 错误聚合完成，总失败数：0，错误类型：0
+.2026-06-01 13:29:42,838 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:42,841 [INFO] webui [-] - 分析概览完成，总任务：0，总用例：2
+.2026-06-01 13:29:42,844 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:42,846 [INFO] webui [-] - 分析概览完成，总任务：0，总用例：3
+.2026-06-01 13:29:42,847 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:42,847 [INFO] webui [-] - 分析概览完成，总任务：5，总用例：0
+.2026-06-01 13:29:42,849 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:42,849 [INFO] webui [-] - 分析概览完成，总任务：0，总用例：0
+.2026-06-01 13:29:42,850 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:42,850 [INFO] webui [-] - 分析概览完成，总任务：0，总用例：0
+.2026-06-01 13:29:42,853 [INFO] webui [-] - 创建用例：SimpleTest - 新App
+2026-06-01 13:29:42,855 [INFO] webui [-] - 用例创建成功，索引：1
+.2026-06-01 13:29:42,867 [INFO] webui [-] - 创建用例：InvalidDomain - App
+.2026-06-01 13:29:42,869 [INFO] webui [-] - 创建用例：SimpleTest - 测试App
+2026-06-01 13:29:42,870 [INFO] webui [-] - 用例创建成功，索引：0
+.2026-06-01 13:29:42,881 [INFO] webui [-] - 查询用例列表，domain=None, app_name=None
+2026-06-01 13:29:42,884 [INFO] webui [-] - 查询到 3 个用例
+.2026-06-01 13:29:42,885 [INFO] webui [-] - 查询用例列表，domain=None, app_name=None
+2026-06-01 13:29:42,887 [INFO] webui [-] - 查询到 0 个用例
+.2026-06-01 13:29:42,888 [INFO] webui [-] - 查询用例列表，domain=None, app_name=抖音
+2026-06-01 13:29:42,974 [INFO] webui [-] - 查询到 1 个用例
+.2026-06-01 13:29:42,977 [INFO] webui [-] - 查询用例列表，domain=SimpleTest, app_name=None
+2026-06-01 13:29:42,982 [INFO] webui [-] - 查询到 2 个用例
+.2026-06-01 13:29:43,033 [INFO] webui [-] - 更新用例：nonexistent[0]
+.2026-06-01 13:29:43,041 [INFO] webui [-] - 更新用例：simpletest[99]
+.2026-06-01 13:29:43,047 [INFO] webui [-] - 更新用例：../etc/passwd[0]
+.2026-06-01 13:29:43,051 [INFO] webui [-] - 更新用例：simpletest[0]
+2026-06-01 13:29:43,054 [INFO] webui [-] - 用例更新成功
+.2026-06-01 13:29:43,057 [INFO] webui [-] - 获取当前配置
+.2026-06-01 13:29:43,060 [INFO] webui [-] - 获取本地配置
+.2026-06-01 13:29:43,065 [INFO] webui [-] - 获取本地配置
+.2026-06-01 13:29:43,068 [INFO] webui [-] - 获取本地配置
+.2026-06-01 13:29:43,071 [INFO] webui [-] - 更新本地配置：{'agent_mode': 'layered'}
+2026-06-01 13:29:43,071 [INFO] webui [-] - 获取本地配置
+2026-06-01 13:29:43,072 [INFO] webui [-] - 获取当前配置
+.2026-06-01 13:29:43,079 [INFO] webui [-] - 更新本地配置：{'agent_mode': 'single'}
+2026-06-01 13:29:43,080 [INFO] webui [-] - 获取本地配置
+2026-06-01 13:29:43,083 [INFO] webui [-] - 获取当前配置
+.2026-06-01 13:29:43,089 [WARNING] webui [-] - API: 无有效配置键 - ['secret_key']
+2026-06-01 13:29:43,089 [INFO] webui [-] - 获取当前配置
+.....2026-06-01 13:29:43,093 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,093 [INFO] webui [-] - 创建计划：cat1
+2026-06-01 13:29:43,095 [INFO] webui [-] - 计划创建成功：20260601_132943_093
+2026-06-01 13:29:43,095 [INFO] webui [-] - 创建计划：cat2
+2026-06-01 13:29:43,097 [INFO] webui [-] - 计划创建成功：20260601_132943_095
+.2026-06-01 13:29:43,098 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,100 [INFO] webui [-] - 创建计划：regression
+2026-06-01 13:29:43,101 [INFO] webui [-] - 计划创建成功：20260601_132943_100
+.2026-06-01 13:29:43,103 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,104 [INFO] webui [-] - 计划已删除：p001
+.2026-06-01 13:29:43,106 [INFO] webui [-] - 计划服务初始化完成
+.2026-06-01 13:29:43,107 [INFO] webui [-] - 计划服务初始化完成
+.2026-06-01 13:29:43,109 [INFO] webui [-] - 计划服务初始化完成
+.2026-06-01 13:29:43,115 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,116 [INFO] webui [-] - 开始加载所有计划数据
+2026-06-01 13:29:43,121 [INFO] webui [-] - 计划数据加载完成，共 3 个计划
+.2026-06-01 13:29:43,124 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,124 [INFO] webui [-] - 开始加载所有计划数据
+2026-06-01 13:29:43,126 [WARNING] webui [-] - 加载计划文件失败 C:\Users\p_fsTest\AppData\Local\Temp\tmpsa8wzpmr\bad.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+2026-06-01 13:29:43,127 [INFO] webui [-] - 计划数据加载完成，共 1 个计划
+.2026-06-01 13:29:43,130 [INFO] webui [-] - 计划服务初始化完成
+.2026-06-01 13:29:43,135 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,135 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,261 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,274 [INFO] webui [-] - 计划已删除：p001
+2026-06-01 13:29:43,275 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/batch/plans/p001 "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,276 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,276 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,288 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,293 [INFO] webui [-] - API: 创建计划 - 类别：冒烟测试
+2026-06-01 13:29:43,293 [INFO] webui [-] - 创建计划：冒烟测试
+2026-06-01 13:29:43,295 [INFO] webui [-] - 计划创建成功：20260601_132943_295
+2026-06-01 13:29:43,296 [INFO] httpx [-] - HTTP Request: POST http://testserver/api/batch/plans "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,298 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,298 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,308 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,313 [INFO] webui [-] - 计划已删除：p001
+2026-06-01 13:29:43,314 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/batch/plans/p001 "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,314 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,314 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,327 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,331 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/batch/plans/nonexistent "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,331 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,333 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,342 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,347 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/batch/plans/p001 "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,348 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,348 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,359 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,364 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/batch/plans/nonexistent "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,364 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,365 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,376 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,380 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/nonexistent/cases/1/log "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,382 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,382 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,396 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,401 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/t001/cases/1/log "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,403 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,403 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,412 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,418 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/nonexistent/cases "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,419 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,419 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,430 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,437 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/t001/cases "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,437 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,439 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,451 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,454 [INFO] webui [-] - API: 获取计划列表
+2026-06-01 13:29:43,455 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/batch/plans "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,457 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,458 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,470 [INFO] webui [-] - 批量计划路由已注册
+2026-06-01 13:29:43,475 [INFO] webui [-] - API: 获取计划列表
+2026-06-01 13:29:43,476 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/batch/plans "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,478 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,478 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,493 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,501 [INFO] webui [-] - API: 批量删除用例 - 数量：0
+2026-06-01 13:29:43,502 [INFO] webui [-] - API: 批量删除完成，已删除 0 个用例
+2026-06-01 13:29:43,504 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/cases/batch "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,505 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,505 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,513 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,516 [INFO] webui [-] - API: 获取用例执行历史
+2026-06-01 13:29:43,516 [INFO] webui [-] - 获取用例执行状态
+2026-06-01 13:29:43,517 [INFO] webui [-] - 返回 0 个用例的执行状态
+2026-06-01 13:29:43,517 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases/history "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,519 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,519 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,529 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,532 [INFO] webui [-] - API: 创建测试用例 - 应用：测试App，域名：InvalidDomain
+2026-06-01 13:29:43,533 [INFO] webui [-] - 创建用例：InvalidDomain - 测试App
+2026-06-01 13:29:43,533 [WARNING] webui [-] - API: 创建用例失败 - Invalid domain. Valid: ['AICoding', 'arkweb', 'vmall', '知乎', '抖音', 'SimpleTest']
+2026-06-01 13:29:43,535 [INFO] httpx [-] - HTTP Request: POST http://testserver/api/cases "HTTP/1.1 400 Bad Request"
+.2026-06-01 13:29:43,536 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,536 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,546 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,550 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases/some-uuid-123/annotation "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,552 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,552 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,562 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,568 [INFO] webui [-] - API: 查询应用列表
+2026-06-01 13:29:43,568 [INFO] webui [-] - API: 返回 0 个应用
+2026-06-01 13:29:43,569 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases/apps "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,571 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,571 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,580 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,585 [INFO] webui [-] - API: 查询用例列表 - domain=None, app_name=None, bundle_name=None
+2026-06-01 13:29:43,585 [INFO] webui [-] - 查询用例列表，domain=None, app_name=None
+2026-06-01 13:29:43,586 [INFO] webui [-] - 查询到 3 个用例
+2026-06-01 13:29:43,586 [INFO] webui [-] - API: 查询到 3 个用例
+2026-06-01 13:29:43,589 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,589 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,590 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,598 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,602 [INFO] webui [-] - API: 查询用例列表 - domain=AICoding, app_name=None, bundle_name=None
+2026-06-01 13:29:43,602 [INFO] webui [-] - 查询用例列表，domain=AICoding, app_name=None
+2026-06-01 13:29:43,604 [INFO] webui [-] - 查询到 0 个用例
+2026-06-01 13:29:43,604 [INFO] webui [-] - API: 查询到 0 个用例
+2026-06-01 13:29:43,605 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases?domain=AICoding "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,607 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,607 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,615 [INFO] webui [-] - 用例管理路由已注册（8个端点）
+2026-06-01 13:29:43,618 [INFO] webui [-] - API: 查询域名列表
+2026-06-01 13:29:43,619 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases/domains "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,621 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,621 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,624 [INFO] webui [-] - 数据分析路由已注册（3个端点）
+2026-06-01 13:29:43,627 [INFO] webui [-] - API: 获取错误聚合分析
+2026-06-01 13:29:43,627 [INFO] webui [-] - 开始错误聚合分析
+2026-06-01 13:29:43,628 [INFO] webui [-] - 错误聚合完成，总失败数：0，错误类型：0
+2026-06-01 13:29:43,628 [INFO] webui [-] - API: 错误聚合完成 - 总失败数：0，错误类型：0
+2026-06-01 13:29:43,628 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/analytics/errors "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,630 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,630 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,631 [INFO] webui [-] - 数据分析路由已注册（3个端点）
+2026-06-01 13:29:43,634 [INFO] webui [-] - API: 获取执行概览
+2026-06-01 13:29:43,634 [INFO] webui [-] - 开始分析概览
+2026-06-01 13:29:43,634 [INFO] webui [-] - 分析概览完成，总任务：0，总用例：0
+2026-06-01 13:29:43,636 [INFO] webui [-] - API: 执行概览完成 - 总任务：0，总用例：0
+2026-06-01 13:29:43,636 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/analytics/overview "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,638 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,638 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,639 [INFO] webui [-] - 数据分析路由已注册（3个端点）
+2026-06-01 13:29:43,645 [INFO] webui [-] - API: 获取趋势数据 - 天数：30
+2026-06-01 13:29:43,647 [INFO] webui [-] - API: 趋势数据统计完成 - 任务数：30，用例数：30
+2026-06-01 13:29:43,648 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/analytics/trends "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,650 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,651 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,657 [INFO] webui [-] - 配置路由已注册（3个端点）
+2026-06-01 13:29:43,661 [INFO] webui [-] - API: 获取配置
+2026-06-01 13:29:43,661 [INFO] webui [-] - 获取当前配置
+2026-06-01 13:29:43,669 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/config "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,671 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,671 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,672 [INFO] webui [-] - 配置路由已注册（3个端点）
+2026-06-01 13:29:43,675 [INFO] webui [-] - API: 获取本地配置
+2026-06-01 13:29:43,675 [INFO] webui [-] - 获取本地配置
+2026-06-01 13:29:43,677 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/config/local "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,678 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,678 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,680 [INFO] webui [-] - 调试日志路由已注册（3个端点）
+2026-06-01 13:29:43,684 [ERROR] webui [-] - 清空调试日志失败: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'D:\\Projects\\AutoTestAgent\\web-ui\\logs\\webui-frontend.log'
+Traceback (most recent call last):
+  File "D:\Projects\AutoTestAgent\web-ui\backend\tests\..\routes\other_routes.py", line 167, in clear_debug_logs
+    FRONTEND_LOG_FILE.unlink()
+  File "C:\Users\p_fsTest\miniconda3\envs\AutoTestAgent\lib\pathlib.py", line 1206, in unlink
+    self._accessor.unlink(self)
+PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'D:\\Projects\\AutoTestAgent\\web-ui\\logs\\webui-frontend.log'
+2026-06-01 13:29:43,687 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/debug-logs "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,688 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,688 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,690 [INFO] webui [-] - 调试日志路由已注册（3个端点）
+2026-06-01 13:29:43,696 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/debug-logs "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,698 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,698 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,699 [INFO] webui [-] - 调试日志路由已注册（3个端点）
+2026-06-01 13:29:43,704 [INFO] httpx [-] - HTTP Request: POST http://testserver/api/debug-logs "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,707 [INFO] webui [-] - 设备路由已注册（2个端点）
+2026-06-01 13:29:43,708 [INFO] webui [-] - API: 获取设备列表
+2026-06-01 13:29:43,710 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/devices "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,713 [INFO] webui [-] - 设备路由已注册（2个端点）
+2026-06-01 13:29:43,717 [INFO] webui [-] - API: 选择设备 test-sn
+2026-06-01 13:29:43,719 [INFO] httpx [-] - HTTP Request: POST http://testserver/api/devices/test-sn/select "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,720 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,720 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,725 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/health "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,725 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,726 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,731 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/health "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,731 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,731 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,737 [INFO] webui [-] - 资源管理路由已注册（5个端点）
+2026-06-01 13:29:43,741 [INFO] webui [-] - API: 删除资源文件 - nonexistent.json
+2026-06-01 13:29:43,744 [WARNING] webui [-] - API: 资源文件不存在 - nonexistent.json
+2026-06-01 13:29:43,748 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/plans/resources/nonexistent.json "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,748 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,749 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,754 [INFO] webui [-] - 资源管理路由已注册（5个端点）
+2026-06-01 13:29:43,761 [INFO] webui [-] - API: 获取单个资源文件 - nonexistent.json
+2026-06-01 13:29:43,763 [WARNING] webui [-] - API: 资源文件不存在 - nonexistent.json
+2026-06-01 13:29:43,764 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/plans/resources/nonexistent.json "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,764 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,766 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,770 [INFO] webui [-] - 资源管理路由已注册（5个端点）
+2026-06-01 13:29:43,775 [INFO] webui [-] - API: 获取资源计划列表
+2026-06-01 13:29:43,776 [INFO] webui [-] - API: 返回 0 个资源计划
+2026-06-01 13:29:43,778 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/plans/resources "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,779 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,779 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,796 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,799 [INFO] webui [-] - API: 批量删除任务 - []
+2026-06-01 13:29:43,801 [INFO] webui [-] - 批量删除任务：[]
+2026-06-01 13:29:43,801 [INFO] webui [-] - 批量删除完成，已删除 0 个任务
+2026-06-01 13:29:43,802 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/tasks/batch "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,802 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,804 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,816 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,819 [INFO] webui [-] - API: 批量删除任务 - ['t001', 't002']
+2026-06-01 13:29:43,819 [INFO] webui [-] - 批量删除任务：['t001', 't002']
+2026-06-01 13:29:43,819 [INFO] webui [-] - 批量删除完成，已删除 2 个任务
+2026-06-01 13:29:43,821 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/tasks/batch "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,822 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,824 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,835 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,838 [INFO] webui [-] - API: 获取用例执行状态
+2026-06-01 13:29:43,838 [INFO] webui [-] - 获取用例执行状态
+2026-06-01 13:29:43,838 [INFO] webui [-] - 返回 0 个用例的执行状态
+2026-06-01 13:29:43,840 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/cases/execution-status "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,841 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,841 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,853 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,856 [INFO] webui [-] - API: 删除任务 t001
+2026-06-01 13:29:43,858 [INFO] webui [-] - 删除任务：t001
+2026-06-01 13:29:43,858 [INFO] webui [-] - 任务 t001 已删除
+2026-06-01 13:29:43,859 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/tasks/t001 "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,861 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,861 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,872 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,876 [INFO] webui [-] - API: 删除任务 nonexistent
+2026-06-01 13:29:43,876 [INFO] webui [-] - 删除任务：nonexistent
+2026-06-01 13:29:43,878 [INFO] httpx [-] - HTTP Request: DELETE http://testserver/api/tasks/nonexistent "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,879 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,879 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,891 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,894 [INFO] webui [-] - API: 获取任务 t001
+2026-06-01 13:29:43,896 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/t001 "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,897 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,897 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,910 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,913 [INFO] webui [-] - API: 获取任务 nonexistent
+2026-06-01 13:29:43,914 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/nonexistent "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,914 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,916 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,926 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,931 [INFO] webui [-] - API: 获取任务日志 t001
+2026-06-01 13:29:43,932 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/t001/log "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,934 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,934 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,946 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,949 [INFO] webui [-] - API: 获取任务日志 nonexistent
+2026-06-01 13:29:43,950 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/nonexistent/log "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,952 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,952 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,965 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,970 [INFO] webui [-] - API: 获取任务报告数据 - 任务：t001
+2026-06-01 13:29:43,970 [INFO] webui [-] - API: 任务无报告目录 - t001
+2026-06-01 13:29:43,971 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/t001/report-data "HTTP/1.1 200 OK"
+.2026-06-01 13:29:43,973 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,974 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:43,986 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:43,991 [INFO] webui [-] - API: 获取任务报告数据 - 任务：nonexistent
+2026-06-01 13:29:43,993 [WARNING] webui [-] - API: 任务不存在 - nonexistent
+2026-06-01 13:29:43,995 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks/nonexistent/report-data "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:43,995 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:43,995 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:44,012 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:44,018 [INFO] webui [-] - API: 获取任务列表
+2026-06-01 13:29:44,019 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks "HTTP/1.1 200 OK"
+.2026-06-01 13:29:44,021 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,021 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:44,035 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:44,039 [INFO] webui [-] - API: 获取任务列表
+2026-06-01 13:29:44,042 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/tasks "HTTP/1.1 200 OK"
+.2026-06-01 13:29:44,042 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,044 [INFO] webui [-] - 计划服务初始化完成
+2026-06-01 13:29:44,055 [INFO] webui [-] - 任务路由已注册（12个端点）
+2026-06-01 13:29:44,060 [INFO] webui [-] - API: 获取计划执行状态 - plan001
+2026-06-01 13:29:44,060 [INFO] webui [-] - 获取计划执行状态：plan001
+2026-06-01 13:29:44,062 [INFO] httpx [-] - HTTP Request: GET http://testserver/api/plans/plan001/execution-status "HTTP/1.1 404 Not Found"
+.2026-06-01 13:29:44,063 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,065 [INFO] webui [-] - 批量删除任务：['t001', 't002']
+2026-06-01 13:29:44,065 [INFO] webui [-] - 批量删除完成，已删除 2 个任务
+.2026-06-01 13:29:44,068 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,068 [INFO] webui [-] - 批量删除任务：['t001', 'nonexistent']
+2026-06-01 13:29:44,068 [INFO] webui [-] - 批量删除完成，已删除 1 个任务
+.2026-06-01 13:29:44,071 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,071 [INFO] webui [-] - 取消任务：t001
+.2026-06-01 13:29:44,072 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,074 [INFO] webui [-] - 取消任务：nonexistent
+.2026-06-01 13:29:44,077 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,077 [INFO] webui [-] - 取消任务：t001
+2026-06-01 13:29:44,080 [INFO] webui [-] - 任务 t001 已取消
+.2026-06-01 13:29:44,083 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,083 [INFO] webui [-] - 删除任务：t001
+2026-06-01 13:29:44,083 [INFO] webui [-] - 任务 t001 已删除
+.2026-06-01 13:29:44,086 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,086 [INFO] webui [-] - 删除任务：nonexistent
+.2026-06-01 13:29:44,088 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,088 [INFO] webui [-] - 获取计划执行状态：plan_001
+.2026-06-01 13:29:44,092 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,092 [INFO] webui [-] - 获取计划执行状态：plan_001
+.2026-06-01 13:29:44,097 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,097 [INFO] webui [-] - 开始加载所有任务数据
+2026-06-01 13:29:44,100 [INFO] webui [-] - 任务数据加载完成，共 2 个任务
+.2026-06-01 13:29:44,102 [INFO] webui [-] - 任务服务初始化完成
+2026-06-01 13:29:44,102 [INFO] webui [-] - 开始加载所有任务数据
+2026-06-01 13:29:44,103 [WARNING] webui [-] - 加载任务文件失败 C:\Users\p_fsTest\AppData\Local\Temp\tmpgjqtjkkv\bad.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+2026-06-01 13:29:44,105 [INFO] webui [-] - 任务数据加载完成，共 1 个任务
+.2026-06-01 13:29:44,106 [INFO] webui [-] - 任务服务初始化完成
+.2026-06-01 13:29:44,109 [INFO] webui [-] - 任务服务初始化完成
+.2026-06-01 13:29:44,111 [INFO] webui [-] - 任务服务初始化完成
+.2026-06-01 13:29:44,111 [INFO] webui [-] - 任务服务初始化完成
+.2026-06-01 13:29:44,114 [INFO] webui [-] - 任务服务初始化完成
+.2026-06-01 13:29:44,117 [INFO] webui [-] - 任务服务初始化完成
+.
+----------------------------------------------------------------------
+Ran 107 tests in 1.301s
+
+OK

@@ -1,0 +1,60 @@
+# AutoTest Configuration
+# 使用config.local.yaml可覆盖配置
+# Agent Mode: "layered" (双层模式) | "single" (单层模式)
+agent_mode: "single"
+
+# ===== 双层模式配置 =====
+execute_model:
+  name: "gui-plus-2026-02-26"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: "YOUR_API_KEY_HERE"
+  provider: "mai-ui"
+  max_steps: 3
+
+decision_model:
+  name: "qwen3.5-plus"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: "YOUR_API_KEY_HERE"
+  provider: "openai"
+  temperature: 0.0
+  top_p: 0.1
+  frequency_penalty: 1.0
+
+# ===== 单层模式配置 =====
+unified_model:
+  name: "qwen3.5-plus"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  api_key: "YOUR_API_KEY_HERE"
+  provider: "openai"
+  temperature: 0.1
+  top_p: 0.9
+  frequency_penalty: 0.5
+
+# ===== 设备配置 =====
+device:
+  device_sn: null
+  ip: "127.0.0.1"
+  port: 8710
+  device_log_level: "debug"
+
+# ===== Agent通用配置 =====
+agent:
+  max_steps: 50
+  max_result_retries: 3
+  verbose: true
+  lang: "zh"
+  enable_preprocess: false
+  # Debug 模式：null - 不落盘 | "memory" - 内存 | "file" - 落盘到报告目录
+  debug_mode: null
+  # 默认任务配置（可通过 config.local.yaml 覆盖）
+  # default_task: "你的测试任务描述"
+
+  # 默认任务配置（可通过 config.local.yaml 覆盖）
+  # default_task: "你的测试任务描述"
+
+# ===== API 录制配置 =====
+apirec: false
+
+# ===== 自定义适配器配置 =====
+# 使用外部 MCP 服务时，指定自定义适配器类路径
+# adapter_class: "external.custom_adapter.CustomMCPAdapter"

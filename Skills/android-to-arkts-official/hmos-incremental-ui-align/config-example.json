@@ -1,0 +1,11 @@
+{
+  "android.app_name": "Salt Player",
+  "android.package": "com.salt.music",
+  "android.project_dir": "E:\\SaltPlayerAndroid-main\\SuvineMusicX",
+  "harmony.app_name": "Salt Player",
+  "harmony.package": "com.xuncorp.sp2",
+  "harmony.project_dir": "E:\\SPH_branches\\SaltPlayerHarmony",
+  "hmos_sdk_dir": "E:\\DevEco Studio\\sdk\\default",
+  "glm_api_key": "",
+  "capture_output_dir": "E:\\tmp_saltplayer"
+}

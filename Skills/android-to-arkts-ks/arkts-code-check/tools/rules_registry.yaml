@@ -1,0 +1,1288 @@
+# ArkTS Code Review - 规则注册表
+# ============================================================
+# 用途：建立每条检测规则与来源参考文档之间的可溯源映射
+#       当 arkts_code_check_references/ 中的文档更新时，
+#       运行 check_staleness.py 可定位受影响的规则。
+#
+# 字段说明：
+#   id             - 规则唯一标识（不与 CodeIssue.id 相同，后者是运行时序号）
+#   title          - 规则标题（对应 CodeIssue.title）
+#   category       - 所属分类（对应 CodeIssue.category）
+#   severity       - 严重性（当前全为 Critical，storage 部分含 Warning）
+#   detector       - 实现该规则的 Python 类名
+#   method         - 实现该规则的 Python 方法名
+#   applies_to     - 文件扩展名过滤（null 表示不限制）
+#   source_docs    - 来源参考文档列表（相对于 skill/arkts-code-check/ 目录）
+#   added_version  - 规则加入版本
+#   last_reviewed  - 最后审阅日期（与 doc_hashes.json 中的哈希对应）
+# ============================================================
+
+version: "1.7.0"
+last_updated: "2026-03-23"
+total_rules: 93  # 59 类型系统 + 24 ArkUI + 10 并发
+
+# ============================================================
+# Part 1: CriticalTypeDetector (58 个规则)
+# 文件：tools/detectors/critical/ 子模块
+# ============================================================
+
+rules:
+
+  # ---- 类型系统 ----
+
+  - id: "C-TYPE-001"
+    title: "禁止使用 any 类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_any_type"
+    applies_to: [".ets"]   # .ts 文件豁免
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "禁止使用 any 类型"
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "类型系统"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-002"
+    title: "禁止使用 var 声明"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_var_declaration"
+    applies_to: [".ets"]   # .ts 文件豁免
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "变量声明规范"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-003"
+    title: "禁止使用禁用的全局对象（eval/with/Proxy/Reflect 非白名单方法）"
+    category: "禁用特性"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_forbidden_globals"
+    applies_to: null
+    notes: "Reflect.get/set/has/ownKeys 白名单允许，其余 Reflect 方法禁止；eval/with/Proxy 完全禁止"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "禁用动态特性"
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "禁用特性"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-004"
+    title: "函数/箭头函数/类方法参数缺失类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_missing_type_annotations"
+    applies_to: null
+    notes: "包含 3 个子检测：具名函数参数、箭头函数参数、类方法参数"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "类型注解要求"
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "类型系统"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-005"
+    title: "禁止 const 常量重新赋值"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_const_reassignment"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "变量与常量"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-006"
+    title: "类字段未初始化"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_uninitialized_fields"
+    applies_to: null
+    notes: "带装饰器的字段（@State/@Prop 等）豁免，构造函数初始化视为已初始化"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "类定义"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-007"
+    title: "返回类型与 null/undefined 冲突"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_nullable_return_mismatch"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "函数返回类型"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-008"
+    title: "泛型容器类型缺失类型参数（Array/Map/Set）"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_missing_generic_params"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "泛型"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-009"
+    title: "禁止使用 this 类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_this_type_usage"
+    applies_to: null
+    notes: "this 作为值引用合法，仅禁止 `: this` 类型注解"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "类型系统"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-010"
+    title: "接口中不能包含静态成员或构造函数"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_interface_static_members"
+    applies_to: null
+    notes: "同一方法检测两类子规则：static 成员 + constructor"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "接口定义"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-011"
+    title: "禁止使用 Symbol 类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_symbol_type"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "禁用 Symbol 类型"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-012"
+    title: "禁止使用计算属性名"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_computed_property_name"
+    applies_to: null
+    notes: ".d.ts 文件豁免（声明文件允许索引签名）"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "对象字面量"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-013"
+    title: "函数/方法重载不能有相同的参数列表和返回类型"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_function_overload_conflict"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "函数重载"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-014"
+    title: "抽象类不能被实例化"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_abstract_class_instantiation"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "抽象类"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-015"
+    title: "在类外访问 private 成员"
+    category: "访问控制违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_private_member_access"
+    applies_to: null
+    notes: "基于启发式判断（变量名相似度 + 实例化位置），存在一定误报率"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "访问修饰符"
+    added_version: "v1.1.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-016"
+    title: "禁止使用 undefined 独立类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_undefined_type"
+    applies_to: null
+    notes: "string | undefined 联合类型合法，仅 `: undefined` 独立注解和 <undefined> 泛型参数禁止"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "null 和 undefined 处理"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-017"
+    title: "禁止使用 arguments 对象"
+    category: "禁用特性"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_arguments_usage"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "禁用 arguments 对象"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-TYPE-018"
+    title: "可空返回值缺少明确类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "CriticalTypeDetector"
+    method: "detect_nullable_return_without_annotation"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "函数返回类型"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  # ---- 解构赋值 (DestructuringDetector) ----
+
+  - id: "C-TYPE-019"
+    title: "禁止使用数组解构赋值"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]   # .ts 文件豁免
+    notes: "检测数组解构赋值模式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-020"
+    title: "禁止使用对象解构赋值"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    notes: "检测对象解构赋值模式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-021"
+    title: "禁止在 for...of 中使用解构赋值"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-022"
+    title: "禁止函数参数解构"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    notes: "检测函数对象参数解构"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-023"
+    title: "禁止函数数组参数解构"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-024"
+    title: "禁止箭头函数参数解构"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    notes: "检测箭头函数对象参数解构"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-025"
+    title: "禁止箭头函数数组参数解构"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-026"
+    title: "禁止使用嵌套对象解构赋值"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "DestructuringDetector"
+    method: "detect_destructuring_assignment"
+    applies_to: [".ets"]
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "解构赋值"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  # ---- 语言特性 (LanguageFeaturesDetector) ----
+
+  - id: "C-TYPE-027"
+    title: "禁止使用 for...in 循环"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "LanguageFeaturesDetector"
+    method: "detect_for_in_loop"
+    applies_to: null
+    notes: ".d.ts 文件豁免"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "for...in 循环"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-028"
+    title: "禁止使用 globalThis"
+    category: "禁用特性"
+    severity: "Warning"
+    detector: "LanguageFeaturesDetector"
+    method: "detect_globalthis_usage"
+    applies_to: null
+    notes: ".d.ts 文件豁免；无法静态类型化，性能开销大"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "globalThis"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-029"
+    title: "禁止使用 import type 语法"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "LanguageFeaturesDetector"
+    method: "detect_type_import"
+    applies_to: null
+    notes: ".d.ts 文件豁免"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "import type"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-030"
+    title: "禁止使用 import type * 命名空间导入语法"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "LanguageFeaturesDetector"
+    method: "detect_type_import"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "import type"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-031"
+    title: "禁止使用内联类型导入语法"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "LanguageFeaturesDetector"
+    method: "detect_type_import"
+    applies_to: null
+    notes: "import { type X } 语法"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "import type"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  # ---- 高级类型 (AdvancedTypesDetector) ----
+
+  - id: "C-TYPE-032"
+    title: "禁止使用调用签名"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_call_signature"
+    applies_to: [".ets"]
+    notes: "interface/type 中的 (params): ReturnType 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "调用签名"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-033"
+    title: "禁止使用构造函数签名"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_ctor_signatures_type"
+    applies_to: [".ets"]
+    notes: "interface/type 中的 new (params): Type 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "构造函数签名"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-034"
+    title: "禁止使用索引签名"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_indexed_signatures"
+    applies_to: [".ets"]
+    notes: "[key: string]: Type 形式，应使用 Record<K, V>"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "索引签名"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-035"
+    title: "禁止在构造函数参数中使用属性修饰符"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_ctor_prop_decls"
+    applies_to: [".ets"]
+    notes: "constructor(public x) 或 constructor(readonly name) 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "构造函数参数属性"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-036"
+    title: "禁止使用 typeof 类型查询"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_type_query"
+    applies_to: [".ets"]
+    notes: "类型注解位置的 typeof，排除运行时检查 typeof x === 'string'"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "typeof 类型查询"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-037"
+    title: "禁止在泛型约束中使用 typeof 类型查询"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_type_query"
+    applies_to: [".ets"]
+    notes: "T extends typeof obj 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "typeof 类型查询"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-038"
+    title: "禁止使用映射类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_mapped_types"
+    applies_to: [".ets"]
+    notes: "{ [P in keyof T]: V } 形式，应使用 Record<K, V>"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "映射类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-039"
+    title: "禁止在 catch 子句中使用类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_types_in_catch"
+    applies_to: [".ets"]
+    notes: "catch (e: Error) 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "catch 类型注解"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-040"
+    title: "禁止使用 unknown 类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "AdvancedTypesDetector"
+    method: "detect_unknown_type"
+    applies_to: [".ets"]
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "unknown 类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  # ---- 对象字面量类型 (ObjectLiteralsDetector) ----
+
+  - id: "C-TYPE-041"
+    title: "禁止使用内联对象字面量作为类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_obj_literals_as_types"
+    applies_to: [".ets"]
+    notes: "let x: { name: string } 形式，应使用 interface"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-042"
+    title: "禁止在泛型参数中使用对象字面量类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_obj_literals_as_types"
+    applies_to: [".ets"]
+    notes: "Set<{ x: number }> 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-043"
+    title: "禁止使用内联对象字面量作为函数参数类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_obj_literals_as_types"
+    applies_to: [".ets"]
+    notes: "function fn(param: { x: number }) 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-044"
+    title: "数组字面量缺少类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_noninferrable_arr_literals"
+    applies_to: null
+    notes: "数组元素为对象字面量时必须显式类型"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "数组字面量类型推断"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-045"
+    title: "对象字面量缺少类型注解"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_untyped_obj_literals"
+    applies_to: null
+    notes: "let obj = { ... } 无类型注解"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-046"
+    title: "禁止使用 Object/object 类型标注对象字面量"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_untyped_obj_literals"
+    applies_to: null
+    notes: "let obj: Object = { ... } 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-047"
+    title: "禁止返回无类型的空对象字面量"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_untyped_obj_literals"
+    applies_to: null
+    notes: "return {} 无函数返回类型注解时"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-048"
+    title: "禁止 export default 无类型对象字面量"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "ObjectLiteralsDetector"
+    method: "detect_untyped_obj_literals"
+    applies_to: null
+    notes: "export default { ... } 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象字面量类型"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  # ---- 其他规则 (OtherRulesDetector) ----
+
+  - id: "C-TYPE-049"
+    title: "禁止对字符串使用一元操作符隐式转换"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_polymorphic_unops"
+    applies_to: null
+    notes: "+'5' 或 -'5' 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "一元操作符"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-050"
+    title: "throw 语句必须抛出 Error 类型"
+    category: "类型系统违规"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_limited_throw"
+    applies_to: null
+    notes: "throw 'error' 或 throw 123 形式"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "throw 语句"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-051"
+    title: "禁止在独立函数中使用 this"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_standalone_this"
+    applies_to: [".ets"]
+    notes: "非类方法中的 this 使用"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "this 使用"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-052"
+    title: "静态方法中应使用类名替代 this"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_standalone_this"
+    applies_to: [".ets"]
+    notes: "静态方法中使用 ClassName 替代 this"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "this 使用"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-053"
+    title: "禁止使用对象展开运算符"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_obj_spread"
+    applies_to: null
+    notes: "{ ...obj } 形式，数组展开 [...arr] 允许"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "对象展开"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-054"
+    title: "禁止使用 Object.xxx 方法"
+    category: "标准库限制"
+    severity: "Critical"
+    detector: "OtherRulesDetector"
+    method: "detect_limited_stdlib"
+    applies_to: [".ets"]
+    notes: "Object.fromEntries/Object.assign/Object.freeze 等禁止"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md"
+        section: "标准库限制"
+    added_version: "v1.6.0"
+    last_reviewed: "2026-03-20"
+
+  - id: "C-TYPE-055"
+    title: "方法/函数体内禁止使用类属性声明语法"
+    category: "语法规范违规"
+    severity: "Critical"
+    detector: "TypeSystemDetector"
+    method: "detect_class_property_syntax_in_method"
+    applies_to: null
+    notes: "检测 `name: Type = value` 模式（缺少 let/const），排除对象字面量、标签语句、三元表达式等合法场景"
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "变量声明规范"
+    added_version: "v1.7.0"
+    last_reviewed: "2026-03-23"
+
+# ============================================================
+# Part 2: CriticalArkUIDetector (24 个方法)
+# 文件：tools/detectors/critical_arkui.py
+# ============================================================
+
+  - id: "C-ARKUI-001"
+    title: "禁止 ForEach 作为 @Entry/@Component 根节点"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_foreach_as_root"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式渲染控制/ForEach：循环渲染.md"
+        section: "ForEach 使用限制"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-002"
+    title: "禁止在 build() 中声明本地变量"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_build_local_variables"
+    applies_to: null
+    notes: "回调函数（箭头函数/匿名函数）内部豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-003"
+    title: "禁止在 build() 中使用 console"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_build_console_usage"
+    applies_to: null
+    notes: "事件回调（onClick 等）内部豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-004"
+    title: "禁止在 build() 中创建本地作用域"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_build_local_scope"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-005"
+    title: "build() 中调用的方法可能缺少 @Builder 装饰器"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_non_builder_method_call"
+    applies_to: null
+    notes: "private 方法/已有 @Builder/@BuilderParam/框架内建方法豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 使用规则"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-006"
+    title: "禁止在 build() 中使用 switch 语句"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_build_switch_statement"
+    applies_to: null
+    notes: "回调函数内部豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-007"
+    title: "禁止在 build() 中用三元表达式选择组件"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_build_ternary_expression"
+    applies_to: null
+    notes: "仅检测 PascalCase 组件间的三元（ComponentA() ? ... : ComponentB()），属性绑定内三元合法"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-008"
+    title: "禁止在 build() 中直接改变状态变量"
+    category: "ArkUI 组件限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_state_mutation_in_build"
+    applies_to: null
+    notes: "事件回调内部豁免；仅检测 ++/--/+= 等操作符"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md"
+        section: "build() 函数规则"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@State装饰器：组件内状态.md"
+        section: "使用限制"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  # ---- 装饰器限制 ----
+
+  - id: "C-ARKUI-009"
+    title: "状态装饰器不支持泛型 Function 类型"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_decorator_function_type"
+    applies_to: null
+    notes: "@Event 豁免（其设计用途即为函数回调）；具体箭头函数类型（() => void）允许"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@State装饰器：组件内状态.md"
+        section: "支持的类型"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/自定义组件成员属性访问限定符使用限制.md"
+        section: "装饰器类型约束"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-010"
+    title: "@Builder 函数中不能定义状态变量"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_state_definition"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-011"
+    title: "@Builder 函数中不允许声明本地变量"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_local_variable"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-012"
+    title: "@Builder 函数中不允许直接使用 console"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_console_usage"
+    applies_to: null
+    notes: "事件回调内部豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-013"
+    title: "@Builder 函数中不允许使用 switch 语句"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_switch_usage"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-014"
+    title: "@Builder 函数中不允许使用三元表达式选择组件"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_ternary_expression"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-015"
+    title: "@Builder 函数中不允许创建本地作用域"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_local_scope"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-016"
+    title: "@Builder 函数中不允许直接改变状态变量"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_builder_state_mutation"
+    applies_to: null
+    notes: "回调（onClick 等）内部豁免；检测模板字符串插值中的状态变更"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md"
+        section: "@Builder 函数使用限制"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-017"
+    title: "@Link/@ObjectLink 变量不能在声明时初始化"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_link_initialization"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@Link装饰器：父子双向同步.md"
+        section: "初始化规则"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@Observed装饰器和@ObjectLink装饰器：嵌套类对象属性变化.md"
+        section: "初始化规则"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-018"
+    title: "@LocalBuilder 只能在组件内声明"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_local_builder_scope"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@LocalBuilder装饰器： 维持组件关系.md"
+        section: "使用规范"
+    added_version: "v1.2.0"
+    last_reviewed: "2026-03-16"
+
+  # ---- V2 状态管理 ----
+
+  - id: "C-ARKUI-019"
+    title: "@ComponentV2 中禁止使用 V1 状态装饰器"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_v1_decorator_in_v2_component"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V2）/管理组件拥有的状态/@Local装饰器：组件内部状态.md"
+        section: "V1/V2 装饰器不兼容说明"
+    added_version: "v1.3.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-020"
+    title: "@Once 必须与 @Param 搭配使用（不能与 @Local 组合）"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_once_without_param"
+    applies_to: null
+    notes: "包含 2 个子规则：单独使用 @Once（无 @Param）；@Once + @Local 错误组合"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V2）/管理组件拥有的状态/@Once：初始化同步一次.md"
+        section: "使用规范"
+    added_version: "v1.3.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-021"
+    title: "@ObjectLink 变量禁止整体赋值"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_objectlink_reassignment"
+    applies_to: null
+    notes: "属性赋值（this.var.prop = val）合法，仅禁止整体替换（this.var = newObj）"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@Observed装饰器和@ObjectLink装饰器：嵌套类对象属性变化.md"
+        section: "@ObjectLink 使用限制"
+    added_version: "v1.3.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-022"
+    title: "wrapBuilder/mutableBuilder 只能传入全局 @Builder"
+    category: "ArkUI 组件扩展限制"
+    severity: "Critical"
+    detector: "CriticalArkUIDetector"
+    method: "detect_wrapbuilder_local_builder"
+    applies_to: null
+    notes: "传入 this.xxx 局部 @Builder 会导致编译错误或运行时异常"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/wrapBuilder：封装全局@Builder.md"
+        section: "使用限制"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/mutableBuilder：实现全局@Builder动态更新.md"
+        section: "使用限制"
+    added_version: "v1.3.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-ARKUI-023"
+    title: "持久化存储装饰器使用规范（StorageProp/StorageLink/LocalStorageProp/LocalStorageLink）"
+    category: "ArkUI 装饰器限制"
+    severity: "Critical/Warning"
+    detector: "CriticalArkUIDetector"
+    method: "detect_storage_decorator_misuse"
+    applies_to: null
+    notes: |
+      包含 3 个子规则：
+      R-A/R-B (Warning): 不能与 public/protected 同时使用
+      R-C (Critical): 不支持 Function 类型变量
+      R-D (Critical): 必须本地初始化
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理应用拥有的状态/AppStorage：应用全局的UI状态存储.md"
+        section: "使用限制与初始化规范"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/自定义组件成员属性访问限定符使用限制.md"
+        section: "StorageProp/StorageLink 访问限定符限制"
+      - path: "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理应用拥有的状态/LocalStorage：页面级UI状态存储.md"
+        section: "使用限制"
+    added_version: "v1.4.0"
+    last_reviewed: "2026-03-16"
+
+# ============================================================
+# Part 3: CriticalConcurrentDetector (10 个方法)
+# 文件：tools/detectors/critical_concurrent.py
+# ============================================================
+
+  # ---- Sendable 约束 ----
+
+  - id: "C-CONC-001"
+    title: "Sendable 继承限制（Sendable 类↔非 Sendable 类不能互相继承）"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_inheritance"
+    applies_to: null
+    notes: "仅检测同文件内的继承关系；跨文件继承由编译器检测"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "继承规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-002"
+    title: "@Concurrent 函数不能访问闭包变量"
+    category: "并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_concurrent_closure_access"
+    applies_to: null
+    notes: "import 导入的模块级名称豁免；本地声明变量豁免；仅检测函数体前已声明的变量"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/多线程并发/TaskPool简介.md"
+        section: "@Concurrent 装饰器限制"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-003"
+    title: "Sendable 类成员必须显式初始化"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_field_initialization"
+    applies_to: null
+    notes: "可选字段（?:）豁免；类体内检测，限 @Sendable class"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "成员变量初始化要求"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-004"
+    title: "Sendable 类不支持 ! 断言修饰成员"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_non_null_assertion"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "不支持的语法"
+    added_version: "v1.3.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-005"
+    title: "Worker 文件中禁止使用 export"
+    category: "Worker 限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_worker_export"
+    applies_to: null
+    notes: "仅检测路径含 'worker' 且包含 workerPort API 的文件；UI 组件文件（含 @Component）豁免"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/多线程并发/Worker简介.md"
+        section: "Worker 文件限制"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-006"
+    title: "禁止使用 CommonJS 模块语法（require/module.exports/exports.xxx）"
+    category: "模块化限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_commonjs_usage"
+    applies_to: null
+    notes: "包含 3 个子检测：require()、module.exports=、exports.xxx="
+    source_docs:
+      - path: "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md"
+        section: "模块化"
+      - path: "arkts_code_check_references/learning-arkts/ArkTS编程规范.md"
+        section: "模块导入导出规范"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-007"
+    title: "非 Sendable 类禁止实现 Sendable 接口"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_interface_implementation"
+    applies_to: null
+    notes: "仅检测同文件内声明的接口；跨文件由编译器检测"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "接口实现规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-008"
+    title: "禁止使用对象字面量初始化 Sendable 类"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_literal_init"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "实例化规则"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-009"
+    title: "TaskPool 不支持传递状态装饰器变量"
+    category: "并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_taskpool_decorator_conflict"
+    applies_to: null
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/多线程并发/TaskPool简介.md"
+        section: "TaskPool 参数限制"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"
+
+  - id: "C-CONC-010"
+    title: "禁止动态变更 Sendable 对象布局（delete/动态属性添加）"
+    category: "Sendable 并发限制"
+    severity: "Critical"
+    detector: "CriticalConcurrentDetector"
+    method: "detect_sendable_layout_mutation"
+    applies_to: null
+    notes: "通过变量名启发式判断（含 'sendable' 子串），误报率较高"
+    source_docs:
+      - path: "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md"
+        section: "对象布局限制"
+    added_version: "v1.0.0"
+    last_reviewed: "2026-03-16"

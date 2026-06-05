@@ -1,0 +1,7 @@
+frontend:
+  port: 21001
+  proxy_target: "http://127.0.0.1:21002"
+
+backend:
+  port: 21002
+  host: "127.0.0.1"

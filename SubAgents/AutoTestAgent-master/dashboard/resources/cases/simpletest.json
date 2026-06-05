@@ -1,0 +1,10 @@
+[
+  {
+    "app_name": "测试",
+    "bundle_name": "com.huawei.hmos.settings",
+    "original_content": "测试 打开设置",
+    "test_steps": "1.打开设置应用\n2.等待页面加载\n3.验证WLAN功能正常",
+    "domain": "SimpleTest",
+    "uuid": "717c7403-1e97-45f0-8050-93e4d8935226"
+  }
+]

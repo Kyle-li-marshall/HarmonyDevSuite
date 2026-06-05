@@ -1,0 +1,10 @@
+# ArkUI术语
+
+> 来源: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkui-glossary
+
+
+#### 组件坐标系
+
+
+以组件左上角为坐标原点的坐标系，其中向右为x正轴，向下为y正轴。如果为三维坐标系，则由屏幕向外为z正轴。
+

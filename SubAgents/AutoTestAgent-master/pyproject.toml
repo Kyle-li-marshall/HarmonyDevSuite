@@ -1,0 +1,32 @@
+[project]
+name = "harmony-autotest"
+version = "0.1.0"
+description = "Autotest powered by AI"
+requires-python = ">=3.10"
+dependencies = [
+    "hypium>=6.0.7.210",
+    "openai>=2.15.0",
+    "openai-agents>=0.10.0",
+    "pillow>=12.1.0",
+    "pyyaml>=6.0.3",
+    "hypium_mcp"
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["AutoTest*"]
+exclude = ["AutoTest.database*"]
+
+[tool.setuptools.package-data]
+AutoTest = [
+    "config/*.yaml",
+    "converter/*.jar",
+    "layered_agent_cli/prompts/*.txt",
+    "memory/*.md",
+    "memory/apps/*.md",
+    "memory/summary/*.md",
+    "preprocessor/prompts/*.txt",
+    "single_agent/debug/templates/*.html",
+    "single_agent/prompts/*.md",
+    "skills/*.md"
+]

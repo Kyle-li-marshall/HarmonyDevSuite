@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>测试用例管理器</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+    <!-- Header -->
+    <header class="header">
+        <h1 class="title">测试用例管理器</h1>
+        <div class="config-row">
+            <label>测试集目录:</label>
+            <span id="testsetRoot" class="config-display"></span>
+            <button onclick="importBatchJson()" class="btn-info" id="btnImportJson" style="margin-left:6px">导入JSON</button>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <div class="main-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div id="categoryList" class="category-list"></div>
+        </aside>
+
+        <!-- Content -->
+        <main class="content">
+            <div class="toolbar">
+                <div class="toolbar-left">
+                    <div class="toolbar-stats" id="toolbarStats">
+                        <span class="stat-total">总用例 <span id="statTotal">0</span></span>
+                        <span class="stat-success">准确 <span id="statAccurate">0</span></span>
+                        <span class="stat-warning">误报 <span id="statFalseAlarm">0</span></span>
+                        <span class="stat-danger">漏报 <span id="statMissed">0</span></span>
+                    </div>
+                    <span id="currentCategoryTitle" class="hidden">请选择分类</span>
+                </div>
+                <div class="toolbar-actions">
+                    <button onclick="addTestcase()" class="btn-success" id="btnAdd" disabled>添加用例</button>
+                    <button onclick="executeCategory()" class="btn-primary" id="btnExecuteCategory" disabled>▶
+                        执行当前分类
+                    </button>
+                    <button onclick="executeSelectedCases()" class="btn-warning" id="btnExecuteCases" disabled>▶
+                        执行选中用例
+                    </button>
+                    <button onclick="updateSelectedResult()" class="btn-primary" id="btnUpdateResult" disabled>
+                        批量更新结果
+                    </button>
+                    <button onclick="deleteSelected()" class="btn-danger" id="btnDeleteSelected" disabled>删除</button>
+                    <button onclick="exportSelectedReports()" class="btn-info" id="btnExport" disabled>打包报告</button>
+                    <button onclick="importReports()" class="btn-info" id="btnImport">导入报告</button>
+                </div>
+            </div>
+
+            <div class="table-container">
+                <table id="testcaseTable">
+                    <thead>
+                    <tr>
+                        <th width="20"><input type="checkbox" id="selectAll" onchange="toggleSelectAll()"></th>
+                        <th width="20">序号</th>
+                        <th width="280">用例</th>
+                        <th>测试步骤</th>
+                        <th width="80">人工结果</th>
+                        <th width="80">自动结果</th>
+                        <th width="60">判定结果<span class="th-filter" onclick="toggleJudgeFilterPanel(event)"><svg
+                                class="th-filter-icon" id="judgeFilterIcon" viewBox="0 0 1024 1024" width="14"
+                                height="14"><path fill="currentColor"
+                                                  d="M512 704c8.8 0 16.8-3.2 23.2-9.6l256-256c12.8-12.8 12.8-33.6 0-46.4s-33.6-12.8-46.4 0L512 620.8 269.2 392c-12.8-12.8-33.6-12.8-46.4 0s-12.8 33.6 0 46.4l256 256c6.4 6.4 14.4 9.6 23.2 9.6z"/></svg><div
+                                class="th-filter-panel hidden" id="judgeFilterPanel">
+                                        <div class="th-filter-panel-header">筛选判定结果</div>
+                                        <div class="th-filter-options">
+                                            <label class="th-filter-option">
+                                                <input type="checkbox" id="filterAccurate" value="准确">
+                                                <span>准确</span>
+                                            </label>
+                                            <label class="th-filter-option">
+                                                <input type="checkbox" id="filterFalseAlarm" value="误报">
+                                                <span>误报</span>
+                                            </label>
+                                            <label class="th-filter-option">
+                                                <input type="checkbox" id="filterMissed" value="漏报">
+                                                <span>漏报</span>
+                                            </label>
+                                        </div>
+                                        <div class="th-filter-panel-footer">
+                                            <button class="th-filter-btn th-filter-btn-reset"
+                                                    onclick="event.stopPropagation();resetJudgeFilter()">重置</button>
+                                            <button class="th-filter-btn th-filter-btn-confirm"
+                                                    onclick="event.stopPropagation();confirmJudgeFilter()">确认</button>
+                                        </div>
+                                    </div>
+                                </span>
+                        </th>
+                        <th width="88">开始时间</th>
+                        <th width="88">结束时间</th>
+                        <th width="60">耗时(s)</th>
+                        <th width="60">Token</th>
+                        <th width="200">分析</th>
+                        <th width="180">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="testcaseBody"></tbody>
+                </table>
+            </div>
+
+            <div class="pagination">
+                <span>共 <strong id="paginationTotal">0</strong> 条</span>
+                <select id="pageSize" onchange="changePageSize()">
+                    <option value="10">10条/页</option>
+                    <option value="20">20条/页</option>
+                    <option value="50">50条/页</option>
+                    <option value="100">100条/页</option>
+                </select>
+                <button onclick="firstPage()" id="btnFirst" disabled>&lt;&lt;</button>
+                <button onclick="prevPage()" id="btnPrev" disabled>&lt;</button>
+                <span id="pageNumbers" class="page-numbers"></span>
+                <button onclick="nextPage()" id="btnNext" disabled>&gt;</button>
+                <button onclick="lastPage()" id="btnLast" disabled>&gt;&gt;</button>
+            </div>
+        </main>
+    </div>
+
+    <!-- Update Result Dialog -->
+    <div id="addDialog" class="dialog hidden">
+        <div class="dialog-content">
+            <h3>添加用例</h3>
+            <form onsubmit="submitAddTestcase(event)">
+                <div class="form-group">
+                    <label>用例名称:</label>
+                    <input type="text" id="addCaseName" required>
+                </div>
+                <div class="form-group">
+                    <label>测试步骤:</label>
+                    <textarea id="addTestSteps" rows="8" required placeholder="动作：xxx&#10;预期结果：xxx"></textarea>
+                </div>
+                <div class="form-actions">
+                    <button type="button" onclick="closeAddDialog()" class="btn-default">取消</button>
+                    <button type="submit" class="btn-success">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Dialog -->
+    <div id="editDialog" class="dialog hidden">
+        <div class="dialog-content dialog-wide">
+            <h3>编辑用例</h3>
+            <form onsubmit="submitEditTestcase(event)">
+                <div class="form-group">
+                    <label>用例名称:</label>
+                    <input type="text" id="editCaseName" required>
+                </div>
+                <div class="form-group">
+                    <label>测试步骤:</label>
+                    <textarea id="editTestSteps" rows="8" required></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group form-group-half">
+                        <label>人工结果:</label>
+                        <div class="radio-group">
+                            <label><input type="radio" name="editManualResult" value="" id="editManualResultNone"> 未确认</label>
+                            <label><input type="radio" name="editManualResult" value="PASS" id="editManualResultPass">
+                                PASS</label>
+                            <label><input type="radio" name="editManualResult" value="FAIL" id="editManualResultFail">
+                                FAIL</label>
+                        </div>
+                    </div>
+                    <div class="form-group form-group-half">
+                        <label>自动结果:</label>
+                        <div class="radio-group">
+                            <label><input type="radio" name="editAutoResult" value="" id="editAutoResultNone">
+                                未确认</label>
+                            <label><input type="radio" name="editAutoResult" value="PASS" id="editAutoResultPass"> PASS</label>
+                            <label><input type="radio" name="editAutoResult" value="FAIL" id="editAutoResultFail"> FAIL</label>
+                            <label><input type="radio" name="editAutoResult" value="UNKNOWN" id="editAutoResultUnknown">
+                                UNKNOWN</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>分析:</label>
+                    <textarea id="editAnalysis" rows="4"></textarea>
+                </div>
+                <div class="form-actions">
+                    <button type="button" onclick="closeEditDialog()" class="btn-default">取消</button>
+                    <button type="submit" class="btn-primary">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Update Result Dialog -->
+    <div id="resultDialog" class="dialog hidden">
+        <div class="dialog-content">
+            <h3>更新人工结果</h3>
+            <div class="form-group">
+                <label>结果:</label>
+                <div class="radio-group">
+                    <label><input type="radio" name="manualResult" value="PASS" checked> PASS</label>
+                    <label><input type="radio" name="manualResult" value="FAIL"> FAIL</label>
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="button" onclick="closeResultDialog()" class="btn-default">取消</button>
+                <button type="button" onclick="submitUpdateResult()" class="btn-primary">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Message Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Confirm Dialog -->
+    <div id="confirmDialog" class="confirm-dialog hidden">
+        <div class="confirm-dialog-content">
+            <div class="confirm-dialog-message" id="confirmMessage"></div>
+            <div class="confirm-dialog-actions">
+                <button class="btn-default" onclick="confirmCancel()">取消</button>
+                <button class="btn-primary" onclick="confirmOk()">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden File Input for Import -->
+    <input type="file" id="importFileInput" accept=".zip" style="display:none" onchange="handleImportFile(event)">
+    <!-- Hidden File Input for Import Batch JSON -->
+    <input type="file" id="importBatchJsonInput" accept=".json" style="display:none" onchange="handleImportBatchJson(event)">
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.local
+.env
+*.log
+backend/logs/
+__pycache__/
+*.pyc
+backend/start.log
+backend/hypium_mcp.log
+.vite/
+logs/

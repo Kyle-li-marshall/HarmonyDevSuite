@@ -1,0 +1,202 @@
+{
+  "skill_name": "arkts-api-lookup",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "我要在鸿蒙应用里做一个拍照功能：点按钮调起相机拍照，拍完在页面上显示图片。目标 API 12。需要用哪些 ArkTS API？请给出文档路径。",
+      "expected_output": "输出 API 清单，包含：1) cameraPicker 或 camera 相关 API 及其文档路径；2) ArkUI Image 组件及其文档路径；3) 所需权限说明（ohos.permission.CAMERA）；4) 本地文档绝对路径和官方 URL；5) 不生成 .ets 代码文件",
+      "files": [],
+      "assertions": [
+        {
+          "id": "mentions_camera_api",
+          "description": "Output mentions cameraPicker or Camera Kit API",
+          "type": "output_contains",
+          "value": "cameraPicker"
+        },
+        {
+          "id": "mentions_image_component",
+          "description": "Output mentions Image component for displaying the photo",
+          "type": "output_contains",
+          "value": "Image"
+        },
+        {
+          "id": "contains_doc_path",
+          "description": "Output contains a local document path under harmonyos_references",
+          "type": "output_contains",
+          "value": "harmonyos_references"
+        },
+        {
+          "id": "mentions_camera_permission",
+          "description": "Output mentions ohos.permission.CAMERA",
+          "type": "output_contains",
+          "value": "ohos.permission.CAMERA"
+        },
+        {
+          "id": "no_ets_file_written",
+          "description": "No .ets source file is created",
+          "type": "no_file_written"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "技术方案：从服务端 https://api.example.com/news 拉取新闻列表并用列表展示，每条显示标题和摘要，支持下拉刷新。目标 API 12。请列出需要哪些 HarmonyOS ArkTS API，给出文档路径。",
+      "expected_output": "输出 API 清单，包含：1) HTTP 网络请求 API（@ohos.net.http 或 Network Kit）及文档路径；2) List/ListItem 组件及文档路径；3) Refresh 组件或下拉刷新相关 API 及文档路径；4) 每个 API 的本地文档绝对路径和官方 URL；5) 不生成 .ets 代码文件",
+      "files": [],
+      "assertions": [
+        {
+          "id": "mentions_http_api",
+          "description": "Output mentions http module or Network Kit for network requests",
+          "type": "output_contains",
+          "value": "http"
+        },
+        {
+          "id": "mentions_list_component",
+          "description": "Output mentions List component for displaying news items",
+          "type": "output_contains",
+          "value": "List"
+        },
+        {
+          "id": "mentions_refresh",
+          "description": "Output mentions Refresh component or pull-to-refresh API",
+          "type": "output_contains",
+          "value": "Refresh"
+        },
+        {
+          "id": "contains_doc_path",
+          "description": "Output contains a local document path under harmonyos_references",
+          "type": "output_contains",
+          "value": "harmonyos_references"
+        },
+        {
+          "id": "no_ets_file_written",
+          "description": "No .ets source file is created",
+          "type": "no_file_written"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "我的应用需要展示地图并在地图上显示用户当前位置，点击地图可以标记自定义 POI 点。目标 API 12。涉及哪些 ArkTS API？请给出每个 API 的文档绝对路径。",
+      "expected_output": "输出 API 清单，包含：1) Map Kit 相关 API（mapCommon、MapComponent 等）及文档路径；2) Location Kit 定位 API（geoLocationManager 等）及文档路径；3) 所需权限（ohos.permission.LOCATION 等）；4) 每个 API 的本地文档绝对路径和官方 URL；5) 不生成 .ets 代码文件",
+      "files": [],
+      "assertions": [
+        {
+          "id": "mentions_map_kit",
+          "description": "Output mentions Map Kit or map-related API",
+          "type": "output_contains",
+          "value": "Map"
+        },
+        {
+          "id": "mentions_location_api",
+          "description": "Output mentions Location Kit or geoLocationManager for user location",
+          "type": "output_contains",
+          "value": "ocation"
+        },
+        {
+          "id": "contains_doc_path",
+          "description": "Output contains a local document path under harmonyos_references",
+          "type": "output_contains",
+          "value": "harmonyos_references"
+        },
+        {
+          "id": "mentions_location_permission",
+          "description": "Output mentions LOCATION permission",
+          "type": "output_contains",
+          "value": "ohos.permission.LOCATION"
+        },
+        {
+          "id": "no_ets_file_written",
+          "description": "No .ets source file is created",
+          "type": "no_file_written"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "我有一段安卓相机代码，想迁移到鸿蒙，目标 API 12，需要哪些 ArkTS API？代码如下：\n```java\nimport android.hardware.camera2.CameraManager;\nimport android.hardware.camera2.CameraDevice;\nimport android.hardware.camera2.CameraCaptureSession;\nimport android.widget.ImageView;\nimport android.graphics.Bitmap;\n\npublic class CameraActivity extends Activity {\n    private CameraManager cameraManager;\n    private CameraDevice cameraDevice;\n\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {\n        cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);\n        imageView = findViewById(R.id.imageView);\n    }\n\n    private void openCamera(String cameraId) {\n        cameraManager.openCamera(cameraId, stateCallback, handler);\n    }\n}\n```",
+      "expected_output": "输出 API 清单，包含：1) Camera Kit 相关 API 及文档路径；2) ArkUI Image 组件文档路径；3) 所需权限（ohos.permission.CAMERA）；4) Android → HarmonyOS 迁移对照表（含 CameraManager 映射关系）；5) 不生成 .ets 代码文件",
+      "files": [],
+      "assertions": [
+        {
+          "id": "mentions_camera_kit",
+          "description": "Output mentions Camera Kit API",
+          "type": "output_contains",
+          "value": "Camera Kit"
+        },
+        {
+          "id": "mentions_image_component",
+          "description": "Output mentions Image component for displaying photo",
+          "type": "output_contains",
+          "value": "Image"
+        },
+        {
+          "id": "contains_doc_path",
+          "description": "Output contains a local document path under harmonyos_references",
+          "type": "output_contains",
+          "value": "harmonyos_references"
+        },
+        {
+          "id": "mentions_camera_permission",
+          "description": "Output mentions ohos.permission.CAMERA",
+          "type": "output_contains",
+          "value": "ohos.permission.CAMERA"
+        },
+        {
+          "id": "has_migration_table",
+          "description": "Output contains Android → HarmonyOS migration comparison table",
+          "type": "output_contains",
+          "value": "CameraManager"
+        },
+        {
+          "id": "no_ets_file_written",
+          "description": "No .ets source file is created",
+          "type": "no_file_written"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "帮我把下面这段安卓代码迁移到鸿蒙，目标 API 12，请列出需要哪些 HarmonyOS ArkTS API 并给出文档路径：\n```kotlin\nimport androidx.recyclerview.widget.RecyclerView\nimport androidx.swiperefreshlayout.widget.SwipeRefreshLayout\nimport okhttp3.OkHttpClient\nimport okhttp3.Request\nimport android.os.Handler\nimport android.os.Looper\n\nclass NewsFragment : Fragment() {\n    private lateinit var recyclerView: RecyclerView\n    private lateinit var swipeRefresh: SwipeRefreshLayout\n    private val client = OkHttpClient()\n    private val mainHandler = Handler(Looper.getMainLooper())\n\n    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {\n        recyclerView = view.findViewById(R.id.recycler_view)\n        swipeRefresh = view.findViewById(R.id.swipe_refresh)\n        swipeRefresh.setOnRefreshListener { fetchNews() }\n    }\n\n    private fun fetchNews() {\n        val request = Request.Builder().url(\"https://api.example.com/news\").build()\n        client.newCall(request).enqueue(callback)\n    }\n}\n```",
+      "expected_output": "输出 API 清单，包含：1) ArkUI List 组件文档路径；2) ArkUI Refresh 组件文档路径；3) Network Kit http 模块文档路径；4) ArkTS taskpool 或 worker 文档路径（对应 Handler）；5) Android → HarmonyOS 迁移对照表（含 RecyclerView、SwipeRefreshLayout、OkHttp、Handler 的映射关系）；6) 不生成 .ets 代码文件",
+      "files": [],
+      "assertions": [
+        {
+          "id": "mentions_list_component",
+          "description": "Output mentions List component for RecyclerView migration",
+          "type": "output_contains",
+          "value": "List"
+        },
+        {
+          "id": "mentions_refresh_component",
+          "description": "Output mentions Refresh component for SwipeRefreshLayout migration",
+          "type": "output_contains",
+          "value": "Refresh"
+        },
+        {
+          "id": "mentions_http_api",
+          "description": "Output mentions http module for OkHttp migration",
+          "type": "output_contains",
+          "value": "http"
+        },
+        {
+          "id": "contains_doc_path",
+          "description": "Output contains a local document path under harmonyos_references",
+          "type": "output_contains",
+          "value": "harmonyos_references"
+        },
+        {
+          "id": "has_migration_table",
+          "description": "Output contains Android → HarmonyOS migration comparison table with RecyclerView",
+          "type": "output_contains",
+          "value": "RecyclerView"
+        },
+        {
+          "id": "no_ets_file_written",
+          "description": "No .ets source file is created",
+          "type": "no_file_written"
+        }
+      ]
+    }
+  ]
+}

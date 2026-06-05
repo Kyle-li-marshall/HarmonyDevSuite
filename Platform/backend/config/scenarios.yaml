@@ -1,0 +1,184 @@
+scenarios:
+  - id: android-to-arkui
+    name: "安卓前端 → 鸿蒙ArkUI"
+    icon: "📱→🔴"
+    color: "#E84026"
+    description: "将Android XML/Compose UI转换为HarmonyOS ArkUI声明式UI"
+    category: "前端转换"
+    pipeline:
+      nodes:
+        - id: spec-generate
+          name: "需求分析"
+          skill: hmos-spec-generate
+          subagent_type: null
+          description: "分析Android项目，生成规格说明书"
+        - id: resources-convert
+          name: "资源转换"
+          skill: hmos-resources-convert
+          subagent_type: null
+          description: "转换Android资源文件到HarmonyOS格式"
+        - id: ui-align
+          name: "方案设计 & UI转换"
+          skill: hmos-batch-ui-align
+          subagent_type: null
+          description: "Android UI → ArkUI 映射与批量转换"
+        - id: build-fix
+          name: "编译构建"
+          skill: hmos-fix-build-errors
+          subagent_type: null
+          description: "修复构建错误，确保编译通过"
+        - id: review
+          name: "代码审查"
+          skill: hmos-integration-test
+          subagent_type: null
+          description: "审查转换质量与集成测试"
+        - id: test
+          name: "测试执行 & 自主修复"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "执行自动化测试并自主修复问题"
+
+  - id: android-to-arkts
+    name: "安卓逻辑 → 鸿蒙ArkTS"
+    icon: "⚙️→🟡"
+    color: "#FF9500"
+    description: "完整Android到HarmonyOS转换流水线（逻辑→构建→审查→修复→自测循环）"
+    category: "逻辑转换"
+    pipeline:
+      nodes:
+        - id: logic-dev
+          name: "逻辑开发(上下文构建)"
+          skill: hmos-convert-pipeline
+          subagent_type: null
+          description: "构建逻辑决策契约"
+        - id: logic-coding
+          name: "逻辑编码"
+          skill: hmos-convert-pipeline
+          subagent_type: null
+          description: "将业务逻辑转换为ArkTS"
+        - id: build
+          name: "编译构建"
+          skill: hmos-fix-build-errors
+          subagent_type: null
+          description: "编译HarmonyOS项目"
+        - id: review-loop
+          name: "代码审查循环"
+          skill: null
+          subagent_type: null
+          is_loop: true
+          max_rounds: 2
+          description: "审查→修复→重编译 循环"
+          sub_nodes:
+            - id: review
+              name: "代码审查"
+              skill: null
+              description: "审查HarmonyOS代码质量"
+            - id: review-fix
+              name: "审查修复"
+              skill: null
+              description: "修复代码审查发现的问题"
+            - id: rebuild-review
+              name: "重编译"
+              skill: hmos-fix-build-errors
+              description: "修复后重新编译"
+        - id: test-loop
+          name: "自测循环"
+          skill: null
+          subagent_type: null
+          is_loop: true
+          max_rounds: 2
+          description: "自测→修复→重编译 循环"
+          sub_nodes:
+            - id: self-test
+              name: "自测执行"
+              skill: null
+              subagent_type: AutoTestAgent
+              description: "执行设备端自动化测试"
+            - id: self-test-fix
+              name: "自测修复"
+              skill: null
+              description: "修复自测发现的问题"
+            - id: rebuild-test
+              name: "重编译"
+              skill: hmos-fix-build-errors
+              description: "修复后重新编译"
+
+  - id: android-to-compose
+    name: "安卓前端 → Compose UI"
+    icon: "📱→🟢"
+    color: "#4CAF50"
+    description: "将Android XML布局转换为Jetpack Compose声明式UI"
+    category: "前端转换"
+    pipeline:
+      nodes:
+        - id: analyze
+          name: "需求分析"
+          skill: android-project-analyst-team
+          subagent_type: null
+          description: "分析Android项目结构与UI组件"
+        - id: convert
+          name: "方案设计 & UI转换"
+          skill: null
+          subagent_type: null
+          description: "XML布局 → Compose UI转换"
+        - id: build
+          name: "编译构建"
+          skill: null
+          subagent_type: null
+          description: "编译Compose项目"
+        - id: test
+          name: "测试验证 & 自主修复"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "验证Compose UI功能并自主修复"
+
+  - id: android-to-kmp
+    name: "安卓逻辑 → KMP"
+    icon: "⚙️→🟣"
+    color: "#7B1FA2"
+    description: "Android到Kotlin Multiplatform多平台迁移"
+    category: "逻辑转换"
+    pipeline:
+      nodes:
+        - id: analyze
+          name: "需求分析"
+          skill: android-project-analyst-team
+          subagent_type: null
+          description: "7角色并行分析Android项目"
+        - id: migrate
+          name: "方案设计 & 迁移实现"
+          skill: android-to-kmp-migrator-team
+          subagent_type: null
+          description: "10角色流水线迁移实现"
+        - id: validate
+          name: "测试执行 & 验证"
+          skill: kmp-test-validator-team
+          subagent_type: null
+          description: "9角色验证管道"
+        - id: report
+          name: "报告生成 & 自主修复"
+          skill: null
+          subagent_type: null
+          description: "生成迁移报告并修复遗留问题"
+
+  - id: mixed
+    name: "混合场景(自主编排)"
+    icon: "🔀"
+    color: "#607D8B"
+    description: "自主编排多场景组合，灵活配置转换节点"
+    category: "自主编排"
+    pipeline:
+      custom: true
+      available_skills:
+        - hmos-spec-generate
+        - hmos-resources-convert
+        - hmos-batch-ui-align
+        - hmos-incremental-ui-align
+        - hmos-fix-build-errors
+        - hmos-convert-pipeline
+        - hmos-integration-test
+        - android-project-analyst-team
+        - android-to-kmp-migrator-team
+        - kmp-test-validator-team
+      available_subagents:
+        - AutoTestAgent

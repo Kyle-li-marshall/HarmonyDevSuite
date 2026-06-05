@@ -1,0 +1,5 @@
+openai>=2.15.0
+openai-agents>=0.7.0
+pillow>=12.1.0
+pyyaml>=6.0
+hypium

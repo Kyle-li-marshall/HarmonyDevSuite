@@ -1,0 +1,80 @@
+import yaml
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from models.models import TaskExecution
+from services.scenario_service import ScenarioService
+from services.pipeline_service import PipelineService
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+CONFIG_DIR = Path(__file__).resolve().parent / "config"
+
+scenario_service = ScenarioService()
+pipeline_service = PipelineService(DATA_DIR)
+
+
+def _load_ports():
+    path = CONFIG_DIR / "ports.yaml"
+    defaults = {
+        "frontend": {"port": 21001, "proxy_target": "http://127.0.0.1:21002"},
+        "backend": {"port": 21002, "host": "127.0.0.1"},
+    }
+    if path.exists():
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        for key in ("frontend", "backend"):
+            if key in data:
+                defaults[key].update(data[key])
+    return defaults
+
+
+PORTS = _load_ports()
+
+
+@asynccontextmanager
+async def lifespan(app_instance):
+    scenario_service.load()
+    pipeline_service.load_all_tasks()
+    yield
+
+
+app = FastAPI(title="HarmonyAgenticE2ELoop Platform", version="1.0.0", lifespan=lifespan)
+
+cors_origins = os.environ.get("CORS_ALLOWED_ORIGINS", "*").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=cors_origins != ["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+from routes.scenarios import router as scenarios_router
+from routes.tasks import router as tasks_router
+from routes.stdout import router as stdout_router
+from routes.websocket import router as ws_router
+
+app.include_router(scenarios_router)
+app.include_router(tasks_router)
+app.include_router(stdout_router)
+app.include_router(ws_router)
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
+
+
+if FRONTEND_DIST.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=PORTS["backend"]["host"], port=PORTS["backend"]["port"])

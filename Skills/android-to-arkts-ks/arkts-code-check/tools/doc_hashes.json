@@ -1,0 +1,223 @@
+{
+  "arkts_code_check_references/learning-arkts/ArkTS编程规范.md": {
+    "sha256": "93e3cac6025d9911bd12b7cd8ae039c76842d635a6278f20e97e39c3c0fb712d",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-TYPE-001",
+      "C-TYPE-002",
+      "C-TYPE-003",
+      "C-TYPE-004",
+      "C-TYPE-011",
+      "C-TYPE-016",
+      "C-TYPE-017",
+      "C-CONC-006"
+    ]
+  },
+  "arkts_code_check_references/learning-arkts/ArkTS语言介绍.md": {
+    "sha256": "90fe50168ac0140afbfefe465158d513f88f4030e18c5bd0a8aee53ac1994a7c",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-TYPE-001",
+      "C-TYPE-003",
+      "C-TYPE-004",
+      "C-TYPE-005",
+      "C-TYPE-006",
+      "C-TYPE-007",
+      "C-TYPE-008",
+      "C-TYPE-009",
+      "C-TYPE-010",
+      "C-TYPE-012",
+      "C-TYPE-013",
+      "C-TYPE-014",
+      "C-TYPE-015",
+      "C-TYPE-018",
+      "C-CONC-006"
+    ]
+  },
+  "arkts_code_check_references/learning-arkts/从TypeScript到ArkTS的适配指导/适配指导案例.md": {
+    "sha256": "33fd21009faa017c1247624ea43d2ef681b3d7483061befc9eb219d3a6ea871a",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-TYPE-019",
+      "C-TYPE-020",
+      "C-TYPE-021",
+      "C-TYPE-022",
+      "C-TYPE-023",
+      "C-TYPE-024",
+      "C-TYPE-025",
+      "C-TYPE-026",
+      "C-TYPE-027",
+      "C-TYPE-028",
+      "C-TYPE-029",
+      "C-TYPE-030",
+      "C-TYPE-031",
+      "C-TYPE-032",
+      "C-TYPE-033",
+      "C-TYPE-034",
+      "C-TYPE-035",
+      "C-TYPE-036",
+      "C-TYPE-037",
+      "C-TYPE-038",
+      "C-TYPE-039",
+      "C-TYPE-040",
+      "C-TYPE-041",
+      "C-TYPE-042",
+      "C-TYPE-043",
+      "C-TYPE-044",
+      "C-TYPE-045",
+      "C-TYPE-046",
+      "C-TYPE-047",
+      "C-TYPE-048",
+      "C-TYPE-049",
+      "C-TYPE-050",
+      "C-TYPE-051",
+      "C-TYPE-052",
+      "C-TYPE-053",
+      "C-TYPE-054"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/多线程并发/TaskPool简介.md": {
+    "sha256": "9db7f12e94cde4883fc79b0a5bc03144d4dc31dfd40951db6322aa69b35fdb83",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-CONC-002",
+      "C-CONC-009"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/多线程并发/Worker简介.md": {
+    "sha256": "daf41a16a696fa31969377829fa913d506afb6cb697ec67318b6acec3e3a587e",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-CONC-005"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkTS（方舟编程语言）/ArkTS并发/并发线程间通信/线程间通信对象/Sendable对象/Sendable使用规则与约束.md": {
+    "sha256": "209b87e27798290cfeff564f4f75b92f1cbba4dddfc0752296d8682177ce9e48",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-CONC-001",
+      "C-CONC-003",
+      "C-CONC-004",
+      "C-CONC-007",
+      "C-CONC-008",
+      "C-CONC-010"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@Builder装饰器：自定义构建函数.md": {
+    "sha256": "2bced0effee213e8d3018fe14af42b9d075998e87e36dc4b01477517b60f6e39",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-005",
+      "C-ARKUI-010",
+      "C-ARKUI-011",
+      "C-ARKUI-012",
+      "C-ARKUI-013",
+      "C-ARKUI-014",
+      "C-ARKUI-015",
+      "C-ARKUI-016"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/@LocalBuilder装饰器： 维持组件关系.md": {
+    "sha256": "77c1f01f75f137fe5629f363eafd3c3db09837e056f8c61747c6a5d4d456cf9e",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-018"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/mutableBuilder：实现全局@Builder动态更新.md": {
+    "sha256": "ad6b485415f3dec326481a09d22a01c40176124ffa69b18515719e2d6b14c430",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-022"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/组件扩展/wrapBuilder：封装全局@Builder.md": {
+    "sha256": "3c59f1259232c3731e0ef9274b1c12269381e6e38d3c22ed8f845dd287fdd745",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-022"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/创建自定义组件.md": {
+    "sha256": "57987df39acd5b2aa2a870502c32ce517a963f32583dd5f1db762dac6a9757b7",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-001",
+      "C-ARKUI-002",
+      "C-ARKUI-003",
+      "C-ARKUI-004",
+      "C-ARKUI-005",
+      "C-ARKUI-006",
+      "C-ARKUI-007",
+      "C-ARKUI-008"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式基本语法/自定义组件/自定义组件成员属性访问限定符使用限制.md": {
+    "sha256": "049668e4e970e8d33b5d35a3095a377a1fb578a270222cc9739531b996f359b3",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-009",
+      "C-ARKUI-023"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式渲染控制/ForEach：循环渲染.md": {
+    "sha256": "6d9aea84f5e6fd8c94d4c2e436d5b961519342daafbbe0df65c53469a772c601",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-001"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理应用拥有的状态/AppStorage：应用全局的UI状态存储.md": {
+    "sha256": "0bdd7866d3539248c2f6a443183ab25de338b6de492c9985f3607080988e498c",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-023"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理应用拥有的状态/LocalStorage：页面级UI状态存储.md": {
+    "sha256": "8b8ad16fe7317a4c0c1cb21b1a711bc651c9324509de97f9e7e645919c4a4901",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-023"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@Link装饰器：父子双向同步.md": {
+    "sha256": "ddc9971ddb1f9ab4aabc83879536d263d50ce7a41494d5e22664f1716ee78582",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-017"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@Observed装饰器和@ObjectLink装饰器：嵌套类对象属性变化.md": {
+    "sha256": "2533a1913c186dcfdc68a2b4bd2aab64a1d985b161fe77ccf2c5ed921db5cec3",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-017",
+      "C-ARKUI-021"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V1）/管理组件拥有的状态/@State装饰器：组件内状态.md": {
+    "sha256": "e27c24037917b388ed45cc418741fe55a6b94ccb6955ce745e9f58228b2734cf",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-008",
+      "C-ARKUI-009"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V2）/管理组件拥有的状态/@Local装饰器：组件内部状态.md": {
+    "sha256": "808bdbfb83a02c483be7cb8fbe91b1b71b6aab336c98c5f6eb099b67ad72748f",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-019"
+    ]
+  },
+  "arkts_code_check_references/应用框架/ArkUI（方舟UI框架）/UI开发 (ArkTS声明式开发范式)/学习UI范式状态管理/状态管理（V2）/管理组件拥有的状态/@Once：初始化同步一次.md": {
+    "sha256": "4178f6d8217816eade612481d69df59602f0d1b62853fb8049563ffddd32ee81",
+    "last_checked": "2026-03-20",
+    "affects_rules": [
+      "C-ARKUI-020"
+    ]
+  },
+  "_generated": "2026-03-20T10:52:24",
+  "_description": "来源文档的 SHA-256 快照，由 check_staleness.py --update 生成。请将此文件提交到 git，以便追踪文档变更历史。"
+}

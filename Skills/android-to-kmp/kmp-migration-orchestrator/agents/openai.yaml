@@ -1,0 +1,4 @@
+interface:
+  display_name: "KMP Migration Orchestrator"
+  short_description: "Android to KMP end-to-end migration"
+  default_prompt: "Use $kmp-migration-orchestrator to migrate an Android project into a KMP project using the two provided paths."
