@@ -15,7 +15,8 @@ class ScenarioService:
         with open(path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
         for s in data.get("scenarios", []):
-            pipeline_data = s.pop("pipeline", {})
+            pipeline_data = s.get("pipeline", {})
+            s_copy = {k: v for k, v in s.items() if k != "pipeline"}
             nodes = [PipelineNode(**n) for n in pipeline_data.get("nodes", [])]
             pipeline = Pipeline(
                 nodes=nodes,
@@ -23,7 +24,7 @@ class ScenarioService:
                 available_skills=pipeline_data.get("available_skills", []),
                 available_subagents=pipeline_data.get("available_subagents", []),
             )
-            scenario = Scenario(**s, pipeline=pipeline)
+            scenario = Scenario(**s_copy, pipeline=pipeline)
             self._scenarios[scenario.id] = scenario
         self._loaded = True
 

@@ -1,13 +1,16 @@
 from __future__ import annotations
 import asyncio
 import json
+import os
+import signal
+import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 from models.models import (
     TaskExecution, TaskRequest, CustomTaskRequest, TaskStatus, NodeStatus,
-    Pipeline, PipelineNode, TaskSummary, StdoutLine,
+    Pipeline, PipelineNode, TaskSummary, StdoutLine, CodingAgentType, ProcessInfo,
 )
 from services.agent_runner import AgentRunner
 from services.stdout_capture import StdoutCapture
@@ -16,6 +19,7 @@ from services.stdout_capture import StdoutCapture
 class PipelineService:
     _tasks: dict[str, TaskExecution] = {}
     _running_async_tasks: dict[str, asyncio.Task] = {}
+    _running_processes: dict[str, ProcessInfo] = {}  # key: "{task_id}:{pid}"
     _stdout_buffers: dict[str, dict[str, list[str]]] = {}
     _ws_subscribers: dict[str, list] = {}
     _sse_queues: dict[str, dict[str, asyncio.Queue]] = {}
@@ -46,6 +50,8 @@ class PipelineService:
             max_rounds_review=request.max_rounds_review,
             max_rounds_test=request.max_rounds_test,
             skip_test=request.skip_test,
+            coding_agent_type=request.coding_agent_type,
+            custom_prompt=request.custom_prompt,
         )
         self._tasks[task_id] = task
         self._stdout_buffers[task_id] = {}
@@ -66,6 +72,8 @@ class PipelineService:
             android_project_path=request.android_project_path,
             target_project_path=request.target_project_path,
             assets_output_path=request.assets_output_path,
+            coding_agent_type=request.coding_agent_type,
+            custom_prompt=request.custom_prompt,
         )
         self._tasks[task_id] = task
         self._stdout_buffers[task_id] = {}
@@ -95,27 +103,231 @@ class PipelineService:
         task.started_at = datetime.now()
         self._persist_task(task)
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
-        async_task = asyncio.create_task(self._run_pipeline(task_id))
+        async_task = asyncio.create_task(self._run_pipeline_e2e(task_id))
         self._running_async_tasks[task_id] = async_task
 
-    async def _run_pipeline(self, task_id: str):
+    # ------------------------------------------------------------------ #
+    # E2E pipeline execution — single opencode process, stdout-parsed progress
+    # ------------------------------------------------------------------ #
+
+    def _build_skill_node_map(self, nodes: list) -> tuple[dict, list]:
+        """Build skill→node mapping and flattened node list from pipeline nodes."""
+        skill_to_node = {}
+        flat_nodes = []
+        for node in nodes:
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    flat_nodes.append(sn)
+                    if sn.skill:
+                        skill_to_node[sn.skill] = sn
+            else:
+                flat_nodes.append(node)
+                if node.skill:
+                    skill_to_node[node.skill] = node
+        return skill_to_node, flat_nodes
+
+    async def _complete_node(self, task_id: str, task: TaskExecution, node, status: NodeStatus, error: str | None = None):
+        """Mark a node as completed/failed and broadcast the change."""
+        node.status = status
+        node.ended_at = datetime.now()
+        if node.started_at and node.ended_at:
+            node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
+        if error:
+            node.error_message = error
+        self._persist_task(task)
+        await self._broadcast_ws(task_id, {
+            "type": "node_status_changed",
+            "task_id": task_id,
+            "node_id": node.id,
+            "status": node.status.value,
+            "duration_seconds": node.duration_seconds,
+        })
+
+    async def _activate_node(self, task_id: str, task: TaskExecution, node):
+        """Mark a node as in_progress, init its buffers, and broadcast."""
+        node.status = NodeStatus.IN_PROGRESS
+        node.started_at = datetime.now()
+        node.current_round = 0
+        self._persist_task(task)
+        # Init stdout buffers for this node
+        if task_id not in self._stdout_buffers:
+            self._stdout_buffers[task_id] = {}
+        self._stdout_buffers[task_id][node.id] = []
+        self._sse_queues[task_id][node.id] = asyncio.Queue()
+        await self._broadcast_ws(task_id, {
+            "type": "node_status_changed",
+            "task_id": task_id,
+            "node_id": node.id,
+            "status": "in_progress",
+        })
+
+    async def _run_pipeline_e2e(self, task_id: str):
+        """Run the entire pipeline as a single E2E opencode process."""
         task = self._tasks[task_id]
-        runner = AgentRunner()
+        runner = AgentRunner(coding_agent_type=task.coding_agent_type)
+
+        # Build skill→node mapping
+        skill_to_node, flat_nodes = self._build_skill_node_map(task.pipeline.nodes)
+
+        # Init buffers for all nodes upfront
+        if task_id not in self._stdout_buffers:
+            self._stdout_buffers[task_id] = {}
+        if task_id not in self._sse_queues:
+            self._sse_queues[task_id] = {}
+        for node in flat_nodes:
+            self._stdout_buffers[task_id][node.id] = []
+            self._sse_queues[task_id][node.id] = asyncio.Queue()
+
+        active_node = None
         try:
-            for node in task.pipeline.nodes:
-                if node.is_loop:
-                    await self._run_loop_node(task_id, task, node, runner)
-                else:
-                    await self._run_single_node(task_id, task, node, runner)
+            async for line in runner.run_e2e(
+                nodes=task.pipeline.nodes,
+                android_path=task.android_project_path,
+                target_path=task.target_project_path,
+                output_path=task.assets_output_path or "",
+                custom_prompt=task.custom_prompt,
+            ):
                 if task.status == TaskStatus.CANCELLED:
                     break
+
+                # Check for PID marker
+                if line.startswith("__PID__:"):
+                    parts = line.split(":")
+                    if len(parts) >= 3:
+                        pid = int(parts[1])
+                        agent_type = parts[2] if len(parts) > 2 else "unknown"
+                        proc_info = ProcessInfo(
+                            pid=pid,
+                            task_id=task_id,
+                            agent_type=agent_type,
+                            status="running",
+                        )
+                        key = f"{task_id}:{pid}"
+                        self._running_processes[key] = proc_info
+                        await self._broadcast_process_update(task_id, proc_info)
+                    continue  # Don't broadcast the marker as a stdout line
+
+                # Check for skill activation marker
+                if line.startswith("__SKILL__:"):
+                    skill_name = line[10:].strip()
+                    new_node = skill_to_node.get(skill_name)
+                    if new_node and new_node is not active_node:
+                        # Complete the previous active node
+                        if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                            await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
+
+                        # Activate the new node
+                        active_node = new_node
+                        await self._activate_node(task_id, task, active_node)
+
+                        # Broadcast loop round info if this node is a sub-node of a loop
+                        for parent_node in task.pipeline.nodes:
+                            if parent_node.is_loop and active_node in parent_node.sub_nodes:
+                                round_num = parent_node.current_round + 1
+                                parent_node.current_round = round_num
+                                await self._broadcast_ws(task_id, {
+                                    "type": "loop_round_changed",
+                                    "task_id": task_id,
+                                    "node_id": parent_node.id,
+                                    "round": round_num,
+                                    "max_rounds": parent_node.max_rounds,
+                                })
+                                break
+                    continue  # Don't broadcast the marker as a stdout line
+
+                # Regular stdout line — broadcast to current active node
+                if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                    node_key = active_node.id
+                    self._stdout_buffers[task_id][node_key].append(line)
+                    active_node.stdout_lines.append(line)
+                    if node_key in self._sse_queues.get(task_id, {}):
+                        await self._sse_queues[task_id][node_key].put(line)
+                    await self._broadcast_ws(task_id, {
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node_key,
+                        "line": line,
+                    })
+                else:
+                    # No active node yet — broadcast to first node or a generic buffer
+                    first_node = flat_nodes[0] if flat_nodes else None
+                    if first_node:
+                        node_key = first_node.id
+                        self._stdout_buffers[task_id][node_key].append(line)
+                        first_node.stdout_lines.append(line)
+                        if node_key in self._sse_queues.get(task_id, {}):
+                            await self._sse_queues[task_id][node_key].put(line)
+                        await self._broadcast_ws(task_id, {
+                            "type": "stdout_line",
+                            "task_id": task_id,
+                            "node_id": node_key,
+                            "line": line,
+                        })
+
+            # E2E process finished — complete the last active node
+            if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
+
+            # Mark all remaining pending/in_progress nodes
+            for node in flat_nodes:
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+
+            # Mark parent loop nodes as completed
+            for node in task.pipeline.nodes:
+                if node.is_loop and node.status != NodeStatus.COMPLETED:
+                    node.status = NodeStatus.COMPLETED
+                    node.ended_at = datetime.now()
+                    if node.started_at and node.ended_at:
+                        node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
+
             if task.status == TaskStatus.RUNNING:
                 task.status = TaskStatus.COMPLETED
                 task.ended_at = datetime.now()
+
+                # Broadcast completion to ALL nodes so it's always visible
+                done_line = f"═══ E2E PIPELINE COMPLETED ═══"
+                for node in flat_nodes:
+                    self._stdout_buffers[task_id][node.id].append(done_line)
+                    node.stdout_lines.append(done_line)
+                    await self._broadcast_ws(task_id, {
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "line": done_line,
+                    })
+
+            # Mark all running processes as terminated
+            await self._cleanup_processes(task_id, "terminated")
+
         except Exception as e:
+            # Mark active node as failed
+            if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                await self._complete_node(task_id, task, active_node, NodeStatus.FAILED, str(e))
+            # Mark remaining pending nodes as failed
+            for node in flat_nodes:
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
+
+            # Broadcast error to ALL nodes so it's always visible regardless of which node is selected
+            error_line = f"[ERROR] Task failed: {str(e)}"
+            for node in flat_nodes:
+                self._stdout_buffers[task_id][node.id].append(error_line)
+                node.stdout_lines.append(error_line)
+                await self._broadcast_ws(task_id, {
+                    "type": "stdout_line",
+                    "task_id": task_id,
+                    "node_id": node.id,
+                    "line": error_line,
+                })
+
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": str(e)})
+
+            # Mark processes as terminated on failure too
+            await self._cleanup_processes(task_id, "terminated")
+
         self._persist_task(task)
         await self._broadcast_ws(task_id, {
             "type": "task_completed",
@@ -123,150 +335,109 @@ class PipelineService:
             "status": task.status.value,
         })
 
-    async def _run_single_node(self, task_id: str, task: TaskExecution, node: PipelineNode, runner: AgentRunner):
-        node.status = NodeStatus.IN_PROGRESS
-        node.started_at = datetime.now()
-        node.current_round = 0
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": node.id,
-            "status": node.status.value,
-        })
-        if task_id not in self._stdout_buffers:
-            self._stdout_buffers[task_id] = {}
-        self._stdout_buffers[task_id][node.id] = []
-        self._sse_queues[task_id][node.id] = asyncio.Queue()
-        node_key = node.id
-        try:
-            async for line in runner.run_node(
-                node=node,
-                android_path=task.android_project_path,
-                target_path=task.target_project_path,
-                output_path=task.assets_output_path or "",
-            ):
-                self._stdout_buffers[task_id][node_key].append(line)
-                await self._sse_queues[task_id][node_key].put(line)
-                await self._broadcast_ws(task_id, {
-                    "type": "stdout_line",
-                    "task_id": task_id,
-                    "node_id": node_key,
-                    "line": line,
-                })
-            node.status = NodeStatus.COMPLETED
-        except Exception as e:
-            node.status = NodeStatus.FAILED
-            node.error_message = str(e)
-        node.ended_at = datetime.now()
-        if node.started_at and node.ended_at:
-            node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": node.id,
-            "status": node.status.value,
-            "duration_seconds": node.duration_seconds,
-        })
-
-    async def _run_loop_node(self, task_id: str, task: TaskExecution, node: PipelineNode, runner: AgentRunner):
-        node.status = NodeStatus.IN_PROGRESS
-        node.started_at = datetime.now()
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": node.id,
-            "status": node.status.value,
-        })
-        max_rounds = min(node.max_rounds, getattr(task, "max_rounds_review", 2) if "review" in node.id else getattr(task, "max_rounds_test", 2))
-        for round_num in range(1, max_rounds + 1):
-            node.current_round = round_num
-            await self._broadcast_ws(task_id, {
-                "type": "loop_round_changed",
-                "task_id": task_id,
-                "node_id": node.id,
-                "round": round_num,
-                "max_rounds": max_rounds,
-            })
-            for sub_node in node.sub_nodes:
-                sub_key = f"{node.id}_round{round_num}_{sub_node.id}"
-                await self._run_single_node_with_key(task_id, task, sub_node, runner, sub_key)
-                if sub_node.status == NodeStatus.FAILED and task.status != TaskStatus.CANCELLED:
-                    continue
-                if task.status == TaskStatus.CANCELLED:
-                    break
-            all_passed = all(sn.status == NodeStatus.COMPLETED for sn in node.sub_nodes)
-            if all_passed:
-                break
-            if task.status == TaskStatus.CANCELLED:
-                break
-        node.status = NodeStatus.COMPLETED if any(sn.status == NodeStatus.COMPLETED for sn in node.sub_nodes) else NodeStatus.FAILED
-        node.ended_at = datetime.now()
-        if node.started_at and node.ended_at:
-            node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": node.id,
-            "status": node.status.value,
-        })
-
-    async def _run_single_node_with_key(self, task_id: str, task: TaskExecution, node: PipelineNode, runner: AgentRunner, key: str):
-        node.status = NodeStatus.IN_PROGRESS
-        node.started_at = datetime.now()
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": key,
-            "status": node.status.value,
-        })
-        self._stdout_buffers[task_id][key] = []
-        self._sse_queues[task_id][key] = asyncio.Queue()
-        try:
-            async for line in runner.run_node(
-                node=node,
-                android_path=task.android_project_path,
-                target_path=task.target_project_path,
-                output_path=task.assets_output_path or "",
-            ):
-                self._stdout_buffers[task_id][key].append(line)
-                await self._sse_queues[task_id][key].put(line)
-                await self._broadcast_ws(task_id, {
-                    "type": "stdout_line",
-                    "task_id": task_id,
-                    "node_id": key,
-                    "line": line,
-                })
-            node.status = NodeStatus.COMPLETED
-        except Exception as e:
-            node.status = NodeStatus.FAILED
-            node.error_message = str(e)
-        node.ended_at = datetime.now()
-        if node.started_at and node.ended_at:
-            node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
-        self._persist_task(task)
-        await self._broadcast_ws(task_id, {
-            "type": "node_status_changed",
-            "task_id": task_id,
-            "node_id": key,
-            "status": node.status.value,
-            "duration_seconds": node.duration_seconds,
-        })
-
-    def cancel_task(self, task_id: str):
+    async def cancel_task(self, task_id: str):
         task = self._tasks.get(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
+
+        # Kill all running OS processes for this task FIRST
+        await self._kill_all_processes(task_id)
+
         task.status = TaskStatus.CANCELLED
         task.ended_at = datetime.now()
         if task_id in self._running_async_tasks:
             self._running_async_tasks[task_id].cancel()
             del self._running_async_tasks[task_id]
         self._persist_task(task)
+        await self._broadcast_ws(task_id, {"type": "task_cancelled", "task_id": task_id})
+
+    # ------------------------------------------------------------------ #
+    # Process management
+    # ------------------------------------------------------------------ #
+
+    def get_processes(self, task_id: str) -> list[ProcessInfo]:
+        """Get all tracked processes for a task."""
+        result = []
+        for key, proc_info in self._running_processes.items():
+            if key.startswith(f"{task_id}:"):
+                result.append(proc_info)
+        return result
+
+    async def kill_process(self, task_id: str, pid: int) -> ProcessInfo | None:
+        """Kill a specific process by PID, validating it belongs to this task."""
+        key = f"{task_id}:{pid}"
+        proc_info = self._running_processes.get(key)
+        if not proc_info:
+            # Search all keys for this task+pid
+            for k, p in self._running_processes.items():
+                if k.startswith(f"{task_id}:") and p.pid == pid:
+                    key = k
+                    proc_info = p
+                    break
+        if not proc_info or proc_info.status != "running":
+            return None
+
+        await self._kill_process(proc_info)
+        proc_info.status = "killed"
+        await self._broadcast_process_update(task_id, proc_info)
+        del self._running_processes[key]
+        return proc_info
+
+    async def _kill_process(self, proc_info: ProcessInfo) -> None:
+        """Kill a process and its entire child tree."""
+        try:
+            if sys.platform == "win32":
+                # Windows: taskkill /F /T /PID kills process + all children
+                killer = await asyncio.create_subprocess_exec(
+                    "taskkill", "/F", "/T", "/PID", str(proc_info.pid),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await killer.wait()
+            else:
+                # Unix: SIGTERM to process group, then SIGKILL
+                try:
+                    os.killpg(os.getpgid(proc_info.pid), signal.SIGTERM)
+                    await asyncio.sleep(1)
+                    os.killpg(os.getpgid(proc_info.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+        except Exception:
+            pass
+
+    async def _kill_all_processes(self, task_id: str) -> None:
+        """Kill all running processes for a task."""
+        keys_to_remove = []
+        for key, proc_info in self._running_processes.items():
+            if key.startswith(f"{task_id}:") and proc_info.status == "running":
+                await self._kill_process(proc_info)
+                proc_info.status = "killed"
+                await self._broadcast_process_update(task_id, proc_info)
+                keys_to_remove.append(key)
+        for key in keys_to_remove:
+            del self._running_processes[key]
+
+    async def _cleanup_processes(self, task_id: str, status: str) -> None:
+        """Mark all running processes as terminated/killed and clean up."""
+        keys_to_remove = []
+        for key, proc_info in self._running_processes.items():
+            if key.startswith(f"{task_id}:") and proc_info.status == "running":
+                proc_info.status = status
+                await self._broadcast_process_update(task_id, proc_info)
+                keys_to_remove.append(key)
+        for key in keys_to_remove:
+            del self._running_processes[key]
+
+    async def _broadcast_process_update(self, task_id: str, proc_info: ProcessInfo):
+        """Broadcast process status update via WebSocket."""
+        await self._broadcast_ws(task_id, {
+            "type": "process_update",
+            "task_id": task_id,
+            "pid": proc_info.pid,
+            "agent_type": proc_info.agent_type,
+            "status": proc_info.status,
+            "started_at": proc_info.started_at.isoformat(),
+        })
 
     def get_task(self, task_id: str) -> TaskExecution | None:
         return self._tasks.get(task_id)

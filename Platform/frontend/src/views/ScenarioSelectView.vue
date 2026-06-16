@@ -1,17 +1,34 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage } from 'element-plus'
-import { getScenarios, createTask, startTask } from '../api'
-import type { Scenario } from '../types'
+import { useI18n } from 'vue-i18n'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag } from 'element-plus'
+import { getScenarios, createTask, startTask, previewPrompt } from '../api'
+import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import ScenarioCard from '../components/ScenarioCard.vue'
+import AgentStatusBar from '../components/AgentStatusBar.vue'
 
+const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const scenarios = ref<Scenario[]>([])
 const selectedScenario = ref<Scenario | null>(null)
 const showDialog = ref(false)
-const loading = ref(true)
+const scenariosLoading = ref(true)
+const selectedAgent = ref<CodingAgentType>('opencode')
+const agentStatuses = ref<AgentStatus[]>([])
+const promptPreviewItems = ref<PromptPreviewItem[]>([])
+const promptPreviewLoading = ref(false)
+const agentAvailable = ref(false)
+const agentPath = ref<string | null>(null)
+const expandedPromptNodes = ref<string[]>([])
+const e2ePrompt = ref('')
+const e2ePromptEdited = ref(false)
+
+const isAgentReady = computed(() => {
+  const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
+  return status?.ready ?? false
+})
 
 const form = ref({
   android_project_path: '',
@@ -20,6 +37,83 @@ const form = ref({
   max_rounds_review: 2,
   max_rounds_test: 2,
   skip_test: false,
+})
+
+function buildPreviewRequest() {
+  if (!selectedScenario.value) return null
+  return {
+    android_project_path: form.value.android_project_path,
+    target_project_path: form.value.target_project_path,
+    assets_output_path: form.value.assets_output_path || undefined,
+    coding_agent_type: selectedAgent.value,
+    nodes: selectedScenario.value.pipeline.nodes,
+  }
+}
+
+let previewTimer: ReturnType<typeof setTimeout> | null = null
+
+function schedulePromptPreview() {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
+}
+
+async function doFetchPromptPreview() {
+  const req = buildPreviewRequest()
+  if (!req) {
+    promptPreviewItems.value = []
+    e2ePrompt.value = ''
+    return
+  }
+  promptPreviewLoading.value = true
+  try {
+    const res = await previewPrompt({
+      android_project_path: req.android_project_path || '(not set)',
+      target_project_path: req.target_project_path || '(not set)',
+      assets_output_path: req.assets_output_path,
+      coding_agent_type: req.coding_agent_type,
+      nodes: req.nodes,
+    })
+    promptPreviewItems.value = res.data.prompts
+    agentAvailable.value = res.data.agent_available
+    agentPath.value = res.data.agent_path
+    // Only update E2E prompt if user hasn't manually edited it
+    if (!e2ePromptEdited.value) {
+      e2ePrompt.value = res.data.e2e_prompt || ''
+    }
+  } catch (e) {
+    promptPreviewItems.value = []
+    e2ePrompt.value = ''
+  } finally {
+    promptPreviewLoading.value = false
+  }
+}
+
+function onE2ePromptInput() {
+  e2ePromptEdited.value = true
+}
+
+function resetE2ePrompt() {
+  e2ePromptEdited.value = false
+  doFetchPromptPreview()
+}
+
+watch([form, selectedAgent], () => {
+  if (showDialog.value) {
+    // Reset edit flag when form changes so we get fresh preview
+    e2ePromptEdited.value = false
+    schedulePromptPreview()
+  }
+}, { deep: true })
+
+watch(showDialog, (v) => {
+  if (v) {
+    e2ePromptEdited.value = false
+    schedulePromptPreview()
+  } else {
+    promptPreviewItems.value = []
+    e2ePrompt.value = ''
+    e2ePromptEdited.value = false
+  }
 })
 
 onMounted(async () => {
@@ -32,7 +126,7 @@ onMounted(async () => {
       if (s) selectScenario(s)
     }
   } catch (e) { console.error(e) }
-  finally { loading.value = false }
+  finally { scenariosLoading.value = false }
 })
 
 function selectScenario(s: Scenario) {
@@ -44,10 +138,18 @@ function selectScenario(s: Scenario) {
   showDialog.value = true
 }
 
+function onAgentSelect(agentType: CodingAgentType) {
+  selectedAgent.value = agentType
+}
+
+function onStatusUpdated(statuses: AgentStatus[]) {
+  agentStatuses.value = statuses
+}
+
 async function submitTask() {
   if (!selectedScenario.value) return
   if (!form.value.android_project_path || !form.value.target_project_path) {
-    ElMessage.warning('请填写项目路径')
+    ElMessage.warning(t('scenarios.fillPathsWarn'))
     return
   }
   try {
@@ -59,52 +161,177 @@ async function submitTask() {
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
+      coding_agent_type: selectedAgent.value,
+      custom_prompt: e2ePrompt.value || undefined,
     })
-    await startTask(res.data.id)
+    // Close dialog and navigate immediately for better UX
     showDialog.value = false
-    ElMessage.success('任务已创建并启动')
+    ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
+    // Start task in background - pipeline view will show progress via WebSocket
+    startTask(res.data.id).catch(e => console.error('Failed to start task:', e))
   } catch (e: any) {
-    ElMessage.error(e.response?.data?.detail || '创建失败')
+    ElMessage.error(e.response?.data?.detail || t('scenarios.createFailed'))
   }
 }
 </script>
 
 <template>
-  <div class="p-6 max-w-[1200px] mx-auto">
-    <div class="mb-8">
-      <h2 class="text-2xl font-bold text-gray-800">选择转换场景</h2>
-      <p class="text-sm text-gray-500 mt-1">支持预设场景快速启动，也支持自主编排</p>
+  <div class="p-6 max-w-[1400px] mx-auto animate-fade-in">
+    <div class="mb-3">
+      <div class="flex items-center gap-4 mb-1">
+        <h2 class="text-lg font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
+      </div>
+      <p class="text-xs text-[var(--text-secondary)]">{{ t('scenarios.description') }}</p>
     </div>
-    <div v-if="loading" class="text-center py-20 text-gray-400">加载中...</div>
-    <div v-else class="grid grid-cols-2 lg:grid-cols-3 gap-5">
-      <ScenarioCard v-for="s in scenarios" :key="s.id" :scenario="s"
-        :selected="selectedScenario?.id === s.id" @click="selectScenario(s)" />
+    <AgentStatusBar :selected-agent="selectedAgent" @select="onAgentSelect" @status-updated="onStatusUpdated" />
+    <div v-if="scenariosLoading" class="text-center py-20 text-[var(--text-muted)]">{{ t('common.loading') }}</div>
+    <div v-else>
+      <h3 class="text-[14px] font-semibold text-[var(--text-primary)] mb-3 mt-4">{{ t('scenarios.scenarios') }}</h3>
+      <div class="grid grid-cols-5 gap-3">
+        <ScenarioCard v-for="s in scenarios" :key="s.id" :scenario="s"
+          :selected="selectedScenario?.id === s.id" @click="selectScenario(s)" />
+      </div>
     </div>
-    <el-dialog v-model="showDialog" :title="`配置 — ${selectedScenario?.name || ''}`" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="820px" :close-on-click-modal="false">
       <el-form label-position="top">
-        <el-form-item label="Android 源项目路径" required>
+        <el-form-item :label="t('scenarios.androidPath')" required>
           <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
         </el-form-item>
-        <el-form-item label="目标项目路径" required>
+        <el-form-item :label="t('scenarios.targetPath')" required>
           <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
         </el-form-item>
-        <el-form-item label="输出目录">
-          <el-input v-model="form.assets_output_path" placeholder="/path/to/output (可选)" />
+        <el-form-item :label="t('scenarios.outputPath')">
+          <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />
+        </el-form-item>
+        <el-form-item :label="t('scenarios.agentType')">
+          <div class="flex gap-3">
+            <div :class="[
+              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
+              selectedAgent === 'opencode' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+            ]" @click="selectedAgent = 'opencode'">
+              <span class="text-[13px] font-medium">⚡ OpenCode</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'opencode')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+            </div>
+            <div :class="[
+              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
+              selectedAgent === 'jiuwenswarm' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+            ]" @click="selectedAgent = 'jiuwenswarm'">
+              <span class="text-[13px] font-medium">🐝 JiuwenSwarm</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'jiuwenswarm')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+            </div>
+            <div :class="[
+              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
+              selectedAgent === 'claude' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+            ]" @click="selectedAgent = 'claude'">
+              <span class="text-[13px] font-medium">🟣 Claude</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'claude')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+            </div>
+          </div>
         </el-form-item>
         <div v-if="selectedScenario?.id === 'android-to-arkts'" class="grid grid-cols-2 gap-4 mt-2">
-          <el-form-item label="审查循环轮次">
+          <el-form-item :label="t('scenarios.reviewRounds')">
             <el-input v-model.number="form.max_rounds_review" type="number" :min="1" />
           </el-form-item>
-          <el-form-item label="自测循环轮次">
+          <el-form-item :label="t('scenarios.testRounds')">
             <el-input v-model.number="form.max_rounds_test" type="number" :min="1" />
           </el-form-item>
         </div>
       </el-form>
+
+      <!-- E2E Prompt Editor -->
+      <div v-if="showDialog" class="mt-4 border border-[var(--border-subtle)] rounded-lg">
+        <div class="px-3 py-2 bg-[#1e1e2e] text-white/80 text-[12px] flex items-center justify-between rounded-t-lg">
+          <span class="flex items-center gap-2">
+            <span class="text-white/60 font-medium">{{ t('scenarios.e2ePrompt') }}</span>
+            <span class="text-[10px] text-white/40 font-mono">
+              {{ selectedAgent }} {{ agentAvailable ? t('scenarios.available') : t('scenarios.notFound') }}
+            </span>
+            <span v-if="agentPath" class="text-[10px] text-white/30 font-mono">{{ agentPath }}</span>
+          </span>
+          <span class="flex items-center gap-2">
+            <span v-if="e2ePromptEdited" class="text-[10px] text-yellow-400 flex items-center gap-1">
+              {{ t('scenarios.edited') }}
+              <span class="text-[10px] text-[var(--accent-cyan)] cursor-pointer hover:underline" @click="resetE2ePrompt">{{ t('scenarios.reset') }}</span>
+            </span>
+            <span v-if="promptPreviewLoading" class="text-[10px] text-[var(--accent-cyan)] animate-pulse">{{ t('scenarios.generating') }}</span>
+            <span v-else-if="e2ePrompt" class="text-[10px] text-white/40 font-mono">{{ e2ePrompt.length }} chars · {{ e2ePrompt.split('\n').length }} lines</span>
+          </span>
+        </div>
+        <div v-if="!e2ePrompt && !promptPreviewLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">
+          {{ t('scenarios.fillPaths') }}
+        </div>
+        <div v-else-if="e2ePrompt || promptPreviewLoading" class="p-0">
+          <textarea
+            v-model="e2ePrompt"
+            @input="onE2ePromptInput"
+            :disabled="promptPreviewLoading"
+            class="w-full bg-[#1a1a2e] text-[#e0e0e0] text-[11px] leading-[1.6] font-mono p-3 rounded-b-lg border-0 outline-none resize-y min-h-[200px] max-h-[400px] overflow-auto"
+            :placeholder="promptPreviewLoading ? t('scenarios.generating') : t('scenarios.editPrompt')"
+            spellcheck="false"
+          ></textarea>
+        </div>
+      </div>
+
+      <!-- Per-Node Prompt Details (collapsed) -->
+      <div v-if="promptPreviewItems.length > 0" class="mt-3 border border-[var(--border-subtle)] rounded-lg">
+        <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
+          <el-collapse-item :title="t('scenarios.perNodePrompt')" name="__header__">
+            <template #title>
+              <div class="flex items-center gap-2 text-[12px] text-[var(--text-muted)] px-1">
+                <span>{{ t('scenarios.perNodePrompt') }}</span>
+                <span class="text-[10px]">({{ promptPreviewItems.length }} {{ t('scenarios.nodes') }})</span>
+              </div>
+            </template>
+            <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
+              <el-collapse-item v-for="item in promptPreviewItems" :key="item.node_id" :name="item.node_id">
+                <template #title>
+                  <div class="flex items-center gap-2 text-[12px]">
+                    <span class="font-medium">{{ item.node_name }}</span>
+                    <el-tag v-if="item.skill" size="small" type="info" class="text-[10px]">{{ item.skill }}</el-tag>
+                    <el-tag v-if="item.subagent_type" size="small" type="warning" class="text-[10px]">{{ item.subagent_type }}</el-tag>
+                    <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ item.prompt.length }} chars</span>
+                  </div>
+                </template>
+                <pre class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[300px] overflow-y-auto">{{ item.prompt }}</pre>
+              </el-collapse-item>
+            </el-collapse>
+          </el-collapse-item>
+        </el-collapse>
+      </div>
+
       <template #footer>
-        <el-button @click="showDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitTask" class="!bg-[#1a1a2e]">创建并启动</el-button>
+        <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="submitTask">{{ t('scenarios.createStart') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.prompt-collapse :deep(.el-collapse-item__header) {
+  height: auto !important;
+  line-height: 1.5 !important;
+  padding: 4px 0 !important;
+}
+.prompt-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: none !important;
+}
+.prompt-collapse :deep(.el-collapse-item__content) {
+  padding: 0 8px 8px !important;
+}
+textarea {
+  scrollbar-width: thin;
+  scrollbar-color: #444 #1a1a2e;
+}
+textarea::-webkit-scrollbar {
+  width: 6px;
+}
+textarea::-webkit-scrollbar-thumb {
+  background: #444;
+  border-radius: 3px;
+}
+textarea::-webkit-scrollbar-track {
+  background: #1a1a2e;
+}
+</style>

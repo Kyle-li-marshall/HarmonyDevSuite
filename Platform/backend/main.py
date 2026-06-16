@@ -44,7 +44,7 @@ async def lifespan(app_instance):
     yield
 
 
-app = FastAPI(title="HarmonyAgenticE2ELoop Platform", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="FLOW - Full-Link-Optimal-Workflow", version="1.0.0", lifespan=lifespan)
 
 cors_origins = os.environ.get("CORS_ALLOWED_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -59,11 +59,15 @@ from routes.scenarios import router as scenarios_router
 from routes.tasks import router as tasks_router
 from routes.stdout import router as stdout_router
 from routes.websocket import router as ws_router
+from routes.agents import router as agents_router
+from routes.skills import router as skills_router
 
 app.include_router(scenarios_router)
 app.include_router(tasks_router)
 app.include_router(stdout_router)
 app.include_router(ws_router)
+app.include_router(agents_router)
+app.include_router(skills_router)
 
 
 @app.get("/api/health")

@@ -4,6 +4,12 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 
+class CodingAgentType(str, Enum):
+    OPENCODE = "opencode"
+    JIUWENSWARM = "jiuwenswarm"
+    CLAUDE = "claude"
+
+
 class NodeStatus(str, Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -21,10 +27,10 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-class CustomNodeTemplate(BaseModel):
+class PipelineNode(BaseModel):
     id: str
     name: str
-    skill: str | null
+    skill: str | None = None
     subagent_type: str | None = None
     description: str = ""
     is_loop: bool = False
@@ -64,6 +70,8 @@ class TaskRequest(BaseModel):
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
+    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
+    custom_prompt: str | None = None
 
 
 class CustomTaskRequest(BaseModel):
@@ -71,6 +79,8 @@ class CustomTaskRequest(BaseModel):
     target_project_path: str
     assets_output_path: str | None = None
     nodes: list[PipelineNode]
+    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
+    custom_prompt: str | None = None
 
 
 class TaskExecution(BaseModel):
@@ -85,6 +95,8 @@ class TaskExecution(BaseModel):
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
+    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
+    custom_prompt: str | None = None
     created_at: datetime = Field(default_factory=datetime.now)
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -106,3 +118,12 @@ class TaskSummary(BaseModel):
     duration_seconds: float | None = None
     completed_nodes: int = 0
     total_nodes: int = 0
+
+
+class ProcessInfo(BaseModel):
+    """Runtime-only process tracking — not persisted to disk."""
+    pid: int
+    task_id: str
+    agent_type: str        # "e2e" | "skill" | "subagent"
+    status: str            # "running" | "terminated" | "killed"
+    started_at: datetime = Field(default_factory=datetime.now)

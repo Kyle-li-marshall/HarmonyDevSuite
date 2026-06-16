@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate } from '../types'
+import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -13,21 +13,48 @@ export const createTask = (data: {
   max_rounds_review?: number
   max_rounds_test?: number
   skip_test?: boolean
+  coding_agent_type?: CodingAgentType
+  custom_prompt?: string
 }) => api.post<TaskExecution>('/tasks', data)
 export const createCustomTask = (data: {
   android_project_path: string
   target_project_path: string
   assets_output_path?: string
   nodes: CustomNodeTemplate[]
+  coding_agent_type?: CodingAgentType
+  custom_prompt?: string
 }) => api.post<TaskExecution>('/tasks/custom', data)
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
+export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
+export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
+export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)
+export const validateAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/validate/${agentType}`)
+export const previewPrompt = (data: {
+  android_project_path: string
+  target_project_path: string
+  assets_output_path?: string
+  coding_agent_type: CodingAgentType
+  nodes: CustomNodeTemplate[]
+}) => api.post<PromptPreviewResponse>('/tasks/preview-prompt', data)
 
 export function createStdoutSSEUrl(taskId: string, nodeId: string) {
   return `/api/tasks/${taskId}/stream/${nodeId}`
 }
+
+export const getTaskProcesses = (taskId: string) => api.get<{ processes: ProcessInfo[] }>(`/tasks/${taskId}/processes`)
+export const killTaskProcess = (taskId: string) => api.post<{ killed: number[]; count: number }>(`/tasks/${taskId}/kill-process`)
+
+// Skill editor APIs
+export const getSkills = () => api.get<any>('/skills')
+export const getSkillFiles = (category: string, skillName: string) =>
+  api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/skills/${category}/${skillName}/files`)
+export const readSkillFile = (category: string, skillName: string, filePath: string) =>
+  api.get<{ content: string; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`)
+export const writeSkillFile = (category: string, skillName: string, filePath: string, content: string) =>
+  api.put<{ success: boolean; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`, { content })
 
 export default api

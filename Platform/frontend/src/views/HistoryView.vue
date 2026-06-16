@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { getTasks } from '../api'
 import type { TaskSummary, TaskStatus } from '../types'
 
+const { t } = useI18n()
 const router = useRouter()
 const tasks = ref<TaskSummary[]>([])
 const loading = ref(true)
@@ -22,46 +24,79 @@ onMounted(async () => {
   finally { loading.value = false }
 })
 
-function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId } }) }
+function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
 
-function statusText(s: TaskStatus): string {
-  return { created: '已创建', running: '运行中', paused: '暂停', completed: '已完成', failed: '失败', cancelled: '已取消' }[s] || s
+function statusLabel(s: TaskStatus): string {
+  const map: Record<string, string> = {
+    created: t('pipeline.created'),
+    running: t('pipeline.running'),
+    paused: t('pipeline.created'),
+    completed: t('pipeline.completed'),
+    failed: t('pipeline.failed'),
+    cancelled: t('pipeline.cancelled'),
+  }
+  return map[s] || s
 }
 
-function statusColor(s: TaskStatus): string {
-  return { running: '#409EFF', completed: '#67C23A', failed: '#F56C6C', cancelled: '#909399', created: '#E6A23C', paused: '#909399' }[s] || '#909399'
+function statusDotClass(s: TaskStatus): string {
+  return {
+    running: 'bg-[var(--accent-cyan)] animate-pulse',
+    completed: 'bg-[var(--accent-green)]',
+    failed: 'bg-[var(--accent-red)]',
+    cancelled: 'bg-gray-300',
+    created: 'bg-[var(--accent-orange)]',
+    paused: 'bg-gray-300',
+  }[s] || 'bg-gray-300'
 }
+
+function statusBadgeClass(s: TaskStatus): string {
+  const map: Record<string, string> = {
+    running: 'bg-cyan-50 text-[var(--accent-cyan)]',
+    completed: 'bg-green-50 text-[var(--accent-green)]',
+    failed: 'bg-red-50 text-[var(--accent-red)]',
+    cancelled: 'bg-gray-50 text-gray-500',
+    created: 'bg-orange-50 text-[var(--accent-orange)]',
+    paused: 'bg-gray-50 text-gray-500',
+  }
+  return map[s] || 'bg-gray-50 text-gray-500'
+}
+
+const filterOptions = ['all', 'completed', 'running', 'failed'] as const
 </script>
 
 <template>
-  <div class="p-6 max-w-[1200px] mx-auto">
+  <div class="p-8 max-w-[1200px] mx-auto animate-fade-in">
     <div class="mb-6 flex items-center justify-between">
-      <h2 class="text-2xl font-bold text-gray-800">历史记录</h2>
+      <h2 class="text-xl font-semibold text-[var(--text-primary)]">{{ t('history.title') }}</h2>
       <div class="flex gap-2">
-        <button v-for="st in ['all', 'completed', 'running', 'failed']" :key="st"
+        <button v-for="st in filterOptions" :key="st"
           @click="filterStatus = st"
           :class="[
-            'px-3 py-1 text-xs rounded-md transition-colors',
-            filterStatus === st ? 'bg-[#1a1a2e] text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200',
+            'px-3 py-1.5 text-[12px] rounded-[6px] transition-all duration-150 font-medium',
+            filterStatus === st
+              ? 'bg-[var(--accent-blue)] text-white shadow-sm'
+              : 'bg-white text-[var(--text-secondary)] border border-[var(--border-card)] hover:border-[var(--text-muted)]',
           ]">
-          {{ st === 'all' ? '全部' : statusText(st as TaskStatus) }}
+          {{ st === 'all' ? 'All' : statusLabel(st as TaskStatus) }}
         </button>
       </div>
     </div>
-    <div v-if="loading" class="text-center py-16 text-gray-400">加载中...</div>
-    <div v-else-if="filteredTasks.length === 0" class="text-center py-16 text-gray-300">暂无记录</div>
-    <div v-else class="bg-white rounded-xl shadow-sm divide-y divide-gray-50">
+    <div v-if="loading" class="text-center py-16 text-[var(--text-muted)]">{{ t('common.loading') }}</div>
+    <div v-else-if="filteredTasks.length === 0" class="text-center py-16 text-[var(--text-muted)] bg-white rounded-xl border border-[var(--border-card)]">{{ t('history.noTasks') }}</div>
+    <div v-else class="space-y-3">
       <div v-for="task in filteredTasks" :key="task.id" @click="goToTask(task.id)"
-        class="flex items-center justify-between px-5 py-4 cursor-pointer hover:bg-gray-50">
-        <div class="flex items-center gap-3">
-          <span :style="{ backgroundColor: statusColor(task.status) }" class="w-2.5 h-2.5 rounded-full" />
-          <span class="text-sm font-medium text-gray-700">{{ task.scenario_name || task.id }}</span>
-          <span class="text-xs text-gray-400 font-mono">{{ task.id }}</span>
-        </div>
-        <div class="flex items-center gap-4 text-xs text-gray-400">
-          <span>{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
-          <span v-if="task.duration_seconds">{{ Math.round(task.duration_seconds / 60) }}min</span>
-          <span>{{ new Date(task.created_at).toLocaleString('zh-CN') }}</span>
+        class="bg-white rounded-xl border border-[var(--border-card)] shadow-[var(--shadow-sm)] p-4 cursor-pointer hover:shadow-[var(--shadow-md)] hover:border-[var(--text-muted)] transition-all duration-150">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <span :class="['w-2.5 h-2.5 rounded-full', statusDotClass(task.status)]" />
+            <span class="text-[14px] font-medium text-[var(--text-primary)]">{{ task.scenario_name || task.id }}</span>
+            <span :class="['px-2 py-0.5 rounded-[4px] text-[11px] font-medium', statusBadgeClass(task.status)]">{{ statusLabel(task.status) }}</span>
+          </div>
+          <div class="flex items-center gap-5 text-[12px] text-[var(--text-muted)]">
+            <span class="font-mono">{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
+            <span v-if="task.duration_seconds">{{ Math.round(task.duration_seconds / 60) }}min</span>
+            <span>{{ new Date(task.created_at).toLocaleString() }}</span>
+          </div>
         </div>
       </div>
     </div>

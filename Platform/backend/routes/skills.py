@@ -1,0 +1,106 @@
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from pathlib import Path
+
+router = APIRouter(prefix="/api/skills", tags=["skills"])
+
+SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
+
+
+@router.get("")
+async def list_skills():
+    """List all skill categories and their skills."""
+    categories = {}
+    if not SKILLS_DIR.exists():
+        return {"categories": {}}
+
+    for category_dir in sorted(SKILLS_DIR.iterdir()):
+        if not category_dir.is_dir() or category_dir.name.startswith("."):
+            continue
+        skills = []
+        for skill_dir in sorted(category_dir.iterdir()):
+            if not skill_dir.is_dir() or skill_dir.name.startswith("."):
+                continue
+            skill_md = skill_dir / "SKILL.md"
+            description = ""
+            if skill_md.exists():
+                # Read first few lines for description
+                lines = skill_md.read_text(encoding="utf-8").splitlines()[:10]
+                for line in lines:
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+                        description = stripped[:100]
+                        break
+            skills.append({
+                "name": skill_dir.name,
+                "description": description,
+                "has_skill_md": skill_md.exists(),
+                "has_workflow": (skill_dir / "workflow.md").exists(),
+                "has_roles": (skill_dir / "roles").is_dir(),
+            })
+        categories[category_dir.name] = {
+            "name": category_dir.name,
+            "skills": skills,
+            "skill_count": len(skills),
+        }
+    return {"categories": categories}
+
+
+@router.get("/{category}/{skill_name}/files")
+async def list_skill_files(category: str, skill_name: str):
+    """List all files in a skill directory."""
+    skill_dir = SKILLS_DIR / category / skill_name
+    if not skill_dir.exists() or not skill_dir.is_dir():
+        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+
+    files = []
+    for file_path in sorted(skill_dir.rglob("*")):
+        if file_path.is_file() and not file_path.name.startswith("."):
+            rel_path = str(file_path.relative_to(skill_dir)).replace("\\", "/")
+            size = file_path.stat().st_size
+            files.append({
+                "path": rel_path,
+                "name": file_path.name,
+                "size": size,
+                "is_editable": file_path.suffix.lower() in (
+                    ".md", ".yaml", ".yml", ".json", ".txt", ".py", ".js", ".ts",
+                    ".sh", ".bat", ".ps1", ".css", ".html", ".xml", ".toml",
+                ),
+            })
+    return {"files": files, "skill_name": skill_name, "category": category}
+
+
+@router.get("/{category}/{skill_name}/files/{file_path:path}")
+async def read_skill_file(category: str, skill_name: str, file_path: str):
+    """Read a skill file content."""
+    skill_dir = SKILLS_DIR / category / skill_name
+    target = (skill_dir / file_path).resolve()
+
+    # Security: ensure the file is within the skill directory
+    if not str(target).startswith(str(skill_dir.resolve())):
+        raise HTTPException(403, "Access denied")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(404, f"File {file_path} not found")
+
+    content = target.read_text(encoding="utf-8", errors="replace")
+    return {"content": content, "path": file_path, "size": target.stat().st_size}
+
+
+class FileUpdateRequest(BaseModel):
+    content: str
+
+
+@router.put("/{category}/{skill_name}/files/{file_path:path}")
+async def write_skill_file(category: str, skill_name: str, file_path: str, req: FileUpdateRequest):
+    """Write/update a skill file content."""
+    skill_dir = SKILLS_DIR / category / skill_name
+    target = (skill_dir / file_path).resolve()
+
+    # Security: ensure the file is within the skill directory
+    if not str(target).startswith(str(skill_dir.resolve())):
+        raise HTTPException(403, "Access denied")
+    if not target.parent.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+    target.write_text(req.content, encoding="utf-8")
+    return {"success": True, "path": file_path, "size": target.stat().st_size}

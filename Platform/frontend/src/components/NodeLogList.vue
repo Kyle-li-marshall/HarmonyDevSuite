@@ -4,6 +4,7 @@ import type { PipelineNode, NodeStatus } from '../types'
 const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
+  nodeDurations: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
 }>()
@@ -17,22 +18,28 @@ function getStatus(node: PipelineNode): NodeStatus {
   return node.status
 }
 
-function getStatusColor(status: NodeStatus): string {
+function dotColor(status: NodeStatus): string {
   const map: Record<string, string> = {
-    'in_progress': 'bg-blue-500', 'completed': 'bg-green-500',
-    'failed': 'bg-red-500', 'skipped': 'bg-gray-300',
+    in_progress: 'var(--accent-cyan)', completed: 'var(--accent-green)',
+    failed: 'var(--accent-red)', skipped: 'var(--text-muted)',
+    pending: 'var(--text-muted)', created: 'var(--accent-orange)',
   }
-  return map[status] || 'bg-gray-200'
+  return map[status] || 'var(--text-muted)'
 }
 
 function formatDuration(seconds: number | null): string {
-  if (!seconds) return '—'
+  if (!seconds) return ''
   if (seconds < 60) return `${Math.round(seconds)}s`
-  return `${Math.round(seconds / 60)}m${Math.round(seconds % 60)}s`
+  return `${Math.round(seconds / 60)}m`
 }
 
 function hasStdout(nodeId: string): boolean {
   return props.nodeStatuses[nodeId] === 'in_progress' || props.nodeStatuses[nodeId] === 'completed'
+}
+
+function getDuration(node: PipelineNode): number | null {
+  if (props.nodeDurations[node.id] != null) return props.nodeDurations[node.id]
+  return node.duration_seconds
 }
 
 function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
@@ -44,44 +51,44 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
 
 <template>
   <div class="overflow-auto h-full">
-    <div class="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wide">节点日志</div>
-    <div v-for="node in nodes" :key="node.id" class="mb-1">
+    <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">Node Logs</div>
+    <div v-for="node in nodes" :key="node.id" class="px-3">
       <div v-if="!node.is_loop"
         @click="emit('select', node.id)"
         :class="[
-          'flex items-center gap-2 px-3 py-2 rounded-md cursor-pointer transition-colors',
-          activeNodeId === node.id ? 'bg-blue-50 border border-blue-200' : 'hover:bg-gray-50',
+          'flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg cursor-pointer transition-all my-1',
+          activeNodeId === node.id ? 'bg-[var(--accent-blue)]/10 ring-1 ring-[var(--accent-blue)]/30' : 'hover:bg-[var(--bg-page)]',
         ]"
       >
-        <span :class="['w-2.5 h-2.5 rounded-full', getStatusColor(getStatus(node))]" />
-        <span class="text-xs font-medium text-gray-700 flex-1">{{ node.name }}</span>
-        <span class="text-xs text-gray-400">{{ formatDuration(node.duration_seconds) }}</span>
-        <span v-if="hasStdout(node.id)" class="text-xs text-blue-400">▶</span>
+        <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
+        <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">{{ node.name }}</span>
+        <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
+        <span v-if="hasStdout(node.id)" class="text-[11px] text-[var(--accent-blue)]">▶</span>
       </div>
       <div v-else>
         <div @click="emit('select', node.id)"
           :class="[
-            'flex items-center gap-2 px-3 py-2 rounded-md cursor-pointer transition-colors',
-            activeNodeId === node.id ? 'bg-purple-50 border border-purple-200' : 'hover:bg-gray-50',
+            'flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg cursor-pointer transition-all my-1',
+            activeNodeId === node.id ? 'bg-[var(--accent-purple)]/10 ring-1 ring-[var(--accent-purple)]/30' : 'hover:bg-[var(--bg-page)]',
           ]"
         >
-          <span :class="['w-2.5 h-2.5 rounded-full', getStatusColor(getStatus(node))]" />
-          <span class="text-xs font-medium text-gray-700 flex-1">↻ {{ node.name }}</span>
-          <span v-if="loopRounds[node.id]" class="text-xs text-purple-500">
+          <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
+          <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">↻ {{ node.name }}</span>
+          <span v-if="loopRounds[node.id]" class="text-[11px] text-[var(--accent-purple)] font-medium">
             R{{ loopRounds[node.id].round }}/{{ loopRounds[node.id].max_rounds }}
           </span>
-          <span class="text-xs text-gray-400">{{ formatDuration(node.duration_seconds) }}</span>
+          <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
         </div>
-        <div v-for="sn in node.sub_nodes" :key="sn.id" class="ml-6">
+        <div v-for="sn in node.sub_nodes" :key="sn.id" class="ml-7">
           <div @click="emit('select', getSubNodeKey(node.id, sn))"
             :class="[
-              'flex items-center gap-2 px-3 py-1.5 rounded-md cursor-pointer transition-colors',
-              activeNodeId === getSubNodeKey(node.id, sn) ? 'bg-blue-50 border border-blue-200' : 'hover:bg-gray-50',
+              'flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-all my-0.5',
+              activeNodeId === getSubNodeKey(node.id, sn) ? 'bg-[var(--accent-blue)]/10' : 'hover:bg-[var(--bg-page)]',
             ]"
           >
-            <span :class="['w-2 h-2 rounded-full', getStatusColor(getStatus(sn))]" />
-            <span class="text-xs text-gray-600 flex-1">{{ sn.name }}</span>
-            <span v-if="hasStdout(getSubNodeKey(node.id, sn))" class="text-xs text-blue-400">▶</span>
+            <span :style="{ backgroundColor: dotColor(getStatus(sn)) }" class="w-2 h-2 rounded-full shrink-0"></span>
+            <span class="text-[11px] text-[var(--text-secondary)] flex-1">{{ sn.name }}</span>
+            <span v-if="hasStdout(getSubNodeKey(node.id, sn))" class="text-[11px] text-[var(--accent-blue)]">▶</span>
           </div>
         </div>
       </div>

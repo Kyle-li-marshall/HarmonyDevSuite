@@ -1,5 +1,6 @@
-import { ref, onMounted, onUnmounted, watch, from 'vue'
-import type { WsMessage } from '../types'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import type { Ref } from 'vue'
+import type { WsMessage, ProcessInfo } from '../types'
 
 export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const ws = ref<WebSocket | null>(null)
@@ -7,7 +8,10 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const connected = ref(false)
   const stdoutLines = ref<Record<string, string[]>>({})
   const nodeStatuses = ref<Record<string, string>>({})
+  const nodeDurations = ref<Record<string, number | null>>({})
   const loopRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
+  const taskStatus = ref<string | null>(null)
+  const processes = ref<ProcessInfo[]>([])
 
   const baseUrl = computed(() => {
     if (!taskIdRef.value) return null
@@ -26,8 +30,37 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
     socket.onmessage = (event) => {
       const msg: WsMessage = JSON.parse(event.data)
       messages.value.push(msg)
+      if (msg.type === 'init' && msg.status) {
+        taskStatus.value = msg.status
+        if (msg.nodes) {
+          for (const n of msg.nodes) {
+            nodeStatuses.value[n.id] = n.status
+            if (n.is_loop) {
+              for (const sn of n.sub_nodes || []) {
+                nodeStatuses.value[sn.id] = sn.status
+              }
+            }
+          }
+        }
+        // Restore process info from init message
+        if (msg.processes && msg.processes.length > 0) {
+          processes.value = msg.processes
+        }
+      }
+      if (msg.type === 'task_started' && msg.task_id) {
+        taskStatus.value = 'running'
+      }
+      if (msg.type === 'task_completed' && msg.status) {
+        taskStatus.value = msg.status
+      }
+      if (msg.type === 'task_failed') {
+        taskStatus.value = 'failed'
+      }
       if (msg.type === 'node_status_changed' && msg.node_id && msg.status) {
         nodeStatuses.value[msg.node_id] = msg.status
+        if (msg.duration_seconds != null) {
+          nodeDurations.value[msg.node_id] = msg.duration_seconds
+        }
       }
       if (msg.type === 'stdout_line' && msg.node_id && msg.line) {
         if (!stdoutLines.value[msg.node_id]) stdoutLines.value[msg.node_id] = []
@@ -35,6 +68,25 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'loop_round_changed' && msg.node_id) {
         loopRounds.value[msg.node_id] = { round: msg.round || 1, max_rounds: msg.max_rounds || 2 }
+      }
+      if (msg.type === 'task_cancelled') {
+        taskStatus.value = 'cancelled'
+      }
+      if (msg.type === 'process_update' && msg.pid) {
+        const procInfo: ProcessInfo = {
+          pid: msg.pid,
+          task_id: msg.task_id,
+          agent_type: msg.agent_type || 'unknown',
+          status: (msg.status as ProcessInfo['status']) || 'running',
+          started_at: msg.started_at || new Date().toISOString(),
+        }
+        // Update existing process or add new one
+        const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
+        if (idx >= 0) {
+          processes.value[idx] = procInfo
+        } else {
+          processes.value.push(procInfo)
+        }
       }
     }
     ws.value = socket
@@ -56,5 +108,5 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, loopRounds, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, connect, disconnect }
 }

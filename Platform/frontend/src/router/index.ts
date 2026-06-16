@@ -5,6 +5,7 @@ const routes = [
   { path: '/scenarios', name: 'scenarios', component: () => import('../views/ScenarioSelectView.vue') },
   { path: '/run/:taskId', name: 'pipeline', component: () => import('../views/PipelineRunView.vue'), props: true },
   { path: '/orchestrate', name: 'orchestrate', component: () => import('../views/CustomOrchestrateView.vue') },
+  { path: '/skills', name: 'skills', component: () => import('../views/SkillEditorView.vue') },
   { path: '/history', name: 'history', component: () => import('../views/HistoryView.vue') },
 ]
 

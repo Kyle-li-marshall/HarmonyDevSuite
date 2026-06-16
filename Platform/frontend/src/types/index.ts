@@ -1,3 +1,14 @@
+export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'claude'
+
+export interface AgentStatus {
+  agent_type: CodingAgentType
+  installed: boolean
+  ready: boolean
+  version: string | null
+  path: string | null
+  error: string | null
+}
+
 export interface Scenario {
   id: string
   name: string
@@ -31,6 +42,7 @@ export interface PipelineNode {
   is_loop_node?: boolean
   current_round?: number
   error_message?: string | null
+  stdout_lines?: string[]
 }
 
 export type NodeStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'skipped'
@@ -44,6 +56,7 @@ export interface TaskExecution {
   android_project_path: string
   target_project_path: string
   assets_output_path: string | null
+  coding_agent_type: CodingAgentType
   created_at: string
   started_at: string | null
   ended_at: string | null
@@ -71,6 +84,10 @@ export interface WsMessage {
   max_rounds?: number
   duration_seconds?: number
   nodes?: WsNodeInit[]
+  pid?: number
+  agent_type?: string
+  started_at?: string
+  processes?: ProcessInfo[]
 }
 
 export interface WsNodeInit {
@@ -90,4 +107,28 @@ export interface CustomNodeTemplate {
   description: string
   is_loop: boolean
   max_rounds: number
+}
+
+export interface PromptPreviewResponse {
+  agent_type: string
+  agent_available: boolean
+  agent_path: string | null
+  prompts: PromptPreviewItem[]
+  e2e_prompt: string
+}
+
+export interface PromptPreviewItem {
+  node_id: string
+  node_name: string
+  skill: string | null
+  subagent_type: string | null
+  prompt: string
+}
+
+export interface ProcessInfo {
+  pid: number
+  task_id: string
+  agent_type: string
+  status: 'running' | 'terminated' | 'killed'
+  started_at: string
 }

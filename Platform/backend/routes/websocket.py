@@ -16,6 +16,19 @@ async def task_ws(websocket: WebSocket, task_id: str):
     ps.register_ws(task_id, websocket)
     task = ps.get_task(task_id)
     if task:
+        # Get current process info
+        processes = ps.get_processes(task_id)
+        process_data = [
+            {
+                "pid": p.pid,
+                "task_id": p.task_id,
+                "agent_type": p.agent_type,
+                "status": p.status,
+                "started_at": p.started_at.isoformat(),
+            }
+            for p in processes
+        ]
+
         await websocket.send_json({
             "type": "init",
             "task_id": task_id,
@@ -34,7 +47,19 @@ async def task_ws(websocket: WebSocket, task_id: str):
                 }
                 for n in task.pipeline.nodes
             ],
+            "processes": process_data,
         })
+        # Replay buffered stdout for all nodes so late subscribers see history
+        for node in task.pipeline.nodes:
+            for node_id in [node.id] + [sn.id for sn in node.sub_nodes]:
+                lines = ps.get_stdout(task_id, node_id)
+                for line in lines:
+                    await websocket.send_json({
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node_id,
+                        "line": line,
+                    })
     try:
         while True:
             data = await websocket.receive_text()
