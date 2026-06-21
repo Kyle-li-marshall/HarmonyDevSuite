@@ -15,6 +15,7 @@ export const createTask = (data: {
   skip_test?: boolean
   coding_agent_type?: CodingAgentType
   custom_prompt?: string
+  selected_nodes?: string[]
 }) => api.post<TaskExecution>('/tasks', data)
 export const createCustomTask = (data: {
   android_project_path: string
@@ -29,6 +30,8 @@ export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
+export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pageSize: number) =>
+  api.get(`/tasks/${taskId}/stdout/${nodeId}`, { params: { page, page_size: pageSize } })
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)

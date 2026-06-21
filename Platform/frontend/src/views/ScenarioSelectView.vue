@@ -2,7 +2,7 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag } from 'element-plus'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox } from 'element-plus'
 import { getScenarios, createTask, startTask, previewPrompt } from '../api'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import ScenarioCard from '../components/ScenarioCard.vue'
@@ -25,6 +25,9 @@ const expandedPromptNodes = ref<string[]>([])
 const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 
+// Node selection state
+const selectedNodeIds = ref<Set<string>>(new Set())
+
 const isAgentReady = computed(() => {
   const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
   return status?.ready ?? false
@@ -39,14 +42,57 @@ const form = ref({
   skip_test: false,
 })
 
+function initSelectedNodes(scenario: Scenario) {
+  const ids = new Set<string>()
+  for (const node of scenario.pipeline.nodes) {
+    ids.add(node.id)
+  }
+  selectedNodeIds.value = ids
+}
+
+function toggleNode(nodeId: string) {
+  const next = new Set(selectedNodeIds.value)
+  if (next.has(nodeId)) {
+    next.delete(nodeId)
+  } else {
+    next.add(nodeId)
+  }
+  selectedNodeIds.value = next
+}
+
+function toggleAllNodes() {
+  if (!selectedScenario.value) return
+  const allIds = selectedScenario.value.pipeline.nodes.map(n => n.id)
+  const allSelected = allIds.every(id => selectedNodeIds.value.has(id))
+  if (allSelected) {
+    // Deselect all
+    selectedNodeIds.value = new Set()
+  } else {
+    // Select all
+    selectedNodeIds.value = new Set(allIds)
+  }
+}
+
+const allNodesSelected = computed(() => {
+  if (!selectedScenario.value) return false
+  return selectedScenario.value.pipeline.nodes.every(n => selectedNodeIds.value.has(n.id))
+})
+
+const someNodesSelected = computed(() => {
+  if (!selectedScenario.value) return false
+  return selectedScenario.value.pipeline.nodes.some(n => selectedNodeIds.value.has(n.id))
+})
+
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
+  // Filter nodes to only selected ones for preview
+  const filteredNodes = selectedScenario.value.pipeline.nodes.filter(n => selectedNodeIds.value.has(n.id))
   return {
     android_project_path: form.value.android_project_path,
     target_project_path: form.value.target_project_path,
     assets_output_path: form.value.assets_output_path || undefined,
     coding_agent_type: selectedAgent.value,
-    nodes: selectedScenario.value.pipeline.nodes,
+    nodes: filteredNodes,
   }
 }
 
@@ -97,7 +143,7 @@ function resetE2ePrompt() {
   doFetchPromptPreview()
 }
 
-watch([form, selectedAgent], () => {
+watch([form, selectedAgent, selectedNodeIds], () => {
   if (showDialog.value) {
     // Reset edit flag when form changes so we get fresh preview
     e2ePromptEdited.value = false
@@ -135,6 +181,7 @@ function selectScenario(s: Scenario) {
     router.push({ name: 'orchestrate' })
     return
   }
+  initSelectedNodes(s)
   showDialog.value = true
 }
 
@@ -152,7 +199,16 @@ async function submitTask() {
     ElMessage.warning(t('scenarios.fillPathsWarn'))
     return
   }
+  if (selectedNodeIds.value.size === 0) {
+    ElMessage.warning(t('scenarios.selectAtLeastOneNode'))
+    return
+  }
   try {
+    // Determine selected_nodes: pass IDs if not all are selected, else undefined (all)
+    const allIds = selectedScenario.value.pipeline.nodes.map(n => n.id)
+    const isAllSelected = allIds.every(id => selectedNodeIds.value.has(id))
+    const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
+
     const res = await createTask({
       scenario_id: selectedScenario.value.id,
       android_project_path: form.value.android_project_path,
@@ -163,6 +219,7 @@ async function submitTask() {
       skip_test: form.value.skip_test,
       coding_agent_type: selectedAgent.value,
       custom_prompt: e2ePrompt.value || undefined,
+      selected_nodes,
     })
     // Close dialog and navigate immediately for better UX
     showDialog.value = false
@@ -177,18 +234,25 @@ async function submitTask() {
 </script>
 
 <template>
-  <div class="p-6 max-w-[1400px] mx-auto animate-fade-in">
-    <div class="mb-3">
-      <div class="flex items-center gap-4 mb-1">
-        <h2 class="text-lg font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
-      </div>
-      <p class="text-xs text-[var(--text-secondary)]">{{ t('scenarios.description') }}</p>
+  <div class="p-8 max-w-[1400px] mx-auto animate-fade-in">
+    <!-- Header -->
+    <div class="mb-8">
+      <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
+      <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('scenarios.description') }}</p>
     </div>
+
     <AgentStatusBar :selected-agent="selectedAgent" @select="onAgentSelect" @status-updated="onStatusUpdated" />
-    <div v-if="scenariosLoading" class="text-center py-20 text-[var(--text-muted)]">{{ t('common.loading') }}</div>
+
+    <div v-if="scenariosLoading" class="text-center py-24 text-[var(--text-muted)]">
+      <div class="inline-block w-5 h-5 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-3" />
+      <p class="text-[13px]">{{ t('common.loading') }}</p>
+    </div>
     <div v-else>
-      <h3 class="text-[14px] font-semibold text-[var(--text-primary)] mb-3 mt-4">{{ t('scenarios.scenarios') }}</h3>
-      <div class="grid grid-cols-5 gap-3">
+      <div class="flex items-center justify-between mb-5 mt-8">
+        <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ t('scenarios.scenarios') }}</h3>
+        <span class="text-[12px] text-[var(--text-muted)]">{{ scenarios.length }} scenarios</span>
+      </div>
+      <div class="grid grid-cols-5 gap-4">
         <ScenarioCard v-for="s in scenarios" :key="s.id" :scenario="s"
           :selected="selectedScenario?.id === s.id" @click="selectScenario(s)" />
       </div>
@@ -207,25 +271,25 @@ async function submitTask() {
         <el-form-item :label="t('scenarios.agentType')">
           <div class="flex gap-3">
             <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'opencode' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer transition-all',
+              selectedAgent === 'opencode' ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]',
             ]" @click="selectedAgent = 'opencode'">
               <span class="text-[13px] font-medium">⚡ OpenCode</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'opencode')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'opencode')?.ready" class="text-[10px] text-[var(--accent-green)]">●</span>
             </div>
             <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'jiuwenswarm' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer transition-all',
+              selectedAgent === 'jiuwenswarm' ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]',
             ]" @click="selectedAgent = 'jiuwenswarm'">
               <span class="text-[13px] font-medium">🐝 JiuwenSwarm</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'jiuwenswarm')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'jiuwenswarm')?.ready" class="text-[10px] text-[var(--accent-green)]">●</span>
             </div>
             <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'claude' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer transition-all',
+              selectedAgent === 'claude' ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]',
             ]" @click="selectedAgent = 'claude'">
               <span class="text-[13px] font-medium">🟣 Claude</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'claude')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === 'claude')?.ready" class="text-[10px] text-[var(--accent-green)]">●</span>
             </div>
           </div>
         </el-form-item>
@@ -237,6 +301,60 @@ async function submitTask() {
             <el-input v-model.number="form.max_rounds_test" type="number" :min="1" />
           </el-form-item>
         </div>
+        <!-- Node Selection -->
+        <el-form-item :label="t('scenarios.selectNodes')" v-if="selectedScenario?.pipeline.nodes?.length">
+          <div class="w-full">
+            <div class="flex items-center gap-2 mb-2">
+              <button
+                class="text-[12px] text-[var(--accent-blue)] hover:underline cursor-pointer"
+                @click="toggleAllNodes"
+              >
+                {{ allNodesSelected ? t('scenarios.deselectAll') : t('scenarios.selectAll') }}
+              </button>
+              <span class="text-[11px] text-[var(--text-muted)]">
+                {{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}
+              </span>
+            </div>
+            <div class="space-y-1 border border-[var(--border-card)] rounded-lg p-3 max-h-[240px] overflow-y-auto">
+              <div
+                v-for="(node, index) in selectedScenario?.pipeline.nodes"
+                :key="node.id"
+                :class="[
+                  'flex items-start gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors',
+                  selectedNodeIds.has(node.id) ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]',
+                ]"
+                @click="toggleNode(node.id)"
+              >
+                <div class="mt-0.5">
+                  <el-checkbox
+                    :model-value="selectedNodeIds.has(node.id)"
+                    @click.stop
+                    @change="toggleNode(node.id)"
+                  />
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[12px] text-[var(--text-muted)] font-mono w-5 shrink-0">{{ index + 1 }}</span>
+                    <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ node.name }}</span>
+                    <el-tag v-if="node.skill" size="small" type="info" class="text-[10px] shrink-0">{{ node.skill }}</el-tag>
+                    <el-tag v-if="node.is_loop" size="small" type="warning" class="text-[10px] shrink-0">
+                      {{ t('scenarios.loop') || 'Loop' }} ×{{ node.max_rounds }}
+                    </el-tag>
+                  </div>
+                  <p v-if="node.description" class="text-[11px] text-[var(--text-muted)] mt-0.5 ml-7 truncate">{{ node.description }}</p>
+                  <!-- Sub-nodes -->
+                  <div v-if="node.sub_nodes?.length" class="mt-1 ml-7 space-y-0.5">
+                    <div v-for="sn in node.sub_nodes" :key="sn.id" class="flex items-center gap-1.5">
+                      <span class="w-3 h-px bg-[var(--border-card)]" />
+                      <span class="text-[11px] text-[var(--text-secondary)]">{{ sn.name }}</span>
+                      <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </el-form-item>
       </el-form>
 
       <!-- E2E Prompt Editor -->

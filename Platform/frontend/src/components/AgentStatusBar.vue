@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted } from 'vue'
 import { ElButton, ElMessage } from 'element-plus'
 import { getAgentStatusAll, installAgent, validateAgent } from '../api'
 import type { AgentStatus, CodingAgentType } from '../types'
@@ -93,47 +93,68 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-sm)]">
-    <div class="px-4 py-2.5 border-b border-[var(--border-subtle)]">
-      <h3 class="text-[13px] font-semibold text-[var(--text-primary)]">Coding Agent</h3>
-      <p class="text-[10px] text-[var(--text-muted)] mt-0.5">Select and verify the coding agent before execution</p>
-    </div>
-    <div class="p-3 grid grid-cols-3 gap-3">
-      <div v-for="type in (['opencode', 'jiuwenswarm', 'claude'] as CodingAgentType[])" :key="type"
-        :class="[
-          'rounded-lg border-2 transition-all duration-150 p-3',
-          selectedAgent === type
-            ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/[0.03]'
-            : 'border-[var(--border-card)] hover:border-[var(--text-muted)]',
-        ]"
-        @click="emit('select', type)"
+  <div class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
+    <div class="px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+      <div>
+        <h3 class="text-[13px] font-semibold text-[var(--text-primary)]">Coding Agent</h3>
+        <p class="text-[11px] text-[var(--text-muted)] mt-0.5">Select and verify the coding agent before execution</p>
+      </div>
+      <button
+        @click="refreshStatus"
+        class="text-[11px] text-[var(--accent-blue)] hover:underline cursor-pointer"
       >
-        <div class="flex items-center gap-2 mb-2">
-          <div :class="[
-            'w-7 h-7 rounded-md flex items-center justify-center text-base shrink-0',
-            selectedAgent === type ? 'bg-[var(--accent-blue)] text-white' : 'bg-[var(--bg-page)] text-[var(--text-secondary)]',
-          ]">{{ agentIcon(type) }}</div>
+        Refresh
+      </button>
+    </div>
+    <div class="p-4 grid grid-cols-3 gap-3">
+      <div
+        v-for="type in (['opencode', 'jiuwenswarm', 'claude'] as CodingAgentType[])"
+        :key="type"
+        @click="emit('select', type)"
+        :class="[
+          'relative rounded-lg border transition-all duration-150 p-4 cursor-pointer',
+          selectedAgent === type
+            ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]'
+            : 'border-[var(--border-card)] hover:border-[#c9cdd4]',
+        ]"
+      >
+        <div class="flex items-center gap-2.5 mb-2.5">
+          <div class="w-8 h-8 rounded-md flex items-center justify-center text-base shrink-0 bg-[#f2f3f5]">
+            {{ agentIcon(type) }}
+          </div>
           <div class="flex-1 min-w-0">
-            <div class="text-[12px] font-semibold text-[var(--text-primary)]">{{ agentLabel(type) }}</div>
+            <div class="text-[13px] font-semibold text-[var(--text-primary)]">{{ agentLabel(type) }}</div>
             <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).version"
-              class="text-[10px] text-[var(--text-muted)]">v{{ getStatus(agentStatuses.find(s => s.agent_type === type)).version }}</div>
-          </div>
-          <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).ready"
-            class="flex items-center gap-1 text-[10px] font-medium text-[var(--accent-green)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]"></span>
-            Ready
-          </div>
-          <div v-else-if="getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
-            class="flex items-center gap-1 text-[10px] font-medium text-[var(--accent-orange)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-orange)]"></span>
-            Installed
-          </div>
-          <div v-else
-            class="flex items-center gap-1 text-[10px] font-medium text-[var(--accent-red)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-red)]"></span>
-            Not Found
+              class="text-[10px] text-[var(--text-muted)] font-mono">v{{ getStatus(agentStatuses.find(s => s.agent_type === type)).version }}</div>
           </div>
         </div>
+
+        <!-- Status badge -->
+        <div class="mb-2.5">
+          <span
+            v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).ready"
+            class="inline-flex items-center gap-1 text-[11px] text-[var(--accent-green)]"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]" />
+            Ready
+          </span>
+          <span
+            v-else-if="getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
+            class="inline-flex items-center gap-1 text-[11px] text-[var(--accent-orange)]"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-orange)]" />
+            Installed
+          </span>
+          <span
+            v-else
+            class="inline-flex items-center gap-1 text-[11px] text-[var(--accent-red)]"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-red)]" />
+            Not Found
+          </span>
+        </div>
+
+        <!-- Actions -->
         <div class="flex items-center gap-1.5">
           <el-button v-if="!getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
             size="small" type="primary"
@@ -153,16 +174,15 @@ onMounted(() => {
             @click.stop="handleValidate(type)">
             Validate
           </el-button>
-          <el-button size="small" @click.stop="refreshStatus">
-            Refresh
-          </el-button>
-          <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).path"
-            class="text-[9px] text-[var(--text-muted)] truncate ml-1">
-            {{ getStatus(agentStatuses.find(s => s.agent_type === type)).path }}
-          </div>
         </div>
+
+        <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).path"
+          class="text-[10px] text-[var(--text-muted)] truncate mt-2 font-mono">
+          {{ getStatus(agentStatuses.find(s => s.agent_type === type)).path }}
+        </div>
+
         <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).error"
-          class="text-[10px] text-[var(--accent-red)] mt-1.5">
+          class="text-[11px] text-[var(--accent-red)] mt-1.5">
           {{ getStatus(agentStatuses.find(s => s.agent_type === type)).error }}
         </div>
       </div>

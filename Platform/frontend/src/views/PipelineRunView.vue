@@ -25,8 +25,10 @@ const processExpanded = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 
 const liveStatus = computed(() => {
-  if (taskStatus.value) return taskStatus.value as NodeStatus
-  return task.value?.status || 'created'
+  // Prefer WS status (real-time) when connected; fall back to REST status
+  if (connected.value && taskStatus.value) return taskStatus.value as NodeStatus
+  if (task.value?.status) return task.value.status as NodeStatus
+  return 'created'
 })
 
 const currentRunningNodeId = computed(() => {
@@ -55,6 +57,19 @@ watch(liveStatus, (newStatus) => {
   }
 })
 
+// Sync WS node statuses back to task.value so the pipeline UI stays consistent
+watch(nodeStatuses, (statuses) => {
+  if (!task.value) return
+  for (const node of task.value.pipeline.nodes) {
+    if (statuses[node.id]) node.status = statuses[node.id] as NodeStatus
+    if (node.sub_nodes) {
+      for (const sn of node.sub_nodes) {
+        if (statuses[sn.id]) sn.status = statuses[sn.id] as NodeStatus
+      }
+    }
+  }
+}, { deep: true })
+
 // Auto-expand process monitor when a running process appears
 watch(processes, (newProcs) => {
   if (newProcs.some(p => p.status === 'running') && !processExpanded.value) {
@@ -81,16 +96,18 @@ onMounted(async () => {
     const res = await getTask(id)
     task.value = res.data
 
-    // Restore historical stdout lines from REST data (for completed/past tasks)
-    for (const node of task.value.pipeline.nodes) {
-      if (node.stdout_lines && node.stdout_lines.length > 0) {
-        stdoutLines.value[node.id] = [...node.stdout_lines]
-      }
-      // Also restore from sub-nodes (loop nodes)
-      if (node.sub_nodes) {
-        for (const sn of node.sub_nodes) {
-          if (sn.stdout_lines && sn.stdout_lines.length > 0) {
-            stdoutLines.value[sn.id] = [...sn.stdout_lines]
+    // Restore historical stdout lines from REST data (only for live/running tasks)
+    // For completed tasks, StdoutTerminal uses pagination API directly
+    if (liveStatus.value === 'running' || liveStatus.value === 'created') {
+      for (const node of task.value.pipeline.nodes) {
+        if (node.stdout_lines && node.stdout_lines.length > 0) {
+          stdoutLines.value[node.id] = [...node.stdout_lines]
+        }
+        if (node.sub_nodes) {
+          for (const sn of node.sub_nodes) {
+            if (sn.stdout_lines && sn.stdout_lines.length > 0) {
+              stdoutLines.value[sn.id] = [...sn.stdout_lines]
+            }
           }
         }
       }
@@ -187,14 +204,14 @@ const statusBadgeStyle = computed(() => {
         <span :style="{ backgroundColor: statusBadgeStyle.bg, color: statusBadgeStyle.text }"
           class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium">{{ statusLabel }}</span>
         <span class="text-[11px] text-[var(--text-muted)] font-mono">{{ task.id }}</span>
-        <span v-if="connected" class="text-[11px] text-[var(--accent-green)] flex items-center gap-1">
+        <span v-if="connected && liveStatus === 'running'" class="text-[11px] text-[var(--accent-green)] flex items-center gap-1">
           <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]"></span>{{ t('common.live') }}
         </span>
         <span v-else class="text-[11px] text-[var(--text-muted)]">{{ t('common.offline') }}</span>
       </div>
       <div class="flex items-center gap-2">
         <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
-        <el-button v-if="liveStatus === 'running'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
+        <el-button v-if="liveStatus === 'running' || liveStatus === 'created'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
       </div>
     </header>
 
@@ -274,6 +291,8 @@ const statusBadgeStyle = computed(() => {
           :lines="getStdoutForNode(activeNodeId || '')"
           :auto-scroll="autoScroll"
           :node-id="activeNodeId || ''"
+          :task-id="task.id"
+          :is-live="liveStatus === 'running'"
           class="flex-1"
         />
       </div>

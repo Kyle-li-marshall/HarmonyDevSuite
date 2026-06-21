@@ -161,6 +161,60 @@ scenarios:
           subagent_type: null
           description: "生成迁移报告并修复遗留问题"
 
+  - id: android-to-kmp-e2e
+    name: "安卓逻辑 → KMP(包含功能E2E测试)"
+    icon: "⚙️→🧪"
+    color: "#7B1FA2"
+    description: "Android到KMP迁移 + 功能E2E集成测试（开发自研→用例生成→用例执行→报告生成）"
+    category: "逻辑转换"
+    pipeline:
+      nodes:
+        # --- 开发自研阶段 ---
+        - id: analyze
+          name: "需求分析"
+          skill: android-project-analyst-team
+          subagent_type: null
+          description: "7角色并行分析Android项目"
+        - id: migrate
+          name: "方案设计 & 迁移实现"
+          skill: android-to-kmp-migrator-team
+          subagent_type: null
+          description: "10角色流水线迁移实现"
+        - id: validate
+          name: "测试执行 & 验证"
+          skill: kmp-test-validator-team
+          subagent_type: null
+          description: "9角色验证管道（开发自研）"
+        # --- 功能集成测试阶段 ---
+        - id: e2e-case-gen
+          name: "E2E用例生成"
+          skill: null
+          subagent_type: null
+          description: "基于源码分析生成功能集成E2E测试用例（源码分析 → 测试用例设计）"
+          is_loop: true
+          max_rounds: 1
+          sub_nodes:
+            - id: e2e-source-analysis
+              name: "源码分析"
+              skill: android-source-analysis
+              subagent_type: null
+              description: "使用 android-source-analysis 方法论从 Android 源码推导功能树骨架"
+            - id: e2e-testcase-design
+              name: "测试用例设计"
+              skill: app-testcase-design
+              subagent_type: null
+              description: "使用 app-testcase-design 从功能清单生成测试意图（JSON格式）"
+        - id: e2e-case-run
+          name: "E2E用例执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "在目标设备上执行功能E2E集成测试"
+        - id: e2e-report
+          name: "E2E测试报告"
+          skill: null
+          subagent_type: null
+          description: "汇总E2E测试结果，生成功能集成测试报告"
+
   - id: mixed
     name: "混合场景(自主编排)"
     icon: "🔀"
@@ -180,5 +234,7 @@ scenarios:
         - android-project-analyst-team
         - android-to-kmp-migrator-team
         - kmp-test-validator-team
+        - android-source-analysis
+        - app-testcase-design
       available_subagents:
         - AutoTestAgent

@@ -50,7 +50,15 @@ async def create_custom_task(
 async def preview_prompt(request: PromptPreviewRequest):
     runner = AgentRunner(coding_agent_type=request.coding_agent_type)
     prompts = []
+    # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
+    flat_nodes = []
     for node in request.nodes:
+        if node.is_loop and node.sub_nodes:
+            for sn in node.sub_nodes:
+                flat_nodes.append(sn)
+        else:
+            flat_nodes.append(node)
+    for node in flat_nodes:
         prompt_text = runner.build_prompt(
             node=node,
             android_path=request.android_project_path,
@@ -113,9 +121,36 @@ async def cancel_task(task_id: str, ps: PipelineService = Depends(get_pipeline_s
 
 
 @router.get("/{task_id}/stdout/{node_id}")
-async def get_stdout(task_id: str, node_id: str, ps: PipelineService = Depends(get_pipeline_service)):
-    lines = ps.get_stdout(task_id, node_id)
-    return {"lines": lines, "count": len(lines)}
+async def get_stdout(
+    task_id: str,
+    node_id: str,
+    page: int = 1,
+    page_size: int = 0,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    """Get stdout lines for a node, with optional pagination.
+
+    - page: 1-based page number (default 1)
+    - page_size: lines per page; 0 = return all lines (default 0)
+    """
+    all_lines = ps.get_stdout(task_id, node_id)
+    total = len(all_lines)
+
+    if page_size > 0:
+        start = (page - 1) * page_size
+        end = start + page_size
+        paged_lines = all_lines[start:end]
+        total_pages = (total + page_size - 1) // page_size
+        return {
+            "lines": paged_lines,
+            "count": len(paged_lines),
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        }
+
+    return {"lines": all_lines, "count": total, "total": total}
 
 
 @router.get("/{task_id}/processes")

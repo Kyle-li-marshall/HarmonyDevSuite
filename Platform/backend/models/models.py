@@ -72,6 +72,7 @@ class TaskRequest(BaseModel):
     skip_test: bool = False
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
     custom_prompt: str | None = None
+    selected_nodes: list[str] | None = None  # Node IDs to run; None = all
 
 
 class CustomTaskRequest(BaseModel):

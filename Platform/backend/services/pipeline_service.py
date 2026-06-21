@@ -33,8 +33,14 @@ class PipelineService:
         if not scenario:
             raise ValueError(f"Scenario {request.scenario_id} not found")
         task_id = f"task-{uuid.uuid4().hex[:8]}"
+        # Filter nodes if selected_nodes is provided
+        if request.selected_nodes is not None and len(request.selected_nodes) > 0:
+            selected_set = set(request.selected_nodes)
+            filtered_nodes = [self._deep_copy_node(n) for n in scenario.pipeline.nodes if n.id in selected_set]
+        else:
+            filtered_nodes = [self._deep_copy_node(n) for n in scenario.pipeline.nodes]
         pipeline = Pipeline(
-            nodes=[self._deep_copy_node(n) for n in scenario.pipeline.nodes],
+            nodes=filtered_nodes,
             custom=scenario.pipeline.custom,
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
@@ -161,6 +167,19 @@ class PipelineService:
             "status": "in_progress",
         })
 
+    async def _activate_node_with_parent(self, task_id: str, task: TaskExecution, node):
+        """Activate a node and its parent container node (if any)."""
+        await self._activate_node(task_id, task, node)
+        
+        # Find and activate parent container node
+        for parent in task.pipeline.nodes:
+            if parent.is_loop and parent.sub_nodes:
+                if node in parent.sub_nodes:
+                    # Activate parent if not already active
+                    if parent.status == NodeStatus.PENDING:
+                        await self._activate_node(task_id, task, parent)
+                    break
+
     async def _run_pipeline_e2e(self, task_id: str):
         """Run the entire pipeline as a single E2E opencode process."""
         task = self._tasks[task_id]
@@ -169,14 +188,22 @@ class PipelineService:
         # Build skill→node mapping
         skill_to_node, flat_nodes = self._build_skill_node_map(task.pipeline.nodes)
 
-        # Init buffers for all nodes upfront
+        # Init buffers for all nodes upfront (including container nodes)
         if task_id not in self._stdout_buffers:
             self._stdout_buffers[task_id] = {}
         if task_id not in self._sse_queues:
             self._sse_queues[task_id] = {}
+        
+        # Initialize buffers for flat nodes
         for node in flat_nodes:
             self._stdout_buffers[task_id][node.id] = []
             self._sse_queues[task_id][node.id] = asyncio.Queue()
+        
+        # Initialize buffers for container nodes
+        for node in task.pipeline.nodes:
+            if node.is_loop:
+                self._stdout_buffers[task_id][node.id] = []
+                self._sse_queues[task_id][node.id] = asyncio.Queue()
 
         active_node = None
         try:
@@ -218,7 +245,7 @@ class PipelineService:
 
                         # Activate the new node
                         active_node = new_node
-                        await self._activate_node(task_id, task, active_node)
+                        await self._activate_node_with_parent(task_id, task, active_node)
 
                         # Broadcast loop round info if this node is a sub-node of a loop
                         for parent_node in task.pipeline.nodes:
@@ -238,29 +265,23 @@ class PipelineService:
                 # Regular stdout line — broadcast to current active node
                 if active_node and active_node.status == NodeStatus.IN_PROGRESS:
                     node_key = active_node.id
+                else:
+                    # No active node yet — auto-activate first node so output has a home
+                    if not active_node and flat_nodes:
+                        active_node = flat_nodes[0]
+                        await self._activate_node_with_parent(task_id, task, active_node)
+                    node_key = active_node.id if active_node else None
+
+                if node_key:
                     self._stdout_buffers[task_id][node_key].append(line)
-                    active_node.stdout_lines.append(line)
+                    if active_node:
+                        active_node.stdout_lines.append(line)
                     if node_key in self._sse_queues.get(task_id, {}):
                         await self._sse_queues[task_id][node_key].put(line)
                     await self._broadcast_ws(task_id, {
                         "type": "stdout_line",
                         "task_id": task_id,
                         "node_id": node_key,
-                        "line": line,
-                    })
-                else:
-                    # No active node yet — broadcast to first node or a generic buffer
-                    first_node = flat_nodes[0] if flat_nodes else None
-                    if first_node:
-                        node_key = first_node.id
-                        self._stdout_buffers[task_id][node_key].append(line)
-                        first_node.stdout_lines.append(line)
-                        if node_key in self._sse_queues.get(task_id, {}):
-                            await self._sse_queues[task_id][node_key].put(line)
-                        await self._broadcast_ws(task_id, {
-                            "type": "stdout_line",
-                            "task_id": task_id,
-                            "node_id": node_key,
                             "line": line,
                         })
 
@@ -304,15 +325,25 @@ class PipelineService:
             # Mark active node as failed
             if active_node and active_node.status == NodeStatus.IN_PROGRESS:
                 await self._complete_node(task_id, task, active_node, NodeStatus.FAILED, str(e))
-            # Mark remaining pending nodes as failed
+            # Mark remaining pending/in_progress flat nodes as failed
             for node in flat_nodes:
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            # Mark parent loop/container nodes as failed too
+            for node in task.pipeline.nodes:
+                if node.is_loop and node.status not in (NodeStatus.COMPLETED, NodeStatus.FAILED):
+                    node.status = NodeStatus.FAILED
+                    node.ended_at = datetime.now()
+                    if node.started_at and node.ended_at:
+                        node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
+                    node.error_message = str(e)
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
 
-            # Broadcast error to ALL nodes so it's always visible regardless of which node is selected
+            # Broadcast error to ALL nodes (including container nodes) so it's always visible
             error_line = f"[ERROR] Task failed: {str(e)}"
+            
+            # Add error to flat nodes
             for node in flat_nodes:
                 self._stdout_buffers[task_id][node.id].append(error_line)
                 node.stdout_lines.append(error_line)
@@ -322,6 +353,18 @@ class PipelineService:
                     "node_id": node.id,
                     "line": error_line,
                 })
+            
+            # Add error to container nodes
+            for node in task.pipeline.nodes:
+                if node.is_loop and node.id not in [n.id for n in flat_nodes]:
+                    self._stdout_buffers[task_id][node.id].append(error_line)
+                    node.stdout_lines.append(error_line)
+                    await self._broadcast_ws(task_id, {
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "line": error_line,
+                    })
 
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": str(e)})
 
@@ -348,6 +391,21 @@ class PipelineService:
         if task_id in self._running_async_tasks:
             self._running_async_tasks[task_id].cancel()
             del self._running_async_tasks[task_id]
+        self._persist_task(task)
+        # Mark any in_progress nodes as cancelled too
+        for node in task.pipeline.nodes:
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                        sn.status = NodeStatus.FAILED
+                        sn.ended_at = datetime.now()
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    node.status = NodeStatus.FAILED
+                    node.ended_at = datetime.now()
+            else:
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    node.status = NodeStatus.FAILED
+                    node.ended_at = datetime.now()
         self._persist_task(task)
         await self._broadcast_ws(task_id, {"type": "task_cancelled", "task_id": task_id})
 
@@ -458,8 +516,31 @@ class PipelineService:
         return sorted(result, key=lambda x: x.created_at, reverse=True)
 
     def get_stdout(self, task_id: str, node_id: str) -> list[str]:
+        """Get stdout lines for a node.
+
+        Tries in-memory buffer first (for running tasks).
+        Falls back to persisted stdout_lines on the node (for completed/failed tasks
+        loaded from disk after a backend restart).
+        """
+        # Try in-memory buffer first
         buffers = self._stdout_buffers.get(task_id, {})
-        return buffers.get(node_id, [])
+        lines = buffers.get(node_id)
+        if lines:
+            return lines
+
+        # Fall back to persisted node.stdout_lines
+        task = self._tasks.get(task_id)
+        if task:
+            # Search flat nodes and sub_nodes
+            for node in task.pipeline.nodes:
+                if node.id == node_id:
+                    return node.stdout_lines or []
+                if node.sub_nodes:
+                    for sn in node.sub_nodes:
+                        if sn.id == node_id:
+                            return sn.stdout_lines or []
+
+        return []
 
     def get_sse_queue(self, task_id: str, node_id: str) -> asyncio.Queue | None:
         queues = self._sse_queues.get(task_id, {})
@@ -496,8 +577,31 @@ class PipelineService:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 task = TaskExecution(**data)
                 self._tasks[task.id] = task
+                dirty = False
                 if task.status == TaskStatus.RUNNING:
-                    task.status = TaskStatus.CREATED
+                    # Server crashed/restarted while task was running.
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    dirty = True
+                # For any non-running task, fix stale in_progress nodes
+                if task.status != TaskStatus.RUNNING:
+                    for node in task.pipeline.nodes:
+                        if node.is_loop and node.sub_nodes:
+                            for sn in node.sub_nodes:
+                                if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                                    sn.status = NodeStatus.FAILED
+                                    sn.ended_at = datetime.now()
+                                    dirty = True
+                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                                node.status = NodeStatus.FAILED
+                                node.ended_at = datetime.now()
+                                dirty = True
+                        else:
+                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                                node.status = NodeStatus.FAILED
+                                node.ended_at = datetime.now()
+                                dirty = True
+                if dirty:
                     self._persist_task(task)
             except Exception:
                 pass

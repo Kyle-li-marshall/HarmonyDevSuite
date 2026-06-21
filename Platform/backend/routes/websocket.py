@@ -49,17 +49,20 @@ async def task_ws(websocket: WebSocket, task_id: str):
             ],
             "processes": process_data,
         })
-        # Replay buffered stdout for all nodes so late subscribers see history
-        for node in task.pipeline.nodes:
-            for node_id in [node.id] + [sn.id for sn in node.sub_nodes]:
-                lines = ps.get_stdout(task_id, node_id)
-                for line in lines:
-                    await websocket.send_json({
-                        "type": "stdout_line",
-                        "task_id": task_id,
-                        "node_id": node_id,
-                        "line": line,
-                    })
+        # Replay buffered stdout for running tasks only.
+        # For completed/failed tasks, the frontend uses the pagination API
+        # to avoid flooding the WebSocket with thousands of lines.
+        if task.status.value == 'running':
+            for node in task.pipeline.nodes:
+                for node_id in [node.id] + [sn.id for sn in node.sub_nodes]:
+                    lines = ps.get_stdout(task_id, node_id)
+                    for line in lines:
+                        await websocket.send_json({
+                            "type": "stdout_line",
+                            "task_id": task_id,
+                            "node_id": node_id,
+                            "line": line,
+                        })
     try:
         while True:
             data = await websocket.receive_text()
