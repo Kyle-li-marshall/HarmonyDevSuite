@@ -142,3 +142,25 @@ export interface ProcessInfo {
   status: 'running' | 'terminated' | 'killed'
   started_at: string
 }
+
+export interface TaskArtifact {
+  node_id: string
+  label: string
+  path: string
+  name: string
+  size: number
+  modified_at: number
+  type: 'apk' | 'aab' | 'hap' | 'har' | 'ipa' | 'so' | 'klib' | 'framework' | 'text' | 'data' | 'report' | 'file'
+  platform: 'android' | 'harmony' | 'ios' | 'common'
+  is_text: boolean
+  is_directory: boolean
+  origin: 'current' | 'existing'
+  is_current: boolean
+}
+
+export interface TaskArtifactsResponse {
+  task_id: string
+  target_root: string
+  started_at: string | null
+  artifacts: Record<string, TaskArtifact[]>
+}

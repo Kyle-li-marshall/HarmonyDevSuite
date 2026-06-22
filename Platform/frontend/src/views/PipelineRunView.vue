@@ -2,9 +2,9 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getTask, cancelTask, killTaskProcess, getTaskProcesses } from '../api'
+import { getTask, cancelTask, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl } from '../api'
 import { usePipelineStream } from '../composables/usePipelineStream'
-import type { TaskExecution, NodeStatus } from '../types'
+import type { TaskExecution, NodeStatus, TaskArtifact } from '../types'
 import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import NodeLogList from '../components/NodeLogList.vue'
@@ -26,12 +26,16 @@ const processExpanded = ref(false)
 const artifactExpanded = ref(false)
 const artifactRef = ref<InstanceType<typeof ArtifactPanel> | null>(null)
 const activeBottomTab = ref<'log' | 'artifact'>('log')
+const expandedArtifactGroups = ref<Set<string>>(new Set())
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
+const artifactsByNode = ref<Record<string, TaskArtifact[]>>({})
+const artifactsLoading = ref(false)
+const ARTIFACT_PREVIEW_LIMIT = 8
 
-const liveStatus = computed(() => {
+const liveStatus = computed<string>(() => {
   // Prefer WS status (real-time) when connected; fall back to REST status
-  if (connected.value && taskStatus.value) return taskStatus.value as NodeStatus
-  if (task.value?.status) return task.value.status as NodeStatus
+  if (connected.value && taskStatus.value) return String(taskStatus.value)
+  if (task.value?.status) return String(task.value.status)
   return 'created'
 })
 
@@ -60,6 +64,7 @@ watch(liveStatus, (newStatus) => {
     refreshTask()
     // Auto-switch to artifact tab on completion
     activeBottomTab.value = 'artifact'
+    refreshArtifacts()
     setTimeout(() => artifactRef.value?.loadArtifacts(), 500)
   }
 })
@@ -92,9 +97,120 @@ function getStdoutForNode(nodeId: string): string[] {
   return stdoutLines.value[nodeId] || []
 }
 
+const activeArtifacts = computed(() => {
+  if (!activeNodeId.value) return []
+  return artifactsByNode.value[activeNodeId.value] || []
+})
+
+const platformOrder: TaskArtifact['platform'][] = ['android', 'harmony', 'ios', 'common']
+
+const platformLabels: Record<TaskArtifact['platform'], string> = {
+  android: 'Android',
+  harmony: 'HarmonyOS',
+  ios: 'iOS',
+  common: '分析/报告',
+}
+
+function artifactPriority(artifact: TaskArtifact) {
+  const name = artifact.name.toLowerCase()
+  const path = artifact.path.toLowerCase()
+  const label = artifact.label.toLowerCase()
+  const text = `${name} ${path} ${label}`
+
+  if (artifact.type === 'apk' || artifact.type === 'aab' || artifact.type === 'hap' || artifact.type === 'har' || artifact.type === 'ipa' || artifact.type === 'framework') return 0
+  if (text.includes('final-report') || text.includes('validation-report') || text.includes('migration-report')) return 1
+  if (text.includes('scope_binding') || text.includes('feature_scope_selection') || text.includes('feature_tree')) return 2
+  if (text.includes('prd') || text.includes('plan') || text.includes('design') || text.includes('verification')) return 3
+  if (text.includes('ui_tree') || text.includes('ui_parity') || text.includes('logic_behavior')) return 4
+  if (artifact.is_current) return 5
+  return 6
+}
+
+const groupedArtifacts = computed(() => {
+  return platformOrder
+    .map(platform => {
+      const artifacts = activeArtifacts.value
+        .filter(artifact => artifact.platform === platform)
+        .sort((a, b) => artifactPriority(a) - artifactPriority(b) || Number(b.is_current) - Number(a.is_current) || b.modified_at - a.modified_at)
+      const key = `${activeNodeId.value || 'none'}:${platform}`
+      const expanded = expandedArtifactGroups.value.has(key)
+      return {
+        key,
+        platform,
+        label: platformLabels[platform],
+        artifacts,
+        visibleArtifacts: expanded ? artifacts : artifacts.slice(0, ARTIFACT_PREVIEW_LIMIT),
+        hiddenCount: Math.max(0, artifacts.length - ARTIFACT_PREVIEW_LIMIT),
+        expanded,
+      }
+    })
+    .filter(group => group.artifacts.length > 0)
+})
+
+function toggleArtifactGroup(key: string) {
+  const next = new Set(expandedArtifactGroups.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedArtifactGroups.value = next
+}
+
+function artifactUrl(path: string) {
+  if (!task.value) return '#'
+  return createArtifactUrl(task.value.id, path)
+}
+
+function artifactActionLabel(artifact: TaskArtifact) {
+  if (artifact.is_directory) return '路径'
+  return artifact.is_text || artifact.type === 'report' ? '打开' : '下载'
+}
+
+function artifactOriginLabel(artifact: TaskArtifact) {
+  return artifact.is_current ? '本次' : '历史'
+}
+
+function artifactTypeLabel(artifact: TaskArtifact) {
+  const labels: Record<TaskArtifact['type'], string> = {
+    apk: 'APK',
+    aab: 'AAB',
+    hap: 'HAP',
+    har: 'HAR',
+    ipa: 'IPA',
+    so: 'SO',
+    klib: 'KLIB',
+    framework: 'FRAMEWORK',
+    text: 'TEXT',
+    data: 'DATA',
+    report: 'REPORT',
+    file: 'FILE',
+  }
+  return labels[artifact.type] || 'FILE'
+}
+
+function formatSize(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+async function refreshArtifacts() {
+  if (!task.value || artifactsLoading.value) return
+  artifactsLoading.value = true
+  try {
+    const res = await getTaskArtifacts(task.value.id)
+    artifactsByNode.value = res.data.artifacts || {}
+  } catch (e) {
+    console.error(e)
+  } finally {
+    artifactsLoading.value = false
+  }
+}
+
 function refreshTask() {
   if (!task.value) return
-  getTask(task.value.id).then(res => { task.value = res.data })
+  getTask(task.value.id).then(res => {
+    task.value = res.data
+    refreshArtifacts()
+  })
 }
 
 onMounted(async () => {
@@ -136,6 +252,7 @@ onMounted(async () => {
         processes.value = procRes.data.processes
       }
     } catch (_) { /* ignore — WS will deliver process_update messages */ }
+    await refreshArtifacts()
     // WS connect is handled by usePipelineStream's onMounted
     refreshTimer = setInterval(refreshTask, 3000)
   } catch (e) {
@@ -339,11 +456,58 @@ const statusBadgeStyle = computed(() => {
         </div>
 
         <!-- Tab content: Artifacts -->
-        <div v-show="activeBottomTab === 'artifact'" class="flex-1 overflow-hidden bg-white">
+        <div v-show="activeBottomTab === 'artifact'" class="flex-1 overflow-hidden bg-white flex flex-col">
+          <div class="border-b border-[var(--border-subtle)] px-4 py-3 shrink-0">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2">
+                <span class="text-[12px] font-semibold text-[var(--text-primary)]">KMP 节点产物</span>
+                <span v-if="activeNodeId" class="text-[11px] text-[var(--text-muted)] font-mono">{{ activeNodeId }}</span>
+                <el-tag v-if="activeArtifacts.length" size="small" type="info">{{ activeArtifacts.length }}</el-tag>
+              </div>
+              <el-button size="small" text :loading="artifactsLoading" @click="refreshArtifacts">刷新</el-button>
+            </div>
+            <div v-if="groupedArtifacts.length" class="artifact-platforms">
+              <div v-for="group in groupedArtifacts" :key="group.platform" class="artifact-platform">
+                <div class="artifact-platform-header">
+                  <span>{{ group.label }}</span>
+                  <span>{{ group.visibleArtifacts.length }} / {{ group.artifacts.length }}</span>
+                </div>
+                <div class="artifact-list">
+                  <component
+                    :is="artifact.is_directory ? 'div' : 'a'"
+                    v-for="artifact in group.visibleArtifacts"
+                    :key="artifact.path"
+                    :href="artifact.is_directory ? undefined : artifactUrl(artifact.path)"
+                    target="_blank"
+                    class="artifact-item"
+                    :download="artifact.is_directory || artifact.is_text || artifact.type === 'report' ? undefined : artifact.name"
+                  >
+                    <span class="artifact-kind">{{ artifactTypeLabel(artifact) }}</span>
+                    <span class="artifact-name" :title="artifact.path">{{ artifact.name }}</span>
+                    <span class="artifact-path">{{ artifact.label }} · {{ artifact.path }}</span>
+                    <span class="artifact-origin" :class="{ 'is-existing': !artifact.is_current }">{{ artifactOriginLabel(artifact) }}</span>
+                    <span class="artifact-size">{{ artifact.is_directory ? '目录' : formatSize(artifact.size) }}</span>
+                    <span class="artifact-action">{{ artifactActionLabel(artifact) }}</span>
+                  </component>
+                </div>
+                <button
+                  v-if="group.hiddenCount"
+                  type="button"
+                  class="artifact-more"
+                  @click="toggleArtifactGroup(group.key)"
+                >
+                  {{ group.expanded ? '收起' : `显示其余 ${group.hiddenCount} 个产物` }}
+                </button>
+              </div>
+            </div>
+            <div v-else class="text-[12px] text-[var(--text-muted)]">
+              当前节点暂无 KMP 分析、迁移、验证或构建产物。
+            </div>
+          </div>
           <ArtifactPanel
             ref="artifactRef"
             :task-id="task.id"
-            class="h-full"
+            class="flex-1 min-h-0"
           />
         </div>
       </div>
@@ -369,5 +533,119 @@ const statusBadgeStyle = computed(() => {
 .kill-inline-btn:hover {
   background: rgba(239, 68, 68, 0.25);
   border-color: rgba(239, 68, 68, 0.5);
+}
+
+.artifact-platforms {
+  display: grid;
+  gap: 10px;
+  max-height: 210px;
+  overflow: auto;
+}
+
+.artifact-platform {
+  display: grid;
+  gap: 6px;
+}
+
+.artifact-platform-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.artifact-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.artifact-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  grid-template-areas:
+    "kind name origin action"
+    "kind path path size";
+  gap: 3px 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-page);
+  text-decoration: none;
+  color: inherit;
+}
+
+.artifact-item:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.04);
+}
+
+.artifact-kind {
+  grid-area: kind;
+  align-self: start;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.artifact-name {
+  grid-area: name;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.artifact-path {
+  grid-area: path;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.artifact-size {
+  grid-area: size;
+  justify-self: end;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.artifact-origin {
+  grid-area: origin;
+  justify-self: end;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.artifact-origin.is-existing {
+  background: rgba(100, 116, 139, 0.12);
+  color: #64748b;
+}
+
+.artifact-action {
+  grid-area: action;
+  justify-self: end;
+  color: var(--accent-blue);
+  font-size: 11px;
+  font-weight: 600;
 }
 </style>

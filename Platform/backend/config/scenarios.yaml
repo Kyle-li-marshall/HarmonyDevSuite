@@ -119,18 +119,26 @@ scenarios:
     outputs: ["kmp_project"]
     pipeline:
       nodes:
+        - id: feature-scope
+          name: "功能树范围选择(Mock)"
+          skill: null
+          description: "使用已有feature_tree.json展示/选择页面，生成feature_scope_selection.json供后续增量迁移和测试生成使用"
+        - id: scope-bind
+          name: "源码范围绑定"
+          skill: null
+          description: "根据feature_scope_selection.json快速绑定源码入口、父级导航、Adapter/ViewModel/Repository/资源依赖，生成scope_binding.json作为后续硬边界"
         - id: diff-analyze
           name: "差异分析"
           skill: android-project-analyst-team
-          description: "分析安卓与鸿蒙工程差异"
+          description: "基于scope_binding.json限定范围分析安卓与鸿蒙工程差异"
         - id: incremental-migrate
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "增量迁移业务逻辑到KMP"
+          description: "按scope_binding.json和feature_scope_selection.json限定范围增量迁移业务逻辑到KMP"
         - id: validate
           name: "测试验证"
           skill: kmp-test-validator-team
-          description: "验证增量迁移结果"
+          description: "验证选中功能范围的增量迁移结果"
         - id: report
           name: "报告生成"
           skill: null

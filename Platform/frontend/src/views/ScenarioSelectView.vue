@@ -2,8 +2,8 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt } from '../api'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox, ElTree } from 'element-plus'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 
@@ -24,6 +24,26 @@ const expandedPromptNodes = ref<string[]>([])
 const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 const selectedNodeIds = ref<Set<string>>(new Set())
+const featureTreeLoading = ref(false)
+const featureTreeError = ref('')
+const featureTreeSourcePath = ref('')
+const featureTreeAppName = ref('')
+const featureTreeNodes = ref<FeatureTreeNode[]>([])
+const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
+const selectedFeatureKeys = ref<string[]>([])
+const defaultExpandedFeatureKeys = ref<string[]>([])
+
+interface FeatureTreeNode {
+  id: string
+  label: string
+  path: string[]
+  level: number
+  rawIdentifier?: string
+  sourceFile?: string
+  sourceFiles?: string[]
+  sourceSection?: string
+  children?: FeatureTreeNode[]
+}
 
 const isAgentReady = computed(() => {
   const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
@@ -83,6 +103,43 @@ const allNodesSelected = computed(() => {
   return selectedScenario.value.pipeline.nodes.every((n: any) => selectedNodeIds.value.has(n.id))
 })
 
+const showFeatureTreePicker = computed(() => {
+  return selectedScenario.value?.id === 'incremental-android-to-kmp' && selectedNodeIds.value.has('feature-scope')
+})
+
+const featureTreeProps = { label: 'label', children: 'children' }
+
+const selectedFeatureNodes = computed(() => {
+  return selectedFeatureKeys.value
+    .map(id => featureNodeMap.value.get(id))
+    .filter((node): node is FeatureTreeNode => Boolean(node))
+})
+
+function collectLeafFeatures(node: FeatureTreeNode, out: Map<string, FeatureTreeNode>) {
+  if (!node.children?.length) {
+    out.set(node.id, node)
+    return
+  }
+  for (const child of node.children) collectLeafFeatures(child, out)
+}
+
+const selectedLeafFeatures = computed(() => {
+  const leaves = new Map<string, FeatureTreeNode>()
+  for (const node of selectedFeatureNodes.value) collectLeafFeatures(node, leaves)
+  return Array.from(leaves.values())
+})
+
+const selectedSourceFiles = computed(() => {
+  const files = new Set<string>()
+  for (const node of selectedLeafFeatures.value) {
+    if (node.sourceFile) files.add(node.sourceFile)
+    for (const f of node.sourceFiles || []) files.add(f)
+  }
+  return Array.from(files).sort()
+})
+
+const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length > 30)
+
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
   const filteredNodes = selectedScenario.value.pipeline.nodes.filter((n: any) => selectedNodeIds.value.has(n.id))
@@ -93,6 +150,110 @@ function buildPreviewRequest() {
     coding_agent_type: selectedAgent.value,
     nodes: filteredNodes,
   }
+}
+
+function normalizeFeatureNode(raw: any, parentPath: string[], indexPath: string): FeatureTreeNode {
+  const label = String(raw?.name || raw?.title || raw?.raw_identifier || `未命名节点${indexPath}`)
+  const path = [...parentPath, label]
+  const childrenRaw = Array.isArray(raw?.children) ? raw.children : []
+  const id = `${indexPath}:${path.join('/')}`
+  const sourceFiles = Array.isArray(raw?.source_files)
+    ? raw.source_files.filter((x: any) => typeof x === 'string')
+    : undefined
+  const node: FeatureTreeNode = {
+    id,
+    label,
+    path,
+    level: Number(raw?.level || path.length),
+    rawIdentifier: typeof raw?.raw_identifier === 'string' ? raw.raw_identifier : undefined,
+    sourceFile: typeof raw?.source_file === 'string' ? raw.source_file : undefined,
+    sourceFiles,
+    sourceSection: typeof raw?.source_section === 'string' ? raw.source_section : undefined,
+  }
+  if (childrenRaw.length) {
+    node.children = childrenRaw.map((child: any, i: number) => normalizeFeatureNode(child, path, `${indexPath}.${i}`))
+  }
+  return node
+}
+
+function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
+  const map = new Map<string, FeatureTreeNode>()
+  const visit = (node: FeatureTreeNode) => {
+    map.set(node.id, node)
+    for (const child of node.children || []) visit(child)
+  }
+  for (const node of nodes) visit(node)
+  featureNodeMap.value = map
+}
+
+async function loadFeatureTree() {
+  if (!showFeatureTreePicker.value || featureTreeNodes.value.length || featureTreeLoading.value) return
+  featureTreeLoading.value = true
+  featureTreeError.value = ''
+  try {
+    const res = await getFeatureTreeSource()
+    const data = res.data.data || {}
+    const roots = Array.isArray(data.tree) ? data.tree : []
+    const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
+    featureTreeSourcePath.value = res.data.source_path
+    featureTreeAppName.value = String(data.app_name || '')
+    featureTreeNodes.value = nodes
+    defaultExpandedFeatureKeys.value = nodes.map(node => node.id)
+    rebuildFeatureNodeMap(nodes)
+  } catch (e: any) {
+    featureTreeError.value = e.response?.data?.detail || '加载 feature_tree.json 失败'
+  } finally {
+    featureTreeLoading.value = false
+  }
+}
+
+function onFeatureCheck(_node: FeatureTreeNode, checked: any) {
+  selectedFeatureKeys.value = (checked?.checkedKeys || []) as string[]
+}
+
+function buildFeatureSelectionPrompt() {
+  if (!showFeatureTreePicker.value || selectedFeatureNodes.value.length === 0) return ''
+  const ancestorContext = Array.from(new Set(
+    selectedFeatureNodes.value.flatMap(node =>
+      node.path.slice(0, -1).map((_, index) => node.path.slice(0, index + 1).join(' > '))
+    )
+  ))
+  const contract = {
+    featureTreePath: featureTreeSourcePath.value || '/Users/zhangpeiyu/Downloads/feature_tree(1).json',
+    selectedPaths: selectedFeatureNodes.value.map(node => node.path.join(' > ')),
+    selectedSubtrees: selectedFeatureNodes.value.map(node => ({
+      path: node.path.join(' > '),
+      includeAncestorContext: true,
+      includeDescendantLeaves: true,
+    })),
+    ancestorContext,
+    selectionMode: 'ui-multi-select',
+    expandedFeatures: selectedLeafFeatures.value.map(node => ({
+      path: node.path.join(' > '),
+      name: node.label,
+      raw_identifier: node.rawIdentifier,
+      source_file: node.sourceFile,
+      source_files: node.sourceFiles,
+      source_section: node.sourceSection,
+    })),
+    sourceFiles: selectedSourceFiles.value,
+    featureCount: selectedLeafFeatures.value.length,
+    notes: 'Generated by HarmonyAINativeSUITE feature tree picker. Use this as the authoritative incremental KMP migration scope.',
+  }
+  return [
+    '',
+    '',
+    'FEATURE TREE SELECTION (UI SELECTED SCOPE):',
+    '```json',
+    JSON.stringify(contract, null, 2),
+    '```',
+    '',
+    'Use selectedSubtrees as the migration intent: include ancestorContext as required page/navigation/container context, and implement/validate every descendant leaf listed in expandedFeatures. Do not migrate unrelated sibling leaves unless they are required shared dependencies.',
+  ].join('\n')
+}
+
+function buildSubmitPrompt() {
+  return `${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -129,6 +290,10 @@ watch([form, selectedAgent, selectedNodeIds], () => {
   if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
 }, { deep: true })
 
+watch(showFeatureTreePicker, (visible) => {
+  if (visible) loadFeatureTree()
+})
+
 watch(showDialog, (v) => {
   if (v) { e2ePromptEdited.value = false; schedulePromptPreview() }
   else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
@@ -153,6 +318,8 @@ function selectScenario(s: any) {
   selectedScenario.value = s
   if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
   initSelectedNodes(s)
+  selectedFeatureKeys.value = []
+  if (s.id === 'incremental-android-to-kmp') loadFeatureTree()
   showDialog.value = true
 }
 
@@ -167,6 +334,9 @@ async function submitTask() {
   if (selectedNodeIds.value.size === 0) {
     ElMessage.warning(t('scenarios.selectAtLeastOneNode')); return
   }
+  if (showFeatureTreePicker.value && selectedFeatureKeys.value.length === 0) {
+    ElMessage.warning('请选择要增量迁移的页面或功能'); return
+  }
   try {
     const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
     const isAllSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
@@ -180,7 +350,7 @@ async function submitTask() {
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
       coding_agent_type: selectedAgent.value,
-      custom_prompt: e2ePrompt.value || undefined,
+      custom_prompt: buildSubmitPrompt() || undefined,
       selected_nodes,
     })
     showDialog.value = false
@@ -251,7 +421,7 @@ async function submitTask() {
       </section>
     </div>
 
-    <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="820px" :close-on-click-modal="false">
+    <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="960px" class="scenario-config-dialog" :close-on-click-modal="false">
       <el-form label-position="top">
         <el-form-item :label="t('scenarios.androidPath')" required>
           <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
@@ -308,6 +478,77 @@ async function submitTask() {
                       <span class="w-3 h-px bg-[var(--border-card)]" />
                       <span class="text-[11px] text-[var(--text-secondary)]">{{ sn.name }}</span>
                       <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </el-form-item>
+        <el-form-item v-if="showFeatureTreePicker" label="选择迁移页面/功能" required>
+          <div class="w-full border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
+            <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb] flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || 'Feature Tree' }}</span>
+                  <el-tag size="small" type="info" class="text-[10px]">hardcoded</el-tag>
+                </div>
+                <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{{ featureTreeSourcePath || '/Users/zhangpeiyu/Downloads/feature_tree(1).json' }}</p>
+              </div>
+              <div class="shrink-0 text-[11px] text-[var(--text-secondary)]">
+                已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能
+              </div>
+            </div>
+            <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
+              当前选择会展开 {{ selectedLeafFeatures.length }} 个功能点，已经接近大范围迁移；建议取消过宽父节点，只选择具体页面或功能组。
+            </div>
+            <div v-if="featureTreeLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">加载 feature_tree.json...</div>
+            <div v-else-if="featureTreeError" class="px-4 py-4 text-[12px] text-red-500">{{ featureTreeError }}</div>
+            <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
+              <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
+                <el-tree
+                  :data="featureTreeNodes"
+                  :props="featureTreeProps"
+                  node-key="id"
+                  show-checkbox
+                  check-strictly
+                  :default-expanded-keys="defaultExpandedFeatureKeys"
+                  :expand-on-click-node="false"
+                  @check="onFeatureCheck"
+                  class="feature-tree"
+                >
+                  <template #default="{ data }">
+                    <div class="flex items-center gap-2 min-w-0 pr-2">
+                      <span class="text-[12px] text-[var(--text-primary)] truncate">{{ data.label }}</span>
+                      <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">leaf</el-tag>
+                      <span v-if="data.sourceFile" class="text-[10px] text-[var(--text-muted)] truncate">{{ data.sourceFile }}</span>
+                    </div>
+                  </template>
+                </el-tree>
+              </div>
+              <div class="min-h-0 overflow-y-auto p-3 bg-[#fbfcfd]">
+                <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">选择摘要</div>
+                <div v-if="selectedFeatureNodes.length === 0" class="text-[12px] text-[var(--text-muted)] leading-relaxed">
+                  从左侧选择一个页面、功能组或具体功能点。
+                </div>
+                <div v-else class="space-y-3">
+                  <div class="text-[11px] text-[var(--text-muted)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                    选中中间层级时，其父级路径会作为页面/导航/容器上下文纳入；其下所有叶子功能会展开进入迁移范围。
+                  </div>
+                  <div>
+                    <div class="text-[11px] text-[var(--text-muted)] mb-1">选中路径</div>
+                    <div class="space-y-1">
+                      <div v-for="node in selectedFeatureNodes" :key="node.id" class="text-[11px] text-[var(--text-secondary)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                        {{ node.path.join(' > ') }}
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="text-[11px] text-[var(--text-muted)] mb-1">源文件 {{ selectedSourceFiles.length }}</div>
+                    <div class="space-y-1 max-h-[130px] overflow-auto">
+                      <div v-for="file in selectedSourceFiles" :key="file" class="text-[10px] text-[var(--text-secondary)] font-mono truncate bg-white border border-[var(--border-subtle)] rounded px-2 py-1" :title="file">
+                        {{ file }}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -376,9 +617,26 @@ async function submitTask() {
 </template>
 
 <style scoped>
+:deep(.el-dialog.scenario-config-dialog) {
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+:deep(.el-dialog.scenario-config-dialog .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 12px;
+}
+:deep(.el-dialog.scenario-config-dialog .el-dialog__footer) {
+  border-top: 1px solid var(--border-subtle);
+}
 .prompt-collapse :deep(.el-collapse-item__header) { height: auto !important; line-height: 1.5 !important; padding: 4px 0 !important; }
 .prompt-collapse :deep(.el-collapse-item__wrap) { border-bottom: none !important; }
 .prompt-collapse :deep(.el-collapse-item__content) { padding: 0 8px 8px !important; }
+.feature-tree :deep(.el-tree-node__content) {
+  height: 28px;
+}
 textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
 textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }

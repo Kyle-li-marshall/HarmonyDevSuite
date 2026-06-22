@@ -49,6 +49,17 @@ roles:
 
 A 9-role specialization pipeline that validates Android-to-KMP migration output with enforced quality gates. The team solves the single-agent failure mode where stages are skipped, boundaries blurred, or workspace state refresh omitted — each stage has a strict handoff contract and explicit pass/fail criteria.
 
+## Incremental Feature Tree Validation Scope
+
+If `source_analysis/feature_scope_selection.json` exists, validation must use it as the scope boundary. The validator must confirm that every selected leaf feature is either implemented and validated, or explicitly blocked with source-backed evidence.
+
+Validation must cover selected-scope completeness:
+
+- UI rendering and data-binding completeness for every selected leaf that has source-backed UI/data evidence.
+- Navigation, state, resource, API/data, and error behavior reachable from the selected subtree.
+- No unrelated sibling feature is required to pass, except shared dependencies needed by the selected scope.
+- Final reports must fail/block when an earlier migration report lists a selected-scope gap as remaining work but no remediation or accepted blocker exists.
+
 ## Workflow
 
 0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.

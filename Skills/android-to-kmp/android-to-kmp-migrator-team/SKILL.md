@@ -61,6 +61,18 @@ roles:
 
 This Teamskill implements a **C+B pattern** (Specialization Pipeline + Parallel Decomposition) for migrating Legacy Android codebases to Kotlin Multiplatform. The pipeline solves the failure mode where a single agent skips review/fix loops, blurs stage boundaries, and cannot enforce quality gates across a complex multi-stage migration.
 
+## Incremental Feature Tree Scope
+
+If `source_analysis/feature_scope_selection.json` is present, treat it as the scope boundary for the migration. The migrator must consume the selected path, expanded leaf features, source files, raw identifiers, and source sections from that file before changing code.
+
+Rules:
+
+- Implement only the selected leaves and the minimum shared contracts required for build/runtime correctness.
+- Do not broaden scope to sibling pages or unrelated feature dimensions unless a selected leaf depends on a shared contract.
+- Do not treat source-backed parsed fields as fake data. If a field exists in source evidence, it must be wired through analysis, state, UI binding, and validation when it is part of the selected feature.
+- Report unresolved feature-tree leaves as blockers with exact missing source evidence instead of silently skipping them.
+- Include the selected feature tree path and covered leaf count in the migration report.
+
 ## Workflow
 
 0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -35,6 +35,8 @@ export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pag
   api.get(`/tasks/${taskId}/stdout/${nodeId}`, { params: { page, page_size: pageSize } })
 export const getTaskArtifact = (taskId: string, artifactType: string) =>
   api.get(`/tasks/${taskId}/artifacts/${artifactType}`)
+export const getFeatureTreeSource = () =>
+  api.get<{ source_path: string; data: any }>('/tasks/feature-tree-source')
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)
@@ -53,6 +55,10 @@ export function createStdoutSSEUrl(taskId: string, nodeId: string) {
 
 export const getTaskProcesses = (taskId: string) => api.get<{ processes: ProcessInfo[] }>(`/tasks/${taskId}/processes`)
 export const killTaskProcess = (taskId: string) => api.post<{ killed: number[]; count: number }>(`/tasks/${taskId}/kill-process`)
+export const getTaskArtifacts = (taskId: string) => api.get<TaskArtifactsResponse>(`/tasks/${taskId}/artifacts`)
+export function createArtifactUrl(taskId: string, path: string) {
+  return `/api/tasks/${taskId}/artifacts/file?path=${encodeURIComponent(path)}`
+}
 
 // Skill editor APIs
 export const getSkills = () => api.get<any>('/skills')

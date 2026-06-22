@@ -1,12 +1,60 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
 import asyncio
+import json
+from pathlib import Path
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+FEATURE_TREE_SOURCE_PATH = Path("/Users/zhangpeiyu/Downloads/feature_tree(1).json")
+TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
+FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf"}
+DIR_ARTIFACT_SUFFIXES = {".framework", ".xcframework"}
+ARTIFACT_SUFFIXES = TEXT_ARTIFACT_SUFFIXES | FILE_ARTIFACT_SUFFIXES | DIR_ARTIFACT_SUFFIXES
+IGNORED_ARTIFACT_PARTS = {
+    ".git",
+    ".gradle",
+    ".idea",
+    ".kotlin",
+    ".opencode",
+    ".claude",
+    "node_modules",
+    "oh_modules",
+    "deriveddata",
+}
+
+KMP_ANALYZE_DELIVERABLES = (
+    (".a2c/kmp-migration/spec/prd.md", "PRD"),
+    (".a2c/kmp-migration/spec/plan.md", "Plan"),
+    (".a2c/kmp-migration/spec/design.md", "Design"),
+    (".a2c/kmp-migration/spec/verification.md", "Verification"),
+    (".a2c/kmp-migration/nodes/phase1/ui_tree.json", "UI Tree"),
+    (".a2c/kmp-migration/source_analysis/feature_scope_selection.json", "Feature scope"),
+)
+KMP_PREFLIGHT_DELIVERABLES = (
+    (".a2c/kmp-migration/orchestration-ledger.md", "Orchestration ledger"),
+    (".a2c/kmp-migration/input-inventory.md", "Input inventory"),
+    (".a2c/kmp-migration/scope-slicing-plan.json", "Scope slicing plan"),
+    (".a2c/kmp-migration/nodes/preflight/feature_tree.json", "Feature tree"),
+    (".a2c/kmp-migration/nodes/preflight/feature_scope_selection.json", "Feature scope"),
+    (".a2c/kmp-migration/nodes/preflight/scope_binding.json", "Scope binding"),
+    (".a2c/kmp-migration/source_analysis/feature_scope_selection.json", "Feature scope (legacy)"),
+    (".a2c/kmp-migration/source_analysis/scope_binding.json", "Scope binding (legacy)"),
+)
+KMP_MIGRATION_DELIVERABLES = (
+    (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
+)
+KMP_VALIDATION_DELIVERABLES = (
+    (".a2c/kmp-migration/reports/validation-report.md", "Validation report"),
+)
+KMP_FINAL_REPORT_DELIVERABLES = (
+    (".a2c/kmp-migration/final-report.md", "Final report"),
+    (".a2c/kmp-migration/reports/final-report.md", "Final report"),
+)
 
 
 def get_pipeline_service():
@@ -25,6 +73,199 @@ class PromptPreviewRequest(BaseModel):
     assets_output_path: str | None = None
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
     nodes: list[PipelineNode]
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _artifact_type(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".apk", ".aab", ".hap", ".har", ".ipa", ".so", ".klib"}:
+        return suffix.lstrip(".")
+    if suffix in {".framework", ".xcframework"}:
+        return "framework"
+    if suffix in {".md", ".txt", ".log"}:
+        return "text"
+    if suffix in {".json", ".json5", ".yaml", ".yml", ".xml", ".html"}:
+        return "data"
+    if suffix == ".pdf":
+        return "report"
+    return "file"
+
+
+def _artifact_platform(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".apk", ".aab"}:
+        return "android"
+    if suffix in {".hap", ".har"}:
+        return "harmony"
+    if suffix in {".ipa", ".framework", ".xcframework"}:
+        return "ios"
+    if suffix == ".so":
+        parts = {part.lower() for part in path.parts}
+        if {"harmonyapp", "ohos", "oh_modules"} & parts:
+            return "harmony"
+        if {"androidmain", "jnilibs"} & parts:
+            return "android"
+    return "common"
+
+
+def _artifact_payload(path: Path, target_root: Path, node_id: str, label: str, task_started_at: float | None) -> dict:
+    stat = path.stat()
+    is_directory = path.is_dir()
+    is_current = task_started_at is None or stat.st_mtime >= task_started_at - 1
+    return {
+        "node_id": node_id,
+        "label": label,
+        "path": path.relative_to(target_root).as_posix(),
+        "name": path.name,
+        "size": 0 if is_directory else stat.st_size,
+        "modified_at": stat.st_mtime,
+        "type": _artifact_type(path),
+        "platform": _artifact_platform(path),
+        "is_text": path.suffix.lower() in TEXT_ARTIFACT_SUFFIXES,
+        "is_directory": is_directory,
+        "origin": "current" if is_current else "existing",
+        "is_current": is_current,
+    }
+
+
+def _collect_explicit_files(
+    target_root: Path,
+    node_id: str,
+    files_to_collect: tuple[tuple[str, str], ...],
+    task_started_at: float | None,
+) -> list[dict]:
+    items = []
+    for rel_path, label in files_to_collect:
+        path = target_root / rel_path
+        if path.is_file() and path.suffix.lower() in ARTIFACT_SUFFIXES and _is_inside(path, target_root):
+            items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+    return items
+
+
+def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task_started_at: float | None) -> list[dict]:
+    if not root.exists():
+        return []
+    items = []
+    for path in sorted(root.rglob("*")):
+        if len(items) >= 200:
+            break
+        if not path.is_file():
+            continue
+        if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
+            continue
+        if path.suffix.lower() not in ARTIFACT_SUFFIXES or not _is_inside(path, target_root):
+            continue
+        items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+    return items
+
+
+def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: float | None) -> list[dict]:
+    items = []
+    for path in sorted(target_root.rglob("*")):
+        if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
+            continue
+        rel_text = path.relative_to(target_root).as_posix()
+        suffix = path.suffix.lower()
+        is_build_file = (
+            path.is_file()
+            and (
+                (suffix in {".apk", ".aab"} and "/build/outputs/" in f"/{rel_text}")
+                or (suffix in {".hap", ".har", ".so"} and ("harmonyApp/" in rel_text or rel_text.startswith("harmonyApp/")))
+                or (suffix == ".hap" and ("/build/default/outputs/" in f"/{rel_text}" or "/build/outputs/" in f"/{rel_text}"))
+                or suffix == ".ipa"
+            )
+        )
+        is_build_dir = (
+            path.is_dir()
+            and suffix in DIR_ARTIFACT_SUFFIXES
+            and ("/build/bin/" in f"/{rel_text}" or "/build/xcode-frameworks/" in f"/{rel_text}")
+        )
+        if (is_build_file or is_build_dir) and _is_inside(path, target_root):
+            items.append(_artifact_payload(path, target_root, node_id, "Build output", task_started_at))
+    return items
+
+
+def _artifact_node_dirs(target_root: Path) -> dict[str, list[tuple[Path, str]]]:
+    base = target_root / ".a2c" / "kmp-migration"
+    return {
+        "feature-scope": [(base / "nodes" / "preflight", "Pre-flight"), (base / "source_analysis", "Feature scope")],
+        "scope-bind": [(base / "nodes" / "preflight", "Scope binding"), (base / "source_analysis", "Scope binding")],
+        "diff-analyze": [(base / "nodes" / "phase1", "Analysis")],
+        "analyze": [(base / "nodes" / "phase1", "Analysis")],
+        "phase1-analyze": [(base / "nodes" / "phase1", "Analysis")],
+        "incremental-migrate": [(base / "nodes" / "phase2", "Migration")],
+        "migrate": [(base / "nodes" / "phase2", "Migration")],
+        "phase2-migrate": [(base / "nodes" / "phase2", "Migration")],
+        "validate": [(base / "nodes" / "phase3", "Validation"), (base / "logs", "Logs")],
+        "phase3-validate": [(base / "nodes" / "phase3", "Validation"), (base / "logs", "Logs")],
+        "report": [(base / "reports", "Reports")],
+        "phase4-report": [(base / "reports", "Reports")],
+    }
+
+
+def _dedupe_artifacts(items: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    unique = []
+    for item in items:
+        path = item.get("path")
+        if path in seen:
+            continue
+        seen.add(path)
+        unique.append(item)
+    return unique
+
+
+def _build_task_artifacts(task: TaskExecution) -> dict:
+    target_root = Path(task.target_project_path).expanduser().resolve()
+    result: dict[str, list[dict]] = {node.id: [] for node in task.pipeline.nodes}
+    task_started_at = task.started_at.timestamp() if task.started_at else None
+    dirs_by_node = _artifact_node_dirs(target_root)
+
+    for node in task.pipeline.nodes:
+        if node.id == "feature-scope":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at))
+        if node.id == "scope-bind":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at))
+        if node.id in {"diff-analyze", "analyze", "phase1-analyze"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_ANALYZE_DELIVERABLES, task_started_at))
+        if node.id in {"incremental-migrate", "migrate", "phase2-migrate"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at))
+        if node.id in {"validate", "phase3-validate"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at))
+        if node.id in {"report", "phase4-report"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at))
+        for root, label in dirs_by_node.get(node.id, []):
+            result[node.id].extend(_collect_files(root, target_root, node.id, label, task_started_at))
+
+    return {
+        "task_id": task.id,
+        "target_root": str(target_root),
+        "started_at": task.started_at.isoformat() if task.started_at else None,
+        "artifacts": {node_id: _dedupe_artifacts(items) for node_id, items in result.items()},
+    }
+
+
+@router.get("/feature-tree-source")
+async def get_feature_tree_source():
+    """Return the currently hardcoded feature tree used by the KMP incremental scope picker."""
+    if not FEATURE_TREE_SOURCE_PATH.is_file():
+        raise HTTPException(status_code=404, detail=f"Feature tree not found: {FEATURE_TREE_SOURCE_PATH}")
+    try:
+        data = json.loads(FEATURE_TREE_SOURCE_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"Invalid feature tree JSON: {e}") from e
+    return {
+        "source_path": str(FEATURE_TREE_SOURCE_PATH),
+        "data": data,
+    }
 
 
 @router.post("", response_model=TaskExecution)
@@ -161,6 +402,35 @@ async def get_processes(task_id: str, ps: PipelineService = Depends(get_pipeline
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     processes = ps.get_processes(task_id)
     return {"processes": [p.model_dump(mode="json") for p in processes]}
+
+
+@router.get("/{task_id}/artifacts")
+async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    target_root = Path(task.target_project_path).expanduser()
+    if not target_root.is_dir():
+        raise HTTPException(status_code=404, detail="Target project path not found")
+    return _build_task_artifacts(task)
+
+
+@router.get("/{task_id}/artifacts/file")
+async def get_task_artifact_file(
+    task_id: str,
+    path: str = Query(...),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    target_root = Path(task.target_project_path).expanduser().resolve()
+    file_path = (target_root / path).resolve()
+    if not _is_inside(file_path, target_root):
+        raise HTTPException(status_code=400, detail="Artifact path escapes target project")
+    if not file_path.exists() or file_path.is_dir():
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+    return FileResponse(str(file_path), filename=file_path.name)
 
 
 @router.post("/{task_id}/kill-process")

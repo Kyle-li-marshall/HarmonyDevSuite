@@ -5,8 +5,8 @@ import { getAgentStatusAll, installAgent, validateAgent } from '../api'
 import type { AgentStatus, CodingAgentType } from '../types'
 
 const agentStatuses = ref<AgentStatus[]>([])
-const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, claude: false })
-const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, claude: false })
+const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false, claude: false })
+const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false, claude: false })
 
 const emit = defineEmits<{
   (e: 'select', agentType: CodingAgentType): void
@@ -26,6 +26,7 @@ async function refreshStatus() {
     agentStatuses.value = [
       { agent_type: 'opencode', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
       { agent_type: 'jiuwenswarm', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
+      { agent_type: 'deveco-coder', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
       { agent_type: 'claude', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
     ]
   }

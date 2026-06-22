@@ -1088,6 +1088,25 @@ class AgentRunner:
         except Exception:
             pass
 
+    @staticmethod
+    def _agent_execution_dir(android_path: str, target_path: str) -> str:
+        """Choose an execution root that contains both source and target projects.
+
+        OpenCode treats absolute paths outside --dir as external_directory and may
+        pause for interactive approval. Running from a common project parent keeps
+        the Android source readable while preserving absolute target paths.
+        """
+        try:
+            android_root = Path(android_path).expanduser().resolve()
+            target_root = Path(target_path).expanduser().resolve()
+            common = Path(os.path.commonpath([str(android_root), str(target_root)]))
+        except Exception:
+            return target_path
+
+        if str(common) in {"/", ""}:
+            return target_path
+        return str(common)
+
     def build_e2e_prompt(self, nodes: list, android_path: str, target_path: str, output_path: str) -> str:
         """Build E2E prompt — concise version that relies on auto-loaded skills."""
         # Flatten loop nodes to get all skills
@@ -1100,6 +1119,24 @@ class AgentRunner:
                 flat_nodes.append(node)
 
         skill_names = [n.skill for n in flat_nodes if n.skill]
+        has_feature_scope = any(n.id == "feature-scope" for n in flat_nodes)
+        is_kmp_migration = any(
+            n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"}
+            for n in flat_nodes
+        )
+        use_kmp_orchestrator = is_kmp_migration
+        if use_kmp_orchestrator and "kmp-migration-orchestrator" not in skill_names:
+            skill_names.insert(0, "kmp-migration-orchestrator")
+        skill_names = list(dict.fromkeys(skill_names))
+        needs_feature_tree_output = any(
+            n.skill == "android-source-analysis" or n.id == "e2e-case-gen"
+            for n in flat_nodes
+        )
+        needs_test_intents_output = any(
+            n.skill == "app-testcase-design"
+            or n.id in {"e2e-case-gen", "e2e-case-run", "e2e-report"}
+            for n in flat_nodes
+        )
 
         prompt_parts = []
         prompt_parts.append("=" * 60)
@@ -1111,6 +1148,100 @@ class AgentRunner:
         if output_path:
             prompt_parts.append(f"Output directory: {output_path}")
         prompt_parts.append("")
+
+        if use_kmp_orchestrator:
+            kmp_artifact_root = f"{target_path}/.a2c/kmp-migration"
+            prompt_parts.append("KMP ORCHESTRATOR CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("This incremental Android-to-KMP pipeline MUST use /kmp-migration-orchestrator as the governing migration contract.")
+            prompt_parts.append("Do not treat the visible pipeline nodes as independent ad hoc steps; treat them as UI-visible phases of the orchestrator workflow.")
+            prompt_parts.append("")
+            prompt_parts.append("Phase mapping:")
+            prompt_parts.append("  - Step [feature-scope] = Orchestrator Pre-Flight feature-tree scope normalization")
+            prompt_parts.append("  - Step [scope-bind] = deterministic source scope binding before Phase 1")
+            prompt_parts.append("  - Step [android-project-analyst-team] / [diff-analyze] = scoped Orchestrator Phase 1 source analysis and parity contracts")
+            prompt_parts.append("  - Step [android-to-kmp-migrator-team] / [incremental-migrate] = Orchestrator Phase 2 KMP implementation")
+            prompt_parts.append("  - Step [kmp-test-validator-team] / [validate] = scoped fast validation, then optional full validation when required")
+            prompt_parts.append("  - Step [report] = Orchestrator Phase 4 final report and remaining-gap gate")
+            prompt_parts.append("")
+            prompt_parts.append("Before completing pre-flight and before every phase transition, apply the orchestrator references when present:")
+            prompt_parts.append("  references/artifact-contract.md, references/feature-tree-scope.md, references/phase-gates.md,")
+            prompt_parts.append("  references/gate-enforcement.md, references/ui-tree-handoff.md, and references/parity-contract.md.")
+            prompt_parts.append("")
+            prompt_parts.append("Canonical KMP artifact root:")
+            prompt_parts.append(f"  {kmp_artifact_root}")
+            prompt_parts.append("The task output directory may be used as a platform mirror, but KMP orchestration artifacts and gate evidence must be written under the canonical root.")
+            prompt_parts.append("")
+
+        if has_feature_scope:
+            prompt_parts.append("FEATURE SCOPE MOCK NODE:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("This pipeline includes Step [feature-scope], a mocked application feature analysis / selection node.")
+            prompt_parts.append("Do NOT regenerate the application feature tree from source in this step.")
+            prompt_parts.append("Use this hardcoded feature tree JSON as the feature inventory input:")
+            prompt_parts.append("  /Users/zhangpeiyu/Downloads/feature_tree(1).json")
+            prompt_parts.append("The UI may append a FEATURE TREE SELECTION section to this prompt; if present, use that selected scope.")
+            prompt_parts.append("")
+            prompt_parts.append("The feature tree may have variable depth. Treat any node without children as a selectable leaf feature,")
+            prompt_parts.append("and preserve each selected node's path, raw_identifier, source_file/source_files, and source_section when available.")
+            prompt_parts.append("")
+            prompt_parts.append("If no UI selection is provided, choose a small incremental demo scope:")
+            prompt_parts.append("  - Prefer the first non-leaf page under the hardcoded feature tree.")
+            prompt_parts.append("  - Otherwise choose the first non-leaf node with no more than 30 descendant leaf features.")
+            prompt_parts.append("  - If neither exists, choose the first leaf feature.")
+            prompt_parts.append("")
+            prompt_parts.append("Write the resolved selection contract to:")
+            prompt_parts.append(f"  {output_path}/source_analysis/feature_scope_selection.json")
+            if use_kmp_orchestrator:
+                prompt_parts.append("Also write the same resolved selection contract to the orchestrator pre-flight artifact path:")
+                prompt_parts.append(f"  {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                prompt_parts.append("Copy or reference the hardcoded feature tree at:")
+                prompt_parts.append(f"  {target_path}/.a2c/kmp-migration/nodes/preflight/feature_tree.json")
+            prompt_parts.append("The JSON MUST include: featureTreePath, selectedPath, selectionMode, expandedFeatures,")
+            prompt_parts.append("sourceFiles, featureCount, and notes. Downstream KMP analysis, migration, validation,")
+            prompt_parts.append("and test generation MUST use this file as the in-scope boundary.")
+            prompt_parts.append("")
+
+        if use_kmp_orchestrator:
+            scope_binding_path = f"{target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json"
+            prompt_parts.append("STRICT SCOPED INCREMENTAL EXECUTION:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("This is an incremental page/feature migration, not a full-project migration.")
+            prompt_parts.append("The platform pre-flight may materialize a deterministic scope binding artifact at:")
+            prompt_parts.append(f"  {scope_binding_path}")
+            prompt_parts.append("If that file exists, it is the hard execution boundary for Phase 1, Phase 2, and Phase 3.")
+            prompt_parts.append("")
+            prompt_parts.append("Phase 1 may inspect only:")
+            prompt_parts.append("  - files listed in scope_binding.json.sourceFiles")
+            prompt_parts.append("  - direct parent navigation/shell files listed in scope_binding.json.parentRoutes or uiOwners")
+            prompt_parts.append("  - direct adapter/item/layout, ViewModel, repository/API, and resource dependencies listed in scope_binding.json")
+            prompt_parts.append("  - a newly discovered direct dependency only when the report records the exact source evidence and reason")
+            prompt_parts.append("Do not scan or migrate unrelated sibling pages just because they share the same parent feature-tree node.")
+            prompt_parts.append("")
+            prompt_parts.append("Phase 2 must implement only selected feature leaves plus required ancestor shell/context from scope_binding.json.")
+            prompt_parts.append("Phase 3 defaults to fast scoped validation: static diagnostics, common/source-set compile checks, target module build, and scoped fidelity audit.")
+            prompt_parts.append("Full Android/iOS/HarmonyOS validation is required only when the scope changed shared platform wiring, final completion is being claimed, or a gate explicitly requires it.")
+            prompt_parts.append("")
+
+            prompt_parts.append("HARMONYOS HAP PACKAGING GATE:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("When the target contains `harmonyApp`, Phase 3 must attempt HarmonyOS packaging after KMP publish when the required tools are available.")
+            prompt_parts.append("Required order:")
+            prompt_parts.append("  1. Run the relevant Gradle publish task, for example `./gradlew :composeApp:publishDebugBinariesToHarmonyApp`, when it exists.")
+            prompt_parts.append("  2. Run HAP packaging from the HarmonyOS app directory using `./hvigorw assembleHap`, `hvigorw assembleHap`, or `hvigor assembleHap`, whichever is available.")
+            prompt_parts.append("  3. Collect produced `.hap` files from `harmonyApp/**/build/**/outputs/**/*.hap` or equivalent output directories.")
+            prompt_parts.append("If HAP packaging cannot run, write an explicit `hap_packaging_status: BLOCKED` or `SKIPPED_WITH_REASON` entry in validation and final reports with the exact missing prerequisite: hvigor/hvigorw, DevEco SDK, signing config, Node/npm runtime, or HarmonyOS SDK.")
+            prompt_parts.append("Do not claim HarmonyOS package validation is complete when `harmonyApp` exists but HAP packaging was not attempted or not explained.")
+            prompt_parts.append("")
+
+        if "android-to-kmp-migrator-team" in skill_names or "kmp-test-validator-team" in skill_names:
+            prompt_parts.append("KMP QUALITY GATES FROM ZPY FIXES:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("App shell fidelity is a hard gate. If the Android source has custom drawer/header/menu, root fragment host, player holder/bottom sheet/mini-player, CoordinatorLayout/AppBarLayout/collapsing toolbar, tabs/ViewPager, or source-specific toolbar/search behavior, the KMP app shell must preserve those landmarks before feature slices are marked complete.")
+            prompt_parts.append("Do not accept a generic Material3 app shell (ModalNavigationDrawer, simple TopAppBar, static menu items, no player holder/bottom sheet) as faithful when the source shell is custom. Mark it partial and remediate.")
+            prompt_parts.append("A selected feature or slice is not completed merely because placeholder UI compiles. If its data/logic/player/persistence path is still Stub/empty/default, mark that feature/slice blocked or partial and explain the missing implementation.")
+            prompt_parts.append("Validation must compare reports against the actual target tree. If reports claim implemented files/features that are absent, or the target mostly contains StubRepository/emptyList/default data, write project_status: partial and do not claim completion.")
+            prompt_parts.append("")
 
         prompt_parts.append("EXECUTION PIPELINE (follow this order):")
         prompt_parts.append("-" * 40)
@@ -1156,13 +1287,30 @@ class AgentRunner:
         prompt_parts.append("OUTPUT REQUIREMENTS:")
         prompt_parts.append("-" * 40)
         prompt_parts.append(f"  ★ Your output directory: {output_path}")
-        prompt_parts.append("  ★ ALL generated files MUST be written to this directory ONLY.")
-        prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./source_analysis/, ./test_pipeline_outputs/).")
+        if use_kmp_orchestrator:
+            prompt_parts.append(f"  ★ Canonical KMP orchestration artifacts MUST be written under: {target_path}/.a2c/kmp-migration")
+            prompt_parts.append("  ★ The task output directory is only for platform-visible mirrors and legacy task artifacts.")
+            prompt_parts.append("  ★ Do NOT write to stale shared locations (e.g. ./source_analysis/, ./test_pipeline_outputs/ outside this task, ./testcase_design/, ./test_report/).")
+        else:
+            prompt_parts.append("  ★ ALL generated files MUST be written to this directory ONLY.")
+            prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./source_analysis/, ./test_pipeline_outputs/).")
         prompt_parts.append("")
         prompt_parts.append("  Per-step output paths:")
         for i, node in enumerate(flat_nodes, 1):
             marker = node.skill or node.id
-            if node.skill == "android-source-analysis":
+            if node.id == "feature-scope":
+                prompt_parts.append(f"    Step {i} [{marker}]:")
+                prompt_parts.append(f"      - input: existing feature_tree.json")
+                prompt_parts.append(f"      - output: {output_path}/source_analysis/feature_scope_selection.json")
+                if use_kmp_orchestrator:
+                    prompt_parts.append(f"      - canonical: {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+            elif node.id == "scope-bind":
+                prompt_parts.append(f"    Step {i} [{marker}]:")
+                prompt_parts.append(f"      - input: {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                prompt_parts.append(f"      - output: {output_path}/source_analysis/scope_binding.json")
+                if use_kmp_orchestrator:
+                    prompt_parts.append(f"      - canonical: {target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json")
+            elif node.skill == "android-source-analysis":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
             elif node.skill == "app-testcase-design":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/testcase_design/test_intents.json")
@@ -1173,15 +1321,39 @@ class AgentRunner:
             elif node.id == "e2e-case-run" or node.id == "e2e-report":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/test_report/")
         prompt_parts.append("")
-        prompt_parts.append("  1. feature_tree.json MUST be saved at:")
-        prompt_parts.append(f"     {output_path}/source_analysis/feature_tree.json")
-        prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/source_analysis'")
-        prompt_parts.append("")
-        prompt_parts.append("  2. test_intents.json MUST be saved at:")
-        prompt_parts.append(f"     {output_path}/testcase_design/test_intents.json")
-        prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
-        prompt_parts.append("")
-        prompt_parts.append("  3. All test intents (test_intents.json) MUST be written in Chinese (中文).")
+        output_item_no = 1
+        if needs_feature_tree_output:
+            prompt_parts.append(f"  {output_item_no}. feature_tree.json MUST be saved at:")
+            prompt_parts.append(f"     {output_path}/source_analysis/feature_tree.json")
+            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/source_analysis'")
+            prompt_parts.append("")
+            output_item_no += 1
+        if has_feature_scope:
+            prompt_parts.append(f"  {output_item_no}. feature_scope_selection.json MUST be saved at:")
+            prompt_parts.append(f"     {output_path}/source_analysis/feature_scope_selection.json")
+            if use_kmp_orchestrator:
+                prompt_parts.append("     and:")
+                prompt_parts.append(f"     {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+            prompt_parts.append("     This file is the authoritative scope contract for all later KMP incremental migration steps.")
+            prompt_parts.append("")
+            output_item_no += 1
+        if any(n.id == "scope-bind" for n in flat_nodes):
+            prompt_parts.append(f"  {output_item_no}. scope_binding.json MUST be saved at:")
+            prompt_parts.append(f"     {output_path}/source_analysis/scope_binding.json")
+            if use_kmp_orchestrator:
+                prompt_parts.append("     and:")
+                prompt_parts.append(f"     {target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json")
+            prompt_parts.append("     Later KMP analysis, migration, and validation MUST treat this as the hard scoped execution boundary.")
+            prompt_parts.append("")
+            output_item_no += 1
+        if needs_test_intents_output:
+            prompt_parts.append(f"  {output_item_no}. test_intents.json MUST be saved at:")
+            prompt_parts.append(f"     {output_path}/testcase_design/test_intents.json")
+            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
+            prompt_parts.append("")
+            output_item_no += 1
+            prompt_parts.append(f"  {output_item_no}. All test intents (test_intents.json) MUST be written in Chinese (中文).")
+            prompt_parts.append("")
         prompt_parts.append("")
         prompt_parts.append("⚠ CRITICAL — DO NOT READ OLD ARTIFACTS:")
         prompt_parts.append("-" * 40)
@@ -1228,32 +1400,306 @@ class AgentRunner:
 
     def _detect_skill(self, text: str, known_skills: list) -> str | None:
         """Detect skill activation from AI text output or tool_use events."""
-        # Strategy 1: Explicit marker ▶ [SKILL:name] or [SKILL:name]
-        match = re.search(r'\[SKILL:([a-zA-Z0-9_-]+)\]', text)
+        tool_match = re.search(r'\[tool_use\]\s*(\{.*\})\s*$', text.strip())
+        if tool_match:
+            try:
+                event = json.loads(tool_match.group(1))
+                part = event.get("part") or {}
+                state = part.get("state") or {}
+                tool_name = part.get("tool")
+                skill_name = (state.get("input") or {}).get("name")
+                if tool_name == "skill" and skill_name in known_skills:
+                    return skill_name
+            except Exception:
+                pass
+
+        # Only accept an explicit standalone progress marker. OpenCode may echo the
+        # full prompt or print duplicate-skill warnings that include skill names;
+        # loose matching here causes nodes to be marked complete without execution.
+        match = re.search(r'^(?:\[[^\]]+\]\s*)?(?:[│|]\s*)?▶\s*\[SKILL:([a-zA-Z0-9_-]+)\]', text.strip())
         if match:
             skill = match.group(1)
             if skill in known_skills:
                 return skill
 
-        # Strategy 2: Tool use events — "🔧 skill: {"name": "skill-name"}"
-        # This is the primary detection method for opencode tool_use events
-        tool_skill_match = re.search(r'skill.*?"name"\s*:\s*"([a-zA-Z0-9_-]+)"', text)
-        if tool_skill_match:
-            skill = tool_skill_match.group(1)
-            if skill in known_skills:
-                return skill
-
-        # Strategy 3: Common activation phrases
-        for skill in known_skills:
-            patterns = [
-                rf'(?:activating|loading|using|starting|executing|running)\s+(?:the\s+)?(?:skill\s+)?["\']?{re.escape(skill)}["\']?',
-                rf'/{re.escape(skill)}\b',
-            ]
-            for pattern in patterns:
-                if re.search(pattern, text, re.IGNORECASE):
-                    return skill
-
         return None
+
+    @staticmethod
+    def _feature_selection_block(prompt: str) -> str:
+        marker = "FEATURE TREE SELECTION (UI SELECTED SCOPE):"
+        idx = prompt.find(marker)
+        if idx < 0:
+            return ""
+        return prompt[idx:].strip()
+
+    @staticmethod
+    def _parse_feature_selection(prompt: str | None) -> dict | None:
+        if not prompt:
+            return None
+        block = AgentRunner._feature_selection_block(prompt)
+        if not block:
+            return None
+        match = re.search(r"```json\s*(.*?)\s*```", block, re.S)
+        raw = match.group(1) if match else block.split(":", 1)[-1].strip()
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def _materialize_feature_scope_selection(self, target_path: str, output_path: str, custom_prompt: str | None) -> dict | None:
+        selection = self._parse_feature_selection(custom_prompt)
+        if not selection:
+            return None
+
+        source_tree = Path("/Users/zhangpeiyu/Downloads/feature_tree(1).json")
+        task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
+        preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
+        legacy_scope_dir = Path(target_path) / ".a2c" / "kmp-migration" / "source_analysis"
+        preflight_dir.mkdir(parents=True, exist_ok=True)
+        legacy_scope_dir.mkdir(parents=True, exist_ok=True)
+        if task_scope_dir:
+            task_scope_dir.mkdir(parents=True, exist_ok=True)
+
+        selection.setdefault("featureTreePath", str(source_tree))
+        selection.setdefault("selectionMode", "ui-multi-select")
+        selection.setdefault("notes", [])
+        if isinstance(selection["notes"], list):
+            selection["notes"].append("Materialized by SUITE feature-scope mock node before LLM analysis.")
+
+        selection_text = json.dumps(selection, ensure_ascii=False, indent=2)
+        written = []
+        for path in [
+            task_scope_dir / "feature_scope_selection.json" if task_scope_dir else None,
+            preflight_dir / "feature_scope_selection.json",
+            legacy_scope_dir / "feature_scope_selection.json",
+        ]:
+            if path is None:
+                continue
+            path.write_text(selection_text + "\n", encoding="utf-8")
+            written.append(str(path))
+
+        if source_tree.is_file():
+            feature_tree_text = source_tree.read_text(encoding="utf-8")
+            (preflight_dir / "feature_tree.json").write_text(feature_tree_text, encoding="utf-8")
+            written.append(str(preflight_dir / "feature_tree.json"))
+
+        return {
+            "selection": selection,
+            "written": written,
+            "feature_count": selection.get("featureCount") or len(selection.get("expandedFeatures") or []),
+        }
+
+    @staticmethod
+    def _rel_source_file(value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        marker = "/app/src/"
+        if marker in value:
+            return "app/src/" + value.split(marker, 1)[1]
+        if value.startswith("app/src/"):
+            return value
+        return value
+
+    @staticmethod
+    def _classify_scope_file(rel_path: str) -> str:
+        lower = rel_path.lower()
+        name = Path(rel_path).name.lower()
+        if "/res/" in lower:
+            return "resources"
+        if "adapter" in lower or "viewholder" in lower or "holder" in lower or "/item/" in lower:
+            return "adapterOwners"
+        if "viewmodel" in lower or name.endswith("vm.kt") or name.endswith("vm.java"):
+            return "viewModels"
+        if "repository" in lower or "manager" in lower or "service" in lower or "database" in lower or "dao" in lower:
+            return "repositories"
+        if "fragment" in lower or "activity" in lower or "screen" in lower or "ui" in lower:
+            return "uiOwners"
+        return "supportingFiles"
+
+    @staticmethod
+    def _source_file_exists(android_root: Path, rel_path: str) -> bool:
+        try:
+            return (android_root / rel_path).is_file()
+        except Exception:
+            return False
+
+    def _build_scope_binding(self, android_path: str, selection: dict) -> dict:
+        android_root = Path(android_path).expanduser()
+        files: set[str] = set()
+        raw_identifiers: list[dict] = []
+
+        for rel in selection.get("sourceFiles") or []:
+            normalized = self._rel_source_file(rel)
+            if normalized:
+                files.add(normalized)
+
+        for feature in selection.get("expandedFeatures") or []:
+            if not isinstance(feature, dict):
+                continue
+            normalized = self._rel_source_file(feature.get("source_file"))
+            if normalized:
+                files.add(normalized)
+            for rel in feature.get("source_files") or []:
+                normalized = self._rel_source_file(rel)
+                if normalized:
+                    files.add(normalized)
+            raw = feature.get("raw_identifier")
+            if raw:
+                raw_identifiers.append({
+                    "path": feature.get("path"),
+                    "name": feature.get("name"),
+                    "rawIdentifier": raw,
+                    "sourceFile": normalized,
+                })
+
+        grouped: dict[str, list[str]] = {
+            "uiOwners": [],
+            "adapterOwners": [],
+            "viewModels": [],
+            "repositories": [],
+            "resources": [],
+            "supportingFiles": [],
+        }
+        missing: list[str] = []
+        for rel in sorted(files):
+            grouped[self._classify_scope_file(rel)].append(rel)
+            if not self._source_file_exists(android_root, rel):
+                missing.append(rel)
+
+        selected_paths = selection.get("selectedPaths") or []
+        ancestor_context = selection.get("ancestorContext") or []
+        expanded = selection.get("expandedFeatures") or []
+        feature_count = selection.get("featureCount") or len(expanded)
+        try:
+            feature_count_num = int(feature_count)
+        except Exception:
+            feature_count_num = len(expanded)
+        broad_scope = feature_count_num > 30
+
+        parent_routes = []
+        for path in ancestor_context:
+            if isinstance(path, str):
+                parent_routes.append({"path": path, "reason": "ancestorContext from selected feature tree path"})
+
+        selected_leaf_paths = []
+        for feature in expanded:
+            if isinstance(feature, dict) and feature.get("path"):
+                selected_leaf_paths.append(feature["path"])
+
+        binding = {
+            "schemaVersion": "1.0",
+            "source": "HarmonyAINativeSUITE scope-bind node",
+            "selectedPaths": selected_paths,
+            "selectedLeafPaths": selected_leaf_paths,
+            "ancestorContext": ancestor_context,
+            "featureCount": feature_count_num,
+            "scopeMode": "too_broad_review_recommended" if broad_scope else "focused_incremental",
+            "sourceFiles": sorted(files),
+            "parentRoutes": parent_routes,
+            "rawIdentifiers": raw_identifiers,
+            "outOfScope": [
+                "Unselected sibling pages/features under the same parent tree node",
+                "Playback/download/settings/search/detail flows unless listed in selectedLeafPaths or required as direct dependency",
+                "Full-project migration and full-project SPEC generation",
+            ],
+            "phase1AllowedReads": {
+                "primaryFiles": sorted(files),
+                "allowedExpansion": [
+                    "direct parent navigation/shell owner",
+                    "direct adapter/ViewHolder/item layout dependency",
+                    "direct ViewModel/repository/API dependency",
+                    "direct resource referenced by an in-scope source file",
+                ],
+                "expansionRule": "Any expansion must cite source evidence and be written back into scope_binding.json or Phase 1 gate-audit.md.",
+            },
+            "phase2ImplementationBoundary": {
+                "mustImplement": "selectedLeafPaths plus required ancestor page/navigation/container context",
+                "mustNotImplement": "unselected sibling feature leaves unless a direct dependency is proven",
+                "statusRequiredForEveryLeaf": ["implemented", "reused_existing", "blocked", "out_of_scope", "accepted_difference"],
+            },
+            "phase3ValidationBoundary": {
+                "defaultMode": "fast_scoped_validation",
+                "requiredChecks": [
+                    "static diagnostics for changed KMP files",
+                    "common/source-set compile checks when available",
+                    "target module build affected by the slice",
+                    "HarmonyOS publish plus HAP packaging when harmonyApp and hvigor/hvigorw are available",
+                    "scoped fidelity audit against ui_tree/ui_parity/logic contracts",
+                ],
+                "fullValidationTriggers": [
+                    "shared platform wiring changed",
+                    "final complete migration status is claimed",
+                    "platform-specific actuals or packaging changed",
+                    "harmonyApp exists and HAP packaging status is not yet recorded",
+                ],
+            },
+            **grouped,
+            "missingSourceFiles": missing,
+            "notes": [
+                "Generated before LLM execution to prevent full-project wandering.",
+                "Use this file as the hard boundary for scoped incremental KMP migration.",
+            ],
+        }
+        if broad_scope:
+            binding["notes"].append(
+                "Selected scope expands to more than 30 feature leaves; consider narrowing selected pages before claiming a fast incremental run."
+            )
+        return binding
+
+    def _materialize_scope_binding(self, android_path: str, target_path: str, output_path: str) -> dict | None:
+        preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
+        selection_path = preflight_dir / "feature_scope_selection.json"
+        if not selection_path.is_file():
+            return None
+
+        selection = json.loads(selection_path.read_text(encoding="utf-8"))
+        if not isinstance(selection, dict):
+            return None
+
+        binding = self._build_scope_binding(android_path, selection)
+        binding_text = json.dumps(binding, ensure_ascii=False, indent=2)
+        task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
+        legacy_scope_dir = Path(target_path) / ".a2c" / "kmp-migration" / "source_analysis"
+        preflight_dir.mkdir(parents=True, exist_ok=True)
+        legacy_scope_dir.mkdir(parents=True, exist_ok=True)
+        if task_scope_dir:
+            task_scope_dir.mkdir(parents=True, exist_ok=True)
+
+        written = []
+        for path in [
+            task_scope_dir / "scope_binding.json" if task_scope_dir else None,
+            preflight_dir / "scope_binding.json",
+            legacy_scope_dir / "scope_binding.json",
+        ]:
+            if path is None:
+                continue
+            path.write_text(binding_text + "\n", encoding="utf-8")
+            written.append(str(path))
+
+        return {
+            "binding": binding,
+            "written": written,
+            "feature_count": binding.get("featureCount", 0),
+            "source_file_count": len(binding.get("sourceFiles") or []),
+            "scope_mode": binding.get("scopeMode"),
+        }
+
+    def _apply_custom_prompt(self, generated_prompt: str, custom_prompt: str | None, output_path: str) -> str:
+        if not custom_prompt or custom_prompt.strip() == generated_prompt.strip():
+            return generated_prompt
+
+        selection_block = self._feature_selection_block(custom_prompt)
+        if selection_block:
+            # The UI preview prompt is built before task creation, so it cannot know
+            # the final task-specific output directory. Rebuild the canonical prompt
+            # with the real output_path and append only the user's selected scope.
+            return f"{generated_prompt}\n\n{selection_block}"
+
+        return self._fix_output_paths(custom_prompt, output_path)
 
     @staticmethod
     def _fix_output_paths(prompt: str, output_path: str) -> str:
@@ -1330,9 +1776,11 @@ class AgentRunner:
 
         # Real E2E execution
         ts = self._ts
+        execution_dir = self._agent_execution_dir(android_path, target_path)
         yield f"[{ts()}] ═══ E2E PIPELINE START ═══"
         yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
         yield f"[{ts()}] Agent path: {agent_path}"
+        yield f"[{ts()}] Agent execution dir: {execution_dir}"
         yield f"[{ts()}] Android: {android_path}"
         yield f"[{ts()}] Target: {target_path}"
         yield f"[{ts()}] Output: {output_path}"
@@ -1356,6 +1804,54 @@ class AgentRunner:
             os.makedirs(os.path.join(output_path, "test_report"), exist_ok=True)
             yield f"[{ts()}] ✓ Task output dirs created at: {output_path}"
 
+        agent_nodes = nodes
+        has_feature_scope_node = any(node.id == "feature-scope" for node in nodes)
+        if has_feature_scope_node:
+            try:
+                materialized = await asyncio.to_thread(
+                    self._materialize_feature_scope_selection,
+                    target_path,
+                    output_path,
+                    custom_prompt,
+                )
+            except Exception as e:
+                materialized = None
+                yield f"[{ts()}] ⚠ Feature scope mock could not be materialized by platform: {e}"
+
+            if materialized:
+                yield "__SKILL__:feature-scope"
+                yield f"[{ts()}] Feature scope mock materialized by platform ({materialized.get('feature_count', 0)} features)"
+                for path in materialized.get("written", []):
+                    yield f"[{ts()}]   wrote: {path}"
+                agent_nodes = [node for node in nodes if node.id != "feature-scope"]
+                yield f"[{ts()}] Skipping LLM execution for feature-scope; next pre-flight node starts at scope-bind/diff-analyze"
+
+        has_scope_bind_node = any(node.id == "scope-bind" for node in nodes)
+        if has_scope_bind_node:
+            try:
+                scope_bound = await asyncio.to_thread(
+                    self._materialize_scope_binding,
+                    android_path,
+                    target_path,
+                    output_path,
+                )
+            except Exception as e:
+                scope_bound = None
+                yield f"[{ts()}] ⚠ Scope binding could not be materialized by platform: {e}"
+
+            if scope_bound:
+                yield "__SKILL__:scope-bind"
+                yield (
+                    f"[{ts()}] Scope binding materialized by platform "
+                    f"({scope_bound.get('feature_count', 0)} features, "
+                    f"{scope_bound.get('source_file_count', 0)} source files, "
+                    f"mode={scope_bound.get('scope_mode')})"
+                )
+                for path in scope_bound.get("written", []):
+                    yield f"[{ts()}]   wrote: {path}"
+                agent_nodes = [node for node in agent_nodes if node.id != "scope-bind"]
+                yield f"[{ts()}] Skipping LLM execution for scope-bind; next agent phase starts at diff/analyze"
+
         # Setup skills in target project — run in thread to avoid blocking event loop
         yield f"[{ts()}] Setting up skills in target project..."
         skill_count = await asyncio.to_thread(self._setup_target_skills, target_path)
@@ -1363,21 +1859,19 @@ class AgentRunner:
 
         # Always build E2E prompt with the correct output_path from the task
         # The output_path is set at task creation time and must match assets_output_path
-        prompt = await asyncio.to_thread(self.build_e2e_prompt, nodes, android_path, target_path, output_path)
+        prompt = await asyncio.to_thread(self.build_e2e_prompt, agent_nodes, android_path, target_path, output_path)
         yield f"[{ts()}] E2E prompt built ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
 
-        # If custom_prompt is provided and differs from auto-generated, append user's extra instructions
         if custom_prompt and custom_prompt.strip() != prompt.strip():
-            yield f"[{ts()}] User-edited prompt detected, using user version with output_path correction"
-            # Use the user's version but fix all output_path references
-            prompt = self._fix_output_paths(custom_prompt, output_path)
+            yield f"[{ts()}] User-edited prompt detected, applying it to the runtime prompt"
+            prompt = self._apply_custom_prompt(prompt, custom_prompt, output_path)
 
         yield ""
 
         # Flatten nodes to get skill→node mapping
         # Include both skill names AND node IDs for detection
         flat_nodes = []
-        for node in nodes:
+        for node in agent_nodes:
             if node.is_loop and node.sub_nodes:
                 for sn in node.sub_nodes:
                     flat_nodes.append(sn)
@@ -1435,7 +1929,7 @@ class AgentRunner:
             cmd_args = self._build_agent_cmd([
                 "run",
                 "--format", "json",
-                "--dir", target_path,
+                "--dir", execution_dir,
                 "--dangerously-skip-permissions",
                 "--model", self._get_opencode_model(target_path),
                 "--pure",  # Disable plugins/MCP to avoid "UnknownError" in non-interactive mode
@@ -1462,7 +1956,7 @@ class AgentRunner:
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,  # Separate stderr for --print-logs
-                    cwd=target_path,
+                    cwd=execution_dir,
                     limit=100 * 1024 * 1024,
                     env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
                 )
@@ -1482,14 +1976,31 @@ class AgentRunner:
 
                 # Stream stdout + stderr merged, detect skill transitions
                 output_lines = []
+                saw_normal_stop = False
                 async for line in self._stream_opencode_merged(proc):
                     output_lines.append(line)
                     detected = self._detect_skill(line, skill_names)
                     if detected:
                         yield f"__SKILL__:{detected}"
                     yield line
+                    if "✓ step finished (stop)" in line:
+                        saw_normal_stop = True
+                        break
 
-                returncode = await proc.wait()
+                if saw_normal_stop:
+                    try:
+                        returncode = await asyncio.wait_for(proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        yield f"[{ts()}] Agent reported normal stop but process did not exit within 5s; terminating lingering process"
+                        proc.terminate()
+                        try:
+                            await asyncio.wait_for(proc.wait(), timeout=5)
+                        except asyncio.TimeoutError:
+                            proc.kill()
+                            await proc.wait()
+                        returncode = 0
+                else:
+                    returncode = await proc.wait()
 
                 yield ""
                 yield f"[{ts()}] Agent process exited with code {returncode}"
