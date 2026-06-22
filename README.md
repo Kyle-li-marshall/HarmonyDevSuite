@@ -70,7 +70,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 5、自动生成工程功能清单与测试用例，降低人工成本
 
 6、标准化Skill套件全生命周期管理，支持能力迭代与版本管控
-![image.png](https://raw.gitcode.com/user-images/assets/10074028/4e68160e-bcc3-4c18-9ce1-35ed5e2d6a1c/image.png 'image.png')
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/aca90c38-1175-4341-af06-d58d2cd1854f/image.png 'image.png')
 
 7、多SubAgent智能协同，实现迁移、检测、优化、输出全流程智能化
 
