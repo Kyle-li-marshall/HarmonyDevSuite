@@ -56,27 +56,63 @@ Harmony AI Native SUITE 由鸿蒙突击队原生孵化、主导研发，诚邀�
 
 Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核心，构建**代码解析→工程迁移→质量评测→自动化测试→资产输出**全链路闭环解决方案，一站式解决Android工程鸿蒙化、KMP跨端迁移全流程难题，适配不同规模、不同技术栈的工程项目改造需求。
 
-## 安装
----
+### 架构
 
-### 后台启动
-
-```bash
-pip install -r requestments.txt
-python main.py
+```
+┌─────────────────────────────────────────────┐
+│                 Frontend (Vue 3)             │
+│  Element Plus + Tailwind CSS + Vite          │
+│  Port: 21001                                  │
+├─────────────────────────────────────────────┤
+│                 Backend (FastAPI)             │
+│  Python + WebSocket + SSE                    │
+│  Port: 21002                                  │
+├─────────────────────────────────────────────┤
+│              Agent Layer                      │
+│  opencode / claude / jiuwenswarm             │
+│  + Skills (.claude/commands + .opencode/)    │
+├─────────────────────────────────────────────┤
+│           Target Projects                     │
+│  Android Source / HarmonyOS / KMP             │
+└─────────────────────────────────────────────┘
 ```
 
-### 前端启动
+## 快速开始
+---
+
+### 环境要求
+
+- Python 3.11+
+- Node.js 18+
+- npm 或 pnpm
+- opencode CLI（`npm install -g opencode-ai`）或 jiuwenswarm CLI
+
+### 安装与启动
 
 ```bash
+# 1. 安装后端依赖
+cd Platform/backend
+pip install fastapi uvicorn pydantic pyyaml websockets
+
+# 2. 启动后端（端口 21002）
+python -m uvicorn main:app --host 127.0.0.1 --port 21002
+
+# 3. 安装前端依赖
+cd ../frontend
 npm install
+
+# 4. 启动前端（端口 21001）
 npm run dev
 ```
 
-### 一键启动前后端
-```bash
-./Platform/scripts/restart_services.py
-```
+访问 http://localhost:21001 即可使用。
+
+### 端口配置
+
+| 服务 | 端口 | 配置文件 |
+|------|------|----------|
+| 前端 (Vite) | 21001 | `Platform/backend/config/ports.yaml` |
+| 后端 (FastAPI) | 21002 | `Platform/backend/config/ports.yaml` |
 
 ## 关键能力
 ---
@@ -165,6 +201,233 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 截图 1 | <img src="img/native-android-1.png" alt="Android 原工程截图 1" width="220"> | <img src="img/migrated-ohos-1.jpg" alt="迁移后鸿蒙截图 1" width="220"> | <img src="img/migrated-android-1.jpg" alt="迁移后 Android 截图 1" width="220"> |
 | 截图 2 | <img src="img/native-android-2.png" alt="Android 原工程截图 2" width="220"> | <img src="img/migrated-ohos-2.jpg" alt="迁移后鸿蒙截图 2" width="220"> | <img src="img/migrated-android-2.jpg" alt="迁移后 Android 截图 2" width="220"> |
 | 截图 3 | <img src="img/native-android-3.png" alt="Android 原工程截图 3" width="220"> | <img src="img/migrated-ohos-3.jpg" alt="迁移后鸿蒙截图 3" width="220"> | <img src="img/migrated-android-3.jpg" alt="迁移后 Android 截图 3" width="220"> |
+
+## 特性清单与状态
+---
+
+### 图例
+
+| 标识 | 含义 |
+|------|------|
+| ✅ 已支持 | 功能完整，可正常使用 |
+| 🟡 部分支持 | 核心功能可用，部分能力待完善 |
+| 🔴 待完善 | 功能框架已搭建，但尚不可用 |
+| ⚫ 未开始 | 尚未开发 |
+
+---
+
+### 一、场景能力
+
+#### 1. 全量迁移
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 安卓转 KMP | `full-migration-android-to-kmp` | 🟡 | 框架已搭建，Skill 链路待联调 |
+| 安卓转 ArkTS | `full-migration-android-to-arkts` | ✅ | 完整支持：逻辑开发→编译→审查循环→自测循环 |
+
+#### 2. 增量迁移
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 安卓增量转 KMP | `incremental-android-to-kmp` | 🔴 | Pipeline 已定义，Skill 未接入 |
+| 安卓增量转 ArkTS | `incremental-android-to-arkts` | 🔴 | Pipeline 已定义，Skill 未接入 |
+
+#### 3. 增量功能生成
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 鸿蒙增量生成 KMP | `incremental-feature-kmp` | 🔴 | Pipeline 已定义，PRD/设计稿解析未实现 |
+| 鸿蒙增量生成 ArkTS | `incremental-feature-arkts` | 🔴 | Pipeline 已定义，PRD/设计稿解析未实现 |
+
+#### 4. D2C (Design to Code)
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| Figma to ComposeUI | `d2c-figma-to-composeui` | 🔴 | Figma 解析未实现 |
+| Figma to ArkUI | `d2c-figma-to-arkui` | 🔴 | Figma 解析未实现 |
+
+#### 5. 评测场景
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 功能完备度评测 | `eval-functional-completeness` | 🔴 | 对比分析逻辑未实现 |
+| 页面还原度评测 | `eval-ui-fidelity` | 🔴 | 截图对比未实现 |
+| 专项质量评测 | `eval-quality` | 🔴 | 静态分析/性能/安全扫描未实现 |
+
+#### 6. E2E 测试
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 测试设计 | `e2e-test-design` | 🔴 | Pipeline 已定义，用例审查未实现 |
+| 测试执行 | `e2e-test-execution` | 🔴 | Pipeline 已定义，用例执行未对接 |
+| 安卓→KMP E2E | `android-to-kmp-e2e` | 🔴 | Pipeline 已定义，完整链路待联调 |
+
+#### 7. DFX 智能定位&修复
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| Crash 问题定位 | `dfx-crash` | 🔴 | Fault Log 解析未实现 |
+| Freeze 问题定位 | `dfx-freeze` | 🔴 | Freeze Log 解析未实现 |
+| OOM 问题定位 | `dfx-oom` | 🔴 | 堆内存分析未实现 |
+
+#### 8. 意图测试
+
+| 场景 | ID | 状态 | 说明 |
+|------|----|------|------|
+| 场景意图测试 | `intent-test` | ✅ | 完整支持：源码分析→功能清单→测试意图→自动执行 |
+
+---
+
+### 二、平台能力
+
+| 功能 | 状态 | 说明 |
+|------|------|------|
+| 场景选择与配置 | ✅ | 支持场景浏览、节点选择、路径配置、Agent 选择 |
+| Pipeline 执行引擎 | ✅ | 单进程 E2E 执行、节点状态跟踪、Skill 自动检测 |
+| 任务管理 | ✅ | 创建、取消、持久化、历史记录 |
+| 实时日志 | ✅ | WebSocket 推送、分页查询、自动滚动、节点过滤 |
+| 流程图导航 | ✅ | 节点状态可视化、循环节点、点击切换 |
+| 产物查看 | ✅ | ArtifactPanel 支持功能树、测试意图等 JSON 产物 |
+| 进程监控 | ✅ | PID 跟踪、进程终止、Agent 类型识别 |
+| 功能清单弹窗 | ✅ | Markdown 渲染、任务级产物目录 |
+| 测试用例弹窗 | ✅ | 按 domain 分组、依赖类型标签、统计数据 |
+| 测试执行弹窗 | ✅ | 用例选择、启动/取消、状态轮询、执行日志 |
+| 远程真机 | 🔴 | 弹窗已创建，设备投屏功能未实现 |
+| Prompt 预览与编辑 | ✅ | 创建前预览 E2E prompt、自定义编辑、output_path 自动修正 |
+| 任务输出目录隔离 | ✅ | 每个任务独立 `test_pipeline_outputs/<task_id>/` 目录 |
+| 旧产物自动清理 | ✅ | 任务启动前清理目标项目根目录下的旧产物 |
+| 多 Agent 支持 | 🟡 | opencode 完整支持；claude 支持基础执行；jiuwenswarm/deveco-coder 未适配 |
+
+---
+
+### 三、编排能力
+
+| 功能 | 状态 | 说明 |
+|------|------|------|
+| 自定义编排页面 | 🔴 | 页面已创建，拖拽编排未实现 |
+| 节点库 | 🔴 | 组件已创建，节点模板未完善 |
+| 自定义 Pipeline 执行 | 🟡 | 后端 `create_custom_task` 已实现，前端编排 UI 未完成 |
+| 循环节点 | ✅ | 支持 `is_loop` + `sub_nodes` + `max_rounds` |
+| direct 执行模式 | ✅ | 支持 `execution_mode: direct` 节点（用户交互式执行） |
+| 条件分支 | ⚫ | 不支持条件跳转 |
+| 并行节点 | ⚫ | 不支持并行执行 |
+
+---
+
+### 四、Skill 管理
+
+| 功能 | 状态 | 说明 |
+|------|------|------|
+| Skill 编辑器页面 | 🔴 | 页面已创建，编辑/保存功能未实现 |
+| Skill 列表 API | 🟡 | 后端 `/api/skills` 已实现，返回 `.claude/skills` 目录 |
+| Skill 自动部署 | ✅ | 任务执行前自动将 Skills 复制到目标项目 |
+| Skill 检测与激活 | ✅ | 通过 `__SKILL__:` 标记自动激活对应节点 |
+
+### 五、后端服务
+
+| 服务 | 状态 | 说明 |
+|------|------|------|
+| FastAPI 应用 | ✅ | 完整的 REST API + WebSocket |
+| 任务持久化 | ✅ | JSON 文件存储（`data/task-*.json`） |
+| 场景配置 | ✅ | YAML 配置，支持 16 个场景 |
+| Agent 执行引擎 | ✅ | 支持 opencode / claude，subprocess 管理 |
+| Pipeline 编排 | ✅ | 节点状态机、Skill 检测、循环支持 |
+| 测试执行服务 | 🟡 | 基础框架已实现，真实测试执行待对接 |
+| Agent 状态监控 | 🟡 | 基础状态查询已实现 |
+| 日志捕获 | ✅ | stdout 实时捕获 + 分页查询 |
+| 设备管理 | ⚫ | 路由占位，未实现 |
+
+---
+
+### 六、前端页面
+
+| 页面 | 路由 | 状态 | 说明 |
+|------|------|------|------|
+| 仪表盘 | `/` | ✅ | 任务统计、最近任务列表 |
+| 场景选择 | `/scenarios` | ✅ | 场景卡片、节点选择、路径配置、Prompt 预览 |
+| 任务执行 | `/tasks/:taskId` | ✅ | 流程图、日志终端、节点列表、产物面板、进程监控 |
+| 历史任务 | `/history` | ✅ | 任务列表、状态筛选、详情查看 |
+| 自定义编排 | `/orchestrate` | 🔴 | 页面已创建，编排功能未实现 |
+| Skill 管理 | `/skills` | 🔴 | 页面已创建，编辑功能未实现 |
+
+---
+
+### 七、Agent 适配
+
+| Agent | 执行方式 | 状态 | 说明 |
+|-------|----------|------|------|
+| opencode | `opencode run --format json` | ✅ | 完整支持，JSON 流解析、Skill 标记检测 |
+| Claude Code | `claude -p --output-format stream-json` | 🟡 | 支持基础执行，Context Overflow 重试 |
+| jiuwenswarm | — | 🔴 | 未适配 |
+| deveco-coder | — | 🔴 | 未适配 |
+
+---
+
+### 八、国际化
+
+| 语言 | 状态 | 说明 |
+|------|------|------|
+| 中文 | ✅ | 完整支持 |
+| 英文 | 🟡 | 部分翻译，场景名称和按钮待补全 |
+
+---
+
+## API 概览
+
+### 任务管理
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/tasks` | 获取任务列表 |
+| POST | `/api/tasks` | 创建任务 |
+| GET | `/api/tasks/{id}` | 获取任务详情 |
+| POST | `/api/tasks/{id}/cancel` | 取消任务 |
+| POST | `/api/tasks/{id}/kill-process` | 终止进程 |
+| GET | `/api/tasks/{id}/processes` | 获取进程列表 |
+| GET | `/api/tasks/{id}/artifacts/{type}` | 获取产物（feature_tree / test_intents） |
+| GET | `/api/tasks/{id}/feature-checklist` | 获取功能清单（Markdown） |
+| GET | `/api/tasks/{id}/test-intents` | 获取测试意图（原始 JSON） |
+
+### 测试执行
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/tasks/{id}/test-execution/intents` | 获取意图摘要（分组+统计） |
+| POST | `/api/tasks/{id}/test-execution/start` | 启动测试执行 |
+| GET | `/api/tasks/{id}/test-execution/status` | 查询执行状态 |
+| POST | `/api/tasks/{id}/test-execution/cancel` | 取消执行 |
+| GET | `/api/tasks/{id}/test-execution/stdout` | 获取执行日志 |
+
+### 场景与 Skill
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/scenarios` | 获取场景列表 |
+| GET | `/api/skills` | 获取 Skill 列表 |
+| GET | `/api/agents/status` | 获取 Agent 状态 |
+
+### 实时通信
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| WS | `/api/ws/{task_id}` | WebSocket 实时日志推送 |
+| GET | `/api/tasks/{id}/stdout/{node_id}` | 分页查询节点日志 |
+
+---
+
+## 技术栈
+
+| 层级 | 技术 |
+|------|------|
+| 前端 | Vue 3 + TypeScript + Vite |
+| UI 框架 | Element Plus + Tailwind CSS |
+| 状态管理 | Vue Composition API |
+| 实时通信 | WebSocket + SSE |
+| 后端 | Python + FastAPI + Uvicorn |
+| 数据存储 | JSON 文件（无数据库依赖） |
+| Agent | opencode-ai / jiuwenSwarm |
+
+---
 
 ## 参与共建
 ---
