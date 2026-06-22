@@ -13,3 +13,16 @@ Thumbs.db
 # Test/debug scripts (local only)
 _*.py
 check_scenario.py
+
+# IDE configs
+.idea/
+
+# Platform runtime generated agent configs
+Platform/backend/.claude/
+Platform/backend/.opencode/
+
+# Task runtime data
+Platform/backend/data/
+
+# Build artifacts
+*.tsbuildinfo
