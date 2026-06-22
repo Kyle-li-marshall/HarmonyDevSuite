@@ -158,3 +158,12 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 ## 参与共建
 
 欢迎Fork项目、提交PR优化能力、提交Issue反馈问题与需求，携手共建鸿蒙AI原生迁移工具生态，共创开源共赢价值。
+
+## 参考链接
+
+- [鸿蒙官方ArkTs迁移Skills](https://gitcode.com/SMAT/HomeTrans)
+- [快手鸿蒙 AI Coding Skills](https://github.com/KwaiAppTeam/ks-arkts-skills)
+- [kmp-migration ATK迁移S](https://gitcode.com/OpenHarmonyToolkitsPlaza/kmp-migration)
+- [JiuwenSwarm 官方页面](https://openjiuwen.com/jiuwenswarm)
+- [OpenCode 官方文档](https://opencode.ai/docs/)
+- [OpenCode 配置文档](https://opencode.ai/docs/config)
