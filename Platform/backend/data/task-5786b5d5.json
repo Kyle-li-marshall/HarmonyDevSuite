@@ -1,0 +1,211 @@
+{
+  "id": "task-5786b5d5",
+  "scenario_id": "android-to-kmp-e2e",
+  "scenario_name": "安卓逻辑 → KMP(包含功能E2E测试)",
+  "status": "failed",
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "analyze",
+        "name": "需求分析",
+        "skill": "android-project-analyst-team",
+        "subagent_type": null,
+        "description": "7角色并行分析Android项目",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": "2026-06-18T19:14:24.493195",
+        "ended_at": "2026-06-18T19:15:36.020608",
+        "duration_seconds": 71.527413,
+        "stdout_lines": [
+          "[19:14:24] ═══ E2E PIPELINE START ═══",
+          "[19:14:24] Agent: opencode",
+          "[19:14:24] Agent path: C:\\Users\\14686\\AppData\\Roaming\\npm\\opencode.CMD",
+          "[19:14:24] Android: E:\\code\\kmp-migration\\demoPJ\\GoodWeather-master",
+          "[19:14:24] Target: E:\\code\\kmp-migration\\demoPJ\\kmpshell2",
+          "[19:14:24] Setting up skills in target project...",
+          "[19:15:02] ✓ 0 skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)",
+          "[19:15:02] E2E prompt built (3009 chars, 72 lines)",
+          "",
+          "[19:15:02] Launching: cmd /c C:\\Users\\14686\\AppData\\Roaming\\npm\\opencode.CMD run --format json --dir E:\\code\\kmp-migration\\demoPJ\\kmpshell2 --dangerously-skip-permissions --model openai-compatible/glm-5.1...",
+          "[19:15:02] Prompt length: 3009 chars",
+          "",
+          "[19:15:08] [ERROR] [UnknownError] Unexpected server error. Check server logs for details.",
+          "",
+          "[19:15:08] Agent process exited with code 1",
+          "[19:15:08] ⚠️ Detected transient error, will retry...",
+          "[19:15:08] 🔄 Retrying in 5s (attempt 2/3)...",
+          "[19:15:13] Retrying...",
+          "[19:15:13] Launching: cmd /c C:\\Users\\14686\\AppData\\Roaming\\npm\\opencode.CMD run --format json --dir E:\\code\\kmp-migration\\demoPJ\\kmpshell2 --dangerously-skip-permissions --model openai-compatible/glm-5.1...",
+          "[19:15:13] Prompt length: 3009 chars",
+          "",
+          "[19:15:20] [ERROR] [UnknownError] Unexpected server error. Check server logs for details.",
+          "",
+          "[19:15:20] Agent process exited with code 1",
+          "[19:15:20] ⚠️ Detected transient error, will retry...",
+          "[19:15:20] 🔄 Retrying in 10s (attempt 3/3)...",
+          "[19:15:30] Retrying...",
+          "[19:15:30] Launching: cmd /c C:\\Users\\14686\\AppData\\Roaming\\npm\\opencode.CMD run --format json --dir E:\\code\\kmp-migration\\demoPJ\\kmpshell2 --dangerously-skip-permissions --model openai-compatible/glm-5.1...",
+          "[19:15:30] Prompt length: 3009 chars",
+          "",
+          "[19:15:35] [ERROR] [UnknownError] Unexpected server error. Check server logs for details.",
+          "",
+          "[19:15:36] Agent process exited with code 1",
+          "[19:15:36] [ERROR] E2E process exited with code 1",
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      },
+      {
+        "id": "migrate",
+        "name": "方案设计 & 迁移实现",
+        "skill": "android-to-kmp-migrator-team",
+        "subagent_type": null,
+        "description": "10角色流水线迁移实现",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:15:36.021734",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      },
+      {
+        "id": "validate",
+        "name": "测试执行 & 验证",
+        "skill": "kmp-test-validator-team",
+        "subagent_type": null,
+        "description": "9角色验证管道（开发自研）",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:15:36.022579",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-case-gen",
+        "name": "E2E用例生成",
+        "skill": null,
+        "subagent_type": null,
+        "description": "基于源码分析生成功能集成E2E测试用例（源码分析 → 测试用例设计）",
+        "is_loop": true,
+        "max_rounds": 1,
+        "sub_nodes": [
+          {
+            "id": "e2e-source-analysis",
+            "name": "源码分析",
+            "skill": "android-source-analysis",
+            "subagent_type": null,
+            "description": "使用 android-source-analysis 方法论从 Android 源码推导功能树骨架",
+            "is_loop": false,
+            "max_rounds": 1,
+            "sub_nodes": [],
+            "status": "failed",
+            "started_at": null,
+            "ended_at": "2026-06-18T19:15:36.023342",
+            "duration_seconds": null,
+            "stdout_lines": [
+              "[ERROR] Task failed: E2E process exited with code 1"
+            ],
+            "error_message": "E2E process exited with code 1",
+            "current_round": 0
+          },
+          {
+            "id": "e2e-testcase-design",
+            "name": "测试用例设计",
+            "skill": "app-testcase-design",
+            "subagent_type": null,
+            "description": "使用 app-testcase-design 从功能清单生成测试意图（JSON格式）",
+            "is_loop": false,
+            "max_rounds": 1,
+            "sub_nodes": [],
+            "status": "failed",
+            "started_at": null,
+            "ended_at": "2026-06-18T19:15:36.024108",
+            "duration_seconds": null,
+            "stdout_lines": [
+              "[ERROR] Task failed: E2E process exited with code 1"
+            ],
+            "error_message": "E2E process exited with code 1",
+            "current_round": 0
+          }
+        ],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:15:36.026494",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-case-run",
+        "name": "E2E用例执行",
+        "skill": null,
+        "subagent_type": "AutoTestAgent",
+        "description": "在目标设备上执行功能E2E集成测试",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:15:36.024899",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-report",
+        "name": "E2E测试报告",
+        "skill": null,
+        "subagent_type": null,
+        "description": "汇总E2E测试结果，生成功能集成测试报告",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:15:36.025684",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: E2E process exited with code 1"
+        ],
+        "error_message": "E2E process exited with code 1",
+        "current_round": 0
+      }
+    ],
+    "custom": false,
+    "available_skills": [],
+    "available_subagents": []
+  },
+  "android_project_path": "E:\\code\\kmp-migration\\demoPJ\\GoodWeather-master",
+  "target_project_path": "E:\\code\\kmp-migration\\demoPJ\\kmpshell2",
+  "assets_output_path": null,
+  "max_rounds_review": 2,
+  "max_rounds_test": 2,
+  "skip_test": false,
+  "coding_agent_type": "opencode",
+  "custom_prompt": null,
+  "created_at": "2026-06-18T19:14:24.384351",
+  "started_at": "2026-06-18T19:14:24.388234",
+  "ended_at": "2026-06-18T19:15:36.026499"
+}

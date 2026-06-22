@@ -1,9 +1,10 @@
 import axios from 'axios'
-import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
 export const getScenarios = () => api.get<Scenario[]>('/scenarios')
+export const getScenarioGroups = () => api.get<ScenarioGroup[]>('/scenarios/groups')
 export const getScenario = (id: string) => api.get<Scenario>(`/scenarios/${id}`)
 export const createTask = (data: {
   scenario_id: string
@@ -15,6 +16,7 @@ export const createTask = (data: {
   skip_test?: boolean
   coding_agent_type?: CodingAgentType
   custom_prompt?: string
+  selected_nodes?: string[]
 }) => api.post<TaskExecution>('/tasks', data)
 export const createCustomTask = (data: {
   android_project_path: string
@@ -29,6 +31,10 @@ export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
+export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pageSize: number) =>
+  api.get(`/tasks/${taskId}/stdout/${nodeId}`, { params: { page, page_size: pageSize } })
+export const getTaskArtifact = (taskId: string, artifactType: string) =>
+  api.get(`/tasks/${taskId}/artifacts/${artifactType}`)
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)
@@ -56,5 +62,8 @@ export const readSkillFile = (category: string, skillName: string, filePath: str
   api.get<{ content: string; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`)
 export const writeSkillFile = (category: string, skillName: string, filePath: string, content: string) =>
   api.put<{ success: boolean; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`, { content })
+
+export const downloadSkill = (category: string, skillName: string) =>
+  api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
 
 export default api

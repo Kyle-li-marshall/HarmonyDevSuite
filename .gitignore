@@ -9,3 +9,7 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+
+# Test/debug scripts (local only)
+_*.py
+check_scenario.py

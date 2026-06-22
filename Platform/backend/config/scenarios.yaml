@@ -1,70 +1,73 @@
+# Scenario configuration for HARMONY SUITE
+# Each scenario supports multiple agents: opencode / jiuwenswarm / deveco-coder
+# Categories:
+#   1. full-migration      - 全量迁移
+#   2. incremental-migration - 增量迁移
+#   3. incremental-feature   - 增量功能生成
+#   4. d2c                   - Design to Code
+#   5. evaluation            - 评测场景
+#   6. e2e-test              - E2E测试
+#   7. dfx                   - DFX智能定位&修复
+
 scenarios:
-  - id: android-to-arkui
-    name: "安卓前端 → 鸿蒙ArkUI"
-    icon: "📱→🔴"
-    color: "#E84026"
-    description: "将Android XML/Compose UI转换为HarmonyOS ArkUI声明式UI"
-    category: "前端转换"
+  # ================================================================
+  # 1. 全量迁移场景
+  # ================================================================
+  - id: full-migration-android-to-kmp
+    name: "安卓转KMP"
+    icon: "📦"
+    color: "#7B1FA2"
+    description: "输入安卓工程，输出KMP鸿蒙工程"
+    category: "全量迁移"
+    group: "full-migration"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project"]
+    outputs: ["kmp_project"]
     pipeline:
       nodes:
-        - id: spec-generate
+        - id: analyze
           name: "需求分析"
-          skill: hmos-spec-generate
-          subagent_type: null
-          description: "分析Android项目，生成规格说明书"
-        - id: resources-convert
-          name: "资源转换"
-          skill: hmos-resources-convert
-          subagent_type: null
-          description: "转换Android资源文件到HarmonyOS格式"
-        - id: ui-align
-          name: "方案设计 & UI转换"
-          skill: hmos-batch-ui-align
-          subagent_type: null
-          description: "Android UI → ArkUI 映射与批量转换"
-        - id: build-fix
-          name: "编译构建"
-          skill: hmos-fix-build-errors
-          subagent_type: null
-          description: "修复构建错误，确保编译通过"
-        - id: review
-          name: "代码审查"
-          skill: hmos-integration-test
-          subagent_type: null
-          description: "审查转换质量与集成测试"
-        - id: test
-          name: "测试执行 & 自主修复"
+          skill: android-project-analyst-team
+          description: "7角色并行分析Android项目"
+        - id: migrate
+          name: "方案设计 & 迁移实现"
+          skill: android-to-kmp-migrator-team
+          description: "10角色流水线迁移实现"
+        - id: validate
+          name: "测试执行 & 验证"
+          skill: kmp-test-validator-team
+          description: "9角色验证管道"
+        - id: report
+          name: "报告生成 & 自主修复"
           skill: null
-          subagent_type: AutoTestAgent
-          description: "执行自动化测试并自主修复问题"
+          description: "生成迁移报告并修复遗留问题"
 
-  - id: android-to-arkts
-    name: "安卓逻辑 → 鸿蒙ArkTS"
-    icon: "⚙️→🟡"
+  - id: full-migration-android-to-arkts
+    name: "安卓转ArkTS"
+    icon: "🔧"
     color: "#FF9500"
-    description: "完整Android到HarmonyOS转换流水线（逻辑→构建→审查→修复→自测循环）"
-    category: "逻辑转换"
+    description: "输入安卓工程，输出ArkTS鸿蒙工程"
+    category: "全量迁移"
+    group: "full-migration"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project"]
+    outputs: ["arkts_project"]
     pipeline:
       nodes:
         - id: logic-dev
           name: "逻辑开发(上下文构建)"
           skill: hmos-convert-pipeline
-          subagent_type: null
           description: "构建逻辑决策契约"
         - id: logic-coding
           name: "逻辑编码"
           skill: hmos-convert-pipeline
-          subagent_type: null
           description: "将业务逻辑转换为ArkTS"
         - id: build
           name: "编译构建"
           skill: hmos-fix-build-errors
-          subagent_type: null
           description: "编译HarmonyOS项目"
         - id: review-loop
           name: "代码审查循环"
-          skill: null
-          subagent_type: null
           is_loop: true
           max_rounds: 2
           description: "审查→修复→重编译 循环"
@@ -83,8 +86,6 @@ scenarios:
               description: "修复后重新编译"
         - id: test-loop
           name: "自测循环"
-          skill: null
-          subagent_type: null
           is_loop: true
           max_rounds: 2
           description: "自测→修复→重编译 循环"
@@ -103,70 +104,478 @@ scenarios:
               skill: hmos-fix-build-errors
               description: "修复后重新编译"
 
-  - id: android-to-compose
-    name: "安卓前端 → Compose UI"
-    icon: "📱→🟢"
-    color: "#4CAF50"
-    description: "将Android XML布局转换为Jetpack Compose声明式UI"
-    category: "前端转换"
+  # ================================================================
+  # 2. 增量迁移场景
+  # ================================================================
+  - id: incremental-android-to-kmp
+    name: "安卓增量转KMP"
+    icon: "🔄"
+    color: "#9C27B0"
+    description: "输入安卓工程+鸿蒙工程，输出KMP鸿蒙工程"
+    category: "增量迁移"
+    group: "incremental-migration"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project", "harmony_project"]
+    outputs: ["kmp_project"]
     pipeline:
       nodes:
-        - id: analyze
-          name: "需求分析"
+        - id: diff-analyze
+          name: "差异分析"
           skill: android-project-analyst-team
-          subagent_type: null
-          description: "分析Android项目结构与UI组件"
-        - id: convert
-          name: "方案设计 & UI转换"
+          description: "分析安卓与鸿蒙工程差异"
+        - id: incremental-migrate
+          name: "增量迁移实现"
+          skill: android-to-kmp-migrator-team
+          description: "增量迁移业务逻辑到KMP"
+        - id: validate
+          name: "测试验证"
+          skill: kmp-test-validator-team
+          description: "验证增量迁移结果"
+        - id: report
+          name: "报告生成"
           skill: null
-          subagent_type: null
-          description: "XML布局 → Compose UI转换"
+          description: "生成增量迁移报告"
+
+  - id: incremental-android-to-arkts
+    name: "安卓增量转ArkTS"
+    icon: "🔨"
+    color: "#FF6F00"
+    description: "输入安卓工程+鸿蒙工程，输出ArkTS鸿蒙工程"
+    category: "增量迁移"
+    group: "incremental-migration"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project", "harmony_project"]
+    outputs: ["arkts_project"]
+    pipeline:
+      nodes:
+        - id: diff-analyze
+          name: "差异分析"
+          skill: android-project-analyst-team
+          description: "分析安卓与鸿蒙工程差异"
+        - id: incremental-convert
+          name: "增量转换"
+          skill: hmos-convert-pipeline
+          description: "增量转换业务逻辑到ArkTS"
+        - id: build
+          name: "编译构建"
+          skill: hmos-fix-build-errors
+          description: "编译HarmonyOS项目"
+        - id: validate
+          name: "测试验证"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "执行自动化测试验证"
+
+  # ================================================================
+  # 3. 增量功能生成场景
+  # ================================================================
+  - id: incremental-feature-kmp
+    name: "鸿蒙增量生成KMP"
+    icon: "🚀"
+    color: "#7B1FA2"
+    description: "输入PRD+设计稿+鸿蒙工程，输出KMP鸿蒙工程"
+    category: "增量功能生成"
+    group: "incremental-feature"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["prd", "design", "harmony_project"]
+    outputs: ["kmp_project"]
+    pipeline:
+      nodes:
+        - id: prd-analyze
+          name: "PRD分析"
+          skill: android-project-analyst-team
+          description: "解析PRD需求文档"
+        - id: design-parse
+          name: "设计稿解析"
+          skill: null
+          description: "解析设计稿生成UI规格"
+        - id: feature-gen
+          name: "功能生成"
+          skill: android-to-kmp-migrator-team
+          description: "基于PRD和设计稿生成KMP代码"
+        - id: validate
+          name: "测试验证"
+          skill: kmp-test-validator-team
+          description: "验证生成功能"
+
+  - id: incremental-feature-arkts
+    name: "鸿蒙增量生成ArkTS"
+    icon: "⚡"
+    color: "#FF9500"
+    description: "输入PRD+设计稿+鸿蒙工程，输出ArkTS鸿蒙工程"
+    category: "增量功能生成"
+    group: "incremental-feature"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["prd", "design", "harmony_project"]
+    outputs: ["arkts_project"]
+    pipeline:
+      nodes:
+        - id: prd-analyze
+          name: "PRD分析"
+          skill: android-project-analyst-team
+          description: "解析PRD需求文档"
+        - id: design-parse
+          name: "设计稿解析"
+          skill: null
+          description: "解析设计稿生成UI规格"
+        - id: feature-gen
+          name: "功能生成"
+          skill: hmos-convert-pipeline
+          description: "基于PRD和设计稿生成ArkTS代码"
+        - id: build
+          name: "编译构建"
+          skill: hmos-fix-build-errors
+          description: "编译HarmonyOS项目"
+
+  # ================================================================
+  # 4. D2C (Design to Code)
+  # ================================================================
+  - id: d2c-figma-to-composeui
+    name: "Figma to ComposeUI"
+    icon: "🎨"
+    color: "#4CAF50"
+    description: "输入Figma设计稿+壳工程，输出ComposeUI工程"
+    category: "D2C"
+    group: "d2c"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["figma_design", "shell_project"]
+    outputs: ["composeui_project"]
+    pipeline:
+      nodes:
+        - id: figma-parse
+          name: "Figma解析"
+          skill: null
+          description: "解析Figma设计稿为结构化数据"
+        - id: ui-generate
+          name: "UI生成"
+          skill: null
+          description: "生成Compose UI代码"
         - id: build
           name: "编译构建"
           skill: null
-          subagent_type: null
-          description: "编译Compose项目"
-        - id: test
-          name: "测试验证 & 自主修复"
+          description: "编译Compose UI工程"
+        - id: validate
+          name: "还原度验证"
+          skill: null
+          description: "验证生成UI与设计稿还原度"
+
+  - id: d2c-figma-to-arkui
+    name: "Figma to ArkUI"
+    icon: "🖌"
+    color: "#E84026"
+    description: "输入Figma设计稿+壳工程，输出ArkUI工程"
+    category: "D2C"
+    group: "d2c"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["figma_design", "shell_project"]
+    outputs: ["arkui_project"]
+    pipeline:
+      nodes:
+        - id: figma-parse
+          name: "Figma解析"
+          skill: null
+          description: "解析Figma设计稿为结构化数据"
+        - id: ui-generate
+          name: "UI生成"
+          skill: hmos-batch-ui-align
+          description: "生成ArkUI代码"
+        - id: build
+          name: "编译构建"
+          skill: hmos-fix-build-errors
+          description: "编译HarmonyOS项目"
+        - id: validate
+          name: "还原度验证"
+          skill: null
+          description: "验证生成UI与设计稿还原度"
+
+  # ================================================================
+  # 5. 评测场景
+  # ================================================================
+  - id: eval-functional-completeness
+    name: "功能完备度评测"
+    icon: "📊"
+    color: "#2196F3"
+    description: "输入安卓APP&鸿蒙APP，输出完备度评测报告"
+    category: "评测"
+    group: "evaluation"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_app", "harmony_app"]
+    outputs: ["completeness_report"]
+    pipeline:
+      nodes:
+        - id: feature-extract-android
+          name: "安卓功能提取"
+          skill: android-source-analysis
+          description: "提取安卓APP功能清单"
+        - id: feature-extract-harmony
+          name: "鸿蒙功能提取"
+          skill: android-source-analysis
+          description: "提取鸿蒙APP功能清单"
+        - id: compare
+          name: "对比分析"
+          skill: null
+          description: "对比功能完备度"
+        - id: report
+          name: "报告生成"
+          skill: null
+          description: "生成完备度评测报告"
+
+  - id: eval-ui-fidelity
+    name: "页面还原度评测"
+    icon: "📐"
+    color: "#00BCD4"
+    description: "输入Figma&鸿蒙APP，输出还原度评测报告"
+    category: "评测"
+    group: "evaluation"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["figma_design", "harmony_app"]
+    outputs: ["fidelity_report"]
+    pipeline:
+      nodes:
+        - id: figma-baseline
+          name: "Figma基线提取"
+          skill: null
+          description: "提取Figma设计稿页面基线"
+        - id: app-capture
+          name: "APP页面截图"
           skill: null
           subagent_type: AutoTestAgent
-          description: "验证Compose UI功能并自主修复"
+          description: "运行鸿蒙APP获取页面截图"
+        - id: compare
+          name: "还原度对比"
+          skill: null
+          description: "对比设计稿与实际页面"
+        - id: report
+          name: "报告生成"
+          skill: null
+          description: "生成还原度评测报告"
 
-  - id: android-to-kmp
-    name: "安卓逻辑 → KMP"
-    icon: "⚙️→🟣"
+  - id: eval-quality
+    name: "专项质量评测"
+    icon: "🔍"
+    color: "#607D8B"
+    description: "输入鸿蒙APP，输出质量评估报告"
+    category: "评测"
+    group: "evaluation"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["harmony_app"]
+    outputs: ["quality_report"]
+    pipeline:
+      nodes:
+        - id: static-analysis
+          name: "静态分析"
+          skill: null
+          description: "代码静态质量分析"
+        - id: performance-test
+          name: "性能测试"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "运行性能测试"
+        - id: security-scan
+          name: "安全扫描"
+          skill: null
+          description: "安全漏洞扫描"
+        - id: report
+          name: "报告生成"
+          skill: null
+          description: "生成质量评估报告"
+
+  # ================================================================
+  # 6. E2E测试
+  # ================================================================
+  - id: e2e-test-design
+    name: "测试设计"
+    icon: "🧩"
     color: "#7B1FA2"
-    description: "Android到Kotlin Multiplatform多平台迁移"
-    category: "逻辑转换"
+    description: "输入PRD&安卓代码/鸿蒙代码，输出测试用例"
+    category: "E2E测试"
+    group: "e2e-test"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["prd", "source_code"]
+    outputs: ["test_cases"]
+    pipeline:
+      nodes:
+        - id: source-analysis
+          name: "源码分析"
+          skill: android-source-analysis
+          description: "分析源码推导功能树"
+        - id: testcase-design
+          name: "测试用例设计"
+          skill: app-testcase-design
+          description: "从功能清单生成测试用例"
+        - id: review
+          name: "用例审查"
+          skill: null
+          description: "审查测试用例完整性"
+
+  - id: e2e-test-execution
+    name: "测试执行"
+    icon: "🧪"
+    color: "#4CAF50"
+    description: "输入测试用例，输出测试报告"
+    category: "E2E测试"
+    group: "e2e-test"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["test_cases"]
+    outputs: ["test_report"]
+    pipeline:
+      nodes:
+        - id: case-load
+          name: "用例加载"
+          skill: null
+          description: "加载测试用例"
+        - id: case-run
+          name: "用例执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          description: "在设备上执行测试用例"
+        - id: report
+          name: "报告生成"
+          skill: null
+          description: "汇总测试结果生成报告"
+
+  # ================================================================
+  # 7. DFX智能定位&修复
+  # ================================================================
+  - id: dfx-crash
+    name: "Crash问题定位&修复"
+    icon: "💥"
+    color: "#F44336"
+    description: "输入快照+fault log+源码，输出修复建议和代码修改建议"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["snapshot", "fault_log", "source_code"]
+    outputs: ["fix_suggestion", "code_patch"]
+    pipeline:
+      nodes:
+        - id: log-analyze
+          name: "Fault Log分析"
+          skill: null
+          description: "解析Crash fault log定位根因"
+        - id: source-locate
+          name: "源码定位"
+          skill: android-source-analysis
+          description: "定位Crash相关源码"
+        - id: fix-suggest
+          name: "修复建议"
+          skill: null
+          description: "生成修复建议和代码修改"
+
+  - id: dfx-freeze
+    name: "Freeze问题定位&修复"
+    icon: "🧊"
+    color: "#03A9F4"
+    description: "输入快照+fault log+源码，输出修复建议和代码修改建议"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["snapshot", "fault_log", "source_code"]
+    outputs: ["fix_suggestion", "code_patch"]
+    pipeline:
+      nodes:
+        - id: log-analyze
+          name: "Freeze Log分析"
+          skill: null
+          description: "解析Freeze fault log定位根因"
+        - id: source-locate
+          name: "源码定位"
+          skill: android-source-analysis
+          description: "定位Freeze相关源码"
+        - id: fix-suggest
+          name: "修复建议"
+          skill: null
+          description: "生成修复建议和代码修改"
+
+  - id: dfx-oom
+    name: "OOM问题定位&修复"
+    icon: "🧠"
+    color: "#FF5722"
+    description: "输入快照+fault log+源码，输出修复建议和代码修改建议"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["snapshot", "fault_log", "source_code"]
+    outputs: ["fix_suggestion", "code_patch"]
+    pipeline:
+      nodes:
+        - id: heap-analyze
+          name: "堆内存分析"
+          skill: null
+          description: "分析OOM堆转储定位内存泄漏"
+        - id: source-locate
+          name: "源码定位"
+          skill: android-source-analysis
+          description: "定位OOM相关源码"
+        - id: fix-suggest
+          name: "修复建议"
+          skill: null
+          description: "生成修复建议和代码修改"
+
+  # ================================================================
+  # 保留: E2E with KMP (完整含功能测试)
+  # ================================================================
+  - id: android-to-kmp-e2e
+    name: "安卓逻辑 → KMP(包含功能E2E测试)"
+    icon: "🔄"
+    color: "#7B1FA2"
+    description: "Android到KMP迁移 + 功能E2E集成测试"
+    category: "E2E测试"
+    group: "e2e-test"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project"]
+    outputs: ["kmp_project", "test_report"]
     pipeline:
       nodes:
         - id: analyze
           name: "需求分析"
           skill: android-project-analyst-team
-          subagent_type: null
           description: "7角色并行分析Android项目"
         - id: migrate
           name: "方案设计 & 迁移实现"
           skill: android-to-kmp-migrator-team
-          subagent_type: null
           description: "10角色流水线迁移实现"
         - id: validate
           name: "测试执行 & 验证"
           skill: kmp-test-validator-team
-          subagent_type: null
           description: "9角色验证管道"
-        - id: report
-          name: "报告生成 & 自主修复"
+        - id: e2e-case-gen
+          name: "E2E用例生成"
+          is_loop: true
+          max_rounds: 1
+          description: "源码分析 → 测试用例设计"
+          sub_nodes:
+            - id: e2e-source-analysis
+              name: "源码分析"
+              skill: android-source-analysis
+              description: "从 Android 源码推导功能树骨架"
+            - id: e2e-testcase-design
+              name: "测试用例设计"
+              skill: app-testcase-design
+              description: "从功能清单生成测试意图"
+        - id: e2e-case-run
+          name: "E2E用例执行"
           skill: null
-          subagent_type: null
-          description: "生成迁移报告并修复遗留问题"
+          subagent_type: AutoTestAgent
+          description: "在目标设备上执行功能E2E集成测试"
+        - id: e2e-report
+          name: "E2E测试报告"
+          skill: null
+          description: "汇总E2E测试结果，生成报告"
 
+  # ================================================================
+  # 自主编排 (保留)
+  # ================================================================
   - id: mixed
     name: "混合场景(自主编排)"
     icon: "🔀"
     color: "#607D8B"
     description: "自主编排多场景组合，灵活配置转换节点"
     category: "自主编排"
+    group: "custom"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: []
+    outputs: []
     pipeline:
       custom: true
       available_skills:
@@ -180,5 +589,7 @@ scenarios:
         - android-project-analyst-team
         - android-to-kmp-migrator-team
         - kmp-test-validator-team
+        - android-source-analysis
+        - app-testcase-design
       available_subagents:
         - AutoTestAgent

@@ -2,9 +2,15 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from models.models import CodingAgentType
+
+# Windows: prevent console window popups for subprocess calls
+_SUBPROCESS_KWARGS = {}
+if os.name == 'nt':
+    _SUBPROCESS_KWARGS = {"creationflags": subprocess.CREATE_NO_WINDOW}
 
 
 class AgentStatusInfo:
@@ -61,9 +67,11 @@ class AgentStatusService:
                 continue
             for name in ["miniconda3", "Miniconda3", "miniconda", "Miniconda",
                          "Anaconda3", "anaconda3", "Anaconda", "anaconda"]:
+                # Prefer conda.exe over conda.bat to avoid Windows authorization prompts
+                candidates.append(base / name / "Scripts" / "conda.exe")
+                candidates.append(base / name / "condabin" / "conda.exe")
                 candidates.append(base / name / "condabin" / "conda.bat")
                 candidates.append(base / name / "condabin" / "conda")
-                candidates.append(base / name / "Scripts" / "conda.exe")
 
         # Unix common paths
         for name in ["miniconda3", "miniconda", "anaconda3", "anaconda"]:
@@ -125,6 +133,7 @@ class AgentStatusService:
                 f'"{opencode_path}" --version',
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                **_SUBPROCESS_KWARGS,
             )
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3)
             version = stdout.decode("utf-8", errors="replace").strip()
@@ -152,6 +161,7 @@ class AgentStatusService:
                 f'"{conda_path}" run -n jiuwenclaw jiuwenswarm-start --help',
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                **_SUBPROCESS_KWARGS,
             )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
             returncode = await proc.wait()
@@ -170,6 +180,7 @@ class AgentStatusService:
                     f'"{conda_path}" run -n jiuwenclaw pip show jiuwenswarm',
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    **_SUBPROCESS_KWARGS,
                 )
                 stdout2, _ = await asyncio.wait_for(proc2.communicate(), timeout=10)
                 await proc2.wait()
@@ -205,6 +216,7 @@ class AgentStatusService:
                 f'"{claude_path}" --version',
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                **_SUBPROCESS_KWARGS,
             )
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3)
             version = stdout.decode("utf-8", errors="replace").strip()

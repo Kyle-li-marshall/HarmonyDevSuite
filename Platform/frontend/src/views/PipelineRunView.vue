@@ -9,6 +9,7 @@ import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import NodeLogList from '../components/NodeLogList.vue'
 import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
+import ArtifactPanel from '../components/ArtifactPanel.vue'
 import { ElButton, ElTag, ElMessage } from 'element-plus'
 
 const { t } = useI18n()
@@ -22,11 +23,16 @@ const autoScroll = ref(true)
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
+const artifactExpanded = ref(false)
+const artifactRef = ref<InstanceType<typeof ArtifactPanel> | null>(null)
+const activeBottomTab = ref<'log' | 'artifact'>('log')
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 
 const liveStatus = computed(() => {
-  if (taskStatus.value) return taskStatus.value as NodeStatus
-  return task.value?.status || 'created'
+  // Prefer WS status (real-time) when connected; fall back to REST status
+  if (connected.value && taskStatus.value) return taskStatus.value as NodeStatus
+  if (task.value?.status) return task.value.status as NodeStatus
+  return 'created'
 })
 
 const currentRunningNodeId = computed(() => {
@@ -52,8 +58,24 @@ watch(currentRunningNodeId, (id) => {
 watch(liveStatus, (newStatus) => {
   if (newStatus === 'completed' || newStatus === 'failed' || newStatus === 'cancelled') {
     refreshTask()
+    // Auto-switch to artifact tab on completion
+    activeBottomTab.value = 'artifact'
+    setTimeout(() => artifactRef.value?.loadArtifacts(), 500)
   }
 })
+
+// Sync WS node statuses back to task.value so the pipeline UI stays consistent
+watch(nodeStatuses, (statuses) => {
+  if (!task.value) return
+  for (const node of task.value.pipeline.nodes) {
+    if (statuses[node.id]) node.status = statuses[node.id] as NodeStatus
+    if (node.sub_nodes) {
+      for (const sn of node.sub_nodes) {
+        if (statuses[sn.id]) sn.status = statuses[sn.id] as NodeStatus
+      }
+    }
+  }
+}, { deep: true })
 
 // Auto-expand process monitor when a running process appears
 watch(processes, (newProcs) => {
@@ -81,16 +103,18 @@ onMounted(async () => {
     const res = await getTask(id)
     task.value = res.data
 
-    // Restore historical stdout lines from REST data (for completed/past tasks)
-    for (const node of task.value.pipeline.nodes) {
-      if (node.stdout_lines && node.stdout_lines.length > 0) {
-        stdoutLines.value[node.id] = [...node.stdout_lines]
-      }
-      // Also restore from sub-nodes (loop nodes)
-      if (node.sub_nodes) {
-        for (const sn of node.sub_nodes) {
-          if (sn.stdout_lines && sn.stdout_lines.length > 0) {
-            stdoutLines.value[sn.id] = [...sn.stdout_lines]
+    // Restore historical stdout lines from REST data (only for live/running tasks)
+    // For completed tasks, StdoutTerminal uses pagination API directly
+    if (liveStatus.value === 'running' || liveStatus.value === 'created') {
+      for (const node of task.value.pipeline.nodes) {
+        if (node.stdout_lines && node.stdout_lines.length > 0) {
+          stdoutLines.value[node.id] = [...node.stdout_lines]
+        }
+        if (node.sub_nodes) {
+          for (const sn of node.sub_nodes) {
+            if (sn.stdout_lines && sn.stdout_lines.length > 0) {
+              stdoutLines.value[sn.id] = [...sn.stdout_lines]
+            }
           }
         }
       }
@@ -187,14 +211,14 @@ const statusBadgeStyle = computed(() => {
         <span :style="{ backgroundColor: statusBadgeStyle.bg, color: statusBadgeStyle.text }"
           class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium">{{ statusLabel }}</span>
         <span class="text-[11px] text-[var(--text-muted)] font-mono">{{ task.id }}</span>
-        <span v-if="connected" class="text-[11px] text-[var(--accent-green)] flex items-center gap-1">
+        <span v-if="connected && liveStatus === 'running'" class="text-[11px] text-[var(--accent-green)] flex items-center gap-1">
           <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]"></span>{{ t('common.live') }}
         </span>
         <span v-else class="text-[11px] text-[var(--text-muted)]">{{ t('common.offline') }}</span>
       </div>
       <div class="flex items-center gap-2">
         <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
-        <el-button v-if="liveStatus === 'running'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
+        <el-button v-if="liveStatus === 'running' || liveStatus === 'created'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
       </div>
     </header>
 
@@ -258,34 +282,71 @@ const statusBadgeStyle = computed(() => {
       </div>
     </section>
 
+    <!-- Bottom section with tabs: Log Output | Artifacts -->
     <section class="flex-1 flex overflow-hidden">
       <div class="flex-1 flex flex-col min-w-0">
-        <div class="px-4 py-2 bg-[#1e1e2e] text-white/80 text-[12px] flex items-center justify-between border-b border-white/5">
-          <span>
-            <span class="text-white/40 mr-2">{{ t('pipeline.output') }}</span>
-            <span v-if="activeNodeId" class="font-mono text-[#00d2ff]">{{ activeNodeId }}</span>
-            <span v-else class="text-white/30">{{ t('pipeline.selectNode') }}</span>
-          </span>
-          <label class="flex items-center gap-1.5 cursor-pointer text-white/60 hover:text-white/80 transition-colors">
-            <input type="checkbox" v-model="autoScroll" class="accent-[#4f6ef]" /> {{ t('pipeline.autoScroll') }}
-          </label>
+        <!-- Tab bar -->
+        <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
+          <div class="flex">
+            <button
+              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              :class="activeBottomTab === 'log'
+                ? 'text-[#00d2ff] border-[#00d2ff]'
+                : 'text-white/40 border-transparent hover:text-white/70'"
+              @click="activeBottomTab = 'log'"
+            >
+              日志输出
+            </button>
+            <button
+              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              :class="activeBottomTab === 'artifact'
+                ? 'text-[#00d2ff] border-[#00d2ff]'
+                : 'text-white/40 border-transparent hover:text-white/70'"
+              @click="activeBottomTab = 'artifact'; artifactRef?.loadArtifacts()"
+            >
+              生成产物
+            </button>
+          </div>
+          <!-- Log controls (only visible on log tab) -->
+          <div v-if="activeBottomTab === 'log'" class="flex items-center gap-3 pr-4">
+            <span v-if="activeNodeId" class="font-mono text-[#00d2ff] text-[12px]">{{ activeNodeId }}</span>
+            <span v-else class="text-white/30 text-[12px]">{{ t('pipeline.selectNode') }}</span>
+            <label class="flex items-center gap-1.5 cursor-pointer text-white/60 hover:text-white/80 transition-colors">
+              <input type="checkbox" v-model="autoScroll" class="accent-[#4f6ef]" /> {{ t('pipeline.autoScroll') }}
+            </label>
+          </div>
         </div>
-        <StdoutTerminal
-          :lines="getStdoutForNode(activeNodeId || '')"
-          :auto-scroll="autoScroll"
-          :node-id="activeNodeId || ''"
-          class="flex-1"
-        />
+
+        <!-- Tab content: Log -->
+        <div v-show="activeBottomTab === 'log'" class="flex-1 flex overflow-hidden">
+          <StdoutTerminal
+            :lines="getStdoutForNode(activeNodeId || '')"
+            :auto-scroll="autoScroll"
+            :node-id="activeNodeId || ''"
+            :task-id="task.id"
+            :is-live="liveStatus === 'running'"
+            class="flex-1"
+          />
+          <NodeLogList
+            :nodes="task.pipeline.nodes"
+            :node-statuses="nodeStatuses"
+            :node-durations="nodeDurations"
+            :loop-rounds="loopRounds"
+            :active-node-id="activeNodeId"
+            @select="selectNode"
+            class="w-[280px] border-l border-[var(--border-subtle)] bg-white"
+          />
+        </div>
+
+        <!-- Tab content: Artifacts -->
+        <div v-show="activeBottomTab === 'artifact'" class="flex-1 overflow-hidden bg-white">
+          <ArtifactPanel
+            ref="artifactRef"
+            :task-id="task.id"
+            class="h-full"
+          />
+        </div>
       </div>
-      <NodeLogList
-        :nodes="task.pipeline.nodes"
-        :node-statuses="nodeStatuses"
-        :node-durations="nodeDurations"
-        :loop-rounds="loopRounds"
-        :active-node-id="activeNodeId"
-        @select="selectNode"
-        class="w-[280px] border-l border-[var(--border-subtle)] bg-white"
-      />
     </section>
   </div>
   <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">Loading...</div>

@@ -15,6 +15,11 @@ async def list_scenarios(service: ScenarioService = Depends(get_scenario_service
     return service.list_scenarios()
 
 
+@router.get("/groups")
+async def list_groups(service: ScenarioService = Depends(get_scenario_service)):
+    return service.list_groups()
+
+
 @router.get("/{scenario_id}", response_model=Scenario)
 async def get_scenario(scenario_id: str, service: ScenarioService = Depends(get_scenario_service)):
     scenario = service.get_scenario(scenario_id)

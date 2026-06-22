@@ -4,7 +4,9 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
@@ -61,7 +63,33 @@ class AgentRunner:
             return cmd + extra_args
         # opencode (default)
         opencode_path = shutil.which("opencode")
-        return [opencode_path] + extra_args
+        # On Windows, .CMD wrappers cause issues — find the actual .exe
+        if sys.platform == "win32" and opencode_path and opencode_path.lower().endswith(".cmd"):
+            exe_path = Path(opencode_path).parent / "node_modules" / "opencode-ai" / "bin" / "opencode.exe"
+            if exe_path.exists():
+                opencode_path = str(exe_path)
+        cmd = [opencode_path] + extra_args
+        return cmd
+
+    def _get_opencode_model(self, target_path: str) -> str:
+        """Read the default model from opencode.json config. Falls back to opencode/big-pickle."""
+        try:
+            home = Path.home()
+            # Check global config locations
+            for config_path in [
+                home / ".config" / "opencode" / "opencode.json",
+                home / ".opencode" / "opencode.json",
+                Path(target_path) / "opencode.json",
+                Path(target_path) / ".opencode" / "opencode.json",
+            ]:
+                if config_path.exists():
+                    config = json.loads(config_path.read_text(encoding="utf-8"))
+                    model = config.get("model")
+                    if model:
+                        return model
+        except Exception:
+            pass
+        return "opencode/big-pickle"
 
     def build_prompt(self, node: PipelineNode, android_path: str, target_path: str, output_path: str) -> str:
         if node.skill:
@@ -483,45 +511,217 @@ class AgentRunner:
 
             try:
                 event = json.loads(raw)
+                # Log raw JSON for first few lines and errors
+                if line_count <= 3 or event.get("type") == "error":
+                    yield f"[{self._ts()}] [RAW] {raw[:500]}"
+                for line in self._format_opencode_event(event, raw):
+                    yield line
+            except json.JSONDecodeError as e:
+                if raw.strip():
+                    # Show that JSON parsing failed and provide truncated raw output
+                    yield f"[{self._ts()}] [JSON PARSE ERROR] {str(e)}: {raw[:500]}"
+
+    async def _stream_popen_output(self, proc: subprocess.Popen):
+        """Stream output from a subprocess.Popen process, reading lines via asyncio.to_thread."""
+        heartbeat_interval = 15
+        last_activity = asyncio.get_event_loop().time()
+        line_count = 0
+
+        while True:
+            # Read line in thread to avoid blocking event loop
+            line_bytes = await asyncio.to_thread(proc.stdout.readline)
+
+            if not line_bytes:
+                break
+
+            last_activity = asyncio.get_event_loop().time()
+            line_count += 1
+            raw = line_bytes.decode("utf-8", errors="replace").rstrip()
+            if not raw:
+                continue
+
+            # Check for heartbeat (no output for a while)
+            elapsed = int(asyncio.get_event_loop().time() - last_activity)
+            if line_count == 0 and elapsed > heartbeat_interval:
+                yield f"[{self._ts()}] 💓 Agent is working..."
+                last_activity = asyncio.get_event_loop().time()
+
+            try:
+                event = json.loads(raw)
                 for line in self._format_opencode_event(event, raw):
                     yield line
             except json.JSONDecodeError:
+                # Non-JSON line — likely a --print-logs entry showing subagent progress
                 if raw.strip():
-                    yield f"[{self._ts()}] {raw}"
+                    # Filter out noisy DEBUG lines, keep INFO/WARN/ERROR
+                    lower = raw.lower()
+                    if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch"]):
+                        yield f"[{self._ts()}] {raw.strip()[:300]}"
+
+    async def _stream_opencode_merged(self, proc: asyncio.subprocess.Process):
+        """Stream stdout (JSON events) and stderr (logs) interleaved via a queue.
+
+        stdout lines are parsed as JSON events (via _format_opencode_event).
+        stderr lines are shown as [LOG] entries for subagent progress visibility.
+        """
+        import collections
+        queue: asyncio.Queue = asyncio.Queue()
+        SENTINEL = object()
+
+        async def _read_stdout():
+            """Read JSON events from stdout, push formatted lines to queue."""
+            try:
+                while True:
+                    try:
+                        line_bytes = await asyncio.wait_for(proc.stdout.readline(), timeout=30)
+                    except asyncio.TimeoutError:
+                        # No stdout output — check if stderr has activity
+                        if proc.stderr:
+                            try:
+                                peek = await asyncio.wait_for(proc.stderr.readline(), timeout=0.1)
+                                if peek:
+                                    await queue.put(("stderr", peek))
+                                    continue
+                            except (asyncio.TimeoutError, Exception):
+                                pass
+                        await queue.put(("heartbeat", None))
+                        continue
+                    if not line_bytes:
+                        break
+                    raw = line_bytes.decode("utf-8", errors="replace").rstrip()
+                    if not raw:
+                        continue
+                    await queue.put(("stdout", raw.encode("utf-8")))
+            except Exception as e:
+                await queue.put(("error", str(e).encode()))
+            finally:
+                await queue.put(SENTINEL)
+
+        async def _read_stderr():
+            """Read log lines from stderr (--print-logs), push to queue."""
+            if not proc.stderr:
+                return
+            try:
+                while True:
+                    line_bytes = await proc.stderr.readline()
+                    if not line_bytes:
+                        break
+                    await queue.put(("stderr", line_bytes))
+            except Exception:
+                pass
+
+        # Start both readers
+        stdout_task = asyncio.create_task(_read_stdout())
+        stderr_task = asyncio.create_task(_read_stderr())
+
+        stdout_done = False
+        last_activity = asyncio.get_event_loop().time()
+        last_real_output = asyncio.get_event_loop().time()  # Only real stdout events reset this
+        MAX_INACTIVITY_SECONDS = 600  # Kill process if no output for 10 minutes
+
+        while True:
+            item = await queue.get()
+            if item is SENTINEL:
+                stdout_done = True
+                continue
+            if stdout_done and queue.empty():
+                break
+
+            source, data = item
+
+            if source == "heartbeat":
+                elapsed = int(asyncio.get_event_loop().time() - last_real_output)
+                if elapsed > MAX_INACTIVITY_SECONDS:
+                    yield f"[{self._ts()}] [ERROR] No real output for {elapsed}s (>{MAX_INACTIVITY_SECONDS}s). Killing process — model may be unresponsive."
+                    proc.kill()
+                    break
+                yield f"[{self._ts()}] 💓 Agent is working... (no output for {elapsed}s)"
+                continue
+
+            if source == "error":
+                yield f"[{self._ts()}] [STREAM ERROR] {data.decode('utf-8', errors='replace')}"
+                continue
+
+            raw = data.decode("utf-8", errors="replace").rstrip()
+            if not raw:
+                continue
+
+            last_activity = asyncio.get_event_loop().time()
+
+            if source == "stderr":
+                # --print-logs output: show as [LOG] for subagent progress
+                # stderr logs indicate the process is alive (LLM thinking, permissions, etc.)
+                last_real_output = asyncio.get_event_loop().time()
+                lower = raw.lower()
+                if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch", "tool", "message"]):
+                    yield f"[{self._ts()}] 📋 {raw.strip()[:300]}"
+            else:
+                # stdout: real output from the agent — reset inactivity timer
+                last_real_output = asyncio.get_event_loop().time()
+                # parse as JSON event
+                try:
+                    event = json.loads(raw)
+                    for line in self._format_opencode_event(event, raw):
+                        yield line
+                except json.JSONDecodeError:
+                    # Non-JSON stdout line (rare)
+                    lower = raw.lower()
+                    if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch"]):
+                        yield f"[{self._ts()}] {raw.strip()[:300]}"
+
+        # Cleanup
+        stdout_task.cancel()
+        stderr_task.cancel()
 
     def _format_opencode_event(self, event: dict, raw: str):
-        """Format a single opencode JSON event into display lines."""
+        """Format a single opencode JSON event into display lines.
+
+        Shows full model inputs/outputs (tool calls, tool results, text responses)
+        without truncation so users can see exactly what was sent to and received
+        from the LLM.
+        """
         event_type = event.get("type", "")
         part = event.get("part", {})
         ts = self._ts()
 
         if event_type == "text":
+            # Model output — the LLM's response text
             text = part.get("text", "") or part.get("content", "")
             if text:
+                yield f"[{ts}] 🤖 Model output:"
                 for line in text.splitlines():
                     stripped = line.strip()
                     if stripped:
-                        yield f"[{ts}] {stripped}"
+                        yield f"  │ {stripped}"
 
         elif event_type == "tool":
+            # Tool call — the model's request to use a tool (this is the LLM's output)
             tool_name = part.get("tool", "") or part.get("name", "")
             tool_input = part.get("input", {}) or part.get("args", {})
             if not tool_name:
                 tool_name = part.get("toolName", part.get("tool_name", "unknown"))
-            input_str = json.dumps(tool_input, ensure_ascii=False) if isinstance(tool_input, dict) else str(tool_input)
+            input_str = json.dumps(tool_input, ensure_ascii=False, indent=2) if isinstance(tool_input, dict) else str(tool_input)
             if input_str == "{}" or input_str == "":
-                yield f"[{ts}] 🔧 {tool_name}"
+                yield f"[{ts}] 🔧 Tool call: {tool_name}"
             else:
-                yield f"[{ts}] 🔧 {tool_name}: {input_str[:200]}"
+                yield f"[{ts}] 🔧 Tool call: {tool_name}"
+                # Show full input without truncation
+                for line in input_str.splitlines():
+                    yield f"  │ {line}"
 
         elif event_type == "tool_result":
+            # Tool result — what was returned to the model (this is the LLM's input)
             result = part.get("output", "") or part.get("result", "") or part.get("content", "")
             if isinstance(result, list):
                 text_parts = [c.get("text", "") for c in result if isinstance(c, dict)]
                 result = "\n".join(text_parts)
-            result_str = str(result)[:300]
+            result_str = str(result)
             if result_str.strip():
-                yield f"[{ts}] 📋 {result_str}"
+                yield f"[{ts}] 📥 Tool result (model input):"
+                # Show full result without truncation
+                for line in result_str.splitlines():
+                    if line.strip():
+                        yield f"  │ {line}"
 
         elif event_type == "patch":
             filename = part.get("file", "") or part.get("path", "")
@@ -542,13 +742,53 @@ class AgentRunner:
                 yield f"[{ts}] ✓ step finished ({reason})"
 
         elif event_type == "error":
-            error_msg = event.get("message", "") or part.get("message", "") or raw[:200]
-            yield f"[{ts}] [ERROR] {error_msg}"
+            # opencode error format: {"type":"error", "error":{"name":"...", "data":{"message":"..."}}}
+            error_obj = event.get("error", {})
+            error_name = error_obj.get("name", "")
+            error_data = error_obj.get("data", {})
+            
+            # Try to extract message from nested structure
+            error_msg = (
+                error_data.get("message", "") or 
+                error_obj.get("message", "") or
+                event.get("message", "") or 
+                part.get("message", "")
+            )
+            
+            # Format: [ErrorName] message, or fallback to raw JSON
+            if error_name and error_msg:
+                yield f"[{ts}] [ERROR] [{error_name}] {error_msg}"
+            elif error_msg:
+                yield f"[{ts}] [ERROR] {error_msg}"
+            else:
+                # Fallback: show truncated raw JSON for debugging
+                yield f"[{ts}] [ERROR] {raw[:500]}"
 
         elif event_type == "result":
             text = part.get("text", "") or part.get("content", "") or event.get("message", "")
             if text:
                 yield f"[{ts}] ✅ {text}"
+
+        elif event_type == "message":
+            # opencode message events — may contain LLM request/response details
+            msg = part.get("text", "") or part.get("content", "") or event.get("message", "")
+            role = part.get("role", "") or event.get("role", "")
+            if msg:
+                if role:
+                    yield f"[{ts}] 💬 [{role}]: {msg}"
+                else:
+                    yield f"[{ts}] 💬 {msg}"
+
+        # Also check for llm/stream events from opencode --print-logs JSON output
+        elif event_type in ("llm_request", "llm_response", "llm_chunk", "chat", "completion"):
+            # These events contain raw LLM input/output
+            yield f"[{ts}] 🔀 {event_type}: {raw[:1000]}"
+
+        # Catch-all: show unknown event types with their raw content for debugging
+        elif event_type not in ("", "session", "session_update"):
+            # Show unknown events so users can see what's happening
+            content_preview = raw[:500] if len(raw) > 500 else raw
+            yield f"[{ts}] [{event_type}] {content_preview}"
 
     async def _stream_claude_json(self, proc: asyncio.subprocess.Process):
         """Stream Claude Code stream-json output (one JSON object per line).
@@ -875,23 +1115,27 @@ class AgentRunner:
         prompt_parts.append("EXECUTION PIPELINE (follow this order):")
         prompt_parts.append("-" * 40)
         for i, node in enumerate(flat_nodes, 1):
-            skill_label = node.skill or node.subagent_type or "general"
-            prompt_parts.append(f"  Step {i}: [{skill_label}] {node.name}")
+            marker = node.skill or node.id
+            skill_label = node.skill or node.subagent_type or "manual"
+            prompt_parts.append(f"  Step {i}: [{marker}] {node.name} ({skill_label})")
             if node.description:
                 prompt_parts.append(f"          {node.description}")
         prompt_parts.append("")
 
-        prompt_parts.append("SKILL ACTIVATION PROTOCOL:")
+        prompt_parts.append("STEP ACTIVATION PROTOCOL:")
         prompt_parts.append("-" * 40)
-        prompt_parts.append("Before you start using EACH skill, you MUST output a marker line in this EXACT format:")
+        prompt_parts.append("Before you start EACH step, you MUST output a marker line in this EXACT format:")
         prompt_parts.append("")
-        for skill_name in skill_names:
-            prompt_parts.append(f"  ▶ [SKILL:{skill_name}]")
+        for node in flat_nodes:
+            marker = node.skill or node.id
+            prompt_parts.append(f"  ▶ [SKILL:{marker}]  ← {node.name}")
         prompt_parts.append("")
-        prompt_parts.append("Example: When you are about to use the 'android-project-analyst-team' skill, output:")
-        prompt_parts.append("  ▶ [SKILL:android-project-analyst-team]")
+        prompt_parts.append("Example: When you are about to start the '源码分析' step, output:")
+        prompt_parts.append("  ▶ [SKILL:e2e-source-analysis]")
         prompt_parts.append("")
-        prompt_parts.append("This marker is CRITICAL for the platform to track your progress.")
+        prompt_parts.append("CRITICAL: You MUST output the [SKILL:...] marker BEFORE starting each step,")
+        prompt_parts.append("including steps that don't use a skill (e.g. test execution, report generation).")
+        prompt_parts.append("The marker must match EXACTLY as shown above. This is how the platform tracks progress.")
         prompt_parts.append("")
 
         prompt_parts.append("AVAILABLE SKILLS:")
@@ -907,6 +1151,49 @@ class AgentRunner:
                 desc_lines = [l for l in lines if l.strip() and not l.startswith('---') and not l.startswith('#')]
                 desc = desc_lines[0][:100] if desc_lines else "No description"
                 prompt_parts.append(f"  • {skill_name}: {desc}")
+        prompt_parts.append("")
+
+        prompt_parts.append("OUTPUT REQUIREMENTS:")
+        prompt_parts.append("-" * 40)
+        prompt_parts.append(f"  ★ Your output directory: {output_path}")
+        prompt_parts.append("  ★ ALL generated files MUST be written to this directory ONLY.")
+        prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./source_analysis/, ./test_pipeline_outputs/).")
+        prompt_parts.append("")
+        prompt_parts.append("  Per-step output paths:")
+        for i, node in enumerate(flat_nodes, 1):
+            marker = node.skill or node.id
+            if node.skill == "android-source-analysis":
+                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
+            elif node.skill == "app-testcase-design":
+                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/testcase_design/test_intents.json")
+            elif node.id == "e2e-case-gen":
+                prompt_parts.append(f"    Step {i} [{marker}]:")
+                prompt_parts.append(f"      - {output_path}/source_analysis/feature_tree.json")
+                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents.json")
+            elif node.id == "e2e-case-run" or node.id == "e2e-report":
+                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/test_report/")
+        prompt_parts.append("")
+        prompt_parts.append("  1. feature_tree.json MUST be saved at:")
+        prompt_parts.append(f"     {output_path}/source_analysis/feature_tree.json")
+        prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/source_analysis'")
+        prompt_parts.append("")
+        prompt_parts.append("  2. test_intents.json MUST be saved at:")
+        prompt_parts.append(f"     {output_path}/testcase_design/test_intents.json")
+        prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
+        prompt_parts.append("")
+        prompt_parts.append("  3. All test intents (test_intents.json) MUST be written in Chinese (中文).")
+        prompt_parts.append("")
+        prompt_parts.append("⚠ CRITICAL — DO NOT READ OLD ARTIFACTS:")
+        prompt_parts.append("-" * 40)
+        prompt_parts.append("  Do NOT read or reuse any files from:")
+        prompt_parts.append("    - ./test_pipeline_outputs/ (except YOUR output directory)")
+        prompt_parts.append("    - ./source_analysis/")
+        prompt_parts.append("    - ./testcase_design/")
+        prompt_parts.append("    - ./test_report/")
+        prompt_parts.append("  These may contain outputs from PREVIOUS runs and are NOT yours.")
+        prompt_parts.append(f"  Your outputs go to: {output_path}")
+        prompt_parts.append("  If files already exist in your output directory, OVERWRITE them with fresh data.")
+        prompt_parts.append("  Each task run MUST produce its OWN artifacts from scratch.")
         prompt_parts.append("")
 
         # Platform-specific tool mapping
@@ -934,13 +1221,13 @@ class AgentRunner:
             prompt_parts.append("")
 
         prompt_parts.append("=" * 60)
-        prompt_parts.append("BEGIN EXECUTION NOW — remember to announce each skill with the ▶ [SKILL:name] marker!")
+        prompt_parts.append("BEGIN EXECUTION NOW — remember to announce each step with the ▶ [SKILL:...] marker!")
         prompt_parts.append("=" * 60)
 
         return "\n".join(prompt_parts)
 
     def _detect_skill(self, text: str, known_skills: list) -> str | None:
-        """Detect skill activation from AI text output."""
+        """Detect skill activation from AI text output or tool_use events."""
         # Strategy 1: Explicit marker ▶ [SKILL:name] or [SKILL:name]
         match = re.search(r'\[SKILL:([a-zA-Z0-9_-]+)\]', text)
         if match:
@@ -948,7 +1235,15 @@ class AgentRunner:
             if skill in known_skills:
                 return skill
 
-        # Strategy 2: Common activation phrases
+        # Strategy 2: Tool use events — "🔧 skill: {"name": "skill-name"}"
+        # This is the primary detection method for opencode tool_use events
+        tool_skill_match = re.search(r'skill.*?"name"\s*:\s*"([a-zA-Z0-9_-]+)"', text)
+        if tool_skill_match:
+            skill = tool_skill_match.group(1)
+            if skill in known_skills:
+                return skill
+
+        # Strategy 3: Common activation phrases
         for skill in known_skills:
             patterns = [
                 rf'(?:activating|loading|using|starting|executing|running)\s+(?:the\s+)?(?:skill\s+)?["\']?{re.escape(skill)}["\']?',
@@ -959,6 +1254,54 @@ class AgentRunner:
                     return skill
 
         return None
+
+    @staticmethod
+    def _fix_output_paths(prompt: str, output_path: str) -> str:
+        """Fix all output_path references in a user-edited prompt.
+
+        Uses plain string replacement to avoid regex escaping issues
+        with Windows backslash paths like C:\\Users\\...
+        """
+        if not output_path:
+            return prompt
+
+        # Use plain string replacement for output directory lines
+        # to avoid regex escaping issues with backslashes in Windows paths
+
+        # Fix "Output directory: <anything>" — split by lines and replace
+        lines = prompt.split('\n')
+        fixed_lines = []
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith('Output directory:'):
+                line = f"Output directory: {output_path}"
+            elif stripped.startswith('★ Your output directory:'):
+                line = f"★ Your output directory: {output_path}"
+            elif stripped.startswith('Your outputs go to:'):
+                line = f"Your outputs go to: {output_path}"
+            # Fix per-step paths: "Step N [...]: /source_analysis/..." → with output_path
+            elif re.match(r'^\s+Step \d+ \[[^\]]+\]: /(?:source_analysis|testcase_design|test_report)/', line):
+                line = re.sub(
+                    r'^(\s+Step \d+ \[[^\]]+\]: )(/.*)',
+                    lambda m: f"{m.group(1)}{output_path}/{m.group(2).lstrip('/')}",
+                    line
+                )
+            # Fix "feature_tree.json MUST be saved at:" next line
+            elif stripped.startswith('/') and ('source_analysis/' in stripped or 'testcase_design/' in stripped or 'test_report/' in stripped):
+                # This is a path line that starts with / — prepend output_path
+                line = f"     {output_path}/{stripped.lstrip('/')}"
+            # Fix "Create the directory first: New-Item ... -Path '/source_analysis'"
+            elif "New-Item -ItemType Directory -Force -Path '/" in line:
+                line = line.replace(
+                    "-Path '/source_analysis'",
+                    f"-Path '{output_path}/source_analysis'"
+                ).replace(
+                    "-Path '/testcase_design'",
+                    f"-Path '{output_path}/testcase_design'"
+                )
+            fixed_lines.append(line)
+
+        return '\n'.join(fixed_lines)
 
     async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: str | None = None):
         """Run full E2E pipeline as a single opencode process."""
@@ -992,22 +1335,47 @@ class AgentRunner:
         yield f"[{ts()}] Agent path: {agent_path}"
         yield f"[{ts()}] Android: {android_path}"
         yield f"[{ts()}] Target: {target_path}"
+        yield f"[{ts()}] Output: {output_path}"
 
-        # Setup skills in target project
+        # Clean up old artifacts in the target project that could confuse the LLM
+        # Only remove non-task-specific directories (the old shared output dirs)
+        old_dirs = ["source_analysis", "testcase_design", "test_report"]
+        for d in old_dirs:
+            old_path = os.path.join(target_path, d)
+            if os.path.isdir(old_path):
+                try:
+                    await asyncio.to_thread(shutil.rmtree, old_path, True)
+                    yield f"[{ts()}] Cleaned old artifact dir: {d}/"
+                except Exception:
+                    pass
+
+        # Ensure task-specific output directory exists
+        if output_path:
+            os.makedirs(os.path.join(output_path, "source_analysis"), exist_ok=True)
+            os.makedirs(os.path.join(output_path, "testcase_design"), exist_ok=True)
+            os.makedirs(os.path.join(output_path, "test_report"), exist_ok=True)
+            yield f"[{ts()}] ✓ Task output dirs created at: {output_path}"
+
+        # Setup skills in target project — run in thread to avoid blocking event loop
         yield f"[{ts()}] Setting up skills in target project..."
-        skill_count = self._setup_target_skills(target_path)
+        skill_count = await asyncio.to_thread(self._setup_target_skills, target_path)
         yield f"[{ts()}] ✓ {skill_count} skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)"
 
-        # Build E2E prompt — use custom prompt if provided
-        if custom_prompt:
-            prompt = custom_prompt
-            yield f"[{ts()}] Using custom prompt ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
-        else:
-            prompt = self.build_e2e_prompt(nodes, android_path, target_path, output_path)
-            yield f"[{ts()}] E2E prompt built ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
+        # Always build E2E prompt with the correct output_path from the task
+        # The output_path is set at task creation time and must match assets_output_path
+        prompt = await asyncio.to_thread(self.build_e2e_prompt, nodes, android_path, target_path, output_path)
+        yield f"[{ts()}] E2E prompt built ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
+
+        # If custom_prompt is provided and differs from auto-generated, append user's extra instructions
+        if custom_prompt and custom_prompt.strip() != prompt.strip():
+            yield f"[{ts()}] User-edited prompt detected, using user version with output_path correction"
+            # Use the user's version but fix all output_path references
+            prompt = self._fix_output_paths(custom_prompt, output_path)
+
         yield ""
 
         # Flatten nodes to get skill→node mapping
+        # Include both skill names AND node IDs for detection
         flat_nodes = []
         for node in nodes:
             if node.is_loop and node.sub_nodes:
@@ -1015,7 +1383,12 @@ class AgentRunner:
                     flat_nodes.append(sn)
             else:
                 flat_nodes.append(node)
-        skill_names = [n.skill for n in flat_nodes if n.skill]
+        # Detection keys: skill name (if available) + node ID
+        skill_names = []
+        for n in flat_nodes:
+            if n.skill:
+                skill_names.append(n.skill)
+            skill_names.append(n.id)
 
         # Build command based on agent type
         if self.coding_agent_type == CodingAgentType.CLAUDE:
@@ -1058,50 +1431,89 @@ class AgentRunner:
                     yield f"__SKILL__:{detected}"
                 yield line
         else:
-            # OpenCode or JiuwenSwarm
+            # OpenCode or JiuwenSwarm with retry logic for transient errors
             cmd_args = self._build_agent_cmd([
                 "run",
                 "--format", "json",
                 "--dir", target_path,
                 "--dangerously-skip-permissions",
-                "--model", "opencode/big-pickle",
+                "--model", self._get_opencode_model(target_path),
+                "--pure",  # Disable plugins/MCP to avoid "UnknownError" in non-interactive mode
+                "--print-logs",      # Print logs to stderr for subagent progress visibility
+                "--log-level", "INFO",  # INFO level shows subagent dispatch/completion
             ])
-            yield f"[{ts()}] Launching: {' '.join(cmd_args[:6])}..."
-            yield f"[{ts()}] Prompt length: {len(prompt)} chars"
-            yield ""
+            
+            MAX_RETRIES = 2
+            TRANSIENT_ERROR_PATTERNS = ["UnknownError", "Unexpected server error", "server error", "connection refused"]
+            
+            for attempt in range(MAX_RETRIES + 1):
+                if attempt > 0:
+                    delay = attempt * 5  # 5s, 10s delay
+                    yield f"[{ts()}] 🔄 Retrying in {delay}s (attempt {attempt + 1}/{MAX_RETRIES + 1})..."
+                    await asyncio.sleep(delay)
+                    yield f"[{ts()}] Retrying..."
+                
+                yield f"[{ts()}] Launching: {' '.join(cmd_args[:8])}..."
+                yield f"[{ts()}] Prompt: {len(prompt)} chars"
+                yield ""
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                limit=100 * 1024 * 1024,  # 100MB buffer for large JSON lines from opencode
-            )
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,  # Separate stderr for --print-logs
+                    cwd=target_path,
+                    limit=100 * 1024 * 1024,
+                    env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
+                )
 
-            # Report PID to pipeline service for process monitoring
-            yield f"__PID__:{proc.pid}:e2e"
+                # Report PID to pipeline service for process monitoring
+                yield f"__PID__:{proc.pid}:e2e"
 
-            # Send prompt via stdin
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
+                # Send prompt via stdin
+                if proc.stdin:
+                    proc.stdin.write(prompt.encode('utf-8'))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
+                    try:
+                        await proc.stdin.wait_closed()
+                    except Exception:
+                        pass
 
-            # Stream output and detect skill transitions
-            async for line in self._stream_opencode_json(proc):
-                # Check for skill activation in the line
-                detected = self._detect_skill(line, skill_names)
-                if detected:
-                    yield f"__SKILL__:{detected}"
-                yield line
+                # Stream stdout + stderr merged, detect skill transitions
+                output_lines = []
+                async for line in self._stream_opencode_merged(proc):
+                    output_lines.append(line)
+                    detected = self._detect_skill(line, skill_names)
+                    if detected:
+                        yield f"__SKILL__:{detected}"
+                    yield line
 
-        returncode = await proc.wait()
-        yield ""
-        yield f"[{ts()}] Agent process exited with code {returncode}"
-        if returncode != 0:
-            yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
-            raise RuntimeError(f"E2E process exited with code {returncode}")
-        yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
+                returncode = await proc.wait()
+
+                yield ""
+                yield f"[{ts()}] Agent process exited with code {returncode}"
+                
+                # Check if this is a transient error that should be retried
+                is_transient = False
+                if returncode != 0 and attempt < MAX_RETRIES:
+                    # Check output for transient error patterns
+                    for line in output_lines:
+                        if any(pattern in line for pattern in TRANSIENT_ERROR_PATTERNS):
+                            is_transient = True
+                            break
+                
+                if is_transient:
+                    yield f"[{ts()}] ⚠️ Detected transient error, will retry..."
+                    continue
+                else:
+                    # Not a transient error or max retries reached
+                    if returncode != 0:
+                        yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
+                        raise RuntimeError(f"E2E process exited with code {returncode}")
+                    break  # Success
+            
+            yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
 
     def _find_skill_path(self, skill_name: str) -> Path | None:
         if not self.SKILLS_DIR.exists():
