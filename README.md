@@ -222,8 +222,8 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 
 | 场景 | ID | 状态 | 说明 |
 |------|----|------|------|
-| 安卓转 KMP | `full-migration-android-to-kmp` | 🟡 | 框架已搭建，Skill 链路待联调 |
-| 安卓转 ArkTS | `full-migration-android-to-arkts` | ✅ | 完整支持：逻辑开发→编译→审查循环→自测循环 |
+| 安卓转 KMP | `full-migration-android-to-kmp` | ✅ | 已支持 |
+| 安卓转 ArkTS | `full-migration-android-to-arkts` | ✅ | 已支持 |
 
 #### 2. 增量迁移
 
