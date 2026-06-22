@@ -166,7 +166,7 @@ class PipelineService:
         """Check if intent-generation node outputs already exist.
 
         Returns (checklist_exists, intents_exists).
-        Checks both task-specific and legacy output directories.
+        Checks task-specific, legacy, and other task directories.
         """
         android_path = Path(task.android_project_path)
         task_dir = android_path / "test_pipeline_outputs" / task.id / "source_analysis"
@@ -175,10 +175,26 @@ class PipelineService:
         checklist_path = task_dir / "feature_checklist.md"
         if not checklist_path.exists():
             checklist_path = legacy_dir / "feature_checklist.md"
+        if not checklist_path.exists():
+            outputs_dir = android_path / "test_pipeline_outputs"
+            if outputs_dir.exists():
+                for d in sorted(outputs_dir.iterdir(), reverse=True):
+                    candidate = d / "source_analysis" / "feature_checklist.md"
+                    if candidate.exists():
+                        checklist_path = candidate
+                        break
 
         intents_path = task_dir / "test_intents.json"
         if not intents_path.exists():
             intents_path = legacy_dir / "test_intents.json"
+        if not intents_path.exists():
+            outputs_dir = android_path / "test_pipeline_outputs"
+            if outputs_dir.exists():
+                for d in sorted(outputs_dir.iterdir(), reverse=True):
+                    candidate = d / "source_analysis" / "test_intents.json"
+                    if candidate.exists():
+                        intents_path = candidate
+                        break
 
         return checklist_path.exists(), intents_path.exists()
 
@@ -188,16 +204,15 @@ class PipelineService:
         legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis"
         task_dir = android_path / "test_pipeline_outputs" / task.id / "source_analysis"
 
-        if task_dir.exists():
-            return
-
-        if legacy_dir.exists():
-            task_dir.mkdir(parents=True, exist_ok=True)
-            import shutil
-            for fname in ["feature_checklist.md", "test_intents.json", "feature_tree.json", "intent-manifest.md"]:
-                src = legacy_dir / fname
-                if src.exists():
-                    shutil.copy2(str(src), str(task_dir / fname))
+        task_dir.mkdir(parents=True, exist_ok=True)
+        import shutil
+        for fname in ["feature_checklist.md", "test_intents.json", "feature_tree.json", "intent-manifest.md"]:
+            dst = task_dir / fname
+            if dst.exists():
+                continue
+            src = legacy_dir / fname
+            if src.exists():
+                shutil.copy2(str(src), str(dst))
 
     async def _run_pipeline_e2e(self, task_id: str):
         """Run the entire pipeline as a single E2E opencode process."""

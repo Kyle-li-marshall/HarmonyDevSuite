@@ -40,7 +40,7 @@ class AutoTestBackend:
     def __init__(self, base_dir: str, config: str = ''):
         self.base_dir = base_dir
         self.config = config
-        os.environ['PYTHONPATH'] = base_dir
+        os.environ['PYTHONPATH'] = str(Path(base_dir).parent)
     
     def execute_case(self, test_steps: str, report_dir: str):
         """执行单个用例"""

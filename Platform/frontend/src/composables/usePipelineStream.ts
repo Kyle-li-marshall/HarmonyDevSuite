@@ -16,6 +16,7 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const directExecutionNodes = ref<{ id: string; name: string }[]>([])
   const testExecutionProgress = ref<TestExecutionProgress | null>(null)
   const testExecutionCompleted = ref(false)
+  const testExecutionLines = ref<string[]>([])
 
   const baseUrl = computed(() => {
     if (!taskIdRef.value) return null
@@ -98,6 +99,9 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'test_execution_progress' && msg.progress) {
         testExecutionProgress.value = msg.progress as TestExecutionProgress
+        if (msg.line) {
+          testExecutionLines.value.push(msg.line)
+        }
       }
       if (msg.type === 'test_execution_completed') {
         testExecutionCompleted.value = true
@@ -122,5 +126,5 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
 }

@@ -131,6 +131,7 @@ export default {
     failed: 'Failed',
     unknown: 'Unknown',
     retry: 'Retry',
+    executeAgain: 'Execute Again',
     noSelection: 'Please select at least one test intent',
     intentsNotFound: 'Test intents not generated yet. Please complete the intent derivation node first.',
     loadFailed: 'Failed to load test intents',

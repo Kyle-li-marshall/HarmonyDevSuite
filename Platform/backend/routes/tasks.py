@@ -1,3 +1,4 @@
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
@@ -151,6 +152,22 @@ async def kill_process(task_id: str, ps: PipelineService = Depends(get_pipeline_
     return {"killed": killed, "count": len(killed)}
 
 
+def _find_output_file(android_path: Path, task_id: str, filename: str) -> Path | None:
+    task_dir = android_path / "test_pipeline_outputs" / task_id / "source_analysis" / filename
+    if task_dir.exists():
+        return task_dir
+    legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis" / filename
+    if legacy_dir.exists():
+        return legacy_dir
+    outputs_dir = android_path / "test_pipeline_outputs"
+    if outputs_dir.exists():
+        for d in sorted(outputs_dir.iterdir(), reverse=True):
+            candidate = d / "source_analysis" / filename
+            if candidate.exists():
+                return candidate
+    return None
+
+
 @router.get("/{task_id}/feature-checklist")
 async def get_feature_checklist(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     task = ps.get_task(task_id)
@@ -158,12 +175,8 @@ async def get_feature_checklist(task_id: str, ps: PipelineService = Depends(get_
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     from pathlib import Path
     android_path = Path(task.android_project_path)
-    task_dir = android_path / "test_pipeline_outputs" / task_id / "source_analysis"
-    legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis"
-    checklist_path = task_dir / "feature_checklist.md"
-    if not checklist_path.exists():
-        checklist_path = legacy_dir / "feature_checklist.md"
-    if not checklist_path.exists():
+    checklist_path = _find_output_file(android_path, task_id, "feature_checklist.md")
+    if not checklist_path:
         raise HTTPException(status_code=404, detail="Feature checklist not found")
     from fastapi.responses import Response
     content = checklist_path.read_text(encoding="utf-8")
@@ -177,12 +190,8 @@ async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipel
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     from pathlib import Path
     android_path = Path(task.android_project_path)
-    task_dir = android_path / "test_pipeline_outputs" / task_id / "source_analysis"
-    legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis"
-    intents_path = task_dir / "test_intents.json"
-    if not intents_path.exists():
-        intents_path = legacy_dir / "test_intents.json"
-    if not intents_path.exists():
+    intents_path = _find_output_file(android_path, task_id, "test_intents.json")
+    if not intents_path:
         raise HTTPException(status_code=404, detail="Test intents not found")
     from fastapi.responses import Response
     content = intents_path.read_text(encoding="utf-8")

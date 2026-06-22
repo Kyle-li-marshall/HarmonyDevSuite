@@ -131,6 +131,7 @@ export default {
     failed: '失败',
     unknown: '未知',
     retry: '重新选择',
+    executeAgain: '再次执行',
     noSelection: '请至少选择一条测试意图',
     intentsNotFound: '测试意图文件尚未生成，请先完成意图推导节点',
     loadFailed: '加载测试意图失败',

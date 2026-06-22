@@ -211,10 +211,12 @@ const statusBadgeStyle = computed(() => {
       <div class="flex items-center gap-2">
         <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
         <el-button v-if="liveStatus === 'running'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
-        <el-button size="small" @click="showChecklistDialog = true">功能清单</el-button>
-        <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
-        <el-button size="small" type="primary" @click="showExecutionDialog = true">{{ t('testExecution.title') }}</el-button>
-        <el-button size="small" @click="showScreencastDialog = true">远程真机</el-button>
+        <template v-if="task.scenario_id === 'intent-test'">
+          <el-button size="small" @click="showChecklistDialog = true">功能清单</el-button>
+          <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
+          <el-button size="small" type="primary" @click="showExecutionDialog = true">{{ t('testExecution.title') }}</el-button>
+          <el-button size="small" @click="showScreencastDialog = true">远程真机</el-button>
+        </template>
       </div>
     </header>
 

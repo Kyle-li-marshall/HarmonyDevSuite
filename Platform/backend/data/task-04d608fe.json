@@ -1,0 +1,150 @@
+{
+  "id": "task-04d608fe",
+  "scenario_id": "intent-test",
+  "scenario_name": "场景意图测试",
+  "status": "failed",
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "source-analysis",
+        "name": "源码分析 & 功能清单生成",
+        "skill": "analyze-android-app",
+        "subagent_type": null,
+        "description": "分析Android源码工程，推导L1-L4功能骨架，生成L1域列表和跨引用映射",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.979604",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[14:30:31] ═══ E2E PIPELINE START ═══",
+          "[14:30:31] Agent: claude",
+          "[14:30:31] Agent path: C:\\Users\\Nick\\AppData\\Roaming\\npm\\claude.CMD",
+          "[14:30:31] Android: D:\\tmp\\kmp\\HFUT-Schedule-dev",
+          "[14:30:31] Target: ",
+          "[14:30:31] Setting up skills in target project...",
+          "[14:30:39] ✓ 30 skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)",
+          "[14:30:39] Using custom prompt (2978 chars, 72 lines)",
+          "",
+          "[14:30:39] Launching: claude -p --output-format stream-json (prompt via stdin)",
+          "[14:30:39] Prompt length: 2978 chars",
+          "",
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      },
+      {
+        "id": "feature-extraction",
+        "name": "深度功能提取",
+        "skill": "extract-deep-features",
+        "subagent_type": null,
+        "description": "按域提取L5-L6细粒度功能点，生成functional_registry片段",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.980162",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      },
+      {
+        "id": "tree-assembly",
+        "name": "功能树组装 & 质量自检",
+        "skill": "assemble-feature-tree",
+        "subagent_type": null,
+        "description": "组装功能树、层级验证与质量自检，输出feature_tree.json和功能清单",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.980647",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      },
+      {
+        "id": "intent-generation",
+        "name": "测试意图生成",
+        "skill": "feature-intent-generator",
+        "subagent_type": null,
+        "description": "基于功能清单和源码，按域并行生成测试意图（test_intents.json）",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.981287",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      },
+      {
+        "id": "intent-verification",
+        "name": "意图质量验证",
+        "skill": "feature-verifier",
+        "subagent_type": null,
+        "description": "20项质量检查，分类修复问题意图",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.981751",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      },
+      {
+        "id": "test-execution",
+        "name": "自动测试执行",
+        "skill": null,
+        "subagent_type": "AutoTestAgent",
+        "description": "执行测试用例，生成测试报告",
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T14:30:39.982205",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: [WinError 123] 文件名、目录名或卷标语法不正确。"
+        ],
+        "error_message": "[WinError 123] 文件名、目录名或卷标语法不正确。",
+        "current_round": 0
+      }
+    ],
+    "custom": false,
+    "available_skills": [],
+    "available_subagents": []
+  },
+  "android_project_path": "D:\\tmp\\kmp\\HFUT-Schedule-dev",
+  "target_project_path": "",
+  "assets_output_path": null,
+  "max_rounds_review": 2,
+  "max_rounds_test": 2,
+  "skip_test": false,
+  "coding_agent_type": "claude",
+  "custom_prompt": "============================================================\nE2E MIGRATION TASK — FULL-LINK EXECUTION\n============================================================\n\nAndroid source project: D:\\tmp\\kmp\\HFUT-Schedule-dev\nTarget project: (not set)\n\nEXECUTION PIPELINE (follow this order):\n----------------------------------------\n  Step 1: [analyze-android-app] 源码分析 & 功能清单生成\n          分析Android源码工程，推导L1-L4功能骨架，生成L1域列表和跨引用映射\n  Step 2: [extract-deep-features] 深度功能提取\n          按域提取L5-L6细粒度功能点，生成functional_registry片段\n  Step 3: [assemble-feature-tree] 功能树组装 & 质量自检\n          组装功能树、层级验证与质量自检，输出feature_tree.json和功能清单\n  Step 4: [feature-intent-generator] 测试意图生成\n          基于功能清单和源码，按域并行生成测试意图（test_intents.json）\n  Step 5: [feature-verifier] 意图质量验证\n          20项质量检查，分类修复问题意图\n  Step 6: [AutoTestAgent] 自动测试执行\n          执行测试用例，生成测试报告\n\nSKILL ACTIVATION PROTOCOL:\n----------------------------------------\nBefore you start using EACH skill, you MUST output a marker line in this EXACT format:\n\n  ▶ [SKILL:analyze-android-app]\n  ▶ [SKILL:extract-deep-features]\n  ▶ [SKILL:assemble-feature-tree]\n  ▶ [SKILL:feature-intent-generator]\n  ▶ [SKILL:feature-verifier]\n\nExample: When you are about to use the 'android-project-analyst-team' skill, output:\n  ▶ [SKILL:android-project-analyst-team]\n\nThis marker is CRITICAL for the platform to track your progress.\n\nAVAILABLE SKILLS:\n----------------------------------------\nAll skills are pre-loaded as commands.\nUse them by name with a leading slash (e.g., /android-project-analyst-team).\n\n  • analyze-android-app: name: analyze-android-app\n  • extract-deep-features: name: extract-deep-features\n  • assemble-feature-tree: name: assemble-feature-tree\n  • feature-intent-generator: name: feature-intent-generator\n  • feature-verifier: name: feature-verifier\n\nIMPORTANT — PLATFORM TOOL MAPPING:\n----------------------------------------\nThis is a WINDOWS environment. The following tool name mappings apply:\n  - 'Bash' tool is NOT available → use 'PowerShell' tool instead\n  - Adapt all shell commands to PowerShell syntax:\n    • 'ls' → 'Get-ChildItem' or 'ls' (PowerShell alias)\n    • 'cat' → 'Get-Content'\n    • 'find' → 'Get-ChildItem -Recurse'\n    • 'mkdir -p' → 'New-Item -ItemType Directory -Force'\n    • 'rm -rf' → 'Remove-Item -Recurse -Force'\n    • ';' chaining → ';' (same in PowerShell)\n    • '2>/dev/null' → '2>$null'\n  When skills reference 'Bash' tool, always use 'PowerShell' tool instead.\n\nTOOL USAGE RULES (Claude Code specific):\n----------------------------------------\n  - Write tool: You MUST Read a file before Writing to it.\n    For new files that don't exist yet, Read them first (will return an error)\n    and then Write. This is a hard requirement of the tool.\n  - NotebookEdit tool: Same Read-first requirement applies.\n\n============================================================\nBEGIN EXECUTION NOW — remember to announce each skill with the ▶ [SKILL:name] marker!\n============================================================",
+  "created_at": "2026-06-18T14:30:31.810864",
+  "started_at": "2026-06-18T14:30:31.822912",
+  "ended_at": "2026-06-18T14:30:39.982675"
+}
