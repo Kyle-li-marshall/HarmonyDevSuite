@@ -1,2 +1,6 @@
-flask>=2.0.0
-flask-cors>=3.0.0
+# This file is kept for reference only.
+# All dependencies are now managed in the root pyproject.toml.
+# To install all dependencies, run from the project root:
+#   uv sync --all-groups
+# To install only core + testcase-manager dependencies:
+#   uv sync --group testcase-manager

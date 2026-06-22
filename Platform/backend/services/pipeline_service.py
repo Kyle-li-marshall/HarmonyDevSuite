@@ -87,6 +87,7 @@ class PipelineService:
             name=node.name,
             skill=node.skill,
             subagent_type=node.subagent_type,
+            execution_mode=node.execution_mode,
             description=node.description,
             is_loop=node.is_loop,
             max_rounds=node.max_rounds,
@@ -161,6 +162,43 @@ class PipelineService:
             "status": "in_progress",
         })
 
+    def _check_intent_generation_outputs(self, task: TaskExecution) -> tuple[bool, bool]:
+        """Check if intent-generation node outputs already exist.
+
+        Returns (checklist_exists, intents_exists).
+        Checks both task-specific and legacy output directories.
+        """
+        android_path = Path(task.android_project_path)
+        task_dir = android_path / "test_pipeline_outputs" / task.id / "source_analysis"
+        legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis"
+
+        checklist_path = task_dir / "feature_checklist.md"
+        if not checklist_path.exists():
+            checklist_path = legacy_dir / "feature_checklist.md"
+
+        intents_path = task_dir / "test_intents.json"
+        if not intents_path.exists():
+            intents_path = legacy_dir / "test_intents.json"
+
+        return checklist_path.exists(), intents_path.exists()
+
+    def _copy_intent_outputs_to_task_dir(self, task: TaskExecution) -> None:
+        """Copy existing intent outputs from legacy dir to task-specific dir."""
+        android_path = Path(task.android_project_path)
+        legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis"
+        task_dir = android_path / "test_pipeline_outputs" / task.id / "source_analysis"
+
+        if task_dir.exists():
+            return
+
+        if legacy_dir.exists():
+            task_dir.mkdir(parents=True, exist_ok=True)
+            import shutil
+            for fname in ["feature_checklist.md", "test_intents.json", "feature_tree.json", "intent-manifest.md"]:
+                src = legacy_dir / fname
+                if src.exists():
+                    shutil.copy2(str(src), str(task_dir / fname))
+
     async def _run_pipeline_e2e(self, task_id: str):
         """Run the entire pipeline as a single E2E opencode process."""
         task = self._tasks[task_id]
@@ -178,83 +216,128 @@ class PipelineService:
             self._stdout_buffers[task_id][node.id] = []
             self._sse_queues[task_id][node.id] = asyncio.Queue()
 
-        active_node = None
-        try:
-            async for line in runner.run_e2e(
-                nodes=task.pipeline.nodes,
-                android_path=task.android_project_path,
-                target_path=task.target_project_path,
-                output_path=task.assets_output_path or "",
-                custom_prompt=task.custom_prompt,
-            ):
-                if task.status == TaskStatus.CANCELLED:
+        # For intent-test scenario: check if intent-generation outputs already exist
+        nodes_to_execute = task.pipeline.nodes
+        skipped_intent_generation = False
+        if task.scenario_id == "intent-test":
+            checklist_exists, intents_exists = self._check_intent_generation_outputs(task)
+            intent_gen_node = None
+            for node in flat_nodes:
+                if node.id == "intent-generation":
+                    intent_gen_node = node
                     break
 
-                # Check for PID marker
-                if line.startswith("__PID__:"):
-                    parts = line.split(":")
-                    if len(parts) >= 3:
-                        pid = int(parts[1])
-                        agent_type = parts[2] if len(parts) > 2 else "unknown"
-                        proc_info = ProcessInfo(
-                            pid=pid,
-                            task_id=task_id,
-                            agent_type=agent_type,
-                            status="running",
-                        )
-                        key = f"{task_id}:{pid}"
-                        self._running_processes[key] = proc_info
-                        await self._broadcast_process_update(task_id, proc_info)
-                    continue  # Don't broadcast the marker as a stdout line
+            if intent_gen_node and checklist_exists and intents_exists:
+                # Both outputs exist → skip intent-generation, mark as completed
+                skipped_intent_generation = True
+                self._copy_intent_outputs_to_task_dir(task)
+                await self._activate_node(task_id, task, intent_gen_node)
+                skip_msg = "功能清单 & 意图推导节点输出已存在，跳过执行"
+                self._stdout_buffers[task_id][intent_gen_node.id].append(skip_msg)
+                intent_gen_node.stdout_lines.append(skip_msg)
+                await self._broadcast_ws(task_id, {
+                    "type": "stdout_line",
+                    "task_id": task_id,
+                    "node_id": intent_gen_node.id,
+                    "line": skip_msg,
+                })
+                await self._complete_node(task_id, task, intent_gen_node, NodeStatus.COMPLETED)
 
-                # Check for skill activation marker
-                if line.startswith("__SKILL__:"):
-                    skill_name = line[10:].strip()
-                    new_node = skill_to_node.get(skill_name)
-                    if new_node and new_node is not active_node:
-                        # Complete the previous active node
-                        if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                            await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
+                # Build filtered nodes list excluding intent-generation for E2E prompt
+                nodes_to_execute = []
+                for node in task.pipeline.nodes:
+                    if node.id == "intent-generation":
+                        continue
+                    nodes_to_execute.append(node)
 
-                        # Activate the new node
-                        active_node = new_node
-                        await self._activate_node(task_id, task, active_node)
+                # Remove intent-generation skill from skill_to_node so its marker won't activate
+                if "app-testcase-design" in skill_to_node:
+                    del skill_to_node["app-testcase-design"]
 
-                        # Broadcast loop round info if this node is a sub-node of a loop
-                        for parent_node in task.pipeline.nodes:
-                            if parent_node.is_loop and active_node in parent_node.sub_nodes:
-                                round_num = parent_node.current_round + 1
-                                parent_node.current_round = round_num
-                                await self._broadcast_ws(task_id, {
-                                    "type": "loop_round_changed",
-                                    "task_id": task_id,
-                                    "node_id": parent_node.id,
-                                    "round": round_num,
-                                    "max_rounds": parent_node.max_rounds,
-                                })
-                                break
-                    continue  # Don't broadcast the marker as a stdout line
+                # Rebuild flat_nodes excluding the skipped node
+                flat_nodes = [n for n in flat_nodes if n.id != "intent-generation"]
 
-                # Regular stdout line — broadcast to current active node
-                if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                    node_key = active_node.id
-                    self._stdout_buffers[task_id][node_key].append(line)
-                    active_node.stdout_lines.append(line)
-                    if node_key in self._sse_queues.get(task_id, {}):
-                        await self._sse_queues[task_id][node_key].put(line)
-                    await self._broadcast_ws(task_id, {
-                        "type": "stdout_line",
-                        "task_id": task_id,
-                        "node_id": node_key,
-                        "line": line,
-                    })
-                else:
-                    # No active node yet — broadcast to first node or a generic buffer
-                    first_node = flat_nodes[0] if flat_nodes else None
-                    if first_node:
-                        node_key = first_node.id
+        direct_nodes = []
+        filtered_nodes_to_execute = []
+        for node in nodes_to_execute:
+            if node.execution_mode == "direct":
+                direct_nodes.append(node)
+            else:
+                filtered_nodes_to_execute.append(node)
+        if direct_nodes:
+            nodes_to_execute = filtered_nodes_to_execute
+            for dn in direct_nodes:
+                for skill_name in list(skill_to_node.keys()):
+                    if skill_to_node[skill_name] is dn:
+                        del skill_to_node[skill_name]
+            flat_nodes = [n for n in flat_nodes if n.execution_mode != "direct"]
+
+        active_node = None
+        try:
+            # If all nodes were skipped, no need to run E2E process
+            has_nodes_to_run = any(
+                (n.skill or n.subagent_type) for n in nodes_to_execute
+                if not (n.is_loop and not n.sub_nodes)
+            )
+
+            if not has_nodes_to_run:
+                pass
+            else:
+                async for line in runner.run_e2e(
+                    nodes=nodes_to_execute,
+                    android_path=task.android_project_path,
+                    target_path=task.target_project_path,
+                    output_path=task.assets_output_path or "",
+                    custom_prompt=task.custom_prompt,
+                    task_id=task_id,
+                ):
+                    if task.status == TaskStatus.CANCELLED:
+                        break
+
+                    if line.startswith("__PID__:"):
+                        parts = line.split(":")
+                        if len(parts) >= 3:
+                            pid = int(parts[1])
+                            agent_type = parts[2] if len(parts) > 2 else "unknown"
+                            proc_info = ProcessInfo(
+                                pid=pid,
+                                task_id=task_id,
+                                agent_type=agent_type,
+                                status="running",
+                            )
+                            key = f"{task_id}:{pid}"
+                            self._running_processes[key] = proc_info
+                            await self._broadcast_process_update(task_id, proc_info)
+                        continue
+
+                    if line.startswith("__SKILL__:"):
+                        skill_name = line[10:].strip()
+                        new_node = skill_to_node.get(skill_name)
+                        if new_node and new_node is not active_node:
+                            if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                                await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
+
+                            active_node = new_node
+                            await self._activate_node(task_id, task, active_node)
+
+                            for parent_node in task.pipeline.nodes:
+                                if parent_node.is_loop and active_node in parent_node.sub_nodes:
+                                    round_num = parent_node.current_round + 1
+                                    parent_node.current_round = round_num
+                                    await self._broadcast_ws(task_id, {
+                                        "type": "loop_round_changed",
+                                        "task_id": task_id,
+                                        "node_id": parent_node.id,
+                                        "round": round_num,
+                                        "max_rounds": parent_node.max_rounds,
+                                    })
+                                    break
+                        continue
+
+                    if active_node and active_node.status == NodeStatus.IN_PROGRESS:
+                        node_key = active_node.id
                         self._stdout_buffers[task_id][node_key].append(line)
-                        first_node.stdout_lines.append(line)
+                        active_node.stdout_lines.append(line)
                         if node_key in self._sse_queues.get(task_id, {}):
                             await self._sse_queues[task_id][node_key].put(line)
                         await self._broadcast_ws(task_id, {
@@ -263,31 +346,84 @@ class PipelineService:
                             "node_id": node_key,
                             "line": line,
                         })
+                    else:
+                        first_node = flat_nodes[0] if flat_nodes else None
+                        if first_node:
+                            node_key = first_node.id
+                            self._stdout_buffers[task_id][node_key].append(line)
+                            first_node.stdout_lines.append(line)
+                            if node_key in self._sse_queues.get(task_id, {}):
+                                await self._sse_queues[task_id][node_key].put(line)
+                            await self._broadcast_ws(task_id, {
+                                "type": "stdout_line",
+                                "task_id": task_id,
+                                "node_id": node_key,
+                                "line": line,
+                            })
 
             # E2E process finished — complete the last active node
             if active_node and active_node.status == NodeStatus.IN_PROGRESS:
                 await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
 
-            # Mark all remaining pending/in_progress nodes
-            for node in flat_nodes:
-                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
-
-            # Mark parent loop nodes as completed
+            # Use ALL pipeline nodes (including skipped ones) for final status
+            all_flat_nodes = []
             for node in task.pipeline.nodes:
-                if node.is_loop and node.status != NodeStatus.COMPLETED:
-                    node.status = NodeStatus.COMPLETED
+                if node.is_loop and node.sub_nodes:
+                    for sn in node.sub_nodes:
+                        all_flat_nodes.append(sn)
+                else:
+                    all_flat_nodes.append(node)
+
+            direct_node_ids = {n.id for n in direct_nodes}
+
+            # Mark remaining nodes: IN_PROGRESS → COMPLETED, PENDING → SKIPPED
+            for node in all_flat_nodes:
+                if node.id in direct_node_ids:
+                    continue
+                if node.status == NodeStatus.IN_PROGRESS:
+                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+                elif node.status == NodeStatus.PENDING:
+                    await self._complete_node(task_id, task, node, NodeStatus.SKIPPED)
+
+            # Mark parent loop nodes based on sub_nodes status
+            for node in task.pipeline.nodes:
+                if node.is_loop and node.status not in (NodeStatus.COMPLETED, NodeStatus.SKIPPED, NodeStatus.FAILED):
+                    if node.sub_nodes:
+                        sub_statuses = [sn.status for sn in node.sub_nodes]
+                        if all(s == NodeStatus.COMPLETED for s in sub_statuses):
+                            node.status = NodeStatus.COMPLETED
+                        elif any(s == NodeStatus.FAILED for s in sub_statuses):
+                            node.status = NodeStatus.FAILED
+                        else:
+                            node.status = NodeStatus.SKIPPED
+                    else:
+                        node.status = NodeStatus.SKIPPED
                     node.ended_at = datetime.now()
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
 
+            if direct_nodes:
+                direct_node_info = [{"id": n.id, "name": n.name} for n in direct_nodes]
+                await self._broadcast_ws(task_id, {
+                    "type": "direct_execution_ready",
+                    "task_id": task_id,
+                    "direct_nodes": direct_node_info,
+                })
+                self._persist_task(task)
+                return
+
             if task.status == TaskStatus.RUNNING:
-                task.status = TaskStatus.COMPLETED
+                node_statuses = [n.status for n in all_flat_nodes]
+                if any(s == NodeStatus.FAILED for s in node_statuses):
+                    task.status = TaskStatus.FAILED
+                elif all(s == NodeStatus.COMPLETED for s in node_statuses):
+                    task.status = TaskStatus.COMPLETED
+                else:
+                    task.status = TaskStatus.COMPLETED
                 task.ended_at = datetime.now()
 
-                # Broadcast completion to ALL nodes so it's always visible
                 done_line = f"═══ E2E PIPELINE COMPLETED ═══"
-                for node in flat_nodes:
+                for node in all_flat_nodes:
                     self._stdout_buffers[task_id][node.id].append(done_line)
                     node.stdout_lines.append(done_line)
                     await self._broadcast_ws(task_id, {
@@ -297,23 +433,26 @@ class PipelineService:
                         "line": done_line,
                     })
 
-            # Mark all running processes as terminated
             await self._cleanup_processes(task_id, "terminated")
 
         except Exception as e:
-            # Mark active node as failed
             if active_node and active_node.status == NodeStatus.IN_PROGRESS:
                 await self._complete_node(task_id, task, active_node, NodeStatus.FAILED, str(e))
-            # Mark remaining pending nodes as failed
-            for node in flat_nodes:
+            all_flat_nodes_err = []
+            for node in task.pipeline.nodes:
+                if node.is_loop and node.sub_nodes:
+                    for sn in node.sub_nodes:
+                        all_flat_nodes_err.append(sn)
+                else:
+                    all_flat_nodes_err.append(node)
+            for node in all_flat_nodes_err:
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
 
-            # Broadcast error to ALL nodes so it's always visible regardless of which node is selected
             error_line = f"[ERROR] Task failed: {str(e)}"
-            for node in flat_nodes:
+            for node in all_flat_nodes_err:
                 self._stdout_buffers[task_id][node.id].append(error_line)
                 node.stdout_lines.append(error_line)
                 await self._broadcast_ws(task_id, {

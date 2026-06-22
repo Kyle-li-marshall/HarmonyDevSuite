@@ -21,7 +21,7 @@ def kill_port(port):
     try:
         result = subprocess.run(
             ["powershell", "-Command",
-             f"Get-NetTCPConnection -LocalPort {port} -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }"],
+             f"Get-NetTCPConnection -LocalPort {port} -State Listen | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"],
             capture_output=True, text=True, timeout=10
         )
     except Exception:

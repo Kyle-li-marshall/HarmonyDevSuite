@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
+import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, IntentsSummary, TestExecutionStatus } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -47,6 +47,31 @@ export function createStdoutSSEUrl(taskId: string, nodeId: string) {
 
 export const getTaskProcesses = (taskId: string) => api.get<{ processes: ProcessInfo[] }>(`/tasks/${taskId}/processes`)
 export const killTaskProcess = (taskId: string) => api.post<{ killed: number[]; count: number }>(`/tasks/${taskId}/kill-process`)
+
+export const getFeatureChecklist = (taskId: string) => api.get<string>(`/tasks/${taskId}/feature-checklist`, { responseType: 'text' })
+export const getTestIntents = (taskId: string) => api.get(`/tasks/${taskId}/test-intents`)
+
+export const getExecutionIntents = (taskId: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`)
+export const startTestExecution = (taskId: string, selectedIds?: string[]) =>
+  api.post<{ status: string; total_cases: number; stats: any }>(`/tasks/${taskId}/test-execution/start`, { selected_ids: selectedIds })
+export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
+export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
+export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)
+
+export interface DeviceInfo {
+  device_sn: string
+  name: string
+  model: string
+  status: string
+  hdc_available: boolean
+}
+
+export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: boolean; hdc_detail: string }>('/devices')
+
+export function createScreencastWsUrl(deviceSn: string) {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${location.host}/api/devices/${deviceSn}/screencast`
+}
 
 // Skill editor APIs
 export const getSkills = () => api.get<any>('/skills')

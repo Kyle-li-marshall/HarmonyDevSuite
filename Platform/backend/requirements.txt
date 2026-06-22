@@ -1,6 +1,6 @@
-fastapi>=0.110.0
-uvicorn>=0.29.0
-pyyaml>=6.0
-pydantic>=2.6.0
-websockets>=12.0
-aiofiles>=23.0
+# This file is kept for reference only.
+# All dependencies are now managed in the root pyproject.toml.
+# To install all dependencies, run from the project root:
+#   uv sync --all-groups
+# To install only core + platform dependencies:
+#   uv sync --group platform

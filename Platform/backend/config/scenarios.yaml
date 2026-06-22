@@ -161,6 +161,26 @@ scenarios:
           subagent_type: null
           description: "生成迁移报告并修复遗留问题"
 
+  - id: intent-test
+    name: "场景意图测试"
+    icon: "🧪→🎯"
+    color: "#00BCD4"
+    description: "从Android源码分析生成功能清单，推导测试意图，改写用例并执行自动化测试"
+    category: "意图测试"
+    pipeline:
+      nodes:
+        - id: intent-generation
+          name: "功能清单 & 意图推导"
+          skill: app-testcase-design
+          subagent_type: null
+          description: "从源码生成功能清单，推导测试意图，验证质量（内部调度6个子skill+15个脚本）"
+        - id: test-execution
+          name: "自动测试执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          execution_mode: direct
+          description: "执行测试用例，生成测试报告"
+
   - id: mixed
     name: "混合场景(自主编排)"
     icon: "🔀"
@@ -180,5 +200,12 @@ scenarios:
         - android-project-analyst-team
         - android-to-kmp-migrator-team
         - kmp-test-validator-team
+        - analyze-android-app
+        - extract-deep-features
+        - assemble-feature-tree
+        - feature-intent-generator
+        - feature-verifier
+        - validate-hierarchy
+        - app-testcase-design
       available_subagents:
         - AutoTestAgent

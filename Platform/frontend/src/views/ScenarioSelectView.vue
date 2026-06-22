@@ -41,9 +41,10 @@ const form = ref({
 
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
+  const isIntentTest = selectedScenario.value.id === 'intent-test'
   return {
     android_project_path: form.value.android_project_path,
-    target_project_path: form.value.target_project_path,
+    target_project_path: isIntentTest ? '' : form.value.target_project_path,
     assets_output_path: form.value.assets_output_path || undefined,
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
@@ -148,7 +149,8 @@ function onStatusUpdated(statuses: AgentStatus[]) {
 
 async function submitTask() {
   if (!selectedScenario.value) return
-  if (!form.value.android_project_path || !form.value.target_project_path) {
+  const isIntentTest = selectedScenario.value.id === 'intent-test'
+  if (!form.value.android_project_path || (!isIntentTest && !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn'))
     return
   }
@@ -156,7 +158,7 @@ async function submitTask() {
     const res = await createTask({
       scenario_id: selectedScenario.value.id,
       android_project_path: form.value.android_project_path,
-      target_project_path: form.value.target_project_path,
+      target_project_path: isIntentTest ? '' : form.value.target_project_path,
       assets_output_path: form.value.assets_output_path || undefined,
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
@@ -198,7 +200,7 @@ async function submitTask() {
         <el-form-item :label="t('scenarios.androidPath')" required>
           <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
         </el-form-item>
-        <el-form-item :label="t('scenarios.targetPath')" required>
+        <el-form-item v-if="selectedScenario?.id !== 'intent-test'" :label="t('scenarios.targetPath')" required>
           <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
         </el-form-item>
         <el-form-item :label="t('scenarios.outputPath')">

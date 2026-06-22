@@ -1,3 +1,12 @@
+# This file is kept for reference only.
+# All dependencies are now managed in the root pyproject.toml.
+# To install all dependencies, run from the project root:
+#   uv sync --all-groups
+# To install only core + autotest dependencies:
+#   uv sync --group autotest
+# Note: hypium_mcp is not on public PyPI and must be installed manually.
+# See: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hypium-python-guidelines
+
 [project]
 name = "harmony-autotest"
 version = "0.1.0"

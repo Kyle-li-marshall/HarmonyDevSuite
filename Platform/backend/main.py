@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from models.models import TaskExecution
 from services.scenario_service import ScenarioService
 from services.pipeline_service import PipelineService
+from services.test_execution_service import TestExecutionService
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -17,6 +18,7 @@ CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
 scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
+test_execution_service = TestExecutionService()
 
 
 def _load_ports():
@@ -61,6 +63,7 @@ from routes.stdout import router as stdout_router
 from routes.websocket import router as ws_router
 from routes.agents import router as agents_router
 from routes.skills import router as skills_router
+from routes.devices import router as devices_router
 
 app.include_router(scenarios_router)
 app.include_router(tasks_router)
@@ -68,6 +71,7 @@ app.include_router(stdout_router)
 app.include_router(ws_router)
 app.include_router(agents_router)
 app.include_router(skills_router)
+app.include_router(devices_router)
 
 
 @app.get("/api/health")

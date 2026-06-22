@@ -1,0 +1,37 @@
+# HarmonyAINativeSUITE - Unified Python Dependencies
+# Install all:  uv sync --all-groups  (recommended)
+# Or with pip:  pip install -r requirements.txt
+# Requires Python >= 3.13
+
+# === Core (shared by all subprojects) ===
+pyyaml>=6.0
+fastapi>=0.115.0
+uvicorn>=0.34.0
+pydantic>=2.6.0
+websockets>=12.0
+aiofiles>=23.0
+openpyxl>=3.1.0
+Pillow>=10.0.0
+python-multipart>=0.0.9
+
+# === Platform backend ===
+av>=12.0.0
+numpy>=1.26.0
+jpype1>=1.5.0
+
+# === AutoTestAgent ===
+openai>=2.15.0
+openai-agents>=0.10.0
+hypium>=6.0.7.210
+# hypium_mcp is not on public PyPI, install manually from:
+# https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hypium-python-guidelines
+
+# === testcase-manager ===
+flask>=2.0.0
+flask-cors>=3.0.0
+
+# === dashboard ===
+# openai already listed above (>=2.15.0 satisfies >=1.30.0)
+
+# === Skills scripts ===
+phone-agent>=0.1.1

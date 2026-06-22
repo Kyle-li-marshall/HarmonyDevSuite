@@ -1,5 +1,8 @@
-openai>=2.15.0
-openai-agents>=0.7.0
-pillow>=12.1.0
-pyyaml>=6.0
-hypium
+# This file is kept for reference only.
+# All dependencies are now managed in the root pyproject.toml.
+# To install all dependencies, run from the project root:
+#   uv sync --all-groups
+# To install only core + autotest dependencies:
+#   uv sync --group autotest
+# Note: hypium_mcp is not on public PyPI and must be installed manually.
+# See: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/hypium-python-guidelines

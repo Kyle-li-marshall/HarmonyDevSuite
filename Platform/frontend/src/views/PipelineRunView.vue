@@ -9,6 +9,10 @@ import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import NodeLogList from '../components/NodeLogList.vue'
 import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
+import FeatureChecklistDialog from '../components/FeatureChecklistDialog.vue'
+import TestIntentsDialog from '../components/TestIntentsDialog.vue'
+import TestExecutionDialog from '../components/TestExecutionDialog.vue'
+import DeviceScreencastDialog from '../components/DeviceScreencastDialog.vue'
 import { ElButton, ElTag, ElMessage } from 'element-plus'
 
 const { t } = useI18n()
@@ -19,10 +23,22 @@ const task = ref<TaskExecution | null>(null)
 const activeNodeId = ref<string | null>(null)
 const autoScroll = ref(true)
 
-const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
+
+const showChecklistDialog = ref(false)
+const showIntentsDialog = ref(false)
+const showExecutionDialog = ref(false)
+const showScreencastDialog = ref(false)
+
+watch(directExecutionReady, (ready) => {
+  if (ready) {
+    showExecutionDialog.value = true
+    ElMessage.success(t('testExecution.pipelineReady'))
+  }
+})
 
 const liveStatus = computed(() => {
   if (taskStatus.value) return taskStatus.value as NodeStatus
@@ -195,6 +211,10 @@ const statusBadgeStyle = computed(() => {
       <div class="flex items-center gap-2">
         <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
         <el-button v-if="liveStatus === 'running'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
+        <el-button size="small" @click="showChecklistDialog = true">功能清单</el-button>
+        <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
+        <el-button size="small" type="primary" @click="showExecutionDialog = true">{{ t('testExecution.title') }}</el-button>
+        <el-button size="small" @click="showScreencastDialog = true">远程真机</el-button>
       </div>
     </header>
 
@@ -289,6 +309,22 @@ const statusBadgeStyle = computed(() => {
     </section>
   </div>
   <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">Loading...</div>
+
+  <FeatureChecklistDialog
+    v-model="showChecklistDialog"
+    :task-id="task?.id || ''"
+  />
+  <TestIntentsDialog
+    v-model="showIntentsDialog"
+    :task-id="task?.id || ''"
+  />
+  <TestExecutionDialog
+    v-model="showExecutionDialog"
+    :task-id="task?.id || ''"
+  />
+  <DeviceScreencastDialog
+    v-model="showScreencastDialog"
+  />
 </template>
 
 <style scoped>

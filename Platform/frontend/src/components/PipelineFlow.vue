@@ -55,7 +55,7 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
 </script>
 
 <template>
-  <div class="overflow-x-auto py-2">
+  <div class="overflow-x-auto py-2 px-6">
     <div class="flex items-center gap-3 min-w-max">
       <template v-for="(node, idx) in nodes" :key="node.id">
         <div

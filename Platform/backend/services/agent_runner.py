@@ -64,6 +64,7 @@ class AgentRunner:
         return [opencode_path] + extra_args
 
     def build_prompt(self, node: PipelineNode, android_path: str, target_path: str, output_path: str) -> str:
+        effective_target = target_path or android_path
         if node.skill:
             skill_path = self._find_skill_path(node.skill)
             if skill_path:
@@ -72,17 +73,17 @@ class AgentRunner:
                     skill_content = skill_md.read_text(encoding="utf-8")
                     return (
                         f"Execute skill {node.skill} for Android project at {android_path}, "
-                        f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+                        f"convert to target at {effective_target}, output to {output_path or './output'}.\n\n"
                         f"Skill instructions:\n{skill_content}"
                     )
             return (
                 f"Execute skill {node.skill} for Android project at {android_path}, "
-                f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+                f"convert to target at {effective_target}, output to {output_path or './output'}.\n\n"
                 f"Node description: {node.description}"
             )
         if node.subagent_type:
             return (
-                f"Test converted app at {target_path} using subagent {node.subagent_type}.\n"
+                f"Test converted app at {effective_target} using subagent {node.subagent_type}.\n"
                 f"Report directory: {output_path or './reports'}\n\n"
                 f"Node description: {node.description}"
             )
@@ -109,6 +110,7 @@ class AgentRunner:
             yield line
 
     async def _run_skill_simulation(self, node: PipelineNode, android_path: str, target_path: str, output_path: str):
+        effective_target = target_path or android_path
         skill_path = self._find_skill_path(node.skill)
         ts = self._ts
 
@@ -140,7 +142,7 @@ class AgentRunner:
             yield f"[{ts()}] [WARN] Skill '{node.skill}' path not found, using generic simulation"
 
         yield f"[{ts()}] Android project: {android_path}"
-        yield f"[{ts()}] Target project: {target_path}"
+        yield f"[{ts()}] Target project: {effective_target}"
         if output_path:
             yield f"[{ts()}] Output directory: {output_path}"
 
@@ -167,6 +169,7 @@ class AgentRunner:
         yield f"[{ts()}] === Node {node.id} completed (simulation) ==="
 
     async def _run_subagent_simulation(self, node: PipelineNode, android_path: str, target_path: str, output_path: str):
+        effective_target = target_path or android_path
         subagent_dir = self.SUBAGENTS_DIR / node.subagent_type
         ts = self._ts
 
@@ -188,7 +191,7 @@ class AgentRunner:
         else:
             yield f"[{ts()}] [WARN] SubAgent '{node.subagent_type}' directory not found"
 
-        yield f"[{ts()}] Target project: {target_path}"
+        yield f"[{ts()}] Target project: {effective_target}"
 
         yield f"[{ts()}] Step 1/4: Preparing test environment..."
         await asyncio.sleep(1.0)
@@ -209,6 +212,8 @@ class AgentRunner:
         yield f"[{ts()}] === Node {node.id} completed (simulation) ==="
 
     async def _run_skill(self, node: PipelineNode, android_path: str, target_path: str, output_path: str, agent_path: str):
+        effective_target = target_path or android_path
+
         skill_path = self._find_skill_path(node.skill)
         if not skill_path:
             yield f"[{self._ts()}] [ERROR] Skill '{node.skill}' not found"
@@ -225,14 +230,14 @@ class AgentRunner:
         yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
         yield f"[{ts()}] Agent path: {agent_path}"
         yield f"[{ts()}] Android: {android_path}"
-        yield f"[{ts()}] Target: {target_path}"
+        yield f"[{ts()}] Target: {effective_target}"
         yield f"[{ts()}] Output: {output_path}"
         yield f"[{ts()}] Loading SKILL.md from {skill_md}..."
 
         skill_content = skill_md.read_text(encoding="utf-8")
         prompt = (
             f"Execute skill {node.skill} for Android project at {android_path}, "
-            f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+            f"convert to target at {effective_target}, output to {output_path or './output'}.\n\n"
             f"Skill instructions:\n{skill_content}"
         )
 
@@ -256,7 +261,7 @@ class AgentRunner:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                cwd=target_path,
+                cwd=effective_target,
                 limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
                 env=env,
             )
@@ -270,12 +275,12 @@ class AgentRunner:
             async for line in self._stream_claude_json(proc):
                 yield line
         else:
-            yield f"[{ts()}] Running: opencode run --format json --dir {target_path}"
+            yield f"[{ts()}] Running: opencode run --format json --dir {effective_target}"
 
             cmd_args = self._build_agent_cmd([
                 "run",
                 "--format", "json",
-                "--dir", target_path,
+                "--dir", effective_target,
                 "--dangerously-skip-permissions",
             ])
             proc = await asyncio.create_subprocess_exec(
@@ -302,6 +307,7 @@ class AgentRunner:
         yield f"[{ts()}] === Node {node.id} completed ==="
 
     async def _run_subagent(self, node: PipelineNode, android_path: str, target_path: str, output_path: str, agent_path: str):
+        effective_target = target_path or android_path
         subagent_dir = self.SUBAGENTS_DIR / node.subagent_type
         if not subagent_dir.exists():
             yield f"[{self._ts()}] [ERROR] SubAgent '{node.subagent_type}' not found"
@@ -314,7 +320,7 @@ class AgentRunner:
         yield f"[{ts()}] Starting subagent execution..."
 
         prompt = (
-            f"Test converted HarmonyOS app at {target_path} using subagent {node.subagent_type}.\n"
+            f"Test converted HarmonyOS app at {effective_target} using subagent {node.subagent_type}.\n"
             f"Android source: {android_path}\n"
             f"Report directory: {output_path or './reports'}\n\n"
             f"Node description: {node.description}"
@@ -353,12 +359,12 @@ class AgentRunner:
             async for line in self._stream_claude_json(proc):
                 yield line
         else:
-            yield f"[{ts()}] Running: opencode run --format json --dir {target_path}"
+            yield f"[{ts()}] Running: opencode run --format json --dir {effective_target}"
 
             cmd_args = self._build_agent_cmd([
                 "run",
                 "--format", "json",
-                "--dir", target_path,
+                "--dir", effective_target,
                 "--dangerously-skip-permissions",
             ])
             proc = await asyncio.create_subprocess_exec(
@@ -599,11 +605,34 @@ class AgentRunner:
 
             try:
                 event = json.loads(raw)
+                if self._is_context_overflow_error(event):
+                    yield "__CONTEXT_OVERFLOW__"
                 for line in self._format_claude_event(event):
                     yield line
             except json.JSONDecodeError:
                 if raw.strip():
                     yield f"[{self._ts()}] {raw}"
+
+    def _is_context_overflow_error(self, event: dict) -> bool:
+        if not isinstance(event, dict):
+            return False
+        event_type = event.get("type", "")
+        if event_type == "assistant":
+            message = event.get("message", {})
+            if isinstance(message, dict):
+                content_blocks = message.get("content", [])
+                if isinstance(content_blocks, list):
+                    for block in content_blocks:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            text = block.get("text", "")
+                            if "Range of input length" in text or "context_length_exceeded" in text:
+                                return True
+        elif event_type == "result":
+            result_text = event.get("result", "")
+            if isinstance(result_text, str):
+                if "Range of input length" in result_text or "context_length_exceeded" in result_text:
+                    return True
+        return False
 
     def _format_claude_event(self, event: dict):
         """Format a Claude stream-json event into display lines."""
@@ -848,8 +877,9 @@ class AgentRunner:
         except Exception:
             pass
 
-    def build_e2e_prompt(self, nodes: list, android_path: str, target_path: str, output_path: str) -> str:
+    def build_e2e_prompt(self, nodes: list, android_path: str, target_path: str, output_path: str, task_id: str | None = None) -> str:
         """Build E2E prompt — concise version that relies on auto-loaded skills."""
+        effective_target = target_path or android_path
         # Flatten loop nodes to get all skills
         flat_nodes = []
         for node in nodes:
@@ -867,9 +897,27 @@ class AgentRunner:
         prompt_parts.append("=" * 60)
         prompt_parts.append("")
         prompt_parts.append(f"Android source project: {android_path}")
-        prompt_parts.append(f"Target project: {target_path}")
+        prompt_parts.append(f"Target project: {effective_target}")
         if output_path:
             prompt_parts.append(f"Output directory: {output_path}")
+        if task_id:
+            task_output_dir = str(Path(android_path) / "test_pipeline_outputs" / task_id)
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("⚠️ ORCHESTRATOR PATH OVERRIDE (HIGHEST PRIORITY) ⚠️")
+            prompt_parts.append("=" * 60)
+            prompt_parts.append(f"Task ID: {task_id}")
+            prompt_parts.append(f"Orchestrator-provided output directory: {task_output_dir}")
+            prompt_parts.append("")
+            prompt_parts.append("As per SKILL.md rule: '被编排层调用时，使用编排层传入的路径'")
+            prompt_parts.append("You MUST use the orchestrator-provided path above for ALL output files.")
+            prompt_parts.append("")
+            prompt_parts.append("CONCRETE PATH EXAMPLES:")
+            prompt_parts.append(f"- feature_checklist.md → {task_output_dir}/source_analysis/feature_checklist.md")
+            prompt_parts.append(f"- test_intents.json → {task_output_dir}/source_analysis/test_intents.json")
+            prompt_parts.append(f"- feature_tree.json → {task_output_dir}/source_analysis/feature_tree.json")
+            prompt_parts.append("")
+            prompt_parts.append("DO NOT use '<cwd>/test_pipeline_outputs/source_analysis/' directly!")
+            prompt_parts.append("=" * 60)
         prompt_parts.append("")
 
         prompt_parts.append("EXECUTION PIPELINE (follow this order):")
@@ -960,8 +1008,9 @@ class AgentRunner:
 
         return None
 
-    async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: str | None = None):
+    async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: str | None = None, task_id: str | None = None):
         """Run full E2E pipeline as a single opencode process."""
+        effective_target = target_path or android_path
         available, agent_path = self._agent_available()
 
         if not available:
@@ -991,11 +1040,11 @@ class AgentRunner:
         yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
         yield f"[{ts()}] Agent path: {agent_path}"
         yield f"[{ts()}] Android: {android_path}"
-        yield f"[{ts()}] Target: {target_path}"
+        yield f"[{ts()}] Target: {effective_target}"
 
         # Setup skills in target project
         yield f"[{ts()}] Setting up skills in target project..."
-        skill_count = self._setup_target_skills(target_path)
+        skill_count = self._setup_target_skills(effective_target)
         yield f"[{ts()}] ✓ {skill_count} skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)"
 
         # Build E2E prompt — use custom prompt if provided
@@ -1003,7 +1052,7 @@ class AgentRunner:
             prompt = custom_prompt
             yield f"[{ts()}] Using custom prompt ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
         else:
-            prompt = self.build_e2e_prompt(nodes, android_path, target_path, output_path)
+            prompt = self.build_e2e_prompt(nodes, android_path, effective_target, output_path, task_id=task_id)
             yield f"[{ts()}] E2E prompt built ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
         yield ""
 
@@ -1031,38 +1080,69 @@ class AgentRunner:
             if os.path.isdir(claude_exe_dir):
                 env["PATH"] = claude_exe_dir + os.pathsep + env.get("PATH", "")
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=target_path,
-                limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
-                env=env,
-            )
+            max_retries = 3
+            current_prompt = prompt
+            current_skill = None
+            resumable_skills = {"app-testcase-design", "feature-intent-generator"}
+            
+            for attempt in range(max_retries + 1):
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    cwd=effective_target,
+                    limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
+                    env=env,
+                )
 
-            # Report PID to pipeline service for process monitoring
-            yield f"__PID__:{proc.pid}:e2e"
+                # Report PID to pipeline service for process monitoring
+                yield f"__PID__:{proc.pid}:e2e"
 
-            # Send prompt via stdin (avoids OS command-line length limits)
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
+                # Send prompt via stdin (avoids OS command-line length limits)
+                if proc.stdin:
+                    proc.stdin.write(current_prompt.encode('utf-8'))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
 
-            # Stream output and detect skill transitions
-            async for line in self._stream_claude_json(proc):
-                # Check for skill activation in the line
-                detected = self._detect_skill(line, skill_names)
-                if detected:
-                    yield f"__SKILL__:{detected}"
-                yield line
+                # Stream output and detect skill transitions
+                context_overflow_detected = False
+                async for line in self._stream_claude_json(proc):
+                    if line == "__CONTEXT_OVERFLOW__":
+                        context_overflow_detected = True
+                        continue
+                    # Check for skill activation in the line
+                    detected = self._detect_skill(line, skill_names)
+                    if detected:
+                        current_skill = detected
+                        yield f"__SKILL__:{detected}"
+                    yield line
+
+                returncode = await proc.wait()
+
+                if context_overflow_detected and attempt < max_retries:
+                    if current_skill and current_skill in resumable_skills:
+                        yield f"[{ts()}] ⚠️ Context overflow detected in skill '{current_skill}' (attempt {attempt + 1}/{max_retries})"
+                        yield f"[{ts()}] 🔄 Restarting with resume prompt..."
+                        current_prompt = self._build_resume_prompt(nodes, android_path, effective_target, output_path, task_id=task_id)
+                        yield f"[{ts()}] Resume prompt length: {len(current_prompt)} chars"
+                        yield ""
+                        continue
+                    else:
+                        yield f"[{ts()}] ⚠️ Context overflow detected, but skill '{current_skill}' is not resumable"
+                        yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
+                        raise RuntimeError(f"E2E process exited with code {returncode}")
+                elif returncode != 0:
+                    yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
+                    raise RuntimeError(f"E2E process exited with code {returncode}")
+                else:
+                    break
         else:
             # OpenCode or JiuwenSwarm
             cmd_args = self._build_agent_cmd([
                 "run",
                 "--format", "json",
-                "--dir", target_path,
+                "--dir", effective_target,
                 "--dangerously-skip-permissions",
                 "--model", "opencode/big-pickle",
             ])
@@ -1102,6 +1182,64 @@ class AgentRunner:
             yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
             raise RuntimeError(f"E2E process exited with code {returncode}")
         yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
+
+    def _build_resume_prompt(self, nodes: list[PipelineNode], android_path: str, target_path: str, output_path: str, task_id: str | None = None) -> str:
+        output_dir = Path(output_path)
+        if task_id:
+            task_output_dir = Path(android_path) / "test_pipeline_outputs" / task_id
+            if task_output_dir.exists():
+                output_dir = task_output_dir
+        
+        existing_files = []
+        if output_dir.exists():
+            for f in output_dir.rglob("*"):
+                if f.is_file():
+                    rel_path = f.relative_to(output_dir)
+                    existing_files.append(str(rel_path))
+        
+        pipeline_steps = []
+        for node in nodes:
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    pipeline_steps.append(f"- {sn.name} (skill: {sn.skill})")
+            else:
+                pipeline_steps.append(f"- {node.name} (skill: {node.skill})")
+
+        effective_output = str(output_dir) if task_id else output_path
+        resume_prompt = f"""# 上下文溢出恢复 - 继续执行任务
+
+## 任务上下文溢出，需要继续执行
+
+### 当前状态
+- 输出目录: {effective_output}
+- Android 源码: {android_path}
+- 目标项目: {target_path}
+
+### 已生成的文件
+"""
+        if existing_files:
+            resume_prompt += "```\n" + "\n".join(existing_files[:50]) + "\n```\n"
+            if len(existing_files) > 50:
+                resume_prompt += f"... 还有 {len(existing_files) - 50} 个文件\n"
+        else:
+            resume_prompt += "（无已生成文件）\n"
+
+        resume_prompt += f"""
+### Pipeline 步骤
+{chr(10).join(pipeline_steps)}
+
+### 恢复指引
+1. 检查输出目录中已有的文件，判断哪些步骤已完成
+2. 从未完成的步骤继续执行
+3. 每个步骤完成后立即写入文件，避免上下文累积
+4. 如果再次遇到上下文溢出，系统会自动重启并继续
+
+### 重要提醒
+- 根据已有文件判断进度，不要重复已完成的工作
+- 优先完成核心步骤，确保关键产物生成
+- 如果某个步骤需要大量上下文，考虑分批次处理
+"""
+        return resume_prompt
 
     def _find_skill_path(self, skill_name: str) -> Path | None:
         if not self.SKILLS_DIR.exists():

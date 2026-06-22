@@ -32,6 +32,7 @@ class PipelineNode(BaseModel):
     name: str
     skill: str | None = None
     subagent_type: str | None = None
+    execution_mode: str | None = None
     description: str = ""
     is_loop: bool = False
     max_rounds: int = 1

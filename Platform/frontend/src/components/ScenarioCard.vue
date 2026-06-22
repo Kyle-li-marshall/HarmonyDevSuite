@@ -30,12 +30,12 @@ const categoryIcon: Record<string, string> = {
         : 'border-[var(--border-card)] bg-white hover:border-[var(--text-muted)] hover:shadow-sm',
     ]"
   >
-    <div class="w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0 mx-auto"
+    <div class="h-8 px-1.5 rounded-lg flex items-center justify-center text-base shrink-0 mx-auto whitespace-nowrap"
       :style="{ backgroundColor: scenario.color + '15', color: scenario.color }">
       {{ scenario.icon }}
     </div>
     <h3 class="text-[13px] font-semibold text-[var(--text-primary)] mt-2 text-center truncate">{{ scenario.name }}</h3>
-    <p class="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed line-clamp-2 text-center">{{ scenario.description }}</p>
+    <p class="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed line-clamp-2 text-center h-[33px]">{{ scenario.description }}</p>
     <div class="flex items-center justify-between mt-3 pt-2 border-t border-[var(--border-subtle)]">
       <span class="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
         <span class="w-1.5 h-1.5 rounded-full" :style="{ backgroundColor: scenario.color }" />

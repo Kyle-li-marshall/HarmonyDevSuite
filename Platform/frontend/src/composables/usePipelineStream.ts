@@ -1,6 +1,6 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import type { Ref } from 'vue'
-import type { WsMessage, ProcessInfo } from '../types'
+import type { WsMessage, ProcessInfo, TestExecutionProgress } from '../types'
 
 export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const ws = ref<WebSocket | null>(null)
@@ -12,6 +12,10 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const loopRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
   const taskStatus = ref<string | null>(null)
   const processes = ref<ProcessInfo[]>([])
+  const directExecutionReady = ref(false)
+  const directExecutionNodes = ref<{ id: string; name: string }[]>([])
+  const testExecutionProgress = ref<TestExecutionProgress | null>(null)
+  const testExecutionCompleted = ref(false)
 
   const baseUrl = computed(() => {
     if (!taskIdRef.value) return null
@@ -88,6 +92,16 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
           processes.value.push(procInfo)
         }
       }
+      if (msg.type === 'direct_execution_ready' && msg.direct_nodes) {
+        directExecutionReady.value = true
+        directExecutionNodes.value = msg.direct_nodes
+      }
+      if (msg.type === 'test_execution_progress' && msg.progress) {
+        testExecutionProgress.value = msg.progress as TestExecutionProgress
+      }
+      if (msg.type === 'test_execution_completed') {
+        testExecutionCompleted.value = true
+      }
     }
     ws.value = socket
   }
@@ -108,5 +122,5 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, connect, disconnect }
 }
