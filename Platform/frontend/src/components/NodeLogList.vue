@@ -51,7 +51,6 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
 
 <template>
   <div class="overflow-auto h-full">
-    <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">Node Logs</div>
     <div v-for="node in nodes" :key="node.id" class="px-3">
       <div v-if="!node.is_loop"
         @click="emit('select', node.id)"

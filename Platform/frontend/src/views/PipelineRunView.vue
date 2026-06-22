@@ -13,7 +13,7 @@ import FeatureChecklistDialog from '../components/FeatureChecklistDialog.vue'
 import TestIntentsDialog from '../components/TestIntentsDialog.vue'
 import TestExecutionDialog from '../components/TestExecutionDialog.vue'
 import TestReportDialog from '../components/TestReportDialog.vue'
-import DeviceScreencastDialog from '../components/DeviceScreencastDialog.vue'
+import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
 import { ElButton, ElTag, ElMessage } from 'element-plus'
 
 const { t } = useI18n()
@@ -33,7 +33,8 @@ const showChecklistDialog = ref(false)
 const showIntentsDialog = ref(false)
 const showExecutionDialog = ref(false)
 const showReportDialog = ref(false)
-const showScreencastDialog = ref(false)
+const screencastExpanded = ref(true)
+const nodeListExpanded = ref(true)
 
 watch(directExecutionReady, (ready) => {
   if (ready) {
@@ -218,7 +219,6 @@ const statusBadgeStyle = computed(() => {
           <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
           <el-button size="small" type="primary" @click="showExecutionDialog = true">{{ t('testExecution.title') }}</el-button>
           <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
-          <el-button size="small" @click="showScreencastDialog = true">远程真机</el-button>
         </template>
       </div>
     </header>
@@ -302,15 +302,36 @@ const statusBadgeStyle = computed(() => {
           class="flex-1"
         />
       </div>
-      <NodeLogList
-        :nodes="task.pipeline.nodes"
-        :node-statuses="nodeStatuses"
-        :node-durations="nodeDurations"
-        :loop-rounds="loopRounds"
-        :active-node-id="activeNodeId"
-        @select="selectNode"
-        class="w-[280px] border-l border-[var(--border-subtle)] bg-white"
-      />
+      <div
+        class="sidebar-container border-l border-[var(--border-subtle)] bg-white flex flex-col flex-shrink-0 overflow-hidden"
+        style="width: 340px"
+      >
+        <DeviceScreencastPanel v-model:expanded="screencastExpanded" />
+        <div
+          class="nodelist-wrapper flex flex-col min-h-0"
+          :class="screencastExpanded
+            ? (nodeListExpanded ? 'h-[140px] flex-shrink-0' : 'flex-shrink-0')
+            : 'flex-1'"
+        >
+          <div class="nodelist-header" @click="nodeListExpanded = !nodeListExpanded">
+            <span class="nodelist-title">
+              <span class="nodelist-icon">📋</span>
+              {{ t('pipeline.nodeList') }}
+            </span>
+            <span class="expand-icon">{{ nodeListExpanded ? '▾' : '▸' }}</span>
+          </div>
+          <NodeLogList
+            v-show="nodeListExpanded"
+            :nodes="task.pipeline.nodes"
+            :node-statuses="nodeStatuses"
+            :node-durations="nodeDurations"
+            :loop-rounds="loopRounds"
+            :active-node-id="activeNodeId"
+            @select="selectNode"
+            class="flex-1 min-h-0"
+          />
+        </div>
+      </div>
     </section>
   </div>
   <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">Loading...</div>
@@ -326,14 +347,10 @@ const statusBadgeStyle = computed(() => {
   <TestExecutionDialog
     v-model="showExecutionDialog"
     :task-id="task?.id || ''"
-    @started="showReportDialog = true"
   />
   <TestReportDialog
     v-model="showReportDialog"
     :task-id="task?.id || ''"
-  />
-  <DeviceScreencastDialog
-    v-model="showScreencastDialog"
   />
 </template>
 
@@ -354,5 +371,48 @@ const statusBadgeStyle = computed(() => {
 .kill-inline-btn:hover {
   background: rgba(239, 68, 68, 0.25);
   border-color: rgba(239, 68, 68, 0.5);
+}
+
+.sidebar-container {
+  min-width: 0;
+}
+
+.nodelist-wrapper {
+  overflow: hidden;
+}
+
+.nodelist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s;
+  background: var(--bg-page, #f9fafb);
+  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
+  flex-shrink: 0;
+}
+
+.nodelist-header:hover {
+  background: rgba(79, 110, 255, 0.04);
+}
+
+.nodelist-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary, #111827);
+}
+
+.nodelist-icon {
+  font-size: 14px;
+}
+
+.expand-icon {
+  font-size: 11px;
+  color: var(--text-muted, #9ca3af);
 }
 </style>

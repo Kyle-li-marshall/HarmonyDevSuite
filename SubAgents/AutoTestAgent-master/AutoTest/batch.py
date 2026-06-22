@@ -80,13 +80,29 @@ class AutoTestBackend:
                 content = f.read()
                 # 检查 status-badge 中的状态
                 if 'status-pass">PASS' in content or '>PASS<' in content:
-                    return 'PASS', 'HTML报告显示通过'
+                    return 'PASS', '测试通过'
                 elif 'status-fail">FAIL' in content or '>FAIL<' in content:
-                    # 提取失败原因
+                    # 提取失败原因：依次尝试多种格式
+                    # 1. failure-reason div
                     match = re.search(r'<div class="failure-reason[^"]*">.*?</div>', content, re.DOTALL)
                     if match:
-                        reason = match.group(0)
-                    return 'FAIL', reason or 'HTML报告显示失败'
+                        reason = re.sub(r'<[^>]+>', '', match.group(0)).strip()
+                    # 2. judgment 标签中的判定结果
+                    if not reason:
+                        match = re.search(r'\*\*判定结果\*\*[：:]\s*(.+?)(?:</judgment>|\n\s*\n)', content, re.DOTALL)
+                        if match:
+                            reason = match.group(1).strip()
+                    # 3. 任务结果文本
+                    if not reason:
+                        match = re.search(r'任务结果\s*[:：]\s*(.+?)(?:</div>|</judgment>|\n\s*</)', content, re.DOTALL)
+                        if match:
+                            reason = match.group(1).strip()
+                    # 4. Bug发现摘要
+                    if not reason:
+                        match = re.search(r'\*\*Bug发现\*\*[：:]\s*(.+?)(?:\n\s*\n|\*\*判定)', content, re.DOTALL)
+                        if match:
+                            reason = match.group(1).strip()
+                    return 'FAIL', reason or '测试未通过'
         
         # 方法2：检查日志文件中的任务结果
         log_file = os.path.join(report_dir, 'agent.log')

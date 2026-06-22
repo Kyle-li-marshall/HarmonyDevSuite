@@ -276,3 +276,69 @@ async def get_test_execution_stdout(
 ):
     lines = tes.get_execution_stdout(task_id)
     return {"lines": lines, "count": len(lines)}
+
+
+@router.get("/{task_id}/test-execution/reports")
+async def list_test_reports(
+    task_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    return tes.list_reports(task_id, task.android_project_path)
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}")
+async def get_test_report_detail(
+    task_id: str,
+    exec_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    detail = tes.get_report_detail(task_id, task.android_project_path, exec_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return detail
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}/cases/{case_dir}/html")
+async def get_case_html_report(
+    task_id: str,
+    exec_id: str,
+    case_dir: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    html = tes.get_case_html(task_id, task.android_project_path, exec_id, case_dir)
+    if html is None:
+        raise HTTPException(status_code=404, detail="Case HTML report not found")
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=html)
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}/cases/{case_dir}/asset")
+async def get_case_asset(
+    task_id: str,
+    exec_id: str,
+    case_dir: str,
+    p: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    result = tes.get_case_asset(task_id, task.android_project_path, exec_id, case_dir, p)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    data, mime = result
+    from fastapi.responses import Response
+    return Response(content=data, media_type=mime)

@@ -178,3 +178,41 @@ export interface TestExecutionStatus {
   summary: any
   reports_dir: string | null
 }
+
+export interface TestReportSummary {
+  exec_id: string
+  timestamp: string
+  total_cases: number
+  pass_count: number
+  fail_count: number
+  unknown_count: number
+  pass_rate: string
+  start_time: string | null
+  end_time: string | null
+  avg_duration: number | null
+  category: string
+  case_count: number
+  status: string
+}
+
+export interface TestCaseResult {
+  exec_index: number
+  uuid: string
+  spec: string
+  case_name: string
+  category: string
+  test_steps: string
+  report_dir: string
+  start_time: string
+  end_time: string
+  duration_seconds: number
+  status: string
+  return_code: number
+  reason: string
+}
+
+export interface TestReportDetail {
+  exec_id: string
+  summary: any
+  cases: TestCaseResult[]
+}

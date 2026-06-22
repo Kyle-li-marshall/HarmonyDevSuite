@@ -65,6 +65,7 @@ export default {
     output: '输出',
     autoScroll: '自动滚动',
     selectNode: '选择节点',
+    nodeList: '节点列表',
     waiting: '等待 {node}...',
     running: '运行中',
     completed: '已完成',

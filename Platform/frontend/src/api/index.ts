@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, IntentsSummary, TestExecutionStatus } from '../types'
+import type { Scenario, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, IntentsSummary, TestExecutionStatus, TestReportSummary, TestReportDetail } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -57,6 +57,11 @@ export const startTestExecution = (taskId: string, selectedIds?: string[]) =>
 export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
 export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
 export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)
+
+export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(`/tasks/${taskId}/test-execution/reports`)
+export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
+export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
 
 export interface DeviceInfo {
   device_sn: string

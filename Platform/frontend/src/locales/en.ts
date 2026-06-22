@@ -65,6 +65,7 @@ export default {
     output: 'Output',
     autoScroll: 'Auto-scroll',
     selectNode: 'Select a node',
+    nodeList: 'Node List',
     waiting: 'Waiting for {node}...',
     running: 'Running',
     completed: 'Completed',
