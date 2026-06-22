@@ -5,16 +5,16 @@ agent_mode: "single"
 
 # ===== 双层模式配置 =====
 execute_model:
-  name: "ep-20260323112547-xpp6n"
+  name: ""
   base_url: "https://ark.cn-beijing.volces.com/api/v3"
-  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
+  api_key: ""
   provider: "hypium_mcp_agent"
   max_steps: 2
 
 decision_model:
-  name: "ep-20260323112547-xpp6n"
+  name: ""
   base_url: "https://ark.cn-beijing.volces.com/api/v3"
-  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
+  api_key: ""
   provider: "openai"
   temperature: 0.0
   top_p: 0.1
@@ -22,9 +22,9 @@ decision_model:
 
 # ===== 单层模式配置 =====
 unified_model:
-  name: "ep-20260323112547-xpp6n"
+  name: ""
   base_url: "https://ark.cn-beijing.volces.com/api/v3"
-  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
+  api_key: ""
   provider: "openai"
   temperature: 0.1
   top_p: 0.9
