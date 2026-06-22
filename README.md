@@ -53,6 +53,13 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 ## 关键能力
 
 1、支持ATK、D2C、Android\-KMP混合工程等多场景一键迁移适配
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/e983301d-be2c-4dd6-a6c7-e990aa17ffdd/image.png 'image.png')
+
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/899a0fbe-10e8-4cc0-90c5-14fa4f281073/image.png 'image.png')
+
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/37ca15b6-20a9-41f5-bb04-73ebe913cd8f/image.png 'image.png')
+
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/3231a4e3-1de7-4017-b320-57478c576472/image.png 'image.png')
 
 2、提供全维度工程迁移质量综合评测，智能识别风险与优化点
 
@@ -63,6 +70,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 5、自动生成工程功能清单与测试用例，降低人工成本
 
 6、标准化Skill套件全生命周期管理，支持能力迭代与版本管控
+![image.png](https://raw.gitcode.com/user-images/assets/10074028/4e68160e-bcc3-4c18-9ce1-35ed5e2d6a1c/image.png 'image.png')
 
 7、多SubAgent智能协同，实现迁移、检测、优化、输出全流程智能化
 
