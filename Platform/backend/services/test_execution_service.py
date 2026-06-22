@@ -32,6 +32,7 @@ class TestExecutionService:
         android_path: str,
         selected_ids: list[str] | None = None,
         broadcast_ws=None,
+        pipeline_service=None,
     ) -> dict:
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
             raise RuntimeError(f"Task {task_id} already has a running execution")
@@ -66,8 +67,11 @@ class TestExecutionService:
         }
         self._executions[task_id] = exec_record
 
+        if pipeline_service:
+            await pipeline_service.activate_node_by_id(task_id, "test-execution")
+
         asyncio.create_task(
-            self._run_batch(task_id, testcases_file, reports_dir, broadcast_ws)
+            self._run_batch(task_id, testcases_file, reports_dir, broadcast_ws, pipeline_service)
         )
 
         return {"status": "started", "total_cases": stats["total"], "stats": stats}
@@ -78,6 +82,7 @@ class TestExecutionService:
         testcases_file: Path,
         reports_dir: Path,
         broadcast_ws=None,
+        pipeline_service=None,
     ):
         exec_record = self._executions[task_id]
 
@@ -86,6 +91,9 @@ class TestExecutionService:
             exec_record["ended_at"] = datetime.now().isoformat()
             err = f"AutoTest work directory not found: {AUTOTEST_WORK_DIR}"
             exec_record["stdout_lines"].append(f"[ERROR] {err}")
+            if pipeline_service:
+                await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {err}")
+                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", err)
             if broadcast_ws:
                 await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": err})
             return
@@ -129,6 +137,8 @@ class TestExecutionService:
                 if text:
                     exec_record["stdout_lines"].append(text)
                     self._parse_progress(text, exec_record)
+                    if pipeline_service:
+                        await pipeline_service.write_node_stdout(task_id, "test-execution", text)
                     if broadcast_ws:
                         await broadcast_ws(task_id, {
                             "type": "test_execution_progress",
@@ -144,6 +154,10 @@ class TestExecutionService:
 
             summary = self._load_summary(reports_dir)
             exec_record["summary"] = summary
+
+            if pipeline_service:
+                node_status = "completed" if returncode == 0 else "failed"
+                await pipeline_service.complete_node_by_id(task_id, "test-execution", node_status)
 
             if broadcast_ws:
                 await broadcast_ws(task_id, {
@@ -169,6 +183,8 @@ class TestExecutionService:
                         proc.terminate()
                 except Exception:
                     pass
+            if pipeline_service:
+                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
             if broadcast_ws:
                 await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
 
@@ -176,6 +192,9 @@ class TestExecutionService:
             exec_record["status"] = "failed"
             exec_record["ended_at"] = datetime.now().isoformat()
             exec_record["stdout_lines"].append(f"[ERROR] {str(e)}")
+            if pipeline_service:
+                await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {str(e)}")
+                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", str(e))
             if broadcast_ws:
                 await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": str(e)})
 

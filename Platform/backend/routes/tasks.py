@@ -238,6 +238,7 @@ async def start_test_execution(
             android_path=task.android_project_path,
             selected_ids=request.selected_ids,
             broadcast_ws=broadcast_ws,
+            pipeline_service=ps,
         )
         return result
     except FileNotFoundError:

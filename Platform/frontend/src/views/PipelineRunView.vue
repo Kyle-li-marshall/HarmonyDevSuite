@@ -12,6 +12,7 @@ import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
 import FeatureChecklistDialog from '../components/FeatureChecklistDialog.vue'
 import TestIntentsDialog from '../components/TestIntentsDialog.vue'
 import TestExecutionDialog from '../components/TestExecutionDialog.vue'
+import TestReportDialog from '../components/TestReportDialog.vue'
 import DeviceScreencastDialog from '../components/DeviceScreencastDialog.vue'
 import { ElButton, ElTag, ElMessage } from 'element-plus'
 
@@ -31,6 +32,7 @@ const hasRunningProcess = computed(() => processes.value.some(p => p.status === 
 const showChecklistDialog = ref(false)
 const showIntentsDialog = ref(false)
 const showExecutionDialog = ref(false)
+const showReportDialog = ref(false)
 const showScreencastDialog = ref(false)
 
 watch(directExecutionReady, (ready) => {
@@ -215,6 +217,7 @@ const statusBadgeStyle = computed(() => {
           <el-button size="small" @click="showChecklistDialog = true">功能清单</el-button>
           <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
           <el-button size="small" type="primary" @click="showExecutionDialog = true">{{ t('testExecution.title') }}</el-button>
+          <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
           <el-button size="small" @click="showScreencastDialog = true">远程真机</el-button>
         </template>
       </div>
@@ -322,6 +325,11 @@ const statusBadgeStyle = computed(() => {
   />
   <TestExecutionDialog
     v-model="showExecutionDialog"
+    :task-id="task?.id || ''"
+    @started="showReportDialog = true"
+  />
+  <TestReportDialog
+    v-model="showReportDialog"
     :task-id="task?.id || ''"
   />
   <DeviceScreencastDialog

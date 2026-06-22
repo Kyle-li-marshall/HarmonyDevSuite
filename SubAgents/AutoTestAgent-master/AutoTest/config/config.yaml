@@ -5,16 +5,16 @@ agent_mode: "single"
 
 # ===== 双层模式配置 =====
 execute_model:
-  name: "gui-plus-2026-02-26"
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: "YOUR_API_KEY_HERE"
-  provider: "mai-ui"
-  max_steps: 3
+  name: "ep-20260323112547-xpp6n"
+  base_url: "https://ark.cn-beijing.volces.com/api/v3"
+  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
+  provider: "hypium_mcp_agent"
+  max_steps: 2
 
 decision_model:
-  name: "qwen3.5-plus"
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: "YOUR_API_KEY_HERE"
+  name: "ep-20260323112547-xpp6n"
+  base_url: "https://ark.cn-beijing.volces.com/api/v3"
+  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
   provider: "openai"
   temperature: 0.0
   top_p: 0.1
@@ -22,9 +22,9 @@ decision_model:
 
 # ===== 单层模式配置 =====
 unified_model:
-  name: "qwen3.5-plus"
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: "YOUR_API_KEY_HERE"
+  name: "ep-20260323112547-xpp6n"
+  base_url: "https://ark.cn-beijing.volces.com/api/v3"
+  api_key: "e3a5ba5c-18d4-4529-9977-b1845fe983c7"
   provider: "openai"
   temperature: 0.1
   top_p: 0.9

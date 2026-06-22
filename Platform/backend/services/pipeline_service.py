@@ -154,6 +154,8 @@ class PipelineService:
         if task_id not in self._stdout_buffers:
             self._stdout_buffers[task_id] = {}
         self._stdout_buffers[task_id][node.id] = []
+        if task_id not in self._sse_queues:
+            self._sse_queues[task_id] = {}
         self._sse_queues[task_id][node.id] = asyncio.Queue()
         await self._broadcast_ws(task_id, {
             "type": "node_status_changed",
@@ -618,6 +620,82 @@ class PipelineService:
     def get_sse_queue(self, task_id: str, node_id: str) -> asyncio.Queue | None:
         queues = self._sse_queues.get(task_id, {})
         return queues.get(node_id)
+
+    def _find_node_by_id(self, task_id: str, node_id: str):
+        task = self._tasks.get(task_id)
+        if not task:
+            return None
+        for node in task.pipeline.nodes:
+            if node.id == node_id:
+                return node
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    if sn.id == node_id:
+                        return sn
+        return None
+
+    async def activate_node_by_id(self, task_id: str, node_id: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        await self._activate_node(task_id, task, node)
+
+    async def write_node_stdout(self, task_id: str, node_id: str, line: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks.get(task_id)
+        if task_id not in self._stdout_buffers:
+            self._stdout_buffers[task_id] = {}
+        if node_id not in self._stdout_buffers[task_id]:
+            self._stdout_buffers[task_id][node_id] = []
+        self._stdout_buffers[task_id][node_id].append(line)
+        node.stdout_lines.append(line)
+        if task_id in self._sse_queues and node_id in self._sse_queues[task_id]:
+            await self._sse_queues[task_id][node_id].put(line)
+        await self._broadcast_ws(task_id, {
+            "type": "stdout_line",
+            "task_id": task_id,
+            "node_id": node_id,
+            "line": line,
+        })
+
+    async def complete_node_by_id(self, task_id: str, node_id: str, status: str, error: str | None = None):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        node_status = NodeStatus(status)
+        await self._complete_node(task_id, task, node, node_status, error)
+        all_done = True
+        for n in task.pipeline.nodes:
+            if n.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                all_done = False
+                break
+            if n.is_loop and n.sub_nodes:
+                for sn in n.sub_nodes:
+                    if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                        all_done = False
+                        break
+        if all_done and task.status == TaskStatus.RUNNING:
+            node_statuses = []
+            for n in task.pipeline.nodes:
+                if n.is_loop and n.sub_nodes:
+                    node_statuses.extend(sn.status for sn in n.sub_nodes)
+                else:
+                    node_statuses.append(n.status)
+            if any(s == NodeStatus.FAILED for s in node_statuses):
+                task.status = TaskStatus.FAILED
+            else:
+                task.status = TaskStatus.COMPLETED
+            task.ended_at = datetime.now()
+            self._persist_task(task)
+            await self._broadcast_ws(task_id, {
+                "type": "task_completed",
+                "task_id": task_id,
+                "status": task.status.value,
+            })
 
     def register_ws(self, task_id: str, ws):
         if task_id not in self._ws_subscribers:

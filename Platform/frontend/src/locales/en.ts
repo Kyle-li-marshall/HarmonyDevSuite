@@ -24,7 +24,6 @@ export default {
   },
   dashboard: {
     title: 'Dashboard',
-    subtitle: 'Harmony AI Native SUITE',
     tagline: 'Smart-Universal-Integrated-Total-Efficient',
     recentTasks: 'Recent Tasks',
     quickStart: 'Quick Start',
@@ -137,6 +136,10 @@ export default {
     loadFailed: 'Failed to load test intents',
     startFailed: 'Failed to start test execution',
     pipelineReady: 'Pipeline ready. You can now select test intents to execute.',
+  },
+  testReport: {
+    title: 'Test Report',
+    noReport: 'No test execution report yet. Please execute test cases first.',
   },
   orchestrate: {
     title: 'Custom Orchestration',

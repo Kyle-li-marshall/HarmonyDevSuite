@@ -183,7 +183,7 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
         # 确保工作目录为项目根目录（避免dashboard后端cwd不一致导致日志/输出路径偏移）
         project_root = str(find_project_root())
         log_path = os.path.join(project_root, "hypium_mcp.log")
-        self._log_file = open(log_path, "w")
+        self._log_file = open(log_path, "w", encoding="utf-8")
         
         # 步骤2：启动进程
         try:

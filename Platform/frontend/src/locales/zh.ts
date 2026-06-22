@@ -24,7 +24,6 @@ export default {
   },
   dashboard: {
     title: '仪表盘',
-    subtitle: 'Harmony AI 原生套件',
     tagline: '智能-通用-集成-全面-高效',
     recentTasks: '最近任务',
     quickStart: '快速开始',
@@ -137,6 +136,10 @@ export default {
     loadFailed: '加载测试意图失败',
     startFailed: '启动测试执行失败',
     pipelineReady: '流水线已就绪，可选择测试意图进行执行',
+  },
+  testReport: {
+    title: '测试报告',
+    noReport: '暂无测试执行报告，请先执行测试用例',
   },
   orchestrate: {
     title: '自定义编排',
