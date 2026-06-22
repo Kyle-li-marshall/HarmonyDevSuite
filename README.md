@@ -6,9 +6,9 @@
 
 ### 🗞️ News
 
-🚀 2026\-06 — 优化ATK/D2C/混合场景一键迁移能力，新增超大工程检索、用例自动生成能力，全面升级KMP跨端迁移适配能力 🚀 🚀 🚀
+🚀 2026\-07 — 提供ATK/D2C/混合场景一键迁移能力，新增超大工程检索、用例自动生成能力，全面升级KMP跨端迁移适配能力 🚀 🚀 🚀
 
-🚀 2026\-05 — 正式发布Harmony AI Native SUITE能力体系，上线40\+Skill工具、5\+SubAgent智能代理，支持全场景迁移评测与E2E测试能力 🚀 🚀 🚀
+🚀 2026\-06 — 正式发布Harmony AI Native SUITE能力体系，上线40\+Skill工具、5\+SubAgent智能代理，支持全场景迁移评测与E2E测试能力 🚀 🚀 🚀
 
 ## 项目介绍
 
@@ -70,12 +70,11 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 
 ```Plain Text
 HarmonyAINativeSUITE
-├── main                # 项目主程序入口
-├── Platform            # 跨平台底层适配层
+├── Platform            # 前后端平台工程
 ├── Skills              # 全部工具能力套件总目录
-│   ├── android-to-arkts-ks    # Android转ArkTS标准迁移工具
-│   ├── android-to-arkts-official # 官方迁移能力集
-│   └── android-to-kmp         # 核心模块：Android迁移KMP跨端工程套件
+│   ├── android-to-arkts-ks    # 快手SKILL套件：Android 转 ArkTS
+│   ├── android-to-arkts-official # 鸿蒙官方SKILL套件：Android 转ArkTS
+│   └── android-to-kmp         # ATK预置模块SKILL：Android 转KMP
 ├── SubAgents           # 智能AI代理模块（5+智能子代理）
 └── .gitignore          # Git版本忽略配置
 ```
@@ -99,9 +98,3 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 ## 参与共建
 
 欢迎Fork项目、提交PR优化能力、提交Issue反馈问题与需求，携手共建鸿蒙AI原生迁移工具生态，共创开源共赢价值。
-
-## 维护团队
-
-鸿蒙突击队
-
-> （注：部分内容可能由 AI 生成）
