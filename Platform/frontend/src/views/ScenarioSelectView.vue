@@ -104,7 +104,7 @@ const allNodesSelected = computed(() => {
 })
 
 const showFeatureTreePicker = computed(() => {
-  return selectedScenario.value?.id === 'incremental-android-to-kmp' && selectedNodeIds.value.has('feature-scope')
+  return selectedScenario.value?.id === 'incremental-android-to-kmp' && selectedNodeIds.value.has('scope-bind')
 })
 
 const featureTreeProps = { label: 'label', children: 'children' }

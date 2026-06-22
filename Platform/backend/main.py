@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from models.models import TaskExecution
 from services.scenario_service import ScenarioService
 from services.pipeline_service import PipelineService
+from services.test_execution_service import TestExecutionService
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -17,6 +18,7 @@ CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
 scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
+test_execution_service = TestExecutionService()
 
 
 def _load_ports():

@@ -119,14 +119,10 @@ scenarios:
     outputs: ["kmp_project"]
     pipeline:
       nodes:
-        - id: feature-scope
-          name: "功能树范围选择(Mock)"
-          skill: null
-          description: "使用已有feature_tree.json展示/选择页面，生成feature_scope_selection.json供后续增量迁移和测试生成使用"
         - id: scope-bind
-          name: "源码范围绑定"
+          name: "功能范围选择与源码绑定"
           skill: null
-          description: "根据feature_scope_selection.json快速绑定源码入口、父级导航、Adapter/ViewModel/Repository/资源依赖，生成scope_binding.json作为后续硬边界"
+          description: "展示/选择功能树页面，绑定源码入口、父级导航、Adapter/ViewModel/Repository/资源依赖，生成scope_binding.json作为后续增量迁移和测试生成的硬边界"
         - id: diff-analyze
           name: "差异分析"
           skill: android-project-analyst-team
@@ -134,15 +130,25 @@ scenarios:
         - id: incremental-migrate
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "按scope_binding.json和feature_scope_selection.json限定范围增量迁移业务逻辑到KMP"
+          description: "按scope_binding.json和feature_scope_selection.json限定范围增量迁移业务逻辑到KMP并编译构建产出hap"
         - id: validate
-          name: "测试验证"
+          name: "代码验证"
           skill: kmp-test-validator-team
-          description: "验证选中功能范围的增量迁移结果"
+          description: "代码层/单元测试验证增量迁移结果"
+        - id: test-design
+          name: "测试用例生成"
+          skill: app-testcase-design
+          description: "按scope_binding.json限定范围从Android源码生成test_intents.json(可与validate并行)"
+        - id: test-execution
+          name: "自动化测试执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          execution_mode: direct
+          description: "在设备上执行测试用例，依赖test-design用例与迁移构建产物hap"
         - id: report
           name: "报告生成"
           skill: null
-          description: "生成增量迁移报告"
+          description: "汇总增量迁移报告与自动化测试报告(summary.json)"
 
   - id: incremental-android-to-arkts
     name: "安卓增量转ArkTS"

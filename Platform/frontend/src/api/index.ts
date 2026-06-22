@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -71,5 +71,15 @@ export const writeSkillFile = (category: string, skillName: string, filePath: st
 
 export const downloadSkill = (category: string, skillName: string) =>
   api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
+
+// Test execution APIs (driven by TestExecutionService / AutoTestAgent)
+export const getFeatureChecklist = (taskId: string) => api.get<string>(`/tasks/${taskId}/feature-checklist`, { responseType: 'text' })
+export const getTestIntents = (taskId: string) => api.get(`/tasks/${taskId}/test-intents`)
+export const getExecutionIntents = (taskId: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`)
+export const startTestExecution = (taskId: string, selectedIds?: string[]) =>
+  api.post<{ status: string; total_cases: number; stats: any }>(`/tasks/${taskId}/test-execution/start`, { selected_ids: selectedIds })
+export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
+export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
+export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)
 
 export default api

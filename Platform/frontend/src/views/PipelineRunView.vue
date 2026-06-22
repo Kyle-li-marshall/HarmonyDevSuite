@@ -10,6 +10,10 @@ import StdoutTerminal from '../components/StdoutTerminal.vue'
 import NodeLogList from '../components/NodeLogList.vue'
 import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
 import ArtifactPanel from '../components/ArtifactPanel.vue'
+import FeatureChecklistDialog from '../components/FeatureChecklistDialog.vue'
+import TestIntentsDialog from '../components/TestIntentsDialog.vue'
+import TestExecutionDialog from '../components/TestExecutionDialog.vue'
+import TestReportDialog from '../components/TestReportDialog.vue'
 import { ElButton, ElTag, ElMessage } from 'element-plus'
 
 const { t } = useI18n()
@@ -20,7 +24,7 @@ const task = ref<TaskExecution | null>(null)
 const activeNodeId = ref<string | null>(null)
 const autoScroll = ref(true)
 
-const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
 const artifactExpanded = ref(false)
@@ -31,6 +35,18 @@ const hasRunningProcess = computed(() => processes.value.some(p => p.status === 
 const artifactsByNode = ref<Record<string, TaskArtifact[]>>({})
 const artifactsLoading = ref(false)
 const ARTIFACT_PREVIEW_LIMIT = 8
+
+const showChecklistDialog = ref(false)
+const showIntentsDialog = ref(false)
+const showExecutionDialog = ref(false)
+const showReportDialog = ref(false)
+
+watch(directExecutionReady, (ready) => {
+  if (ready) {
+    showExecutionDialog.value = true
+    ElMessage.success(t('testExecution.pipelineReady'))
+  }
+})
 
 const liveStatus = computed<string>(() => {
   // Prefer WS status (real-time) when connected; fall back to REST status
@@ -514,6 +530,24 @@ const statusBadgeStyle = computed(() => {
     </section>
   </div>
   <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">Loading...</div>
+
+  <FeatureChecklistDialog
+    v-model="showChecklistDialog"
+    :task-id="task?.id || ''"
+  />
+  <TestIntentsDialog
+    v-model="showIntentsDialog"
+    :task-id="task?.id || ''"
+  />
+  <TestExecutionDialog
+    v-model="showExecutionDialog"
+    :task-id="task?.id || ''"
+    @started="showReportDialog = true"
+  />
+  <TestReportDialog
+    v-model="showReportDialog"
+    :task-id="task?.id || ''"
+  />
 </template>
 
 <style scoped>

@@ -5,6 +5,7 @@ from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSum
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
+from services.test_execution_service import TestExecutionService
 import asyncio
 import json
 from pathlib import Path
@@ -65,6 +66,11 @@ def get_pipeline_service():
 def get_scenario_service():
     from main import scenario_service
     return scenario_service
+
+
+def get_test_execution_service():
+    from main import test_execution_service
+    return test_execution_service
 
 
 class PromptPreviewRequest(BaseModel):
@@ -195,7 +201,6 @@ def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: flo
 def _artifact_node_dirs(target_root: Path) -> dict[str, list[tuple[Path, str]]]:
     base = target_root / ".a2c" / "kmp-migration"
     return {
-        "feature-scope": [(base / "nodes" / "preflight", "Pre-flight"), (base / "source_analysis", "Feature scope")],
         "scope-bind": [(base / "nodes" / "preflight", "Scope binding"), (base / "source_analysis", "Scope binding")],
         "diff-analyze": [(base / "nodes" / "phase1", "Analysis")],
         "analyze": [(base / "nodes" / "phase1", "Analysis")],
@@ -229,8 +234,6 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
     dirs_by_node = _artifact_node_dirs(target_root)
 
     for node in task.pipeline.nodes:
-        if node.id == "feature-scope":
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at))
         if node.id == "scope-bind":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at))
         if node.id in {"diff-analyze", "analyze", "phase1-analyze"}:
@@ -539,3 +542,122 @@ def _read_json_file(path: str):
     import json
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+# ------------------------------------------------------------------ #
+# Test execution endpoints (driven by TestExecutionService / AutoTestAgent)
+# ------------------------------------------------------------------ #
+
+def _find_output_file(android_path: Path, task_id: str, filename: str) -> Path | None:
+    task_dir = android_path / "test_pipeline_outputs" / task_id / "source_analysis" / filename
+    if task_dir.exists():
+        return task_dir
+    legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis" / filename
+    if legacy_dir.exists():
+        return legacy_dir
+    outputs_dir = android_path / "test_pipeline_outputs"
+    if outputs_dir.exists():
+        for d in sorted(outputs_dir.iterdir(), reverse=True):
+            candidate = d / "source_analysis" / filename
+            if candidate.exists():
+                return candidate
+    return None
+
+
+@router.get("/{task_id}/feature-checklist")
+async def get_feature_checklist(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    android_path = Path(task.android_project_path)
+    checklist_path = _find_output_file(android_path, task_id, "feature_checklist.md")
+    if not checklist_path:
+        raise HTTPException(status_code=404, detail="Feature checklist not found")
+    from fastapi.responses import Response
+    content = checklist_path.read_text(encoding="utf-8")
+    return Response(content=content, media_type="text/markdown")
+
+
+@router.get("/{task_id}/test-intents")
+async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    android_path = Path(task.android_project_path)
+    intents_path = _find_output_file(android_path, task_id, "test_intents.json")
+    if not intents_path:
+        raise HTTPException(status_code=404, detail="Test intents not found")
+    from fastapi.responses import Response
+    content = intents_path.read_text(encoding="utf-8")
+    return Response(content=content, media_type="application/json")
+
+
+class StartTestExecutionRequest(BaseModel):
+    selected_ids: list[str] | None = None
+
+
+@router.get("/{task_id}/test-execution/intents")
+async def get_execution_intents(
+    task_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    try:
+        summary = tes.get_intents(task_id, task.android_project_path)
+        return summary
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="test_intents.json not found")
+
+
+@router.post("/{task_id}/test-execution/start")
+async def start_test_execution(
+    task_id: str,
+    request: StartTestExecutionRequest,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    async def broadcast_ws(tid, msg):
+        await ps._broadcast_ws(tid, msg)
+
+    try:
+        result = await tes.start_execution(
+            task_id=task_id,
+            android_path=task.android_project_path,
+            selected_ids=request.selected_ids,
+            broadcast_ws=broadcast_ws,
+            pipeline_service=ps,
+        )
+        return result
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="test_intents.json not found")
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{task_id}/test-execution/status")
+async def get_test_execution_status(
+    task_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+):
+    status = tes.get_execution_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="No test execution found")
+    return status
+
+
+@router.post("/{task_id}/test-execution/cancel")
+async def cancel_test_execution(
+    task_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+):
+    result = await tes.cancel_execution(task_id)
+    if not result:
+        raise HTTPException(status_code=400, detail="No running execution to cancel")
+    return {"status": "cancelled", "task_id": task_id}

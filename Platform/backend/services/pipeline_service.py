@@ -250,6 +250,86 @@ class PipelineService:
                         await self._activate_node(task_id, task, parent)
                     break
 
+    # ------------------------------------------------------------------ #
+    # Public node control — used by TestExecutionService to drive direct nodes
+    # ------------------------------------------------------------------ #
+
+    def _find_node_by_id(self, task_id: str, node_id: str):
+        task = self._tasks.get(task_id)
+        if not task:
+            return None
+        for node in task.pipeline.nodes:
+            if node.id == node_id:
+                return node
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    if sn.id == node_id:
+                        return sn
+        return None
+
+    async def activate_node_by_id(self, task_id: str, node_id: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        await self._activate_node(task_id, task, node)
+
+    async def write_node_stdout(self, task_id: str, node_id: str, line: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        if task_id not in self._stdout_buffers:
+            self._stdout_buffers[task_id] = {}
+        if node_id not in self._stdout_buffers[task_id]:
+            self._stdout_buffers[task_id][node_id] = []
+        self._stdout_buffers[task_id][node_id].append(line)
+        node.stdout_lines.append(line)
+        if task_id in self._sse_queues and node_id in self._sse_queues[task_id]:
+            await self._sse_queues[task_id][node_id].put(line)
+        await self._broadcast_ws(task_id, {
+            "type": "stdout_line",
+            "task_id": task_id,
+            "node_id": node_id,
+            "line": line,
+        })
+
+    async def complete_node_by_id(self, task_id: str, node_id: str, status: str, error: str | None = None):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        node_status = NodeStatus(status)
+        await self._complete_node(task_id, task, node, node_status, error)
+        # If all nodes are now terminal, finalize the task
+        all_done = True
+        for n in task.pipeline.nodes:
+            if n.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                all_done = False
+                break
+            if n.is_loop and n.sub_nodes:
+                for sn in n.sub_nodes:
+                    if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                        all_done = False
+                        break
+        if all_done and task.status == TaskStatus.RUNNING:
+            node_statuses = []
+            for n in task.pipeline.nodes:
+                if n.is_loop and n.sub_nodes:
+                    node_statuses.extend(sn.status for sn in n.sub_nodes)
+                else:
+                    node_statuses.append(n.status)
+            if any(s == NodeStatus.FAILED for s in node_statuses):
+                task.status = TaskStatus.FAILED
+            else:
+                task.status = TaskStatus.COMPLETED
+            task.ended_at = datetime.now()
+            self._persist_task(task)
+            await self._broadcast_ws(task_id, {
+                "type": "task_completed",
+                "task_id": task_id,
+                "status": task.status.value,
+            })
+
     async def _run_pipeline_e2e(self, task_id: str):
         """Run the entire pipeline as a single E2E opencode process."""
         task = self._tasks[task_id]
@@ -275,10 +355,22 @@ class PipelineService:
                 self._stdout_buffers[task_id][node.id] = []
                 self._sse_queues[task_id][node.id] = asyncio.Queue()
 
+        # Separate direct-execution nodes (e.g. AutoTestAgent) from E2E skill nodes.
+        # Direct nodes bypass the opencode process and are triggered via API by the frontend.
+        direct_nodes = [n for n in task.pipeline.nodes if n.execution_mode == "direct"]
+        nodes_to_execute = [n for n in task.pipeline.nodes if n.execution_mode != "direct"]
+        if direct_nodes:
+            # Remove direct nodes from skill_to_node / flat_nodes so their markers won't activate
+            direct_ids = {n.id for n in direct_nodes}
+            for skill_name in list(skill_to_node.keys()):
+                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in direct_ids:
+                    del skill_to_node[skill_name]
+            flat_nodes = [n for n in flat_nodes if n.id not in direct_ids]
+
         active_node = None
         try:
             async for line in runner.run_e2e(
-                nodes=task.pipeline.nodes,
+                nodes=nodes_to_execute,
                 android_path=task.android_project_path,
                 target_path=task.target_project_path,
                 output_path=task.assets_output_path or "",
@@ -375,8 +467,13 @@ class PipelineService:
             if active_node and active_node.status == NodeStatus.IN_PROGRESS:
                 await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
 
-            # Mark all remaining pending/in_progress nodes
+            # Direct-execution nodes stay PENDING — they are triggered via API by the frontend
+            direct_node_ids = {n.id for n in direct_nodes}
+
+            # Mark remaining non-direct nodes: IN_PROGRESS → COMPLETED, PENDING → COMPLETED
             for node in flat_nodes:
+                if node.id in direct_node_ids:
+                    continue
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
 
@@ -387,6 +484,24 @@ class PipelineService:
                     node.ended_at = datetime.now()
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
+
+            # If there are direct nodes, pause pipeline and wait for frontend to trigger them
+            if direct_nodes:
+                direct_node_info = [{"id": n.id, "name": n.name} for n in direct_nodes]
+                await self._broadcast_ws(task_id, {
+                    "type": "direct_execution_ready",
+                    "task_id": task_id,
+                    "direct_nodes": direct_node_info,
+                })
+                self._persist_task(task)
+                await self._cleanup_processes(task_id, "terminated")
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
 
             if task.status == TaskStatus.RUNNING:
                 task.status = TaskStatus.COMPLETED

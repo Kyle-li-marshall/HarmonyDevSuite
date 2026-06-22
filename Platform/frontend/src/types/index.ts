@@ -98,6 +98,11 @@ export interface WsMessage {
   agent_type?: string
   started_at?: string
   processes?: ProcessInfo[]
+  progress?: TestExecutionProgress
+  error?: string
+  total_cases?: number
+  summary?: any
+  direct_nodes?: { id: string; name: string }[]
 }
 
 export interface WsNodeInit {
@@ -163,4 +168,45 @@ export interface TaskArtifactsResponse {
   target_root: string
   started_at: string | null
   artifacts: Record<string, TaskArtifact[]>
+}
+
+export interface IntentItem {
+  id: string
+  feature_path?: string
+  description?: string
+  steps_preview?: string
+  depends_on_setup?: string[]
+  reason?: string
+}
+
+export interface DomainGroup {
+  domain: string
+  independent: IntentItem[]
+  setup: IntentItem[]
+  dependent: IntentItem[]
+  blocked: IntentItem[]
+}
+
+export interface IntentsSummary {
+  statistics: { total: number; independent: number; setup: number; dependent: number; blocked: number; function_points: number }
+  app_package_name: string
+  domains: DomainGroup[]
+}
+
+export interface TestExecutionProgress {
+  executed: number
+  pass: number
+  fail: number
+  unknown: number
+}
+
+export interface TestExecutionStatus {
+  task_id: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  total_cases: number
+  progress: TestExecutionProgress
+  started_at: string | null
+  ended_at: string | null
+  summary: any
+  reports_dir: string | null
 }

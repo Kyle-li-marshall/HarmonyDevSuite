@@ -34,6 +34,7 @@ class PipelineNode(BaseModel):
     skill: str | None = None
     subagent_type: str | None = None
     description: str = ""
+    execution_mode: str | None = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
     is_loop: bool = False
     max_rounds: int = 1
     sub_nodes: list[PipelineNode] = Field(default_factory=list)
