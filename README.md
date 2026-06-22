@@ -50,6 +50,27 @@ Harmony AI Native SUITE 由鸿蒙突击队原生孵化、主导研发，诚邀�
 
 Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核心，构建**代码解析→工程迁移→质量评测→自动化测试→资产输出**全链路闭环解决方案，一站式解决Android工程鸿蒙化、KMP跨端迁移全流程难题，适配不同规模、不同技术栈的工程项目改造需求。
 
+## 安装
+
+### 后台启动
+
+```bash
+pip install -r requestments.txt
+python main.py
+```
+
+### 前端启动
+
+```bash
+npm install
+npm run dev
+```
+
+### 一键启动前后端
+```bash
+./Platform/scripts/restart_services.py
+```
+
 ## 关键能力
 
 1、支持ATK、D2C、Android\-KMP混合工程等多场景一键迁移适配
@@ -102,6 +123,18 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 ```
 
 3、支持在线页面直接试用、Skill能力打包集成两种使用模式，快速落地工程迁移改造
+
+## Skill方式集成
+支持基于场景一件打包下载Skill，并支持接入各类Code Agent，按如下方式放置Skill
+| 工具 | 检测方式 | Skills 目录 |
+| --- | --- | --- |
+| OpenClaw | `~/.openclaw` 或 `openclaw` CLI | `~/.openclaw/skills` |
+| Claude Code | `~/.claude` 或 `claude` CLI | `~/.claude/skills` |
+| OpenCode | `~/.config/opencode` 或 `opencode` CLI | `~/.config/opencode/skills` |
+| Codex | `~/.codex` 或 `codex` CLI | `~/.codex/skills` |
+| Cursor | `~/.cursor` 或 `cursor` CLI | `~/.cursor/skills` |
+| Gemini | `~/.gemini` 或 `gemini` CLI | `~/.gemini/skills` |
+| JiuwenSwarm | `~/.jiuwenswarm` 或 `jiuwenswarm-acp` / `jiuwenclaw-cli` CLI | `~/.jiuwenswarm/agent/workspace/skills` |
 
 ## 参与共建
 
