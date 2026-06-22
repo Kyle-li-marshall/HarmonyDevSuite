@@ -1,4 +1,5 @@
-# HarmonyAINativeSUITE README
+# HarmonyAINativeSUITE
+---
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
@@ -10,7 +11,10 @@
 
 🚀 2026\-06 — 正式发布Harmony AI Native SUITE能力体系，上线40\+Skill工具、5\+SubAgent智能代理，支持全场景迁移评测与E2E测试能力 🚀 🚀 🚀
 
+---
+
 ## 项目介绍
+---
 
 ### 愿景
 
@@ -39,6 +43,7 @@ Harmony AI Native SUITE 由鸿蒙突击队原生孵化、主导研发，诚邀�
 一个人走得更快，一群人走得更远。加入我们，一起打造极致高效的鸿蒙跨端迁移开发工具套件！
 
 ## 项目优势
+---
 
 **🧠 功能优势**：功能矩阵完备、交互简洁易用，全覆盖鸿蒙迁移研发生命周期，助力开发者高效完成Android转鸿蒙、KMP跨端改造工作
 
@@ -47,10 +52,12 @@ Harmony AI Native SUITE 由鸿蒙突击队原生孵化、主导研发，诚邀�
 **🤝 能力优势**：全能力开源共享，支持内置场景便捷接入、页面在线直接试用，同时支持Skill能力打包导出，可灵活集成至各类Agent与研发流水线
 
 ## 整体方案
+---
 
 Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核心，构建**代码解析→工程迁移→质量评测→自动化测试→资产输出**全链路闭环解决方案，一站式解决Android工程鸿蒙化、KMP跨端迁移全流程难题，适配不同规模、不同技术栈的工程项目改造需求。
 
 ## 安装
+---
 
 ### 后台启动
 
@@ -72,6 +79,7 @@ npm run dev
 ```
 
 ## 关键能力
+---
 
 1、支持ATK、D2C、Android\-KMP混合工程等多场景一键迁移适配
 ![image.png](https://raw.gitcode.com/user-images/assets/10074028/e983301d-be2c-4dd6-a6c7-e990aa17ffdd/image.png 'image.png')
@@ -109,6 +117,7 @@ HarmonyAINativeSUITE
 ```
 
 ## 快速上手
+---
 
 1、克隆项目仓库
 
@@ -136,7 +145,8 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | Gemini | `~/.gemini` 或 `gemini` CLI | `~/.gemini/skills` |
 | JiuwenSwarm | `~/.jiuwenswarm` 或 `jiuwenswarm-acp` / `jiuwenclaw-cli` CLI | `~/.jiuwenswarm/agent/workspace/skills` |
 
-## 编码工具实际使用案例
+## 更多参考
+---
 
 安装完成后，JiuwenSwarm、OpenCode、Claude Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
 
@@ -146,6 +156,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 - [使用 OpenCode 执行 Android → KMP 迁移](docs/opencode-migration-guide.md)
 
 ## 生成效果
+---
 
 下面展示同一组页面在原生 Android、迁移后鸿蒙和迁移后 Android 中的效果对比。示例选择 [NewPipe](https://github.com/TeamNewPipe/NewPipe) 应用进行迁移，使用 OpenCode + Qwen3.7 Max 执行。
 
@@ -156,10 +167,12 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 截图 3 | <img src="img/native-android-3.png" alt="Android 原工程截图 3" width="220"> | <img src="img/migrated-ohos-3.jpg" alt="迁移后鸿蒙截图 3" width="220"> | <img src="img/migrated-android-3.jpg" alt="迁移后 Android 截图 3" width="220"> |
 
 ## 参与共建
+---
 
 欢迎Fork项目、提交PR优化能力、提交Issue反馈问题与需求，携手共建鸿蒙AI原生迁移工具生态，共创开源共赢价值。
 
 ## 参考链接
+---
 
 - [鸿蒙官方ArkTs迁移Skills](https://gitcode.com/SMAT/HomeTrans)
 - [快手鸿蒙 AI Coding Skills](https://github.com/KwaiAppTeam/ks-arkts-skills)
