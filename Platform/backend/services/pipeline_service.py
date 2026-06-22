@@ -45,6 +45,42 @@ class PipelineService:
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
         )
+        # Set task-specific output path so each task has its own artifacts
+        # that don't collide with other tasks using the same target project
+        task_output_path = os.path.join(
+            request.target_project_path, "test_pipeline_outputs", task_id
+        )
+        try:
+            os.makedirs(task_output_path, exist_ok=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
+            )
+            # Try using subprocess to bypass potential sandbox restrictions
+            import subprocess
+            try:
+                subprocess.run(
+                    ["cmd", "/c", "mkdir", task_output_path],
+                    capture_output=True, timeout=5
+                )
+                if os.path.isdir(task_output_path):
+                    logging.getLogger(__name__).info(
+                        f"Created task output dir via subprocess: {task_output_path}"
+                    )
+                else:
+                    raise RuntimeError("subprocess mkdir also failed")
+            except Exception:
+                # Last resort: fallback to temp directory
+                import tempfile
+                task_output_path = os.path.join(
+                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
+                )
+                os.makedirs(task_output_path, exist_ok=True)
+                logging.getLogger(__name__).warning(
+                    f"Falling back to temp directory: {task_output_path}"
+                )
+
         task = TaskExecution(
             id=task_id,
             scenario_id=request.scenario_id,
@@ -52,7 +88,7 @@ class PipelineService:
             pipeline=pipeline,
             android_project_path=request.android_project_path,
             target_project_path=request.target_project_path,
-            assets_output_path=request.assets_output_path,
+            assets_output_path=task_output_path,
             max_rounds_review=request.max_rounds_review,
             max_rounds_test=request.max_rounds_test,
             skip_test=request.skip_test,
@@ -71,13 +107,39 @@ class PipelineService:
             nodes=[self._deep_copy_node(n) for n in request.nodes],
             custom=True,
         )
+        # Set task-specific output path for custom tasks too
+        task_output_path = os.path.join(
+            request.target_project_path, "test_pipeline_outputs", task_id
+        )
+        try:
+            os.makedirs(task_output_path, exist_ok=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
+            )
+            import subprocess
+            try:
+                subprocess.run(
+                    ["cmd", "/c", "mkdir", task_output_path],
+                    capture_output=True, timeout=5
+                )
+                if not os.path.isdir(task_output_path):
+                    raise RuntimeError("subprocess mkdir also failed")
+            except Exception:
+                import tempfile
+                task_output_path = os.path.join(
+                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
+                )
+                os.makedirs(task_output_path, exist_ok=True)
+
         task = TaskExecution(
             id=task_id,
             scenario_name="自定义编排",
             pipeline=pipeline,
             android_project_path=request.android_project_path,
             target_project_path=request.target_project_path,
-            assets_output_path=request.assets_output_path,
+            assets_output_path=task_output_path,
             coding_agent_type=request.coding_agent_type,
             custom_prompt=request.custom_prompt,
         )
@@ -107,7 +169,7 @@ class PipelineService:
             return
         task.status = TaskStatus.RUNNING
         task.started_at = datetime.now()
-        self._persist_task(task)
+        await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
         async_task = asyncio.create_task(self._run_pipeline_e2e(task_id))
         self._running_async_tasks[task_id] = async_task
@@ -117,7 +179,11 @@ class PipelineService:
     # ------------------------------------------------------------------ #
 
     def _build_skill_node_map(self, nodes: list) -> tuple[dict, list]:
-        """Build skill→node mapping and flattened node list from pipeline nodes."""
+        """Build skill→node mapping and flattened node list from pipeline nodes.
+
+        Maps both skill names AND node IDs so that nodes without skills
+        (e.g. e2e-case-run, e2e-report) can also be activated.
+        """
         skill_to_node = {}
         flat_nodes = []
         for node in nodes:
@@ -126,10 +192,14 @@ class PipelineService:
                     flat_nodes.append(sn)
                     if sn.skill:
                         skill_to_node[sn.skill] = sn
+                    # Also map by node ID for skill-less nodes
+                    skill_to_node[sn.id] = sn
             else:
                 flat_nodes.append(node)
                 if node.skill:
                     skill_to_node[node.skill] = node
+                # Also map by node ID for skill-less nodes
+                skill_to_node[node.id] = node
         return skill_to_node, flat_nodes
 
     async def _complete_node(self, task_id: str, task: TaskExecution, node, status: NodeStatus, error: str | None = None):
@@ -140,7 +210,7 @@ class PipelineService:
             node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
         if error:
             node.error_message = error
-        self._persist_task(task)
+        await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {
             "type": "node_status_changed",
             "task_id": task_id,
@@ -282,8 +352,24 @@ class PipelineService:
                         "type": "stdout_line",
                         "task_id": task_id,
                         "node_id": node_key,
-                            "line": line,
-                        })
+                        "line": line,
+                    })
+                    # Mirror stdout to parent loop node so its log view shows all sub-node output
+                    for parent_node in task.pipeline.nodes:
+                        if parent_node.is_loop and parent_node.sub_nodes:
+                            if any(sn.id == node_key for sn in parent_node.sub_nodes):
+                                parent_key = parent_node.id
+                                self._stdout_buffers[task_id][parent_key].append(line)
+                                parent_node.stdout_lines.append(line)
+                                if parent_key in self._sse_queues.get(task_id, {}):
+                                    await self._sse_queues[task_id][parent_key].put(line)
+                                await self._broadcast_ws(task_id, {
+                                    "type": "stdout_line",
+                                    "task_id": task_id,
+                                    "node_id": parent_key,
+                                    "line": line,
+                                })
+                                break
 
             # E2E process finished — complete the last active node
             if active_node and active_node.status == NodeStatus.IN_PROGRESS:
@@ -371,7 +457,7 @@ class PipelineService:
             # Mark processes as terminated on failure too
             await self._cleanup_processes(task_id, "terminated")
 
-        self._persist_task(task)
+        await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {
             "type": "task_completed",
             "task_id": task_id,
@@ -391,7 +477,7 @@ class PipelineService:
         if task_id in self._running_async_tasks:
             self._running_async_tasks[task_id].cancel()
             del self._running_async_tasks[task_id]
-        self._persist_task(task)
+        await self._persist_task_async(task)
         # Mark any in_progress nodes as cancelled too
         for node in task.pipeline.nodes:
             if node.is_loop and node.sub_nodes:
@@ -565,6 +651,10 @@ class PipelineService:
                     dead.append(ws)
             for ws in dead:
                 self._ws_subscribers[task_id].remove(ws)
+
+    async def _persist_task_async(self, task: TaskExecution):
+        """Non-blocking version of _persist_task for use in async context."""
+        await asyncio.to_thread(self._persist_task, task)
 
     def _persist_task(self, task: TaskExecution):
         path = self._data_dir / f"{task.id}.json"

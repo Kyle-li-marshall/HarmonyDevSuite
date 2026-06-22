@@ -98,6 +98,10 @@ export default {
     workflow: '工作流',
     roles: '角色',
     noSkills: '此分类下暂无技能',
+    search: '搜索技能...',
+    download: '下载',
+    downloadSuccess: '下载成功',
+    downloadFailed: '下载失败',
   },
   history: {
     title: '任务历史',

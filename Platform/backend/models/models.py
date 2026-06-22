@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class CodingAgentType(str, Enum):
     OPENCODE = "opencode"
     JIUWENSWARM = "jiuwenswarm"
+    DEVECO_CODER = "deveco-coder"
     CLAUDE = "claude"
 
 
@@ -59,6 +60,10 @@ class Scenario(BaseModel):
     color: str
     description: str
     category: str
+    group: str = ""
+    supported_agents: list[str] = Field(default_factory=lambda: ["opencode"])
+    inputs: list[str] = Field(default_factory=list)
+    outputs: list[str] = Field(default_factory=list)
     pipeline: Pipeline
 
 

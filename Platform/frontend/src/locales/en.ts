@@ -98,6 +98,10 @@ export default {
     workflow: 'workflow',
     roles: 'roles',
     noSkills: 'No skills in this category',
+    search: 'Search skills...',
+    download: 'Download',
+    downloadSuccess: 'Download successful',
+    downloadFailed: 'Download failed',
   },
   history: {
     title: 'Task History',

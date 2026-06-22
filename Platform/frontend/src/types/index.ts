@@ -1,4 +1,4 @@
-export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'claude'
+export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder' | 'claude'
 
 export interface AgentStatus {
   agent_type: CodingAgentType
@@ -16,7 +16,17 @@ export interface Scenario {
   color: string
   description: string
   category: string
+  group: string
+  supported_agents: string[]
+  inputs: string[]
+  outputs: string[]
   pipeline: Pipeline
+}
+
+export interface ScenarioGroup {
+  group: string
+  category: string
+  scenarios: Scenario[]
 }
 
 export interface Pipeline {

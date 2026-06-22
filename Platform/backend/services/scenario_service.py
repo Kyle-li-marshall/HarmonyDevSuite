@@ -28,6 +28,18 @@ class ScenarioService:
             self._scenarios[scenario.id] = scenario
         self._loaded = True
 
+    def list_groups(self) -> list[dict]:
+        """Return distinct groups with their scenarios."""
+        if not self._loaded:
+            self.load()
+        groups: dict[str, dict] = {}
+        for s in self._scenarios.values():
+            g = s.group or s.category
+            if g not in groups:
+                groups[g] = {"group": g, "category": s.category, "scenarios": []}
+            groups[g]["scenarios"].append(s)
+        return list(groups.values())
+
     def list_scenarios(self) -> list[Scenario]:
         if not self._loaded:
             self.load()

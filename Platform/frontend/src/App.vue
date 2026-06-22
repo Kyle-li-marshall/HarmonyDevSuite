@@ -39,7 +39,7 @@ function switchLang() {
         <div class="flex items-center gap-2.5">
           <div class="w-7 h-7 rounded-md bg-[var(--accent-blue)] flex items-center justify-center text-white text-[11px] font-bold">H</div>
           <div>
-            <h1 class="text-[13px] font-semibold text-[var(--text-primary)] tracking-tight">Harmony Suite</h1>
+            <h1 class="text-[13px] font-semibold text-[var(--text-primary)] tracking-tight">HARMONY SUITE</h1>
             <p class="text-[10px] text-[var(--text-muted)]">AI Native Platform</p>
           </div>
         </div>

@@ -1,6 +1,9 @@
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
+import io
+import zipfile
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
@@ -104,3 +107,24 @@ async def write_skill_file(category: str, skill_name: str, file_path: str, req: 
 
     target.write_text(req.content, encoding="utf-8")
     return {"success": True, "path": file_path, "size": target.stat().st_size}
+
+
+@router.get("/{category}/{skill_name}/download")
+async def download_skill(category: str, skill_name: str):
+    """Download a skill as a zip file."""
+    skill_dir = SKILLS_DIR / category / skill_name
+    if not skill_dir.exists() or not skill_dir.is_dir():
+        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for file_path in skill_dir.rglob("*"):
+            if file_path.is_file() and not file_path.name.startswith("."):
+                arcname = str(file_path.relative_to(skill_dir)).replace("\\", "/")
+                zf.write(file_path, arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={skill_name}.zip"},
+    )

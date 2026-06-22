@@ -2,22 +2,21 @@
 import { ref, computed, onMounted, onActivated, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getTasks, getScenarios } from '../api'
-import type { TaskSummary, Scenario } from '../types'
-import ScenarioCard from '../components/ScenarioCard.vue'
+import { getTasks, getScenarioGroups } from '../api'
+import type { TaskSummary, ScenarioGroup } from '../types'
 
 const { t } = useI18n()
 const router = useRouter()
 const tasks = ref<TaskSummary[]>([])
-const scenarios = ref<Scenario[]>([])
+const groups = ref<ScenarioGroup[]>([])
 const loading = ref(true)
 let refreshTimer: number | null = null
 
 async function loadData() {
   try {
-    const [taskRes, scRes] = await Promise.all([getTasks(), getScenarios()])
+    const [taskRes, groupRes] = await Promise.all([getTasks(), getScenarioGroups()])
     tasks.value = taskRes.data
-    scenarios.value = scRes.data
+    groups.value = groupRes.data
   } catch (e) { console.error(e) }
   finally { loading.value = false }
 }
@@ -31,18 +30,11 @@ const stats = computed(() => ({
 
 onMounted(() => {
   loadData()
-  // Auto-refresh task list every 5 seconds so Recent Tasks stays in sync
   refreshTimer = window.setInterval(loadData, 5000)
 })
 
-onActivated(() => {
-  // Refresh when navigating back to dashboard via keep-alive
-  loadData()
-})
-
-onUnmounted(() => {
-  if (refreshTimer) clearInterval(refreshTimer)
-})
+onActivated(() => { loadData() })
+onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
 function goToScenario(id: string) { router.push({ name: 'scenarios', query: { select: id } }) }
@@ -67,11 +59,28 @@ function formatTime(dateStr: string): string {
 }
 
 const statCards = computed(() => [
-  { label: t('dashboard.totalTasks'), value: stats.value.total, icon: 'clipboard', color: 'var(--accent-blue)' },
-  { label: t('dashboard.running'), value: stats.value.running, icon: 'play', color: 'var(--accent-cyan)' },
-  { label: t('dashboard.completed'), value: stats.value.completed, icon: 'check-circle', color: 'var(--accent-green)' },
-  { label: t('dashboard.failed'), value: stats.value.failed, icon: 'warning', color: 'var(--accent-red)' },
+  { label: t('dashboard.totalTasks'), value: stats.value.total, color: 'var(--accent-blue)' },
+  { label: t('dashboard.running'), value: stats.value.running, color: 'var(--accent-cyan)' },
+  { label: t('dashboard.completed'), value: stats.value.completed, color: 'var(--accent-green)' },
+  { label: t('dashboard.failed'), value: stats.value.failed, color: 'var(--accent-red)' },
 ])
+
+const groupLabels: Record<string, string> = {
+  'full-migration': '全量迁移',
+  'incremental-migration': '增量迁移',
+  'incremental-feature': '增量功能生成',
+  'd2c': 'D2C',
+  'evaluation': '评测场景',
+  'e2e-test': 'E2E测试',
+  'dfx': 'DFX智能定位&修复',
+  'custom': '自主编排',
+}
+
+const agentLabels: Record<string, string> = {
+  'opencode': 'OpenCode',
+  'jiuwenswarm': 'JiuwenSwarm',
+  'deveco-coder': 'Deveco Coder',
+}
 </script>
 
 <template>
@@ -99,19 +108,49 @@ const statCards = computed(() => [
         </div>
       </div>
 
-      <!-- Quick Start -->
-      <section class="mb-10">
+      <!-- Scenario groups -->
+      <section v-for="g in groups" :key="g.group" class="mb-8">
         <div class="flex items-center justify-between mb-4">
-          <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ t('dashboard.quickStart') }}</h3>
-          <span
-            class="text-[12px] text-[var(--accent-blue)] cursor-pointer hover:underline"
-            @click="router.push({ name: 'scenarios' })"
-          >
-            {{ t('common.viewAll') || '查看全部 →' }}
-          </span>
+          <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
+          <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>
         </div>
-        <div class="grid grid-cols-5 gap-4">
-          <ScenarioCard v-for="s in scenarios" :key="s.id" :scenario="s" @click="goToScenario(s.id)" />
+        <div class="grid grid-cols-4 gap-3">
+          <div
+            v-for="s in g.scenarios" :key="s.id"
+            @click="goToScenario(s.id)"
+            class="group relative rounded-lg cursor-pointer transition-all duration-200 border bg-white border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)] overflow-visible"
+          >
+            <div class="p-3 flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">
+                {{ s.icon }}
+              </div>
+              <div class="min-w-0 flex-1">
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ s.name }}</h4>
+                <div class="flex items-center gap-1">
+                  <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
+                  <div class="flex gap-0.5 ml-auto">
+                    <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
+                      class="w-1.5 h-1.5 rounded-full"
+                      :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
+                      :title="node.name + (node.is_loop ? ' (loop)' : '')" />
+                    <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
+              <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ s.description }}</p>
+                <div class="flex flex-wrap gap-1 mb-1">
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">输入: {{ s.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0fff4] text-[var(--accent-green)]">输出: {{ s.outputs.join(', ') || '-' }}</span>
+                </div>
+                <div class="flex flex-wrap gap-0.5 mt-1">
+                  <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -119,54 +158,32 @@ const statCards = computed(() => [
       <section>
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ t('dashboard.recentTasks') }}</h3>
-          <span
-            class="text-[12px] text-[var(--accent-blue)] cursor-pointer hover:underline"
-            @click="router.push({ name: 'history' })"
-          >
+          <span class="text-[12px] text-[var(--accent-blue)] cursor-pointer hover:underline" @click="router.push({ name: 'history' })">
             {{ t('common.viewAll') || '查看全部 →' }}
           </span>
         </div>
 
-        <div v-if="tasks.length === 0"
-          class="text-[var(--text-muted)] text-[13px] py-16 text-center bg-white rounded-lg border border-[var(--border-card)]"
-        >
+        <div v-if="tasks.length === 0" class="text-[var(--text-muted)] text-[13px] py-16 text-center bg-white rounded-lg border border-[var(--border-card)]">
           {{ t('history.noTasks') }}
         </div>
 
         <div v-else class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
           <div
-            v-for="task in tasks.slice(0, 8)"
-            :key="task.id"
+            v-for="task in tasks.slice(0, 8)" :key="task.id"
             @click="goToTask(task.id)"
             class="flex items-center px-5 py-3.5 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors border-b border-[var(--border-subtle)] last:border-0"
           >
-            <!-- Status -->
-            <span :class="[
-              'w-2 h-2 rounded-full shrink-0',
-              task.status === 'running' ? 'bg-[var(--accent-cyan)] animate-pulse' :
-              task.status === 'completed' ? 'bg-[var(--accent-green)]' :
-              task.status === 'failed' ? 'bg-[var(--accent-red)]' : 'bg-[#c9cdd4]',
-            ]" />
-            <!-- Name -->
+            <span :class="['w-2 h-2 rounded-full shrink-0', task.status === 'running' ? 'bg-[var(--accent-cyan)] animate-pulse' : task.status === 'completed' ? 'bg-[var(--accent-green)]' : task.status === 'failed' ? 'bg-[var(--accent-red)]' : 'bg-[#c9cdd4]']" />
             <div class="flex-1 min-w-0 ml-3">
               <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ task.scenario_name || task.id }}</span>
             </div>
-            <!-- Progress -->
             <div class="flex items-center gap-2">
               <div class="w-16 h-1 bg-[#f2f3f5] rounded-full overflow-hidden">
-                <div
-                  class="h-full rounded-full"
-                  :style="{
-                    width: task.total_nodes ? `${(task.completed_nodes / task.total_nodes * 100)}%` : '0%',
-                    backgroundColor: task.status === 'completed' ? 'var(--accent-green)' : task.status === 'failed' ? 'var(--accent-red)' : 'var(--accent-cyan)',
-                  }"
-                />
+                <div class="h-full rounded-full" :style="{ width: task.total_nodes ? `${(task.completed_nodes / task.total_nodes * 100)}%` : '0%', backgroundColor: task.status === 'completed' ? 'var(--accent-green)' : task.status === 'failed' ? 'var(--accent-red)' : 'var(--accent-cyan)' }" />
               </div>
               <span class="text-[11px] text-[var(--text-muted)] font-mono w-10 text-right">{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
             </div>
-            <!-- Duration -->
             <span class="text-[11px] text-[var(--text-muted)] font-mono w-16 text-right">{{ formatDuration(task.duration_seconds) }}</span>
-            <!-- Time -->
             <span class="text-[11px] text-[var(--text-muted)] w-16 text-right">{{ formatTime(task.created_at) }}</span>
           </div>
         </div>
