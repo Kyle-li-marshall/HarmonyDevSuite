@@ -475,14 +475,6 @@ async function handleResumeFromFailed() {
   }
 }
 
-async function handleTestExecutionStarted() {
-  showReportDialog.value = false
-  activeNodeId.value = 'test-execution'
-  activeBottomTab.value = 'log'
-  nodeListExpanded.value = true
-  await refreshTask()
-}
-
 const killingProcess = ref(false)
 
 async function handleKillProcess() {
@@ -840,7 +832,6 @@ const statusBadgeStyle = computed(() => {
   <TestExecutionDialog
     v-model="showExecutionDialog"
     :task-id="task?.id || ''"
-    @started="handleTestExecutionStarted"
   />
   <TestReportDialog
     v-model="showReportDialog"

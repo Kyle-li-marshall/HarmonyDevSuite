@@ -238,10 +238,26 @@ export interface TestReportCase {
   [key: string]: any
 }
 
+export interface TestCaseResult {
+  exec_index: number
+  uuid: string
+  spec: string
+  case_name: string
+  category: string
+  test_steps: string
+  report_dir: string
+  start_time: string
+  end_time: string
+  duration_seconds: number
+  status: string
+  return_code: number
+  reason: string
+}
+
 export interface TestReportDetail {
   exec_id: string
   summary: any
-  cases: TestReportCase[]
+  cases: TestCaseResult[]
 }
 
 export interface ModelRuntimeConfig {

@@ -7,7 +7,7 @@ import { ElDialog, ElMessage } from 'element-plus'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
-const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void; (e: 'started'): void }>()
+const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void }>()
 
 const loading = ref(false)
 const errorMsg = ref('')
@@ -108,7 +108,6 @@ async function handleStart() {
   }
   try {
     await startTestExecution(props.taskId, Array.from(selectedIds.value))
-    emit('started')
     emit('update:modelValue', false)
   } catch (e: any) {
     errorMsg.value = e.response?.data?.detail || t('testExecution.startFailed')
@@ -201,7 +200,7 @@ function getDomainColor(domain: string): string {
                 :checked="selectedIds.has(item.id)"
                 :disabled="isBlockedItem(item.id, domainGroup)"
                 class="intent-checkbox"
-                @click.stop="!isBlockedItem(item.id, domainGroup) && toggleIntent(item.id)"
+                @click.stop
               />
               <span class="intent-id">{{ item.id }}</span>
               <span class="intent-desc">{{ item.steps_preview || item.description || item.feature_path }}</span>
