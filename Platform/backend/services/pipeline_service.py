@@ -345,6 +345,14 @@ class PipelineService:
         if not node:
             return
         task = self._tasks[task_id]
+        if task.status != TaskStatus.RUNNING:
+            task.status = TaskStatus.RUNNING
+            task.ended_at = None
+            await self._broadcast_ws(task_id, {
+                "type": "task_started",
+                "task_id": task_id,
+                "resume_from_node_id": node_id,
+            })
         await self._activate_node(task_id, task, node)
 
     async def write_node_stdout(self, task_id: str, node_id: str, line: str):
@@ -824,11 +832,25 @@ class PipelineService:
             # Search flat nodes and sub_nodes
             for node in task.pipeline.nodes:
                 if node.id == node_id:
-                    return node.stdout_lines or []
+                    if node.stdout_lines:
+                        return node.stdout_lines
+                    if node.error_message:
+                        return [f"[ERROR] {node.error_message}"]
+                    status = node.status.value if hasattr(node.status, "value") else str(node.status)
+                    if status == "failed":
+                        return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                    return []
                 if node.sub_nodes:
                     for sn in node.sub_nodes:
                         if sn.id == node_id:
-                            return sn.stdout_lines or []
+                            if sn.stdout_lines:
+                                return sn.stdout_lines
+                            if sn.error_message:
+                                return [f"[ERROR] {sn.error_message}"]
+                            status = sn.status.value if hasattr(sn.status, "value") else str(sn.status)
+                            if status == "failed":
+                                return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                            return []
 
         return []
 

@@ -136,6 +136,25 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
         async with adapter:
             await adapter.reset()
             
+            # 预启动目标应用（通过 bundle name 确保打开正确的应用）
+            app_package = getattr(args, 'app_package', None)
+            if app_package:
+                logger.info(f"预启动目标应用: {app_package}")
+                try:
+                    start_result = await adapter.call_mcp_tool(
+                        "start_app",
+                        {"app_name": app_package},
+                        timeout=30.0,
+                    )
+                    if start_result and start_result.content:
+                        content = start_result.content[0]
+                        result_text = getattr(content, 'text', str(content))
+                        logger.info(f"预启动结果: {result_text}")
+                        if "failed" in result_text.lower():
+                            logger.warning(f"预启动应用可能失败: {result_text}")
+                except Exception as e:
+                    logger.warning(f"预启动应用异常（Agent 将自行尝试启动）: {e}")
+            
             agent = Agent(
                 name="SingleAgent",
                 instructions=instructions,

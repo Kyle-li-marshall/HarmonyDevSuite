@@ -582,24 +582,25 @@ def _read_json_file(path: str):
 def _find_output_file(project_path: Path, task_id: str, filename: str) -> Path | None:
     output_roots = [
         project_path / "test_pipeline_outputs" / task_id,
-        project_path / "test_pipeline_outputs",
     ]
     for root in output_roots:
         for subdir in ("testcase_design", "source_analysis"):
             candidate = root / subdir / filename
             if candidate.exists():
                 return candidate
-    outputs_dir = project_path / "test_pipeline_outputs"
-    if outputs_dir.exists():
-        for d in sorted(outputs_dir.iterdir(), reverse=True):
-            for subdir in ("testcase_design", "source_analysis"):
-                candidate = d / subdir / filename
-                if candidate.exists():
-                    return candidate
     return None
 
 
 def _find_task_output_file(task: TaskExecution, filename: str) -> Path | None:
+    if task.assets_output_path:
+        output_root = Path(task.assets_output_path)
+        for subdir in ("testcase_design", "source_analysis"):
+            candidate = output_root / subdir / filename
+            if candidate.exists():
+                return candidate
+        candidate = output_root / filename
+        if candidate.exists():
+            return candidate
     for raw_path in (task.target_project_path, task.android_project_path):
         if not raw_path:
             continue
@@ -615,10 +616,78 @@ async def get_feature_checklist(task_id: str, ps: PipelineService = Depends(get_
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     checklist_path = _find_task_output_file(task, "feature_checklist.md")
-    if not checklist_path:
-        raise HTTPException(status_code=404, detail="Feature checklist not found")
     from fastapi.responses import Response
-    content = checklist_path.read_text(encoding="utf-8")
+    if checklist_path:
+        content = checklist_path.read_text(encoding="utf-8")
+        return Response(content=content, media_type="text/markdown")
+
+    scope_binding_path = _find_task_output_file(task, "scope_binding.json")
+    if not scope_binding_path:
+        raise HTTPException(status_code=404, detail="Feature checklist not found")
+    try:
+        scope = json.loads(scope_binding_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read scope_binding.json: {e}") from e
+    selected_paths = scope.get("selectedLeafPaths") or scope.get("selectedPaths") or []
+    source_files = scope.get("sourceFiles") or []
+    ui_owners = scope.get("uiOwners") or []
+    view_models = scope.get("viewModels") or []
+    repositories = scope.get("repositories") or []
+    resources = scope.get("resources") or []
+    raw_identifiers = scope.get("rawIdentifiers") or []
+    def summarize(values, limit: int = 3) -> str:
+        result = []
+        for value in values[:limit]:
+            if isinstance(value, dict):
+                result.append(str(value.get("rawIdentifier") or value.get("name") or value.get("path") or value))
+            else:
+                result.append(str(value))
+        return ", ".join(result)
+
+    rows = []
+    for idx, path in enumerate(selected_paths, start=1):
+        rows.append([
+            f"F-{idx:03d}",
+            str(path).split(" > ")[-1] if path else f"功能{idx}",
+            str(path),
+            summarize(source_files),
+            summarize(raw_identifiers),
+            "scope",
+            "P1",
+        ])
+    if not rows and source_files:
+        for idx, path in enumerate(source_files, start=1):
+            rows.append([f"S-{idx:03d}", Path(str(path)).name, "源码文件", str(path), "", "source", "P1"])
+
+    content_lines = [
+        "# 功能清单",
+        "",
+        "> 未找到 feature_checklist.md，以下内容由 scope_binding.json 自动生成。",
+        "",
+        "## 统计",
+        f"- 功能点总数: {len(rows)}",
+        f"- 源码文件数: {len(source_files)}",
+        f"- UI Owner数: {len(ui_owners)}",
+        f"- ViewModel数: {len(view_models)}",
+        f"- Repository数: {len(repositories)}",
+        f"- Resource数: {len(resources)}",
+        "",
+        "| ID | 功能名 | 层级路径 | 源码位置 | 控件标识符 | 交互类型 | 优先级 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    content_lines.extend("| " + " | ".join(row) + " |" for row in rows)
+    content_lines.extend([
+        "",
+        "## 依赖图",
+        "```text",
+        f"selectedPaths: {', '.join(str(x) for x in selected_paths) or '-'}",
+        f"sourceFiles: {', '.join(str(x) for x in source_files) or '-'}",
+        f"uiOwners: {', '.join(str(x) for x in ui_owners) or '-'}",
+        f"viewModels: {', '.join(str(x) for x in view_models) or '-'}",
+        f"repositories: {', '.join(str(x) for x in repositories) or '-'}",
+        "```",
+    ])
+    content = "\n".join(content_lines)
     return Response(content=content, media_type="text/markdown")
 
 
@@ -688,8 +757,12 @@ async def start_test_execution(
 async def get_test_execution_status(
     task_id: str,
     tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
 ):
-    status = tes.get_execution_status(task_id)
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task)
     if not status:
         raise HTTPException(status_code=404, detail="No test execution found")
     return status
@@ -710,8 +783,11 @@ async def cancel_test_execution(
 async def get_test_execution_stdout(
     task_id: str,
     tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
 ):
     lines = tes.get_execution_stdout(task_id)
+    if not lines:
+        lines = ps.get_stdout(task_id, "test-execution")
     return {"lines": lines, "count": len(lines)}
 
 

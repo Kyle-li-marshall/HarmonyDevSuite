@@ -334,6 +334,71 @@ class TestExecutionService:
             "reports_dir": exec_record.get("reports_dir"),
         }
 
+    def get_execution_status_from_task(self, task_id: str, android_path: str, task=None) -> dict | None:
+        status = self.get_execution_status(task_id)
+        if status:
+            return status
+
+        node = None
+        if task:
+            node = next((n for n in task.pipeline.nodes if n.id == "test-execution"), None)
+
+        reports = self.list_reports(task_id, android_path)
+        latest_report = reports[0] if reports else None
+        progress = {
+            "executed": 0,
+            "pass": 0,
+            "fail": 0,
+            "unknown": 0,
+        }
+        total_cases = 0
+        reports_dir = None
+        summary = None
+        if latest_report:
+            total_cases = int(latest_report.get("total_cases") or latest_report.get("case_count") or 0)
+            progress = {
+                "executed": int(latest_report.get("case_count") or total_cases),
+                "pass": int(latest_report.get("pass_count") or 0),
+                "fail": int(latest_report.get("fail_count") or 0),
+                "unknown": int(latest_report.get("unknown_count") or 0),
+            }
+            reports_dir = str(self._get_reports_base_dir(task_id, android_path) / latest_report["exec_id"])
+            summary = self._load_summary(Path(reports_dir))
+        elif node and node.stdout_lines:
+            total_cases = 0
+            for line in node.stdout_lines:
+                self._parse_progress(line, {"progress": progress})
+            progress["executed"] = progress["pass"] + progress["fail"] + progress["unknown"]
+            total_cases = progress["executed"]
+        else:
+            intents_path = self._find_intents_file(task_id, android_path)
+            if intents_path:
+                try:
+                    total_cases = int(get_intents_summary(intents_path).get("statistics", {}).get("total") or 0)
+                except Exception:
+                    total_cases = 0
+
+        if not latest_report and not node:
+            return None
+        if not latest_report and node and not node.stdout_lines and not node.error_message and str(node.status) == "pending":
+            return None
+
+        node_status = str(node.status.value if hasattr(node.status, "value") else node.status) if node else "failed"
+        status_value = latest_report.get("status") if latest_report else node_status
+        if status_value not in {"running", "completed", "failed", "cancelled"}:
+            status_value = "failed" if node_status == "failed" else "completed"
+
+        return {
+            "task_id": task_id,
+            "status": status_value,
+            "total_cases": total_cases,
+            "progress": progress,
+            "started_at": node.started_at.isoformat() if node and node.started_at else None,
+            "ended_at": node.ended_at.isoformat() if node and node.ended_at else None,
+            "summary": summary,
+            "reports_dir": reports_dir,
+        }
+
     def get_execution_stdout(self, task_id: str) -> list[str]:
         exec_record = self._executions.get(task_id)
         if not exec_record:

@@ -45,8 +45,14 @@ class AutoTestBackend:
         self.port = port
         os.environ['PYTHONPATH'] = base_dir
     
-    def execute_case(self, test_steps: str, report_dir: str):
-        """执行单个用例"""
+    def execute_case(self, test_steps: str, report_dir: str, app_package: str = ''):
+        """执行单个用例
+        
+        Args:
+            test_steps: 测试步骤描述
+            report_dir: 报告目录
+            app_package: 目标应用 bundle name，用于执行前预启动应用
+        """
         cmd = [
             sys.executable,
             '-m', 'AutoTest',
@@ -61,6 +67,10 @@ class AutoTestBackend:
         # 添加配置文件参数
         if self.config:
             cmd.extend(['--config', self.config])
+        
+        # 添加目标应用包名参数，用于执行前预启动应用
+        if app_package:
+            cmd.extend(['--app-package', app_package])
         
         result = subprocess.run(
             cmd,
@@ -121,8 +131,8 @@ def write_result(jsonl_file: str, csv_file: str, result_data: dict):
         f.write('\n')
     
     # 写入CSV
-    csv_headers = ['exec_index', 'uuid', 'spec', 'case_name', 'category', 'test_steps', 
-                   'report_dir', 'start_time', 'end_time', 'duration_seconds', 
+    csv_headers = ['exec_index', 'uuid', 'spec', 'case_name', 'category', 'test_steps',
+                   'app_package', 'report_dir', 'start_time', 'end_time', 'duration_seconds', 
                    'status', 'return_code', 'reason']
     
     csv_exists = os.path.exists(csv_file)
@@ -440,6 +450,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         spec = test_case.get('spec', '')
         case_name = test_case.get('case_name', '')
         test_steps = test_case.get('test_steps', '')
+        app_package = test_case.get('app_package', '')
         
         # 创建 UUID 目录（清理旧的）
         dirname = sanitize_filename(f"{uuid}_{case_name}") if uuid else sanitize_filename(f"{str(exec_index).zfill(index_width)}_{case_name}")
@@ -451,6 +462,8 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         
         print("\n" + "-" * 60, flush=True)
         print(f"[{category}][{str(idx).zfill(index_width)}/{total_cases}] 执行: {case_name}", flush=True)
+        if app_package:
+            print(f"目标应用: {app_package}", flush=True)
         print("-" * 60, flush=True)
         
         start_time = datetime.now()
@@ -458,7 +471,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         
         # 执行测试用例
         try:
-            result = backend.execute_case(test_steps, report_dir)
+            result = backend.execute_case(test_steps, report_dir, app_package)
             return_code = result.returncode
             
             # 检查执行状态
@@ -494,6 +507,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             'case_name': case_name,
             'category': category,
             'test_steps': test_steps,
+            'app_package': app_package,
             'report_dir': report_dir,
             'start_time': start_time_str,
             'end_time': end_time_str,

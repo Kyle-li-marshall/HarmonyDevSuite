@@ -126,7 +126,13 @@ function scrollToBottom() {
   })
 }
 
-watch(() => props.lines.length, scrollToBottom)
+watch(() => props.lines.length, () => {
+  if (usePagination.value && props.isLive) {
+    refreshCurrentPage()
+  } else {
+    scrollToBottom()
+  }
+})
 watch(() => pagedLines.value.length, scrollToBottom)
 
 // Re-fetch when node changes or page size changes

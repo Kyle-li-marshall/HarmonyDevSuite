@@ -114,6 +114,13 @@ const currentRunningNodeId = computed(() => {
   return null
 })
 
+const activeLogIsLive = computed(() => {
+  if (!activeNodeId.value) return liveStatus.value === 'running'
+  const activeStatus = nodeStatuses.value[activeNodeId.value]
+    || task.value?.pipeline.nodes.find(node => node.id === activeNodeId.value)?.status
+  return liveStatus.value === 'running' || activeStatus === 'in_progress'
+})
+
 watch(currentRunningNodeId, (id) => {
   if (id) activeNodeId.value = id
 })
@@ -468,6 +475,14 @@ async function handleResumeFromFailed() {
   }
 }
 
+async function handleTestExecutionStarted() {
+  showReportDialog.value = false
+  activeNodeId.value = 'test-execution'
+  activeBottomTab.value = 'log'
+  nodeListExpanded.value = true
+  await refreshTask()
+}
+
 const killingProcess = ref(false)
 
 async function handleKillProcess() {
@@ -653,7 +668,7 @@ const statusBadgeStyle = computed(() => {
             :auto-scroll="autoScroll"
             :node-id="activeNodeId || ''"
             :task-id="task.id"
-            :is-live="liveStatus === 'running'"
+            :is-live="activeLogIsLive"
             class="flex-1"
           />
         </div>
@@ -825,7 +840,7 @@ const statusBadgeStyle = computed(() => {
   <TestExecutionDialog
     v-model="showExecutionDialog"
     :task-id="task?.id || ''"
-    @started="showReportDialog = true"
+    @started="handleTestExecutionStarted"
   />
   <TestReportDialog
     v-model="showReportDialog"

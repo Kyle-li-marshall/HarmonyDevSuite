@@ -13,6 +13,48 @@ const activeTab = ref('independent')
 const searchQuery = ref('')
 const expandedItems = ref<Set<string>>(new Set())
 
+function normalizeSteps(value: any): string {
+  if (Array.isArray(value)) return value.map(String).join('，')
+  return value ? String(value) : ''
+}
+
+function normalizeIntent(item: any) {
+  return {
+    ...item,
+    title: item.title || item.name || '',
+    feature_path: item.feature_path || item.featurePath || '',
+    source_file: item.source_file || item.sourceFile || '',
+    raw_identifier: item.raw_identifier || item.rawIdentifier || '',
+    expected_results: item.expected_results || item.expectedResults || [],
+    depends_on_setup: item.depends_on_setup || item.dependsOnSetup || [],
+    setup_type: item.setup_type || item.setupType || '',
+    steps: normalizeSteps(item.steps),
+  }
+}
+
+function normalizeIntentData(raw: any) {
+  const independent = (raw.independent_intents || raw.independentIntents || raw.test_intents || raw.testIntents || []).map(normalizeIntent)
+  const setup = (raw.setup_intents || raw.setupIntents || []).map(normalizeIntent)
+  const dependent = (raw.dependent_intents || raw.dependentIntents || []).map(normalizeIntent)
+  const blocked = (raw.blocked_intents || raw.blockedIntents || []).map(normalizeIntent)
+  const statistics = raw.statistics || {
+    independent: independent.length,
+    setup: setup.length,
+    dependent: dependent.length,
+    blocked: blocked.length,
+    total: independent.length + setup.length + dependent.length + blocked.length,
+    function_points: new Set([...independent, ...setup, ...dependent, ...blocked].map((i: any) => i.feature_path).filter(Boolean)).size,
+  }
+  return {
+    ...raw,
+    statistics,
+    independent_intents: independent,
+    setup_intents: setup,
+    dependent_intents: dependent,
+    blocked_intents: blocked,
+  }
+}
+
 const stats = computed(() => {
   const s = data.value?.statistics || { independent: 0, setup: 0, dependent: 0, blocked: 0, total: 0, function_points: 0 }
   if (!s.function_points && data.value) {
@@ -57,7 +99,7 @@ watch(() => props.modelValue, async (visible) => {
     data.value = null
     try {
       const res = await getTestIntents(props.taskId)
-      data.value = res.data
+      data.value = normalizeIntentData(res.data)
     } catch (e: any) {
       if (e.response?.status === 404) {
         errorMsg.value = '测试意图文件尚未生成，请等待"功能清单 & 意图推导"节点执行完成。'
@@ -201,6 +243,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
               {{ item.domain }}
             </span>
             <span v-if="item.feature_path" class="feature-path">{{ item.feature_path }}</span>
+            <span v-else-if="item.title" class="feature-path">{{ item.title }}</span>
             <span v-if="item.destructive" class="destructive-badge">破坏性</span>
             <span class="expand-icon">{{ expandedItems.has(item.id) ? '▾' : '▸' }}</span>
           </div>
@@ -209,6 +252,16 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
             <div v-if="item.steps" class="detail-section">
               <div class="detail-label">测试步骤</div>
               <div class="detail-content steps-content">{{ item.steps }}</div>
+            </div>
+
+            <div v-if="item.description" class="detail-section">
+              <div class="detail-label">描述</div>
+              <div class="detail-content">{{ item.description }}</div>
+            </div>
+
+            <div v-if="item.expected_results?.length" class="detail-section">
+              <div class="detail-label">预期结果</div>
+              <div class="detail-content steps-content">{{ item.expected_results.join('，') }}</div>
             </div>
 
             <div v-if="item.reason" class="detail-section">

@@ -421,6 +421,27 @@ async def decision_chat(args, config):
 
     try:
         executor_agent.init()
+        
+        # 预启动目标应用（通过 bundle name 确保打开正确的应用）
+        app_package = getattr(args, 'app_package', None)
+        if app_package:
+            logger.info(f"预启动目标应用: {app_package}")
+            try:
+                from AutoTest.devices.hdc import get_current_app
+                executor_agent.device.launch_app(app_package)
+                import time as _time
+                start_time = _time.time()
+                while _time.time() - start_time < 10:
+                    current_app = get_current_app(executor_agent.device._driver, return_dislay_name=False)
+                    if current_app == app_package:
+                        logger.info(f"预启动成功: {app_package}")
+                        break
+                    _time.sleep(0.5)
+                else:
+                    logger.warning(f"预启动可能未成功: {app_package}")
+            except Exception as e:
+                logger.warning(f"预启动应用异常（Agent 将自行尝试启动）: {e}")
+        
         error_handlers = RunErrorHandlers(max_turns=max_turns_handler)
         result = await Runner.run(planner, args.task, max_turns=config.max_steps,
                                   hooks=DecisionHooks(report_generator, executor_agent),
