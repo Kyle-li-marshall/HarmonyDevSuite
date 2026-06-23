@@ -3,7 +3,7 @@
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
-内源首页 \| HarmonyAINativeSUITE \| Quick Start \| Download \| 我要提问
+HarmonyAINativeSUITE \| Quick Start \| Download \| 我要提问
 
 ### 🗞️ News
 
