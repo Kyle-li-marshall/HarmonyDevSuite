@@ -210,3 +210,70 @@ export interface TestExecutionStatus {
   summary: any
   reports_dir: string | null
 }
+
+export interface TestReportSummary {
+  exec_id: string
+  timestamp: string
+  total_cases: number
+  pass_count: number
+  fail_count: number
+  unknown_count: number
+  pass_rate: string
+  start_time?: string | null
+  end_time?: string | null
+  avg_duration?: number | string | null
+  category: string
+  case_count: number
+  status: 'running' | 'completed' | 'failed'
+}
+
+export interface TestReportCase {
+  uuid?: string
+  case_name?: string
+  status?: 'PASS' | 'FAIL' | 'UNKNOWN' | string
+  duration?: number
+  report_dir?: string
+  html_report?: string
+  error?: string
+  [key: string]: any
+}
+
+export interface TestReportDetail {
+  exec_id: string
+  summary: any
+  cases: TestReportCase[]
+}
+
+export interface ModelRuntimeConfig {
+  name: string
+  base_url: string
+  api_key: string
+  api_key_configured?: boolean
+  provider: string
+  max_steps?: number
+  temperature?: number
+  top_p?: number
+  frequency_penalty?: number
+}
+
+export interface EnvironmentConfig {
+  platform: {
+    tools: {
+      hdc_path: string
+      hos_scrcpy_jar: string
+    }
+    autotest: {
+      hypium_mcp_startup_timeout_seconds: number
+    }
+  }
+  autotest: {
+    agent_mode: 'single' | 'layered' | string
+    unified_model: ModelRuntimeConfig
+    decision_model: ModelRuntimeConfig
+    execute_model: ModelRuntimeConfig
+  }
+  paths?: {
+    runtime: string
+    autotest: string
+  }
+}

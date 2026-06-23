@@ -37,6 +37,16 @@ scenarios:
           name: "测试执行 & 验证"
           skill: kmp-test-validator-team
           description: "9角色验证管道"
+        - id: test-design
+          name: "测试用例生成"
+          skill: app-testcase-design
+          description: "参考场景意图测试能力，从迁移范围与源码分析结果生成test_intents.json"
+        - id: test-execution
+          name: "自动化测试执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          execution_mode: direct
+          description: "复用场景意图测试执行能力，在设备上执行生成的测试意图并产出测试报告"
         - id: report
           name: "报告生成 & 自主修复"
           skill: null

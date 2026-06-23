@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
 from services.agent_status_service import AgentStatusService
+from services.environment_config_service import get_platform_config
 
 
 class AgentRunner:
@@ -36,6 +37,12 @@ class AgentRunner:
             path = shutil.which("claude")
             return (path is not None, path)
         return (False, None)
+
+    def _feature_tree_source_path(self) -> Path | None:
+        source_path = str((get_platform_config().get("feature_tree") or {}).get("source_path") or "").strip()
+        if not source_path:
+            return None
+        return Path(source_path)
 
     def _build_agent_cmd(self, extra_args: list[str]) -> list[str]:
         """Build the command args for running the coding agent."""
@@ -1178,8 +1185,12 @@ class AgentRunner:
             prompt_parts.append("-" * 40)
             prompt_parts.append("This pipeline includes Step [feature-scope], a mocked application feature analysis / selection node.")
             prompt_parts.append("Do NOT regenerate the application feature tree from source in this step.")
-            prompt_parts.append("Use this hardcoded feature tree JSON as the feature inventory input:")
-            prompt_parts.append("  /Users/zhangpeiyu/Downloads/feature_tree(1).json")
+            feature_tree_source_path = self._feature_tree_source_path()
+            if feature_tree_source_path:
+                prompt_parts.append("Use this configured feature tree JSON as the feature inventory input:")
+                prompt_parts.append(f"  {feature_tree_source_path}")
+            else:
+                prompt_parts.append("No feature tree source path is configured; rely on the UI-provided FEATURE TREE SELECTION if present.")
             prompt_parts.append("The UI may append a FEATURE TREE SELECTION section to this prompt; if present, use that selected scope.")
             prompt_parts.append("")
             prompt_parts.append("The feature tree may have variable depth. Treat any node without children as a selectable leaf feature,")
@@ -1452,7 +1463,7 @@ class AgentRunner:
         if not selection:
             return None
 
-        source_tree = Path("/Users/zhangpeiyu/Downloads/feature_tree(1).json")
+        source_tree = self._feature_tree_source_path()
         task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
         preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
         legacy_scope_dir = Path(target_path) / ".a2c" / "kmp-migration" / "source_analysis"
@@ -1461,7 +1472,10 @@ class AgentRunner:
         if task_scope_dir:
             task_scope_dir.mkdir(parents=True, exist_ok=True)
 
-        selection.setdefault("featureTreePath", str(source_tree))
+        if source_tree:
+            selection.setdefault("featureTreePath", str(source_tree))
+        else:
+            selection.setdefault("featureTreePath", "")
         selection.setdefault("selectionMode", "ui-multi-select")
         selection.setdefault("notes", [])
         if isinstance(selection["notes"], list):
@@ -1479,7 +1493,7 @@ class AgentRunner:
             path.write_text(selection_text + "\n", encoding="utf-8")
             written.append(str(path))
 
-        if source_tree.is_file():
+        if source_tree and source_tree.is_file():
             feature_tree_text = source_tree.read_text(encoding="utf-8")
             (preflight_dir / "feature_tree.json").write_text(feature_tree_text, encoding="utf-8")
             written.append(str(preflight_dir / "feature_tree.json"))

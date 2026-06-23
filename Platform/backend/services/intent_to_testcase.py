@@ -13,6 +13,8 @@ def convert_intents_to_testcases(
 
     app_package = data.get("app_package_name", "")
     independent = data.get("independent_intents", [])
+    if not independent and data.get("test_intents"):
+        independent = data.get("test_intents", [])
     setup_list = data.get("setup_intents", [])
     dependent = data.get("dependent_intents", [])
 
@@ -56,13 +58,21 @@ def convert_intents_to_testcases(
 
 
 def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
+    description = intent.get("description") or intent.get("feature_path", "")
+    steps = intent.get("steps", "")
+    if isinstance(steps, list):
+        steps = "，".join(str(step) for step in steps)
+    expected_results = intent.get("expected_results")
+    if expected_results:
+        expected_text = "，".join(str(item) for item in expected_results) if isinstance(expected_results, list) else str(expected_results)
+        description = f"{description}\n预期结果：{expected_text}" if description else f"预期结果：{expected_text}"
     return {
         "uuid": intent["id"],
-        "case_name": intent.get("feature_path", intent.get("id", "")),
-        "description": intent.get("feature_path", ""),
+        "case_name": intent.get("title") or intent.get("feature_path", intent.get("id", "")),
+        "description": description,
         "app_package": app_package,
         "setup": setup_steps,
-        "test_steps": intent["steps"],
+        "test_steps": steps,
         "intent_metadata": {
             "source_file": intent.get("source_file", ""),
             "raw_identifier": intent.get("raw_identifier", ""),
@@ -77,6 +87,20 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         data = json.load(f)
 
     domains: dict[str, dict] = {}
+    flat_intents = data.get("test_intents", [])
+
+    for intent in flat_intents:
+        d = intent.get("domain") or intent.get("feature_path", "test_intents").split(">")[0].strip() or "test_intents"
+        if d not in domains:
+            domains[d] = {"domain": d, "independent": [], "setup": [], "dependent": [], "blocked": []}
+        steps = intent.get("steps", "")
+        steps_preview = "，".join(str(step) for step in steps) if isinstance(steps, list) else str(steps)
+        domains[d]["independent"].append({
+            "id": intent["id"],
+            "feature_path": intent.get("feature_path", ""),
+            "title": intent.get("title", ""),
+            "steps_preview": steps_preview[:120],
+        })
 
     for intent in data.get("independent_intents", []):
         d = intent.get("domain", "unknown")
@@ -120,7 +144,7 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         })
 
     return {
-        "statistics": data.get("statistics", {}),
+        "statistics": data.get("statistics", {}) or {"total": len(flat_intents), "independent": len(flat_intents)},
         "app_package_name": data.get("app_package_name", ""),
         "domains": list(domains.values()),
     }

@@ -1,0 +1,7 @@
+tools:
+  hdc_path: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+  hos_scrcpy_jar: Platform/backend/libs/hosScrcpy-1.0.15-beta.jar
+autotest:
+  hypium_mcp_startup_timeout_seconds: 60
+feature_tree:
+  source_path: ''

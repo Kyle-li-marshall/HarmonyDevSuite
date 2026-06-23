@@ -219,7 +219,7 @@ function buildFeatureSelectionPrompt() {
     )
   ))
   const contract = {
-    featureTreePath: featureTreeSourcePath.value || '/Users/zhangpeiyu/Downloads/feature_tree(1).json',
+    featureTreePath: featureTreeSourcePath.value || '',
     selectedPaths: selectedFeatureNodes.value.map(node => node.path.join(' > ')),
     selectedSubtrees: selectedFeatureNodes.value.map(node => ({
       path: node.path.join(' > '),
@@ -491,9 +491,9 @@ async function submitTask() {
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || 'Feature Tree' }}</span>
-                  <el-tag size="small" type="info" class="text-[10px]">hardcoded</el-tag>
+                  <el-tag size="small" type="info" class="text-[10px]">runtime</el-tag>
                 </div>
-                <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{{ featureTreeSourcePath || '/Users/zhangpeiyu/Downloads/feature_tree(1).json' }}</p>
+                <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{{ featureTreeSourcePath || '未配置 feature_tree.source_path' }}</p>
               </div>
               <div class="shrink-0 text-[11px] text-[var(--text-secondary)]">
                 已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能

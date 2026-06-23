@@ -37,9 +37,12 @@ def sanitize_filename(name: str) -> str:
 class AutoTestBackend:
     """AutoTest执行后端"""
     
-    def __init__(self, base_dir: str, config: str = ''):
+    def __init__(self, base_dir: str, config: str = '', device: str = '', ip: str = '127.0.0.1', port: int = 8710):
         self.base_dir = base_dir
         self.config = config
+        self.device = device
+        self.ip = ip
+        self.port = port
         os.environ['PYTHONPATH'] = base_dir
     
     def execute_case(self, test_steps: str, report_dir: str):
@@ -48,8 +51,12 @@ class AutoTestBackend:
             sys.executable,
             '-m', 'AutoTest',
             '--task', test_steps,
-            '--report-dir', report_dir
+            '--report-dir', report_dir,
+            '--ip', self.ip,
+            '--port', str(self.port),
         ]
+        if self.device:
+            cmd.extend(['--device', self.device])
         
         # 添加配置文件参数
         if self.config:
@@ -369,7 +376,10 @@ def print_progress_report(pass_count: int, fail_count: int, unknown_count: int,
 def execute_batch(task_dir: str, testcases: str, category: str, 
                   work_dir: str = '',
                   testset_root: str = '',
-                  config: str = ''):
+                  config: str = '',
+                  device: str = '',
+                  ip: str = '127.0.0.1',
+                  port: int = 8710):
     """
     批量执行测试用例
     
@@ -385,7 +395,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
     base_dir = work_dir
     
     # 创建执行后端（传递配置文件路径）
-    backend = AutoTestBackend(base_dir, config)
+    backend = AutoTestBackend(base_dir, config, device=device, ip=ip, port=port)
     
     # 统一路径格式
     task_dir = task_dir.replace('\\', '/')
@@ -578,6 +588,9 @@ def main():
     parser.add_argument('--work-dir', required=True, help='AutoTest工作目录路径')
     parser.add_argument('--testset-root', required=False, default='', help='测试集根目录，用于更新原始用例文件')
     parser.add_argument('--config', required=False, default='', help='配置文件路径')
+    parser.add_argument('--device', required=False, default='', help='Device serial number')
+    parser.add_argument('--ip', required=False, default='127.0.0.1', help='Device ip')
+    parser.add_argument('--port', required=False, default=8710, type=int, help='Device port')
     
     args = parser.parse_args()
     
@@ -587,7 +600,10 @@ def main():
         category=args.category,
         work_dir=args.work_dir,
         testset_root=args.testset_root,
-        config=args.config
+        config=args.config,
+        device=args.device,
+        ip=args.ip,
+        port=args.port
     )
     
     # 删除临时用例文件

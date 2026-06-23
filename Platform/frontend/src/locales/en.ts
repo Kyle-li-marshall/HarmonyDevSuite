@@ -5,6 +5,7 @@ export default {
     orchestrate: 'Orchestrate',
     skills: 'Skills',
     history: 'History',
+    config: 'Config',
   },
   common: {
     refresh: 'Refresh',
@@ -67,6 +68,7 @@ export default {
   },
   pipeline: {
     output: 'Output',
+    nodeList: 'Node List',
     autoScroll: 'Auto-scroll',
     selectNode: 'Select a node',
     waiting: 'Waiting for {node}...',

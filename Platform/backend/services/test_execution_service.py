@@ -2,10 +2,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from services.environment_config_service import get_platform_config
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
 
 
@@ -26,6 +29,39 @@ class TestExecutionService:
             raise FileNotFoundError("test_intents.json not found")
         return get_intents_summary(intents_path)
 
+    def _find_hdc_path(self) -> str:
+        env_path = os.environ.get("HDC_PATH")
+        if env_path and os.path.isfile(env_path):
+            return env_path
+        configured_path = str(get_platform_config().get("tools", {}).get("hdc_path", ""))
+        if configured_path and os.path.isfile(configured_path):
+            return configured_path
+        path_candidate = shutil.which("hdc")
+        if path_candidate and os.path.isfile(path_candidate):
+            return path_candidate
+        return ""
+
+    def _detect_hdc_device(self) -> str:
+        hdc_path = self._find_hdc_path()
+        if not hdc_path:
+            return ""
+        try:
+            result = subprocess.run(
+                [hdc_path, "list", "targets"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except Exception:
+            return ""
+        if result.returncode != 0:
+            return ""
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if line and line != "[Empty]":
+                return line.split()[0]
+        return ""
+
     async def start_execution(
         self,
         task_id: str,
@@ -45,12 +81,14 @@ class TestExecutionService:
         testcases_dir = task_output_dir / "test_execution"
         testcases_dir.mkdir(parents=True, exist_ok=True)
         testcases_file = testcases_dir / "testcases.jsonl"
-        reports_dir = testcases_dir / "reports"
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        reports_dir = testcases_dir / "reports" / timestamp
         reports_dir.mkdir(parents=True, exist_ok=True)
 
         stats = convert_intents_to_testcases(intents_path, testcases_file, selected_ids)
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
+        device_sn = self._detect_hdc_device()
 
         exec_record = {
             "task_id": task_id,
@@ -64,11 +102,16 @@ class TestExecutionService:
             "process": None,
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
+            "device_sn": device_sn,
         }
         self._executions[task_id] = exec_record
 
         if pipeline_service:
-            await pipeline_service.activate_node_by_id(task_id, "test-execution")
+            try:
+                await pipeline_service.activate_node_by_id(task_id, "test-execution")
+            except Exception:
+                self._executions.pop(task_id, None)
+                raise
 
         asyncio.create_task(
             self._run_batch(task_id, testcases_file, reports_dir, broadcast_ws, pipeline_service)
@@ -104,18 +147,39 @@ class TestExecutionService:
             "--task-dir", str(reports_dir),
             "--testcases", str(testcases_file),
             "--category", "intent-test",
-            "--work-dir", str(AUTOTEST_WORK_DIR),
+            "--work-dir", str(AUTOTEST_DIR),
         ]
+        if exec_record.get("device_sn"):
+            cmd.extend(["--device", exec_record["device_sn"]])
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        venv_bin = str(Path(sys.executable).parent)
+        env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
+        timeout_seconds = str(get_platform_config().get("autotest", {}).get("hypium_mcp_startup_timeout_seconds", 60))
+        env["HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS"] = timeout_seconds
+        hdc_path = self._find_hdc_path()
+        if hdc_path:
+            env["HDC_PATH"] = hdc_path
+            env["PATH"] = str(Path(hdc_path).parent) + os.pathsep + env.get("PATH", "")
 
+        if exec_record.get("device_sn"):
+            msg = f"[INFO] Using HDC device: {exec_record['device_sn']}"
+        else:
+            msg = "[WARN] No HDC device detected; AutoTest will use its default device config"
+        exec_record["stdout_lines"].append(msg)
+        if pipeline_service:
+            await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
+
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
-                cwd=str(AUTOTEST_WORK_DIR),
+                cwd=str(AUTOTEST_DIR),
                 env=env,
             )
             exec_record["process"] = proc
@@ -129,25 +193,33 @@ class TestExecutionService:
                     "total_cases": exec_record["total_cases"],
                 })
 
-            while True:
-                line = await proc.stdout.readline()
-                if not line:
-                    break
-                text = line.decode("utf-8", errors="replace").rstrip()
-                if text:
-                    exec_record["stdout_lines"].append(text)
-                    self._parse_progress(text, exec_record)
-                    if pipeline_service:
-                        await pipeline_service.write_node_stdout(task_id, "test-execution", text)
-                    if broadcast_ws:
-                        await broadcast_ws(task_id, {
-                            "type": "test_execution_progress",
-                            "task_id": task_id,
-                            "line": text,
-                            "progress": exec_record["progress"],
-                        })
+            stdout_task = asyncio.create_task(
+                self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service)
+            )
 
             returncode = await proc.wait()
+
+            try:
+                await asyncio.wait_for(stdout_task, timeout=5.0)
+            except asyncio.TimeoutError:
+                stdout_task.cancel()
+                try:
+                    await stdout_task
+                except asyncio.CancelledError:
+                    pass
+
+            if sys.platform == "win32":
+                try:
+                    await asyncio.create_subprocess_exec(
+                        "taskkill", "/F", "/T", "/PID", str(proc.pid),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                except Exception:
+                    pass
+
+            self._refresh_progress_from_results(exec_record, reports_dir)
+
             exec_record["status"] = "completed" if returncode == 0 else "failed"
             exec_record["ended_at"] = datetime.now().isoformat()
             exec_record["return_code"] = returncode
@@ -198,6 +270,25 @@ class TestExecutionService:
             if broadcast_ws:
                 await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": str(e)})
 
+    async def _read_stdout(self, proc, exec_record, task_id, broadcast_ws, pipeline_service):
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", errors="replace").rstrip()
+            if text:
+                exec_record["stdout_lines"].append(text)
+                self._parse_progress(text, exec_record)
+                if pipeline_service:
+                    await pipeline_service.write_node_stdout(task_id, "test-execution", text)
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {
+                        "type": "test_execution_progress",
+                        "task_id": task_id,
+                        "line": text,
+                        "progress": exec_record["progress"],
+                    })
+
     async def cancel_execution(self, task_id: str) -> bool:
         exec_record = self._executions.get(task_id)
         if not exec_record or exec_record["status"] != "running":
@@ -220,6 +311,18 @@ class TestExecutionService:
         exec_record = self._executions.get(task_id)
         if not exec_record:
             return None
+
+        if exec_record["status"] == "running":
+            proc = exec_record.get("process")
+            if proc and proc.returncode is not None:
+                exec_record["status"] = "completed" if proc.returncode == 0 else "failed"
+                exec_record["ended_at"] = datetime.now().isoformat()
+                exec_record["return_code"] = proc.returncode
+                reports_dir = Path(exec_record.get("reports_dir", ""))
+                if reports_dir.exists():
+                    self._refresh_progress_from_results(exec_record, reports_dir)
+                    exec_record["summary"] = self._load_summary(reports_dir)
+
         return {
             "task_id": task_id,
             "status": exec_record["status"],
@@ -239,17 +342,24 @@ class TestExecutionService:
 
     def _find_intents_file(self, task_id: str, android_path: str) -> Path | None:
         android = Path(android_path)
-        task_dir = android / "test_pipeline_outputs" / task_id / "source_analysis"
-        legacy_dir = android / "test_pipeline_outputs" / "source_analysis"
-        for p in [task_dir / "test_intents.json", legacy_dir / "test_intents.json"]:
+        task_base = android / "test_pipeline_outputs" / task_id
+        legacy_base = android / "test_pipeline_outputs"
+        candidates = [
+            task_base / "testcase_design" / "test_intents.json",
+            task_base / "source_analysis" / "test_intents.json",
+            legacy_base / "testcase_design" / "test_intents.json",
+            legacy_base / "source_analysis" / "test_intents.json",
+        ]
+        for p in candidates:
             if p.exists():
                 return p
         outputs_dir = android / "test_pipeline_outputs"
         if outputs_dir.exists():
             for d in sorted(outputs_dir.iterdir(), reverse=True):
-                candidate = d / "source_analysis" / "test_intents.json"
-                if candidate.exists():
-                    return candidate
+                for subdir in ("testcase_design", "source_analysis"):
+                    candidate = d / subdir / "test_intents.json"
+                    if candidate.exists():
+                        return candidate
         return None
 
     def _parse_progress(self, line: str, exec_record: dict):
@@ -273,3 +383,151 @@ class TestExecutionService:
             except Exception:
                 pass
         return None
+
+    def _refresh_progress_from_results(self, exec_record: dict, reports_dir: Path):
+        results = self._load_case_results(reports_dir)
+        if not results:
+            return
+        progress = exec_record["progress"]
+        progress["executed"] = len(results)
+        progress["pass"] = sum(1 for r in results if r.get("status") == "PASS")
+        progress["fail"] = sum(1 for r in results if r.get("status") == "FAIL")
+        progress["unknown"] = sum(1 for r in results if r.get("status") not in ("PASS", "FAIL"))
+
+    def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
+        return Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+
+    def list_reports(self, task_id: str, android_path: str) -> list[dict]:
+        base_dir = self._get_reports_base_dir(task_id, android_path)
+        if not base_dir.exists():
+            return []
+
+        exec_record = self._executions.get(task_id)
+        running_reports_dir = None
+        if exec_record and exec_record.get("status") == "running":
+            running_reports_dir = exec_record.get("reports_dir", "")
+
+        result = []
+        for d in sorted(base_dir.iterdir(), reverse=True):
+            if not d.is_dir():
+                continue
+            summary = self._load_summary(d)
+            cases = self._load_case_results(d)
+            total = (summary or {}).get("total_cases", len(cases))
+            pass_count = (summary or {}).get("pass_count", sum(1 for c in cases if c.get("status") == "PASS"))
+            fail_count = (summary or {}).get("fail_count", sum(1 for c in cases if c.get("status") == "FAIL"))
+            unknown_count = (summary or {}).get("unknown_count", sum(1 for c in cases if c.get("status") not in ("PASS", "FAIL")))
+            pass_rate = (summary or {}).get("pass_rate", f"{round(pass_count / total * 100, 2)}%" if total > 0 else "0%")
+
+            if running_reports_dir and Path(running_reports_dir).name == d.name:
+                status = "running"
+            elif summary:
+                status = "completed"
+            else:
+                status = "failed"
+
+            result.append({
+                "exec_id": d.name,
+                "timestamp": d.name,
+                "total_cases": total,
+                "pass_count": pass_count,
+                "fail_count": fail_count,
+                "unknown_count": unknown_count,
+                "pass_rate": pass_rate,
+                "start_time": (summary or {}).get("start_time"),
+                "end_time": (summary or {}).get("end_time"),
+                "avg_duration": (summary or {}).get("avg_duration"),
+                "category": (summary or {}).get("category", "intent-test"),
+                "case_count": len(cases),
+                "status": status,
+            })
+        return result
+
+    def _load_case_results(self, reports_dir: Path) -> list[dict]:
+        results_file = reports_dir / "task_results.jsonl"
+        if not results_file.exists():
+            return []
+        cases = []
+        for line in results_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    cases.append(json.loads(line))
+                except Exception:
+                    pass
+        return cases
+
+    def get_report_detail(self, task_id: str, android_path: str, exec_id: str) -> dict | None:
+        base_dir = self._get_reports_base_dir(task_id, android_path)
+        exec_dir = base_dir / exec_id
+        if not exec_dir.exists():
+            return None
+        summary = self._load_summary(exec_dir)
+        cases = self._load_case_results(exec_dir)
+        return {
+            "exec_id": exec_id,
+            "summary": summary,
+            "cases": cases,
+        }
+
+    def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str) -> str | None:
+        import re
+        base_dir = self._get_reports_base_dir(task_id, android_path)
+        exec_dir = base_dir / exec_id
+        if not exec_dir.exists():
+            return None
+        case_path = exec_dir / case_dir
+        if not case_path.exists() or not case_path.is_dir():
+            return None
+        for root, _dirs, files in os.walk(case_path):
+            for f in files:
+                if f.endswith(".html"):
+                    html_file = Path(root) / f
+                    content = html_file.read_text(encoding="utf-8", errors="replace")
+                    rel_dir = html_file.parent.relative_to(case_path)
+                    rel_dir_str = str(rel_dir).replace("\\", "/")
+
+                    def _rewrite_src(match):
+                        prefix = match.group(1)
+                        path = match.group(2)
+                        quote = match.group(3)
+                        if path.startswith(("http://", "https://", "/", "data:", "//")):
+                            return match.group(0)
+                        if rel_dir_str and rel_dir_str != ".":
+                            new_path = f"asset?p={rel_dir_str}/{path}"
+                        else:
+                            new_path = f"asset?p={path}"
+                        return f"{prefix}{new_path}{quote}"
+
+                    content = re.sub(r"(src=[\"'])([^\"']+)([\"'])", _rewrite_src, content)
+                    return content
+        return None
+
+    def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str) -> tuple[bytes, str] | None:
+        base_dir = self._get_reports_base_dir(task_id, android_path)
+        exec_dir = base_dir / exec_id
+        if not exec_dir.exists():
+            return None
+        case_path = exec_dir / case_dir
+        if not case_path.exists() or not case_path.is_dir():
+            return None
+        asset = (case_path / asset_path).resolve()
+        try:
+            asset.relative_to(case_path.resolve())
+        except ValueError:
+            return None
+        if not asset.exists() or not asset.is_file():
+            return None
+        ext = asset.suffix.lower()
+        mime_map = {
+            ".jpeg": "image/jpeg",
+            ".jpg": "image/jpeg",
+            ".png": "image/png",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+            ".svg": "image/svg+xml",
+            ".css": "text/css",
+            ".js": "application/javascript",
+        }
+        mime = mime_map.get(ext, "application/octet-stream")
+        return asset.read_bytes(), mime

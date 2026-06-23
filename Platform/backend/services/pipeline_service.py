@@ -6,6 +6,7 @@ import signal
 import sys
 import time
 import uuid
+import yaml
 from datetime import datetime
 from pathlib import Path
 from models.models import (
@@ -156,6 +157,7 @@ class PipelineService:
             skill=node.skill,
             subagent_type=node.subagent_type,
             description=node.description,
+            execution_mode=node.execution_mode,
             is_loop=node.is_loop,
             max_rounds=node.max_rounds,
             sub_nodes=[self._deep_copy_node(sn) for sn in node.sub_nodes],
@@ -172,6 +174,75 @@ class PipelineService:
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
         async_task = asyncio.create_task(self._run_pipeline_e2e(task_id))
+        self._running_async_tasks[task_id] = async_task
+
+    def _reset_node_for_resume(self, task_id: str, node: PipelineNode):
+        node.status = NodeStatus.PENDING
+        node.started_at = None
+        node.ended_at = None
+        node.duration_seconds = None
+        node.error_message = None
+        node.current_round = 0
+        node.stdout_lines = []
+        self._stdout_buffers.setdefault(task_id, {})[node.id] = []
+        self._sse_queues.setdefault(task_id, {})[node.id] = asyncio.Queue()
+
+    def _top_level_resume_nodes(self, task: TaskExecution) -> list[PipelineNode]:
+        nodes = task.pipeline.nodes
+        failed_index = next((i for i, node in enumerate(nodes) if node.status == NodeStatus.FAILED), None)
+        if failed_index is None:
+            for i, node in enumerate(nodes):
+                if node.is_loop and any(sn.status == NodeStatus.FAILED for sn in node.sub_nodes):
+                    failed_index = i
+                    break
+        if failed_index is None:
+            return []
+        return nodes[failed_index:]
+
+    async def resume_from_failed(self, task_id: str):
+        task = self._tasks.get(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task.status == TaskStatus.RUNNING:
+            raise ValueError("Task is already running")
+        if task.status != TaskStatus.FAILED:
+            raise ValueError("Only failed tasks can resume from a failed node")
+
+        resume_nodes = self._top_level_resume_nodes(task)
+        if not resume_nodes:
+            raise ValueError("No failed node to resume from")
+
+        for node in resume_nodes:
+            self._reset_node_for_resume(task_id, node)
+            if node.is_loop:
+                for sub_node in node.sub_nodes:
+                    self._reset_node_for_resume(task_id, sub_node)
+
+        task.status = TaskStatus.RUNNING
+        task.ended_at = None
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {
+            "type": "task_started",
+            "task_id": task_id,
+            "resume_from_node_id": resume_nodes[0].id,
+        })
+        for node in resume_nodes:
+            await self._broadcast_ws(task_id, {
+                "type": "node_status_changed",
+                "task_id": task_id,
+                "node_id": node.id,
+                "status": node.status.value,
+            })
+            if node.is_loop:
+                for sub_node in node.sub_nodes:
+                    await self._broadcast_ws(task_id, {
+                        "type": "node_status_changed",
+                        "task_id": task_id,
+                        "node_id": sub_node.id,
+                        "status": sub_node.status.value,
+                    })
+
+        async_task = asyncio.create_task(self._run_pipeline_e2e(task_id, resume_nodes=resume_nodes))
         self._running_async_tasks[task_id] = async_task
 
     # ------------------------------------------------------------------ #
@@ -229,6 +300,8 @@ class PipelineService:
         if task_id not in self._stdout_buffers:
             self._stdout_buffers[task_id] = {}
         self._stdout_buffers[task_id][node.id] = []
+        if task_id not in self._sse_queues:
+            self._sse_queues[task_id] = {}
         self._sse_queues[task_id][node.id] = asyncio.Queue()
         await self._broadcast_ws(task_id, {
             "type": "node_status_changed",
@@ -330,13 +403,14 @@ class PipelineService:
                 "status": task.status.value,
             })
 
-    async def _run_pipeline_e2e(self, task_id: str):
+    async def _run_pipeline_e2e(self, task_id: str, resume_nodes: list[PipelineNode] | None = None):
         """Run the entire pipeline as a single E2E opencode process."""
         task = self._tasks[task_id]
         runner = AgentRunner(coding_agent_type=task.coding_agent_type)
+        execution_nodes = resume_nodes or task.pipeline.nodes
 
         # Build skill→node mapping
-        skill_to_node, flat_nodes = self._build_skill_node_map(task.pipeline.nodes)
+        skill_to_node, flat_nodes = self._build_skill_node_map(execution_nodes)
 
         # Init buffers for all nodes upfront (including container nodes)
         if task_id not in self._stdout_buffers:
@@ -350,15 +424,15 @@ class PipelineService:
             self._sse_queues[task_id][node.id] = asyncio.Queue()
         
         # Initialize buffers for container nodes
-        for node in task.pipeline.nodes:
+        for node in execution_nodes:
             if node.is_loop:
                 self._stdout_buffers[task_id][node.id] = []
                 self._sse_queues[task_id][node.id] = asyncio.Queue()
 
         # Separate direct-execution nodes (e.g. AutoTestAgent) from E2E skill nodes.
         # Direct nodes bypass the opencode process and are triggered via API by the frontend.
-        direct_nodes = [n for n in task.pipeline.nodes if n.execution_mode == "direct"]
-        nodes_to_execute = [n for n in task.pipeline.nodes if n.execution_mode != "direct"]
+        direct_nodes = [n for n in execution_nodes if n.execution_mode == "direct"]
+        nodes_to_execute = [n for n in execution_nodes if n.execution_mode != "direct"]
         if direct_nodes:
             # Remove direct nodes from skill_to_node / flat_nodes so their markers won't activate
             direct_ids = {n.id for n in direct_nodes}
@@ -369,12 +443,27 @@ class PipelineService:
 
         active_node = None
         try:
+            if not nodes_to_execute and direct_nodes:
+                await self._broadcast_ws(task_id, {
+                    "type": "direct_execution_ready",
+                    "task_id": task_id,
+                    "direct_nodes": [{"id": n.id, "name": n.name} for n in direct_nodes],
+                })
+                self._persist_task(task)
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
+
             async for line in runner.run_e2e(
-                nodes=nodes_to_execute,
-                android_path=task.android_project_path,
-                target_path=task.target_project_path,
-                output_path=task.assets_output_path or "",
-                custom_prompt=task.custom_prompt,
+                    nodes=nodes_to_execute,
+                    android_path=task.android_project_path,
+                    target_path=task.target_project_path,
+                    output_path=task.assets_output_path or "",
+                    custom_prompt=task.custom_prompt,
             ):
                 if task.status == TaskStatus.CANCELLED:
                     break
@@ -776,13 +865,64 @@ class PipelineService:
         with open(path, "w", encoding="utf-8") as f:
             f.write(task.model_dump_json(indent=2))
 
+    def _load_scenario_node_defaults(self) -> dict[tuple[str, str], PipelineNode]:
+        config_path = Path(__file__).resolve().parent.parent / "config" / "scenarios.yaml"
+        with open(config_path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+
+        defaults: dict[tuple[str, str], PipelineNode] = {}
+        for scenario_data in data.get("scenarios", []):
+            scenario_id = scenario_data.get("id")
+            if not scenario_id:
+                continue
+            for node_data in scenario_data.get("pipeline", {}).get("nodes", []):
+                try:
+                    node = PipelineNode(**node_data)
+                except Exception:
+                    continue
+                defaults[(scenario_id, node.id)] = node
+                for sub_node in node.sub_nodes:
+                    defaults[(scenario_id, sub_node.id)] = sub_node
+        return defaults
+
+    def _restore_node_execution_defaults(
+        self,
+        task: TaskExecution,
+        defaults: dict[tuple[str, str], PipelineNode],
+    ) -> bool:
+        if not task.scenario_id:
+            return False
+
+        dirty = False
+
+        def restore(node: PipelineNode):
+            nonlocal dirty
+            default = defaults.get((task.scenario_id, node.id))
+            if default:
+                for field in ("skill", "subagent_type", "execution_mode"):
+                    if getattr(node, field) != getattr(default, field):
+                        setattr(node, field, getattr(default, field))
+                        dirty = True
+                if node.description != default.description:
+                    node.description = default.description
+                    dirty = True
+            for sub_node in node.sub_nodes:
+                restore(sub_node)
+
+        for node in task.pipeline.nodes:
+            restore(node)
+        return dirty
+
     def load_all_tasks(self):
+        scenario_node_defaults = self._load_scenario_node_defaults()
         for path in self._data_dir.glob("task-*.json"):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 task = TaskExecution(**data)
                 self._tasks[task.id] = task
                 dirty = False
+                if self._restore_node_execution_defaults(task, scenario_node_defaults):
+                    dirty = True
                 if task.status == TaskStatus.RUNNING:
                     # Server crashed/restarted while task was running.
                     task.status = TaskStatus.FAILED

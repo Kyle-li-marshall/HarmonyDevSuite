@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElIcon } from 'element-plus'
 import {
-  HomeFilled, Grid, EditPen, Document, Collection,
+  HomeFilled, Grid, EditPen, Document, Collection, Setting,
 } from '@element-plus/icons-vue'
 import { toggleLocale } from './locales'
 
@@ -19,6 +19,7 @@ const navItems = computed(() => [
   { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate') },
   { name: 'skills', icon: Collection, label: t('nav.skills') },
   { name: 'history', icon: Document, label: t('nav.history') },
+  { name: 'config', icon: Setting, label: t('nav.config') },
 ])
 
 function navigate(name: string) {

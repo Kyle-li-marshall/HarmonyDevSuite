@@ -5,6 +5,7 @@ export default {
     orchestrate: '编排',
     skills: '技能库',
     history: '历史',
+    config: '配置',
   },
   common: {
     refresh: '刷新',
@@ -67,6 +68,7 @@ export default {
   },
   pipeline: {
     output: '输出',
+    nodeList: '节点列表',
     autoScroll: '自动滚动',
     selectNode: '选择节点',
     waiting: '等待 {node}...',

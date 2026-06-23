@@ -1,0 +1,624 @@
+import asyncio
+import json
+import logging
+import subprocess
+import sys
+import tempfile
+import os
+import shutil
+import threading
+import time
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+try:
+    import jpype
+    HAS_JPYPE = True
+except ImportError:
+    HAS_JPYPE = False
+
+try:
+    import av
+    HAS_AV = True
+except ImportError:
+    HAS_AV = False
+
+try:
+    from PIL import Image
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
+
+import io
+
+from services.environment_config_service import get_platform_config
+
+logger = logging.getLogger("devices")
+
+router = APIRouter(prefix="/api/devices", tags=["devices"])
+
+TEMP_DIR = tempfile.gettempdir()
+
+WIN_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+def _get_hos_scrcpy_jar() -> str:
+    env_path = os.environ.get("HOS_SCRCPY_JAR")
+    if env_path:
+        return env_path
+    return str(get_platform_config().get("tools", {}).get("hos_scrcpy_jar", ""))
+
+
+def _get_hos_scrcpy_libs_dir() -> str:
+    return os.path.dirname(_get_hos_scrcpy_jar())
+
+
+def _find_hdc_path() -> str:
+    env_path = os.environ.get("HDC_PATH")
+    if env_path and os.path.isfile(env_path):
+        return env_path
+    configured_path = str(get_platform_config().get("tools", {}).get("hdc_path", ""))
+    if configured_path and os.path.isfile(configured_path):
+        return configured_path
+    path_candidate = shutil.which("hdc")
+    if path_candidate and os.path.isfile(path_candidate):
+        return path_candidate
+    try:
+        result = subprocess.run(
+            ["where", "hdc"], capture_output=True, text=True, timeout=5,
+            creationflags=WIN_FLAGS
+        )
+        if result.returncode == 0:
+            first_line = result.stdout.strip().splitlines()[0].strip()
+            if os.path.isfile(first_line):
+                return first_line
+    except Exception:
+        pass
+    return ""
+
+
+def _ensure_jvm():
+    if not HAS_JPYPE:
+        return False
+    if jpype.isJVMStarted():
+        return True
+    hos_scrcpy_jar = _get_hos_scrcpy_jar()
+    hos_scrcpy_libs_dir = _get_hos_scrcpy_libs_dir()
+    if not os.path.isfile(hos_scrcpy_jar):
+        logger.warning(f"hosScrcpy JAR not found: {hos_scrcpy_jar}")
+        return False
+    try:
+        jars = [hos_scrcpy_jar]
+        if os.path.isdir(hos_scrcpy_libs_dir):
+            for f in os.listdir(hos_scrcpy_libs_dir):
+                if f.endswith(".jar"):
+                    full = os.path.join(hos_scrcpy_libs_dir, f)
+                    if full not in jars:
+                        jars.append(full)
+        jpype.startJVM(classpath=jars)
+        logger.info(f"JVM started with {len(jars)} JARs for hosScrcpy SDK")
+        return True
+    except Exception as e:
+        logger.warning(f"JVM start failed: {e}")
+        return False
+
+
+SCREENSHOT_METHODS = [
+    ("snapshot_display", "snapshot_display", "-f"),
+    ("screenshot", "screenshot", "-f"),
+]
+
+
+def _run_hdc(args: list, timeout: int = 15) -> subprocess.CompletedProcess:
+    hdc_path = _find_hdc_path()
+    if not hdc_path:
+        raise FileNotFoundError("hdc")
+    command = [hdc_path if arg == "hdc" and idx == 0 else arg for idx, arg in enumerate(args)]
+    return subprocess.run(
+        command, capture_output=True, text=True, timeout=timeout,
+        creationflags=WIN_FLAGS
+    )
+
+
+@router.get("")
+async def list_devices():
+    devices = []
+    hdc_available = False
+    hdc_detail = ""
+
+    try:
+        result = await asyncio.to_thread(_run_hdc, ["hdc", "list", "targets"])
+
+        if result.returncode == 0:
+            hdc_available = True
+            output = result.stdout.strip()
+
+            if output and output != "[Empty]":
+                lines = [l.strip() for l in output.split("\n") if l.strip() and l.strip() != "[Empty]"]
+
+                for line in lines:
+                    parts = line.split()
+                    sn = parts[0] if parts else line
+                    devices.append({
+                        "device_sn": sn,
+                        "status": "online",
+                        "model": "",
+                    })
+
+                for d in devices:
+                    try:
+                        model = ""
+                        for param_key in ["const.product.model", "const.product.name", "persist.product.model", "ro.product.model"]:
+                            r = await asyncio.to_thread(_run_hdc, ["hdc", "-t", d["device_sn"], "shell", "param", "get", param_key])
+                            val = r.stdout.strip() if r.returncode == 0 else ""
+                            if val and "inaccessible" not in val and "not found" not in val:
+                                model = val
+                                break
+                        if not model:
+                            r = await asyncio.to_thread(_run_hdc, ["hdc", "-t", d["device_sn"], "shell", "getprop", "ro.product.model"])
+                            val = r.stdout.strip() if r.returncode == 0 else ""
+                            if val and "inaccessible" not in val and "not found" not in val:
+                                model = val
+                        if model:
+                            d["model"] = model
+                    except Exception:
+                        pass
+            else:
+                hdc_detail = "无设备连接"
+        else:
+            hdc_detail = f"HDC 命令失败: {result.stderr.strip() or '未知错误'}"
+
+    except FileNotFoundError:
+        hdc_detail = "HDC 工具未安装，请安装 HarmonyOS SDK"
+    except subprocess.TimeoutExpired:
+        hdc_detail = "HDC 命令超时"
+    except Exception as e:
+        hdc_detail = str(e)
+
+    return {"devices": devices, "hdc_available": hdc_available, "hdc_detail": hdc_detail}
+
+
+async def _detect_screenshot_method(device_sn: str) -> str | None:
+    device_tmp_path = "/data/local/tmp/ws_detect.jpeg"
+    for method_name, cmd, flag in SCREENSHOT_METHODS:
+        result = await asyncio.to_thread(_run_hdc, [
+            "hdc", "-t", device_sn, "shell", cmd, flag, device_tmp_path
+        ], timeout=10)
+        if result.returncode == 0 and "invalid" not in result.stderr.lower() and "invalid" not in result.stdout.lower():
+            ls_result = await asyncio.to_thread(_run_hdc, [
+                "hdc", "-t", device_sn, "shell", "ls", device_tmp_path
+            ], timeout=5)
+            if ls_result.returncode == 0 and "No such file" not in ls_result.stdout and "No such file" not in ls_result.stderr:
+                await asyncio.to_thread(_run_hdc, [
+                    "hdc", "-t", device_sn, "shell", "rm", device_tmp_path
+                ], timeout=3)
+                logger.info(f"Detected screenshot method for {device_sn}: {method_name}")
+                return method_name
+    return None
+
+
+class ScreencastSession:
+    def __init__(self, device_sn: str, method_name: str):
+        self.device_sn = device_sn
+        self.method_name = method_name
+        self._latest_frame: bytes | None = None
+        self._frame_seq: int = 0
+        self._lock = threading.Lock()
+        self._running = False
+        self._thread: threading.Thread | None = None
+        self._consecutive_errors = 0
+        self._fatal_error: str | None = None
+        self._fps = 0.0
+        self._frame_count = 0
+        self._fps_start = time.monotonic()
+        self._next_cap_proc: subprocess.Popen | None = None
+        self._cur_idx: int = 0
+
+    def start(self):
+        self._running = True
+        self._next_cap_proc = self._start_snapshot(self._cur_idx)
+        self._thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+        if self._next_cap_proc:
+            try:
+                self._next_cap_proc.kill()
+            except Exception:
+                pass
+            self._next_cap_proc = None
+        if self._thread:
+            self._thread.join(timeout=3)
+
+    def get_frame(self) -> tuple[bytes | None, int, str | None, float]:
+        with self._lock:
+            return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
+
+    def _popen_hdc(self, args: list) -> subprocess.Popen:
+        hdc_path = _find_hdc_path()
+        if not hdc_path:
+            raise FileNotFoundError("hdc")
+        command = [hdc_path if arg == "hdc" and idx == 0 else arg for idx, arg in enumerate(args)]
+        return subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=WIN_FLAGS
+        )
+
+    def _wait_proc(self, proc: subprocess.Popen, timeout: float = 8.0) -> int:
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+            return -1
+
+    def _device_path(self, idx: int) -> str:
+        return f"/data/local/tmp/ws_scr_{idx}.jpeg"
+
+    def _local_path(self, idx: int) -> str:
+        safe_sn = self.device_sn.replace(":", "_").replace("/", "_")
+        return os.path.join(TEMP_DIR, f"ws_scr_{safe_sn}_{idx}.jpeg")
+
+    def _start_snapshot(self, idx: int) -> subprocess.Popen:
+        return self._popen_hdc([
+            "hdc", "-t", self.device_sn, "shell",
+            self.method_name, "-f", self._device_path(idx)
+        ])
+
+    def _start_recv(self, idx: int) -> subprocess.Popen:
+        return self._popen_hdc([
+            "hdc", "-t", self.device_sn, "file", "recv",
+            self._device_path(idx), self._local_path(idx)
+        ])
+
+    def _read_local(self, idx: int) -> bytes | None:
+        path = self._local_path(idx)
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return None
+        if len(data) < 100:
+            return None
+        return data
+
+    def _capture_loop(self):
+        while self._running:
+            try:
+                if self._next_cap_proc is None:
+                    self._next_cap_proc = self._start_snapshot(self._cur_idx)
+
+                cur_idx = self._cur_idx
+                next_idx = 1 - cur_idx
+
+                cap_proc = self._next_cap_proc
+                self._next_cap_proc = None
+                rc = self._wait_proc(cap_proc, timeout=8.0)
+                if rc != 0:
+                    self._consecutive_errors += 1
+                    if self._consecutive_errors >= 15:
+                        with self._lock:
+                            self._fatal_error = f"连续截图失败{self._consecutive_errors}次"
+                        break
+                    self._cur_idx = next_idx
+                    self._next_cap_proc = self._start_snapshot(self._cur_idx)
+                    continue
+
+                recv_proc = self._start_recv(cur_idx)
+                self._cur_idx = next_idx
+                self._next_cap_proc = self._start_snapshot(self._cur_idx)
+
+                rc = self._wait_proc(recv_proc, timeout=8.0)
+                if rc != 0:
+                    self._consecutive_errors += 1
+                    if self._consecutive_errors >= 15:
+                        with self._lock:
+                            self._fatal_error = f"连续截图失败{self._consecutive_errors}次"
+                        break
+                    continue
+
+                data = self._read_local(cur_idx)
+
+                if data is not None:
+                    self._consecutive_errors = 0
+                    self._frame_count += 1
+
+                    now = time.monotonic()
+                    elapsed = now - self._fps_start
+                    if elapsed >= 3.0:
+                        self._fps = self._frame_count / elapsed
+                        self._frame_count = 0
+                        self._fps_start = now
+
+                    with self._lock:
+                        self._latest_frame = data
+                        self._frame_seq += 1
+                        self._fatal_error = None
+                else:
+                    self._consecutive_errors += 1
+                    if self._consecutive_errors >= 15:
+                        with self._lock:
+                            self._fatal_error = f"连续截图失败{self._consecutive_errors}次"
+                        break
+
+            except subprocess.TimeoutExpired:
+                self._consecutive_errors += 1
+            except Exception as e:
+                logger.warning(f"Capture exception for {self.device_sn}: {e}")
+                self._consecutive_errors += 1
+
+
+class SdkScreencastSession:
+    def __init__(self, device_sn: str, scale: int = 2):
+        self.device_sn = device_sn
+        self._scale = scale
+        self._latest_frame: bytes | None = None
+        self._frame_seq: int = 0
+        self._lock = threading.Lock()
+        self._fatal_error: str | None = None
+        self._fps = 0.0
+        self._frame_count = 0
+        self._fps_start = time.monotonic()
+        self._device = None
+        self._callback = None
+        self._capturing = False
+        self._codec_ctx = None
+        self._decoder_lock = threading.Lock()
+        self._buffer = bytearray()
+
+    def _init_decoder(self):
+        self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
+        self._codec_ctx.open()
+
+    def _try_decode(self, data: bytes) -> list | None:
+        if self._codec_ctx is None:
+            return None
+        try:
+            packet = av.Packet(data)
+            frames = self._codec_ctx.decode(packet)
+            if frames:
+                return list(frames)
+            return []
+        except av.error.InvalidDataError:
+            return None
+        except Exception:
+            return None
+
+    def _frames_to_jpeg(self, frames) -> bytes | None:
+        last_jpeg = None
+        for frame in frames:
+            try:
+                img = frame.to_image()
+                buf = io.BytesIO()
+                img.save(buf, format='JPEG', quality=80)
+                last_jpeg = buf.getvalue()
+            except Exception:
+                pass
+        return last_jpeg
+
+    def _decode_h264_to_jpeg(self, data: bytes) -> bytes | None:
+        with self._decoder_lock:
+            if self._codec_ctx is None:
+                return None
+
+            result = self._try_decode(data)
+            if result is not None and len(result) > 0:
+                self._buffer.clear()
+                return self._frames_to_jpeg(result)
+            elif result is not None:
+                return None
+
+            self._buffer.extend(data)
+
+            if len(self._buffer) >= 4096:
+                result = self._try_decode(bytes(self._buffer))
+                if result is not None and len(result) > 0:
+                    self._buffer.clear()
+                    return self._frames_to_jpeg(result)
+
+            if len(self._buffer) > 512 * 1024:
+                self._buffer.clear()
+
+            return None
+
+    def start(self) -> bool:
+        if not _ensure_jvm():
+            return False
+        if not HAS_AV or not HAS_PIL:
+            logger.warning("PyAV or Pillow not available, cannot decode H.264 stream")
+            return False
+        try:
+            self._init_decoder()
+
+            HosRemoteConfig = jpype.JClass("com.huawei.hosscrcpy.api.HosRemoteConfig")
+            HosRemoteDevice = jpype.JClass("com.huawei.hosscrcpy.api.HosRemoteDevice")
+            ScreenCapCallback = jpype.JClass("com.huawei.hosscrcpy.api.ScreenCapCallback")
+
+            config = HosRemoteConfig(self.device_sn)
+            config.setScale(self._scale)
+            hdc_path = _find_hdc_path()
+            if hdc_path:
+                config.setHdcPath(hdc_path)
+                logger.info(f"SDK using hdc at: {hdc_path}")
+            else:
+                logger.warning("hdc path not found, SDK may fail to connect device")
+            self._device = HosRemoteDevice(config)
+
+            session_ref = self
+
+            @jpype.JImplements(ScreenCapCallback)
+            class PyScreenCapCallback:
+                @jpype.JOverride
+                def onData(self, byteBuffer):
+                    try:
+                        if not session_ref._capturing:
+                            return
+                        remaining = byteBuffer.remaining()
+                        if remaining <= 0:
+                            return
+                        data = None
+                        try:
+                            if byteBuffer.hasArray():
+                                arr = byteBuffer.array()
+                                offset = byteBuffer.arrayOffset() + byteBuffer.position()
+                                data = bytes(arr[offset:offset + remaining])
+                                byteBuffer.position(byteBuffer.position() + remaining)
+                        except Exception:
+                            data = None
+                        if data is None:
+                            try:
+                                JArray = jpype.JClass("java.lang.reflect.Array")
+                                JByte = jpype.JClass("java.lang.Byte")
+                                arr = JArray.newInstance(JByte.TYPE, remaining)
+                                byteBuffer.get(arr)
+                                buf = bytearray(remaining)
+                                for i in range(remaining):
+                                    v = int(arr[i])
+                                    buf[i] = v if v >= 0 else v + 256
+                                data = bytes(buf)
+                            except Exception:
+                                data = None
+                        if data is None:
+                            buf = bytearray(remaining)
+                            pos = byteBuffer.position()
+                            for i in range(remaining):
+                                buf[i] = byteBuffer.get() & 0xFF
+                            data = bytes(buf)
+
+                        jpeg_data = session_ref._decode_h264_to_jpeg(data)
+                        if jpeg_data is None:
+                            return
+
+                        session_ref._frame_count += 1
+                        now = time.monotonic()
+                        elapsed = now - session_ref._fps_start
+                        if elapsed >= 3.0:
+                            with session_ref._lock:
+                                session_ref._fps = session_ref._frame_count / elapsed
+                            session_ref._frame_count = 0
+                            session_ref._fps_start = now
+
+                        with session_ref._lock:
+                            session_ref._latest_frame = jpeg_data
+                            session_ref._frame_seq += 1
+                            session_ref._fatal_error = None
+                    except Exception as e:
+                        logger.warning(f"SDK onData error: {type(e).__name__}: {e}")
+
+                @jpype.JOverride
+                def onException(self, throwable):
+                    try:
+                        msg = "Unknown error"
+                        if throwable is not None:
+                            try:
+                                java_msg = throwable.getMessage()
+                                if java_msg is not None:
+                                    msg = str(java_msg)
+                            except Exception:
+                                pass
+                        with session_ref._lock:
+                            session_ref._fatal_error = msg
+                    except Exception as e:
+                        logger.warning(f"SDK onException error: {type(e).__name__}: {e}")
+
+                @jpype.JOverride
+                def onReady(self):
+                    pass
+
+            self._capturing = True
+            self._callback = PyScreenCapCallback()
+            self._device.startCaptureScreen(self._callback)
+            logger.info(f"SDK screencast started for {self.device_sn} (H.264 mode)")
+            return True
+        except Exception as e:
+            logger.warning(f"SDK screencast start failed for {self.device_sn}: {e}")
+            self._capturing = False
+            self._fatal_error = str(e)
+            with self._decoder_lock:
+                if self._codec_ctx:
+                    self._codec_ctx = None
+            return False
+
+    def stop(self):
+        self._capturing = False
+        with self._decoder_lock:
+            if self._codec_ctx:
+                self._codec_ctx = None
+        if self._device:
+            try:
+                self._device.stopCaptureScreen()
+            except Exception:
+                pass
+        logger.info(f"SDK screencast stopped for {self.device_sn}")
+
+    def get_frame(self) -> tuple[bytes | None, int, str | None, float]:
+        with self._lock:
+            return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
+
+
+@router.websocket("/{device_sn}/screencast")
+async def screencast_ws(websocket: WebSocket, device_sn: str):
+    await websocket.accept()
+
+    session = None
+
+    if HAS_JPYPE and os.path.isfile(_get_hos_scrcpy_jar()) and HAS_AV and HAS_PIL:
+        sdk_session = SdkScreencastSession(device_sn)
+        if sdk_session.start():
+            session = sdk_session
+
+    if session is None:
+        method_name = await _detect_screenshot_method(device_sn)
+        if not method_name:
+            try:
+                await websocket.send_json({"type": "fatal_error", "message": "无法检测到可用的截图方法"})
+            except Exception:
+                pass
+            await websocket.close()
+            return
+        session = ScreencastSession(device_sn, method_name)
+        session.start()
+
+    last_sent_seq = -1
+
+    try:
+        while True:
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=0.001)
+            except asyncio.TimeoutError:
+                pass
+
+            frame, seq, fatal_error, fps = session.get_frame()
+
+            if fatal_error:
+                if isinstance(session, SdkScreencastSession):
+                    session.stop()
+                    logger.info(f"SDK screencast failed for {device_sn}, falling back to hdc screenshots")
+                    method_name = await _detect_screenshot_method(device_sn)
+                    if method_name:
+                        session = ScreencastSession(device_sn, method_name)
+                        session.start()
+                        last_sent_seq = -1
+                        continue
+                try:
+                    await websocket.send_json({"type": "fatal_error", "message": fatal_error})
+                except Exception:
+                    pass
+                break
+
+            if frame is not None and seq > last_sent_seq:
+                last_sent_seq = seq
+                try:
+                    await websocket.send_bytes(frame)
+                except Exception:
+                    break
+
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        session.stop()

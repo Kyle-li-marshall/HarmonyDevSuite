@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -29,6 +29,7 @@ export const createCustomTask = (data: {
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
+export const resumeTaskFromFailed = (id: string) => api.post(`/tasks/${id}/resume-from-failed`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
 export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pageSize: number) =>
@@ -81,5 +82,27 @@ export const startTestExecution = (taskId: string, selectedIds?: string[]) =>
 export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
 export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
 export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)
+export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(`/tasks/${taskId}/test-execution/reports`)
+export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
+export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
+
+export interface DeviceInfo {
+  device_sn: string
+  name?: string
+  model: string
+  status: string
+  hdc_available?: boolean
+}
+
+export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: boolean; hdc_detail: string }>('/devices')
+
+export const getEnvironmentConfig = () => api.get<EnvironmentConfig>('/config')
+export const updateEnvironmentConfig = (data: EnvironmentConfig) => api.put<EnvironmentConfig>('/config', data)
+
+export function createScreencastWsUrl(deviceSn: string) {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${location.host}/api/devices/${deviceSn}/screencast`
+}
 
 export default api

@@ -163,7 +163,7 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
         流程：
         1. 构建环境变量（HDC参数 + MCP参数）
         2. 使用subprocess.Popen启动进程（cwd=项目根目录）
-        3. 等待服务就绪（最多10秒）
+        3. 等待服务就绪（最多60秒）
         
         Returns:
             MCP服务URL
@@ -213,17 +213,21 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
             self._close_log_file()
             raise RuntimeError(f"hypium_mcp启动失败: {e}")
         
-        # 步骤3：等待服务就绪（最多10秒）
+        # 步骤3：等待服务就绪
         server_url = self.get_default_server_url()
-        for attempt in range(10):
+        last_status = "not_running"
+        timeout_seconds = int(os.environ.get("HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS", "60"))
+        for attempt in range(timeout_seconds):
             await asyncio.sleep(1)
-            result, _ = await self.check_service_health(server_url)
+            result, last_status = await self.check_service_health(server_url)
             if result:
                 logger.info(f"[harmony] hypium_mcp服务就绪（{attempt + 1}秒）")
                 return server_url
+            if (attempt + 1) % 10 == 0:
+                logger.info(f"[harmony] 等待hypium_mcp服务启动中（{attempt + 1}/{timeout_seconds}秒，status={last_status}）")
         
         # 超时失败
-        raise RuntimeError(f"hypium_mcp服务启动超时（10秒），请检查端口{self.MCP_SERVICE_PORT}是否被占用")
+        raise RuntimeError(f"hypium_mcp服务启动超时（{timeout_seconds}秒，last_status={last_status}），请检查端口{self.MCP_SERVICE_PORT}是否被占用")
     
     async def get_screenshot(self) -> Screenshot:
         """获取屏幕截图
@@ -372,5 +376,3 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
         
         except Exception as e:
             logger.warning(f"[harmony] 重置失败：{e}")
-
-
