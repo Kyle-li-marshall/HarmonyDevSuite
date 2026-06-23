@@ -32,6 +32,7 @@ const featureTreeNodes = ref<FeatureTreeNode[]>([])
 const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
 const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
+const featureTreeFileInput = ref<HTMLInputElement | null>(null)
 
 interface FeatureTreeNode {
   id: string
@@ -186,6 +187,21 @@ function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
   featureNodeMap.value = map
 }
 
+function applyFeatureTreeData(data: any, sourcePath: string) {
+  const roots = Array.isArray(data?.tree) ? data.tree : Array.isArray(data) ? data : []
+  const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
+  if (!nodes.length) {
+    throw new Error('feature_tree.json 中没有可用的 tree 节点')
+  }
+  featureTreeSourcePath.value = sourcePath
+  featureTreeAppName.value = String(data?.app_name || '')
+  featureTreeNodes.value = nodes
+  selectedFeatureKeys.value = []
+  defaultExpandedFeatureKeys.value = nodes.map(node => node.id)
+  rebuildFeatureNodeMap(nodes)
+  featureTreeError.value = ''
+}
+
 async function loadFeatureTree() {
   if (!showFeatureTreePicker.value || featureTreeNodes.value.length || featureTreeLoading.value) return
   featureTreeLoading.value = true
@@ -193,17 +209,31 @@ async function loadFeatureTree() {
   try {
     const res = await getFeatureTreeSource()
     const data = res.data.data || {}
-    const roots = Array.isArray(data.tree) ? data.tree : []
-    const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
-    featureTreeSourcePath.value = res.data.source_path
-    featureTreeAppName.value = String(data.app_name || '')
-    featureTreeNodes.value = nodes
-    defaultExpandedFeatureKeys.value = nodes.map(node => node.id)
-    rebuildFeatureNodeMap(nodes)
+    applyFeatureTreeData(data, res.data.source_path)
   } catch (e: any) {
     featureTreeError.value = e.response?.data?.detail || '加载 feature_tree.json 失败'
   } finally {
     featureTreeLoading.value = false
+  }
+}
+
+function triggerFeatureTreeImport() {
+  featureTreeFileInput.value?.click()
+}
+
+async function onFeatureTreeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const text = await file.text()
+    const data = JSON.parse(text)
+    applyFeatureTreeData(data, `imported:${file.name}`)
+    ElMessage.success(`已导入 ${file.name}`)
+  } catch (e: any) {
+    featureTreeError.value = e?.message || '导入 feature_tree.json 失败'
+    ElMessage.error(featureTreeError.value)
   }
 }
 
@@ -495,15 +525,25 @@ async function submitTask() {
                 </div>
                 <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{{ featureTreeSourcePath || '未配置 feature_tree.source_path' }}</p>
               </div>
-              <div class="shrink-0 text-[11px] text-[var(--text-secondary)]">
-                已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能
+              <div class="shrink-0 flex items-center gap-2">
+                <input
+                  ref="featureTreeFileInput"
+                  type="file"
+                  accept=".json,application/json"
+                  class="hidden"
+                  @change="onFeatureTreeFileChange"
+                >
+                <el-button size="small" @click="triggerFeatureTreeImport">导入</el-button>
+                <div class="text-[11px] text-[var(--text-secondary)]">
+                  已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能
+                </div>
               </div>
             </div>
             <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
               当前选择会展开 {{ selectedLeafFeatures.length }} 个功能点，已经接近大范围迁移；建议取消过宽父节点，只选择具体页面或功能组。
             </div>
             <div v-if="featureTreeLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">加载 feature_tree.json...</div>
-            <div v-else-if="featureTreeError" class="px-4 py-4 text-[12px] text-red-500">{{ featureTreeError }}</div>
+            <div v-else-if="featureTreeError && !featureTreeNodes.length" class="px-4 py-4 text-[12px] text-red-500">{{ featureTreeError }}</div>
             <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
               <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
                 <el-tree
