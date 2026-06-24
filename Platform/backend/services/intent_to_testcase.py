@@ -62,6 +62,8 @@ def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
     steps = intent.get("steps", "")
     if isinstance(steps, list):
         steps = "，".join(str(step) for step in steps)
+    open_app_step = "打开KMP Harmony应用进行测试"
+    steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")
     if expected_results:
         expected_text = "，".join(str(item) for item in expected_results) if isinstance(expected_results, list) else str(expected_results)
