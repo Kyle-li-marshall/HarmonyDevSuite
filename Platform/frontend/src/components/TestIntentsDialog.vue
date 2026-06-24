@@ -21,11 +21,12 @@ function normalizeSteps(value: any): string {
 function normalizeIntent(item: any) {
   return {
     ...item,
+    id: item.id || item.test_id || item.testId || item.case_id || item.caseId || '',
     title: item.title || item.name || '',
     feature_path: item.feature_path || item.featurePath || '',
     source_file: item.source_file || item.sourceFile || '',
     raw_identifier: item.raw_identifier || item.rawIdentifier || '',
-    expected_results: item.expected_results || item.expectedResults || [],
+    expected_results: item.expected_results || item.expectedResults || item.expected_result || item.expectedResult || [],
     depends_on_setup: item.depends_on_setup || item.dependsOnSetup || [],
     setup_type: item.setup_type || item.setupType || '',
     steps: normalizeSteps(item.steps),

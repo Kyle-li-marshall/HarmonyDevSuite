@@ -3,6 +3,20 @@ import json
 from pathlib import Path
 
 
+DEFAULT_HARMONY_APP_PACKAGE = "com.example.harmonyapp"
+
+
+def _intent_id(intent: dict) -> str:
+    return str(
+        intent.get("id")
+        or intent.get("test_id")
+        or intent.get("testId")
+        or intent.get("case_id")
+        or intent.get("caseId")
+        or ""
+    )
+
+
 def convert_intents_to_testcases(
     intents_path: str | Path,
     output_path: str | Path,
@@ -11,7 +25,7 @@ def convert_intents_to_testcases(
     with open(intents_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    app_package = data.get("app_package_name") or data.get("appPackageName", "")
+    app_package = data.get("app_package_name") or data.get("appPackageName") or DEFAULT_HARMONY_APP_PACKAGE
     independent = data.get("independent_intents") or data.get("independentIntents") or []
     if not independent:
         independent = data.get("test_intents") or data.get("testIntents") or []
@@ -20,13 +34,16 @@ def convert_intents_to_testcases(
 
     setup_map: dict[str, dict] = {}
     for s in setup_list:
-        setup_map[s["id"]] = s
+        sid = _intent_id(s)
+        if sid:
+            setup_map[sid] = s
 
     testcases: list[dict] = []
     stats = {"total": 0, "independent": 0, "setup_dependent": 0, "skipped_blocked": 0}
 
     for intent in independent:
-        if selected_ids and intent["id"] not in selected_ids:
+        iid = _intent_id(intent)
+        if selected_ids and iid not in selected_ids:
             continue
         tc = _build_testcase(intent, app_package, setup_steps="")
         testcases.append(tc)
@@ -34,7 +51,8 @@ def convert_intents_to_testcases(
         stats["total"] += 1
 
     for intent in dependent:
-        if selected_ids and intent["id"] not in selected_ids:
+        iid = _intent_id(intent)
+        if selected_ids and iid not in selected_ids:
             continue
         dep_ids = intent.get("depends_on_setup", [])
         setup_steps_parts = []
@@ -62,15 +80,18 @@ def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
     steps = intent.get("steps", "")
     if isinstance(steps, list):
         steps = "，".join(str(step) for step in steps)
-    open_app_step = "打开KMP Harmony应用进行测试"
+    open_app_step = (
+        f"目标应用已由系统预启动，目标包名为{app_package}，默认Ability为EntryAbility；"
+        "不要调用start_app，不要按KMP Harmony名称查询或启动应用"
+    )
     steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")
     if expected_results:
         expected_text = "，".join(str(item) for item in expected_results) if isinstance(expected_results, list) else str(expected_results)
         description = f"{description}\n预期结果：{expected_text}" if description else f"预期结果：{expected_text}"
     return {
-        "uuid": intent["id"],
-        "case_name": intent.get("title") or intent.get("name") or intent.get("feature_path") or intent.get("featurePath") or intent.get("id", ""),
+        "uuid": _intent_id(intent),
+        "case_name": intent.get("title") or intent.get("name") or intent.get("feature_path") or intent.get("featurePath") or _intent_id(intent),
         "description": description,
         "app_package": app_package,
         "setup": setup_steps,
@@ -99,7 +120,7 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         steps = intent.get("steps", "")
         steps_preview = "，".join(str(step) for step in steps) if isinstance(steps, list) else str(steps)
         domains[d]["independent"].append({
-            "id": intent["id"],
+            "id": _intent_id(intent),
             "feature_path": feature_path,
             "title": intent.get("title") or intent.get("name", ""),
             "steps_preview": steps_preview[:120],
@@ -112,7 +133,7 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         steps = intent.get("steps", "")
         steps_preview = "，".join(str(step) for step in steps) if isinstance(steps, list) else str(steps)
         domains[d]["independent"].append({
-            "id": intent["id"],
+            "id": _intent_id(intent),
             "feature_path": intent.get("feature_path") or intent.get("featurePath", ""),
             "steps_preview": steps_preview[:120],
         })
@@ -124,7 +145,7 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         steps = intent.get("steps", "")
         steps_preview = "，".join(str(step) for step in steps) if isinstance(steps, list) else str(steps)
         domains[d]["setup"].append({
-            "id": intent["id"],
+            "id": _intent_id(intent),
             "description": intent.get("description", ""),
             "steps_preview": steps_preview[:120],
         })
@@ -136,7 +157,7 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         steps = intent.get("steps", "")
         steps_preview = "，".join(str(step) for step in steps) if isinstance(steps, list) else str(steps)
         domains[d]["dependent"].append({
-            "id": intent["id"],
+            "id": _intent_id(intent),
             "feature_path": intent.get("feature_path") or intent.get("featurePath", ""),
             "depends_on_setup": intent.get("depends_on_setup") or intent.get("dependsOnSetup", []),
             "steps_preview": steps_preview[:120],
@@ -147,13 +168,16 @@ def get_intents_summary(intents_path: str | Path) -> dict:
         if d not in domains:
             domains[d] = {"domain": d, "independent": [], "setup": [], "dependent": [], "blocked": []}
         domains[d]["blocked"].append({
-            "id": intent.get("id", ""),
+            "id": _intent_id(intent),
             "feature_path": intent.get("feature_path") or intent.get("featurePath", ""),
             "reason": intent.get("reason", ""),
         })
 
     return {
-        "statistics": data.get("statistics", {}) or {"total": len(flat_intents), "independent": len(flat_intents)},
+        "statistics": data.get("statistics", {}) or {
+            "total": data.get("metadata", {}).get("total_intents", len(flat_intents)),
+            "independent": len(flat_intents),
+        },
         "app_package_name": data.get("app_package_name") or data.get("appPackageName", ""),
         "domains": list(domains.values()),
     }

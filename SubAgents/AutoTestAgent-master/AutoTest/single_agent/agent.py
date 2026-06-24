@@ -1,5 +1,8 @@
+import asyncio
 import os
 import json
+import shutil
+import subprocess
 from typing import Any, Optional
 
 from agents import Agent, Runner, RunConfig, RunErrorHandlers, ModelSettings
@@ -22,6 +25,43 @@ from .mcp.local_tools import wait, load_skill
 
 
 _current_report_generator: ReportGenerator = None
+
+
+def _find_hdc_path() -> str:
+    env_path = os.environ.get("HDC_PATH")
+    if env_path and os.path.isfile(env_path):
+        return env_path
+    path_candidate = shutil.which("hdc")
+    if path_candidate and os.path.isfile(path_candidate):
+        return path_candidate
+    default_path = "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
+    if os.path.isfile(default_path):
+        return default_path
+    return ""
+
+
+def _start_harmony_app_with_hdc(bundle_name: str, ability_name: str, device_sn: str | None = None) -> str:
+    hdc_path = _find_hdc_path()
+    if not hdc_path:
+        return "hdc not found"
+
+    cmd = [hdc_path]
+    if device_sn:
+        cmd.extend(["-t", device_sn])
+    cmd.extend(["shell", "aa", "start", "-b", bundle_name, "-a", ability_name])
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    output = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+    return f"returncode={result.returncode} output={output}"
+
+
+def model_supports_image_input(model_name: str) -> bool:
+    lower_name = (model_name or "").lower()
+    vision_markers = ("vl", "vision", "omni", "gui", "ui", "doubao", "seed")
+    openai_vision_prefixes = ("gpt-4.1", "gpt-4o", "gpt-5", "o3", "o4")
+    return (
+        any(marker in lower_name for marker in vision_markers)
+        or lower_name.startswith(openai_vision_prefixes)
+    )
 
 
 def extract_verdict_from_reasoning(result) -> str:
@@ -141,17 +181,46 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
             if app_package:
                 logger.info(f"预启动目标应用: {app_package}")
                 try:
-                    start_result = await adapter.call_mcp_tool(
-                        "start_app",
-                        {"app_name": app_package},
-                        timeout=30.0,
-                    )
-                    if start_result and start_result.content:
-                        content = start_result.content[0]
-                        result_text = getattr(content, 'text', str(content))
+                    start_payloads = [
+                        {"bundle_name": app_package, "ability_name": "EntryAbility"},
+                        {"bundle_name": app_package, "ability": "EntryAbility"},
+                        {"bundle_name": app_package},
+                    ]
+                    last_result_text = ""
+                    for payload in start_payloads:
+                        logger.info(f"预启动参数: {payload}")
+                        start_result = await adapter.call_mcp_tool(
+                            "start_app",
+                            payload,
+                            timeout=30.0,
+                        )
+                        result_text = ""
+                        if start_result and start_result.content:
+                            content = start_result.content[0]
+                            result_text = getattr(content, 'text', str(content))
+                        last_result_text = result_text
                         logger.info(f"预启动结果: {result_text}")
-                        if "failed" in result_text.lower():
-                            logger.warning(f"预启动应用可能失败: {result_text}")
+                        lower_result = result_text.lower()
+                        failed_markers = (
+                            "error calling tool",
+                            "failed",
+                            "validation error",
+                            "unexpected keyword argument",
+                            "missing required argument",
+                            "fail to get main ability",
+                        )
+                        if not any(marker in lower_result for marker in failed_markers):
+                            break
+                    else:
+                        logger.warning(f"预启动应用可能失败: {last_result_text}")
+                        if "fail to get main ability" in last_result_text.lower():
+                            hdc_result = await asyncio.to_thread(
+                                _start_harmony_app_with_hdc,
+                                app_package,
+                                "EntryAbility",
+                                device_sn,
+                            )
+                            logger.info(f"预启动hdc fallback结果: {hdc_result}")
                 except Exception as e:
                     logger.warning(f"预启动应用异常（Agent 将自行尝试启动）: {e}")
             
@@ -165,7 +234,16 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
             )
             
             error_handlers = RunErrorHandlers(max_turns=max_turns_handler)
-            hooks = SingleAgentHooks(adapter, report_generator)
+            allow_image_input = model_supports_image_input(config.unified_model_name)
+            logger.info(
+                f"模型图片输入: {'enabled' if allow_image_input else 'disabled'} "
+                f"({config.unified_model_name})"
+            )
+            hooks = SingleAgentHooks(
+                adapter,
+                report_generator,
+                allow_image_input=allow_image_input,
+            )
             task_msg = args.task
             for attempt in range(1 + config.max_result_retries):
                 result = await Runner.run(

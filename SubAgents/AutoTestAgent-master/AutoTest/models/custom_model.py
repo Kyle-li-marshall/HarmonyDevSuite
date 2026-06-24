@@ -1,4 +1,5 @@
-from typing import overload, Literal
+from copy import deepcopy
+from typing import Any, overload, Literal
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from openai import AsyncStream, BadRequestError
 from agents.items import TResponseInputItem
@@ -9,6 +10,39 @@ from agents import ModelSettings, Tool, AgentOutputSchemaBase, Handoff
 from openai.types.responses import Response
 from openai.types.responses.response_prompt_param import ResponsePromptParam
 from AutoTest.logger import logger
+
+
+def _strip_image_content(input_data: str | list[TResponseInputItem]) -> str | list[TResponseInputItem]:
+    if isinstance(input_data, str):
+        return input_data
+
+    stripped = deepcopy(input_data)
+    for item in stripped:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+
+        text_parts: list[Any] = []
+        removed_images = 0
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in {"input_image", "image_url"}:
+                removed_images += 1
+                continue
+            text_parts.append(part)
+
+        if removed_images:
+            text_parts.insert(
+                0,
+                {
+                    "type": "input_text",
+                    "text": f"[已移除 {removed_images} 张截图：当前模型或接口不支持图片 content item]",
+                },
+            )
+            item["content"] = text_parts
+
+    return stripped
 
 
 class CustomOpenAIChatCompletionsModel(OpenAIChatCompletionsModel):
@@ -56,18 +90,41 @@ class CustomOpenAIChatCompletionsModel(OpenAIChatCompletionsModel):
         prompt: ResponsePromptParam | None = None,
     ) -> ChatCompletion | tuple[Response, AsyncStream[ChatCompletionChunk]]:
         try:
-            result = await super()._fetch_response(
-                system_instructions,
-                input,
-                model_settings,
-                tools,
-                output_schema,
-                handoffs,
-                span,
-                tracing,
-                stream,
-                prompt,
-            )
+            try:
+                result = await super()._fetch_response(
+                    system_instructions,
+                    input,
+                    model_settings,
+                    tools,
+                    output_schema,
+                    handoffs,
+                    span,
+                    tracing,
+                    stream,
+                    prompt,
+                )
+            except BadRequestError as e:
+                error_body = e.body if hasattr(e, 'body') else {}
+                error_info = error_body.get('error', {}) if isinstance(error_body, dict) else {}
+                error_msg = error_info.get('message', '')
+                if "Unexpected item type in content" not in error_msg:
+                    raise
+
+                logger.warning(
+                    "[CustomModel] 模型接口不接受图片/多模态 content item，移除图片后重试"
+                )
+                result = await super()._fetch_response(
+                    system_instructions,
+                    _strip_image_content(input),
+                    model_settings,
+                    tools,
+                    output_schema,
+                    handoffs,
+                    span,
+                    tracing,
+                    stream,
+                    prompt,
+                )
 
             if not stream and isinstance(result, ChatCompletion):
                 if result.choices:

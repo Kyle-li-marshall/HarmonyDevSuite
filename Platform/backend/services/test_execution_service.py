@@ -8,7 +8,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+
 from services.environment_config_service import get_platform_config
+from services.environment_config_service import get_autotest_config
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
 
 
@@ -67,6 +70,7 @@ class TestExecutionService:
         task_id: str,
         android_path: str,
         selected_ids: list[str] | None = None,
+        model_override: dict | None = None,
         broadcast_ws=None,
         pipeline_service=None,
     ) -> dict:
@@ -89,6 +93,7 @@ class TestExecutionService:
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
         device_sn = self._detect_hdc_device()
+        override_config_file = self._write_model_override_config(reports_dir, model_override)
 
         exec_record = {
             "task_id": task_id,
@@ -114,7 +119,14 @@ class TestExecutionService:
                 raise
 
         asyncio.create_task(
-            self._run_batch(task_id, testcases_file, reports_dir, broadcast_ws, pipeline_service)
+            self._run_batch(
+                task_id,
+                testcases_file,
+                reports_dir,
+                broadcast_ws,
+                pipeline_service,
+                override_config_file,
+            )
         )
 
         return {"status": "started", "total_cases": stats["total"], "stats": stats}
@@ -126,6 +138,7 @@ class TestExecutionService:
         reports_dir: Path,
         broadcast_ws=None,
         pipeline_service=None,
+        override_config_file: Path | None = None,
     ):
         exec_record = self._executions[task_id]
 
@@ -151,6 +164,8 @@ class TestExecutionService:
         ]
         if exec_record.get("device_sn"):
             cmd.extend(["--device", exec_record["device_sn"]])
+        if override_config_file:
+            cmd.extend(["--config", str(override_config_file)])
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
@@ -172,6 +187,12 @@ class TestExecutionService:
         exec_record["stdout_lines"].append(msg)
         if pipeline_service:
             await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
+
+        if override_config_file:
+            override_msg = f"[INFO] Using test execution model override: {override_config_file}"
+            exec_record["stdout_lines"].append(override_msg)
+            if pipeline_service:
+                await pipeline_service.write_node_stdout(task_id, "test-execution", override_msg)
 
         proc = None
         try:
@@ -458,6 +479,45 @@ class TestExecutionService:
         progress["pass"] = sum(1 for r in results if r.get("status") == "PASS")
         progress["fail"] = sum(1 for r in results if r.get("status") == "FAIL")
         progress["unknown"] = sum(1 for r in results if r.get("status") not in ("PASS", "FAIL"))
+
+    def _write_model_override_config(self, reports_dir: Path, model_override: dict | None) -> Path | None:
+        if not isinstance(model_override, dict) or not model_override:
+            return None
+
+        unified = model_override.get("unified_model")
+        if not isinstance(unified, dict):
+            unified = model_override
+
+        name = str(unified.get("name") or "").strip()
+        base_url = str(unified.get("base_url") or "").strip()
+        provider = str(unified.get("provider") or "openai").strip() or "openai"
+        api_key = str(unified.get("api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
+        if not name or not base_url:
+            raise ValueError("model_override requires unified_model.name and unified_model.base_url")
+        if "api.openai.com" in base_url and not api_key:
+            raise ValueError("OpenAI model_override requires api_key or OPENAI_API_KEY")
+
+        config = get_autotest_config()
+        config["agent_mode"] = "single"
+        current_unified = config.get("unified_model") if isinstance(config.get("unified_model"), dict) else {}
+        config["unified_model"] = {
+            **current_unified,
+            "name": name,
+            "base_url": base_url,
+            "api_key": api_key,
+            "provider": provider,
+            "temperature": unified.get("temperature", current_unified.get("temperature", 0.1)),
+            "top_p": unified.get("top_p", current_unified.get("top_p", 0.9)),
+            "frequency_penalty": unified.get(
+                "frequency_penalty",
+                current_unified.get("frequency_penalty", 0.5),
+            ),
+        }
+
+        override_file = reports_dir / "autotest_config.override.yaml"
+        with open(override_file, "w", encoding="utf-8") as f:
+            yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
+        return override_file
 
     def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
         return Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"

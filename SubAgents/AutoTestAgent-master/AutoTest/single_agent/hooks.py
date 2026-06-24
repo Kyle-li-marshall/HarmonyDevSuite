@@ -37,9 +37,15 @@ def parse_judgment_content(text: str) -> str:
 class SingleAgentHooks(RunHooks):
     """单层Agent的Hooks"""
 
-    def __init__(self, adapter: MCPDeviceAdapter, report_generator=None):
+    def __init__(
+        self,
+        adapter: MCPDeviceAdapter,
+        report_generator=None,
+        allow_image_input: bool = False,
+    ):
         self.adapter = adapter
         self.report_generator = report_generator
+        self.allow_image_input = allow_image_input
         self._tool_count = 0
         self._history_actions = []
         self._step_start_time: float = 0
@@ -103,13 +109,26 @@ class SingleAgentHooks(RunHooks):
                         step_number=self._tool_count + 1
                     ))
 
-                image_url = f"data:image/jpeg;base64,{screenshot.base64_data}"
-                image_message = {
-                    "role": "user",
-                    "content": [
-                        {"type": "input_image", "image_url": image_url}
-                    ]
-                }
+                if self.allow_image_input:
+                    image_url = f"data:image/jpeg;base64,{screenshot.base64_data}"
+                    image_message = {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "当前屏幕截图如下，请结合任务目标观察界面。"},
+                            {"type": "input_image", "image_url": image_url},
+                        ]
+                    }
+                else:
+                    layout_text = screenshot.layout_data or "未获取到可访问性布局信息。"
+                    if len(layout_text) > 12000:
+                        layout_text = layout_text[:12000] + "\n...[layout truncated]"
+                    image_message = {
+                        "role": "user",
+                        "content": (
+                            "当前模型不支持图片输入，已改用可访问性布局文本作为屏幕观察。\n"
+                            f"【当前屏幕布局】\n{layout_text}"
+                        )
+                    }
                 input_items.append(image_message)
                 logger.info(f"[{agent.name}] Injected screenshot")
 

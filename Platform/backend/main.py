@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from models.models import TaskExecution
 from services.scenario_service import ScenarioService
@@ -19,6 +20,20 @@ CONFIG_DIR = Path(__file__).resolve().parent / "config"
 scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
 test_execution_service = TestExecutionService()
+
+
+class SPAStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            if path.startswith(("api/", "ws/")):
+                raise
+            if "." in Path(path).name:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def _load_ports():
@@ -82,7 +97,7 @@ async def health():
 
 
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
+    app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
 
 
 if __name__ == "__main__":

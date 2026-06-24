@@ -706,6 +706,7 @@ async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipel
 
 class StartTestExecutionRequest(BaseModel):
     selected_ids: list[str] | None = None
+    model_override: dict | None = None
 
 
 @router.get("/{task_id}/test-execution/intents")
@@ -743,6 +744,7 @@ async def start_test_execution(
             task_id=task_id,
             android_path=task.target_project_path,
             selected_ids=request.selected_ids,
+            model_override=request.model_override,
             broadcast_ws=broadcast_ws,
             pipeline_service=ps,
         )

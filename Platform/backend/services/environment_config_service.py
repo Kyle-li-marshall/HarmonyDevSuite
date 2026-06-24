@@ -122,6 +122,7 @@ def mask_api_keys(config: dict[str, Any]) -> dict[str, Any]:
             continue
         key = model.get("api_key") or ""
         model["api_key_configured"] = bool(key)
+        model["api_key"] = ""
     return result
 
 

@@ -14,6 +14,9 @@ const errorMsg = ref('')
 const summary = ref<IntentsSummary | null>(null)
 const selectedIds = ref<Set<string>>(new Set())
 const expandedDomains = ref<Set<string>>(new Set())
+const useOpenAiExample = ref(false)
+const openAiModel = ref('gpt-5.5')
+const openAiApiKey = ref('')
 
 const allIds = computed(() => {
   if (!summary.value) return []
@@ -106,8 +109,23 @@ async function handleStart() {
     ElMessage.warning(t('testExecution.noSelection'))
     return
   }
+  const modelOverride = useOpenAiExample.value
+    ? {
+        name: openAiModel.value.trim() || 'gpt-5.5',
+        base_url: 'https://api.openai.com/v1',
+        api_key: openAiApiKey.value.trim(),
+        provider: 'openai',
+        temperature: 0.1,
+        top_p: 0.9,
+        frequency_penalty: 0.5,
+      }
+    : undefined
+  if (useOpenAiExample.value && !modelOverride?.api_key) {
+    ElMessage.warning('请输入 OpenAI API Key')
+    return
+  }
   try {
-    await startTestExecution(props.taskId, Array.from(selectedIds.value))
+    await startTestExecution(props.taskId, Array.from(selectedIds.value), modelOverride)
     emit('update:modelValue', false)
   } catch (e: any) {
     errorMsg.value = e.response?.data?.detail || t('testExecution.startFailed')
@@ -162,6 +180,28 @@ function getDomainColor(domain: string): string {
         <button class="select-all-btn" @click="toggleSelectAll">
           {{ allSelected ? t('testExecution.deselectAll') : t('testExecution.selectAll') }}
         </button>
+      </div>
+
+      <div class="model-override">
+        <label class="model-toggle">
+          <input v-model="useOpenAiExample" type="checkbox" />
+          <span>OpenAI 多模态示例</span>
+        </label>
+        <div v-if="useOpenAiExample" class="model-fields">
+          <input
+            v-model="openAiModel"
+            class="model-input model-name"
+            placeholder="gpt-5.5"
+            autocomplete="off"
+          />
+          <input
+            v-model="openAiApiKey"
+            class="model-input model-key"
+            type="password"
+            placeholder="OpenAI API Key"
+            autocomplete="off"
+          />
+        </div>
       </div>
 
       <div class="domains-list">
@@ -307,6 +347,53 @@ function getDomainColor(domain: string): string {
 
 .select-all-btn:hover {
   background: rgba(79, 110, 255, 0.06);
+  border-color: var(--accent-blue);
+}
+
+.model-override {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.model-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 150px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.model-fields {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(180px, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.model-input:focus {
   border-color: var(--accent-blue);
 }
 

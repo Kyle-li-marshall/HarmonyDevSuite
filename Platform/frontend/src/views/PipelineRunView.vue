@@ -518,7 +518,7 @@ const statusBadgeStyle = computed(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-full" v-if="task">
+  <div class="flex flex-col min-h-full" v-if="task">
     <header class="bg-white border-b border-[var(--border-subtle)] px-6 py-3 flex items-center justify-between">
       <div class="flex items-center gap-3">
         <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ task.scenario_name }}</h3>
@@ -619,7 +619,7 @@ const statusBadgeStyle = computed(() => {
     </section>
 
     <!-- Bottom section with tabs: Log Output | Artifacts -->
-    <section class="flex-1 flex overflow-hidden">
+    <section class="flex min-h-[520px] overflow-hidden">
       <div class="flex-1 flex flex-col min-w-0">
         <!-- Tab bar -->
         <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
