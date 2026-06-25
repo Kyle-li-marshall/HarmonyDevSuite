@@ -125,7 +125,7 @@ class SingleAgentHooks(RunHooks):
                     image_message = {
                         "role": "user",
                         "content": (
-                            "当前模型不支持图片输入，已改用可访问性布局文本作为屏幕观察。\n"
+                            "当前运行配置未启用图片输入，已改用可访问性布局文本作为屏幕观察。\n"
                             f"【当前屏幕布局】\n{layout_text}"
                         )
                     }

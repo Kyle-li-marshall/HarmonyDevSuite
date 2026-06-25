@@ -54,16 +54,6 @@ def _start_harmony_app_with_hdc(bundle_name: str, ability_name: str, device_sn: 
     return f"returncode={result.returncode} output={output}"
 
 
-def model_supports_image_input(model_name: str) -> bool:
-    lower_name = (model_name or "").lower()
-    vision_markers = ("vl", "vision", "omni", "gui", "ui", "doubao", "seed")
-    openai_vision_prefixes = ("gpt-4.1", "gpt-4o", "gpt-5", "o3", "o4")
-    return (
-        any(marker in lower_name for marker in vision_markers)
-        or lower_name.startswith(openai_vision_prefixes)
-    )
-
-
 def extract_verdict_from_reasoning(result) -> str:
     for response in reversed(result.raw_responses):
         for item in reversed(response.output):
@@ -234,15 +224,11 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
             )
             
             error_handlers = RunErrorHandlers(max_turns=max_turns_handler)
-            allow_image_input = model_supports_image_input(config.unified_model_name)
-            logger.info(
-                f"模型图片输入: {'enabled' if allow_image_input else 'disabled'} "
-                f"({config.unified_model_name})"
-            )
+            logger.info(f"模型图片输入: enabled with fallback ({config.unified_model_name})")
             hooks = SingleAgentHooks(
                 adapter,
                 report_generator,
-                allow_image_input=allow_image_input,
+                allow_image_input=True,
             )
             task_msg = args.task
             for attempt in range(1 + config.max_result_retries):
