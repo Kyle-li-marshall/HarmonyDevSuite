@@ -14,6 +14,7 @@ The user should only need to provide:
 - `android_project_path`: legacy Android source project.
 - `kmp_project_path`: target Kotlin Multiplatform project.
 - Optional `scope`: project, module, feature, business flow, or named screens/pages.
+- Optional `reference_kmp_project_path`: an existing KMP/CMP migration or reference implementation for the same Android source. When present, it is a first-class planning input, not just evaluation evidence.
 
 ## Reference Loading
 
@@ -157,6 +158,7 @@ Confirm:
 - For `project` scope, whether the project can be migrated as one bounded pass or must be decomposed into business slices; record the decision and evidence in `.a2c/kmp-migration/scope-slicing-plan.json` when slicing is required.
 - Existing git status for both projects before editing.
 - Project-level artifact root at `<kmp_project_path>/.a2c/kmp-migration`, or documented fallback artifact root.
+- If `reference_kmp_project_path` is provided or the benchmark contract names a `reference.repo`, analyze it before Phase 2 and write `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.json` plus `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.md`.
 
 Build the target matrix:
 
@@ -203,6 +205,28 @@ Keep the top-level ledger item exactly as:
 
 Apply the Phase 1 exit gate from [references/phase-gates.md](references/phase-gates.md).
 
+### Reference KMP Blueprint Gate
+
+When a paired KMP/CMP reference project exists, do not start Phase 2 until a reference KMP blueprint has been produced and accepted.
+
+The blueprint must record:
+
+- Which source-backed capabilities the reference places in `commonMain`, including UI, ViewModels/state holders, repositories/use cases, parsers, DTOs, serialization, resource strings, and tests.
+- How the reference isolates platform behavior in `androidMain`, `iosMain`, or other source sets: DI modules, HTTP engines, file/storage adapters, permissions, app entry points, resources, and lifecycle hooks.
+- The reference dependency strategy by source set, including Ktor/OkHttp/Darwin/SQLDelight/Koin/Compose libraries and any test dependencies.
+- The reference test strategy: common tests, platform tests, mock engines/fakes, and behavior IDs covered.
+- The target delta for every required target not present in the reference, especially `ohosArm64`: required `expect/actual`, adapter, engine, dependency, runtime package, or blocker decision.
+- A mapping from Android source behavior IDs to reference KMP evidence and planned target evidence.
+
+Use the Android source as the behavior ground truth and the reference KMP project as the preferred ground truth for KMP expression. If they disagree, record the conflict with source and reference evidence before implementation.
+
+The blueprint gate fails if:
+
+- A reference project exists but the blueprint is missing.
+- A core in-scope reference `commonMain` behavior is not mapped to the target plan.
+- A required target such as `ohosArm64` is planned as unavailable without a concrete blocker and user-visible impact.
+- Platform adapters, dependency choices, or tests are left to be discovered during implementation rather than planned up front.
+
 ### Phase 2: Migrate Into The KMP Target
 
 Use `android-to-kmp-migrator-team`.
@@ -218,6 +242,7 @@ Dispatch inputs must include:
 - Migration scope and target matrix.
 - `.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json` when feature-tree scoping is used.
 - `.a2c/kmp-migration/nodes/preflight/scope_binding.json` when feature-tree scoping is used; Phase 2 must not migrate unrelated sibling pages or full-project behavior outside this binding.
+- `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.json` and `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.md` when a reference KMP project exists.
 - Phase 1 node report paths from `.a2c/kmp-migration/nodes/phase1/`.
 - UI tree contract paths from `.a2c/kmp-migration/nodes/phase1/ui_tree.json` and `.a2c/kmp-migration/nodes/phase1/ui_tree.schema.json` when UI is in scope.
 - `harmonyos_kmp_foundation_libraries_path` when required by [references/harmonyos-targets.md](references/harmonyos-targets.md).
@@ -225,6 +250,8 @@ Dispatch inputs must include:
 Implementation rules:
 
 - Keep common logic in shared/common source sets when platform-neutral.
+- Follow the reference KMP blueprint for `commonMain` placement, source-set boundaries, dependency strategy, and tests unless the migration report documents a source-backed reason to diverge.
+- For required targets that the reference KMP project does not support, implement equivalent platform actuals/adapters where feasible. If impossible, record a concrete blocker with dependency/runtime evidence and user-visible impact; do not silently replace core behavior with an unavailable stub.
 - Put Android-only or platform-specific behavior behind expect/actual, adapters, or existing target-platform boundaries.
 - Preserve UI structure, visual states, interaction behavior, navigation, loading/empty/error states, and resource usage.
 - Use the SPEC plus `ui_tree.json` as the structured UI contract for UI-bearing scopes.

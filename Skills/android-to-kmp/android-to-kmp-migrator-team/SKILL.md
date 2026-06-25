@@ -73,6 +73,27 @@ Rules:
 - Report unresolved feature-tree leaves as blockers with exact missing source evidence instead of silently skipping them.
 - Include the selected feature tree path and covered leaf count in the migration report.
 
+## Reference KMP Blueprint
+
+If `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.json` or `.a2c/kmp-migration/nodes/preflight/reference_kmp_blueprint.md` exists, it is a required Phase 2 input. Treat the Android source as the behavior ground truth and the paired KMP/CMP reference project as the preferred ground truth for KMP expression.
+
+The migrator must use the blueprint to decide:
+
+- `commonMain` placement for shared UI, state holders, repositories/use cases, parsers, DTOs, serialization, resources, and common tests.
+- Platform source-set boundaries for `androidMain`, `iosMain`, and required additional targets such as `ohosMain`.
+- Dependency strategy by source set, including HTTP engines, DI, persistence, Compose resources, and test libraries.
+- Which reference tests or equivalent tests should be ported or recreated.
+- Which target-specific actuals/adapters are required for targets absent from the reference, especially `ohosArm64`.
+
+Rules:
+
+- `target-analyst` must cite the blueprint when describing reusable target structure and source-set gaps.
+- `migration-aligner` must map every in-scope reference behavior to `implemented`, `reused_existing`, `platform_adapter`, `blocked`, `out_of_scope`, or `accepted_difference` before implementation.
+- `dependency-resolver` must compare the reference dependency strategy with the required target matrix. For targets not supported by the reference, it must produce an adapter/dependency/blocker decision before implementation.
+- `ui-implementer` and `logic-implementer` must follow the blueprint for shared/platform placement unless they record a source-backed divergence.
+- `review-fixer`, `validation-gate`, and `completion-checker` must fail core behavior that is replaced by an unavailable stub without a concrete blocker and user-visible impact.
+- The migration report must include a `Reference KMP Alignment` section with blueprint path, matched reference decisions, divergences, and target-specific gaps.
+
 ## Workflow
 
 0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.
@@ -85,9 +106,9 @@ Rules:
 
 3. **Analyze target project** — target-analyst analyzes KMP target, detects existing modules, captures reuse inventory. Gate: INVALID_TARGET halts migration. See [workflow.md](workflow.md) Step 3.
 
-4. **Align migration** — migration-aligner maps Legacy elements to target, produces ordered implementation tasks. See [workflow.md](workflow.md) Step 4.
+4. **Align migration** — migration-aligner maps Legacy elements and reference KMP blueprint entries to target, produces ordered implementation tasks. See [workflow.md](workflow.md) Step 4.
 
-5. **Resolve dependencies** — dependency-resolver maps capabilities to dependencies, enforces minimal-change gate. Gate: NEEDS_JUSTIFICATION requires user input. See [workflow.md](workflow.md) Step 5.
+5. **Resolve dependencies** — dependency-resolver maps capabilities to dependencies, compares the reference KMP dependency/source-set strategy, enforces minimal-change gate, and decides required target adapters/blockers. Gate: NEEDS_JUSTIFICATION requires user input. See [workflow.md](workflow.md) Step 5.
 
 6. **Prepare migration foundation (parallel)** — preparation-coordinator runs 5 parallel tasks: theme mapping, resource migration, navigation migration, platform API replacement, state model mapping. See [workflow.md](workflow.md) Step 6.
 
