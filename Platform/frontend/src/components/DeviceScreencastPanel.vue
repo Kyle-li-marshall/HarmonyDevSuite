@@ -273,14 +273,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .screencast-panel.collapsed {
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 .screencast-panel:not(.collapsed) {
-  flex: 1;
+  min-height: 0;
 }
 
 .panel-header {
@@ -376,7 +377,7 @@ onBeforeUnmount(() => {
   background: #1e1e2e;
   border-radius: 6px;
   overflow: hidden;
-  min-height: 280px;
+  min-height: 180px;
   flex: 1;
   display: flex;
   align-items: center;

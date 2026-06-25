@@ -619,7 +619,7 @@ const statusBadgeStyle = computed(() => {
     </section>
 
     <!-- Bottom section with tabs: Log Output | Artifacts -->
-    <section class="flex min-h-[520px] overflow-hidden">
+    <section class="flex flex-1 min-h-[560px] overflow-hidden">
       <div class="flex-1 flex flex-col min-w-0">
         <!-- Tab bar -->
         <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
@@ -791,12 +791,15 @@ const statusBadgeStyle = computed(() => {
         class="sidebar-container border-l border-[var(--border-subtle)] bg-white flex flex-col flex-shrink-0 overflow-hidden"
         style="width: 340px"
       >
-        <DeviceScreencastPanel v-model:expanded="screencastExpanded" />
+        <DeviceScreencastPanel
+          v-model:expanded="screencastExpanded"
+          :class="screencastExpanded ? 'flex-[5] min-h-0' : 'flex-shrink-0'"
+        />
         <div
           class="nodelist-wrapper flex flex-col min-h-0"
           :class="screencastExpanded
-            ? (nodeListExpanded ? 'h-[140px] flex-shrink-0' : 'flex-shrink-0')
-            : 'flex-1'"
+            ? (nodeListExpanded ? 'flex-[3] min-h-0' : 'flex-shrink-0')
+            : 'flex-1 min-h-0'"
         >
           <div class="nodelist-header" @click="nodeListExpanded = !nodeListExpanded">
             <span class="nodelist-title">

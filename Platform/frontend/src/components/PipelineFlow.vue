@@ -330,7 +330,7 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
 .agent-loop {
   position: absolute;
   left: 348px;
-  top: 13px;
+  top: 16px;
   width: 142px;
   height: 24px;
   border: 2px dashed #7d52d9;
@@ -352,10 +352,9 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
   white-space: nowrap;
 }
 
-.agent-loop::before,
-.agent-loop::after {
+.agent-loop::before {
   position: absolute;
-  bottom: -7px;
+  bottom: -4px;
   width: 12px;
   height: 12px;
   border-right: 2px solid #7d52d9;
@@ -368,10 +367,6 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
   transform: rotate(45deg);
 }
 
-.agent-loop::after {
-  right: -7px;
-  transform: rotate(45deg);
-}
 
 .loop-feedback {
   position: absolute;
@@ -382,8 +377,8 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
 .loop-feedback-test {
   left: 348px;
   top: 170px;
-  width: 426px;
-  height: 38px;
+  width: 566px;
+  height: 33px;
   border: 2px solid #25b878;
   border-top: 0;
   border-radius: 0 0 10px 10px;
@@ -391,10 +386,9 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
   text-align: center;
 }
 
-.loop-feedback-test::before,
-.loop-feedback-test::after {
+.loop-feedback-test::before {
   position: absolute;
-  top: -4px;
+  top: -2px;
   width: 11px;
   height: 11px;
   border-left: 2px solid #25b878;
@@ -407,10 +401,6 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
   transform: rotate(45deg);
 }
 
-.loop-feedback-test::after {
-  right: -6.6px;
-  transform: rotate(45deg);
-}
 
 .loop-feedback-test span {
   display: block;
