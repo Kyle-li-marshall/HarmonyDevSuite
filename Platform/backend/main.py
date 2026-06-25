@@ -78,6 +78,7 @@ from routes.stdout import router as stdout_router
 from routes.websocket import router as ws_router
 from routes.agents import router as agents_router
 from routes.skills import router as skills_router
+from routes.subagents import router as subagents_router
 from routes.devices import router as devices_router
 from routes.config import router as config_router
 
@@ -87,6 +88,7 @@ app.include_router(stdout_router)
 app.include_router(ws_router)
 app.include_router(agents_router)
 app.include_router(skills_router)
+app.include_router(subagents_router)
 app.include_router(devices_router)
 app.include_router(config_router)
 

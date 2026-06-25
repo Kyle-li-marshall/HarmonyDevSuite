@@ -14,6 +14,7 @@ from models.models import (
     Pipeline, PipelineNode, TaskSummary, StdoutLine, CodingAgentType, ProcessInfo,
 )
 from services.agent_runner import AgentRunner
+from services.benchmark_score_service import BenchmarkScoreService
 from services.stdout_capture import StdoutCapture
 
 
@@ -438,12 +439,19 @@ class PipelineService:
                 self._sse_queues[task_id][node.id] = asyncio.Queue()
 
         # Separate direct-execution nodes (e.g. AutoTestAgent) from E2E skill nodes.
-        # Direct nodes bypass the opencode process and are triggered via API by the frontend.
+        # AutoTest direct nodes are triggered via API by the frontend; benchmark
+        # prepare/normalize/score nodes are deterministic backend nodes.
         direct_nodes = [n for n in execution_nodes if n.execution_mode == "direct"]
-        nodes_to_execute = [n for n in execution_nodes if n.execution_mode != "direct"]
-        if direct_nodes:
+        prepare_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-prepare"]
+        normalize_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-artifact-normalize"]
+        auto_direct_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-score"]
+        nodes_to_execute = [
+            n for n in execution_nodes
+            if n.execution_mode not in {"direct", "benchmark-prepare", "benchmark-artifact-normalize", "benchmark-score"}
+        ]
+        if direct_nodes or prepare_nodes or normalize_nodes or auto_direct_nodes:
             # Remove direct nodes from skill_to_node / flat_nodes so their markers won't activate
-            direct_ids = {n.id for n in direct_nodes}
+            direct_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
             for skill_name in list(skill_to_node.keys()):
                 if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in direct_ids:
                     del skill_to_node[skill_name]
@@ -451,6 +459,28 @@ class PipelineService:
 
         active_node = None
         try:
+            for node in prepare_nodes:
+                await self._run_benchmark_prepare_node(task_id, task, node)
+
+            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes):
+                for node in normalize_nodes:
+                    await self._run_benchmark_artifact_normalize_node(task_id, task, node)
+                for node in auto_direct_nodes:
+                    await self._run_benchmark_score_node(task_id, task, node)
+
+            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes) and not direct_nodes:
+                if task.status == TaskStatus.RUNNING:
+                    task.status = TaskStatus.COMPLETED
+                    task.ended_at = datetime.now()
+                self._persist_task(task)
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
+
             if not nodes_to_execute and direct_nodes:
                 await self._broadcast_ws(task_id, {
                     "type": "direct_execution_ready",
@@ -582,6 +612,12 @@ class PipelineService:
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
 
+            for node in normalize_nodes:
+                await self._run_benchmark_artifact_normalize_node(task_id, task, node)
+
+            for node in auto_direct_nodes:
+                await self._run_benchmark_score_node(task_id, task, node)
+
             # If there are direct nodes, pause pipeline and wait for frontend to trigger them
             if direct_nodes:
                 direct_node_info = [{"id": n.id, "name": n.name} for n in direct_nodes]
@@ -675,6 +711,51 @@ class PipelineService:
             "task_id": task_id,
             "status": task.status.value,
         })
+
+    async def _run_benchmark_score_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-score] Loading benchmark contract and migration artifacts")
+            report, output_dir = BenchmarkScoreService().score_task(task)
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Score: {report['score']} ({report['status']})")
+            if report.get("failures"):
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Failures: {', '.join(report['failures'])}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Report directory: {output_dir}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_benchmark_artifact_normalize_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-artifact-normalize] Materializing canonical migration artifacts")
+            logs, output_dir = await asyncio.to_thread(BenchmarkScoreService().normalize_task_artifacts, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] Artifact root: {output_dir}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_benchmark_prepare_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-prepare] Preparing benchmark source and target workspaces")
+            logs, workspace = await asyncio.to_thread(BenchmarkScoreService().prepare_task_workspace, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Workspace ready: {workspace['run_dir']}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
 
     async def cancel_task(self, task_id: str):
         task = self._tasks.get(task_id)

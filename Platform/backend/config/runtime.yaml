@@ -1,7 +1,10 @@
 tools:
   hdc_path: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
-  hos_scrcpy_jar: /Users/zhangpeiyu/Desktop/A2K/HarmonyAINativeSUITE/Platform/backend/libs/hosScrcpy-1.0.15-beta.jar
+  hos_scrcpy_jar: Platform/backend/libs/hosScrcpy-1.0.15-beta.jar
 autotest:
   hypium_mcp_startup_timeout_seconds: 60
 feature_tree:
   source_path: ''
+kmp_benchmark:
+  suite_path: benchmarks/kmp-migration-bench/suite.yaml
+  workspace_root: data/kmp-benchmark-runs

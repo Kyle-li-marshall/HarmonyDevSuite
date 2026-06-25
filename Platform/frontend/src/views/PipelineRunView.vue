@@ -10,9 +10,9 @@ import xmlLang from 'highlight.js/lib/languages/xml'
 import bashLang from 'highlight.js/lib/languages/bash'
 import markdownLang from 'highlight.js/lib/languages/markdown'
 import 'highlight.js/styles/github.css'
-import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl } from '../api'
+import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
 import { usePipelineStream } from '../composables/usePipelineStream'
-import type { TaskExecution, NodeStatus, TaskArtifact } from '../types'
+import type { TaskExecution, NodeStatus, TaskArtifact, PipelineNode } from '../types'
 import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import NodeLogList from '../components/NodeLogList.vue'
@@ -35,7 +35,7 @@ const autoScroll = ref(true)
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
-const activeBottomTab = ref<'log' | 'artifact'>('log')
+const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => liveStatus.value === 'failed' && task.value?.pipeline.nodes.some(node => node.status === 'failed' || node.sub_nodes.some(subNode => subNode.status === 'failed')))
@@ -54,6 +54,45 @@ const artifactBrowserRef = ref<HTMLElement | null>(null)
 const isResizingArtifactPane = ref(false)
 const ARTIFACT_SIDEBAR_MIN = 260
 const ARTIFACT_SIDEBAR_MAX = 620
+interface SkillFile {
+  path: string
+  name: string
+  size: number
+  is_editable: boolean
+}
+
+interface SkillItem {
+  name: string
+  description: string
+  has_skill_md: boolean
+  has_workflow: boolean
+  has_roles: boolean
+}
+
+interface SkillCategory {
+  name: string
+  skills: SkillItem[]
+  skill_count: number
+}
+
+interface SkillTreeNode {
+  name: string
+  path: string
+  type: 'directory' | 'file'
+  file?: SkillFile
+  children: SkillTreeNode[]
+}
+
+const skillCategories = ref<Record<string, SkillCategory>>({})
+const skillFiles = ref<SkillFile[]>([])
+const skillLoading = ref(false)
+const skillError = ref('')
+const activeSkillCategory = ref('')
+const activeSkillFile = ref('')
+const activeSkillContent = ref('')
+const expandedSkillDirs = ref<Set<string>>(new Set(['']))
+const activeResourceKind = ref<'skill' | 'subagent' | null>(null)
+const activeResourcePreviewKind = ref<'markdown' | 'code' | 'text'>('text')
 
 hljs.registerLanguage('json', jsonLang)
 hljs.registerLanguage('kotlin', kotlinLang)
@@ -161,6 +200,225 @@ function selectNode(nodeId: string) { activeNodeId.value = nodeId }
 function getStdoutForNode(nodeId: string): string[] {
   return stdoutLines.value[nodeId] || []
 }
+
+function findNodeById(nodeId: string | null): PipelineNode | null {
+  if (!nodeId || !task.value) return null
+  for (const node of task.value.pipeline.nodes) {
+    if (node.id === nodeId) return node
+    for (const subNode of node.sub_nodes || []) {
+      const lr: { round: number; max_rounds: number } | undefined = loopRounds.value[node.id]
+      const roundKey: string = lr ? `${node.id}_round${lr.round}_${subNode.id}` : subNode.id
+      if (subNode.id === nodeId || roundKey === nodeId || nodeId.endsWith(`_${subNode.id}`)) return subNode
+    }
+  }
+  return null
+}
+
+const activePipelineNode = computed(() => findNodeById(activeNodeId.value))
+
+const activeSkillName = computed(() => activePipelineNode.value?.skill || '')
+const activeSubagentName = computed(() => activePipelineNode.value?.subagent_type || '')
+const activeResourceName = computed(() => activeSkillName.value || activeSubagentName.value || '')
+
+const activeAgentItems = computed(() => {
+  const items: { label: string; value: string }[] = []
+  if (task.value?.coding_agent_type) items.push({ label: 'Coding Agent', value: task.value.coding_agent_type })
+  if (activePipelineNode.value?.subagent_type) items.push({ label: 'SubAgent', value: activePipelineNode.value.subagent_type })
+  return items
+})
+
+const activeSkillHtml = computed(() => {
+  if (!activeSkillContent.value) return ''
+  if (activeResourcePreviewKind.value === 'markdown') return markdownRenderer.render(activeSkillContent.value)
+  if (activeResourcePreviewKind.value === 'code') {
+    const language = languageForFile(activeSkillFile.value)
+    const highlighted = language && hljs.getLanguage(language)
+      ? hljs.highlight(activeSkillContent.value, { language }).value
+      : hljs.highlightAuto(activeSkillContent.value).value
+    return highlighted
+  }
+  return ''
+})
+
+const skillTree = computed<SkillTreeNode[]>(() => {
+  const root: SkillTreeNode = { name: activeResourceName.value, path: '', type: 'directory', children: [] }
+  const directoryMap = new Map<string, SkillTreeNode>([['', root]])
+
+  for (const file of skillFiles.value) {
+    const parts = file.path.split('/').filter(Boolean)
+    let current = root
+    let currentPath = ''
+
+    parts.forEach((part, index) => {
+      const isFile = index === parts.length - 1
+      currentPath = currentPath ? `${currentPath}/${part}` : part
+      if (isFile) {
+        current.children.push({ name: part, path: currentPath, type: 'file', file, children: [] })
+      } else {
+        let directory = directoryMap.get(currentPath)
+        if (!directory) {
+          directory = { name: part, path: currentPath, type: 'directory', children: [] }
+          directoryMap.set(currentPath, directory)
+          current.children.push(directory)
+        }
+        current = directory
+      }
+    })
+  }
+
+  function sortNodes(nodes: SkillTreeNode[]) {
+    nodes.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
+      return a.name.localeCompare(b.name)
+    })
+    nodes.forEach(node => sortNodes(node.children))
+  }
+
+  sortNodes(root.children)
+  return root.children
+})
+
+const visibleSkillTreeRows = computed(() => {
+  const rows: Array<{ node: SkillTreeNode; depth: number }> = []
+  function walk(nodes: SkillTreeNode[], depth: number) {
+    for (const node of nodes) {
+      rows.push({ node, depth })
+      if (node.type === 'directory' && isSkillDirExpanded(node.path)) {
+        walk(node.children, depth + 1)
+      }
+    }
+  }
+  walk(skillTree.value, 0)
+  return rows
+})
+
+function findSkillCategory(skillName: string): string {
+  for (const [categoryName, category] of Object.entries(skillCategories.value)) {
+    if (category.skills.some(skill => skill.name === skillName)) return categoryName
+  }
+  return ''
+}
+
+function previewKindForFile(filePath: string): 'markdown' | 'code' | 'text' {
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  if (/\.(kt|kts|java|xml|json|json5|yaml|yml|toml|py|js|ts|vue|css|html|sh|gradle|properties)$/.test(lower)) return 'code'
+  return 'text'
+}
+
+function languageForFile(filePath: string): string {
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.json') || lower.endsWith('.json5')) return 'json'
+  if (lower.endsWith('.kt') || lower.endsWith('.kts') || lower.endsWith('.gradle')) return 'kotlin'
+  if (lower.endsWith('.xml') || lower.endsWith('.html') || lower.endsWith('.vue')) return 'xml'
+  if (lower.endsWith('.sh')) return 'bash'
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown'
+  return ''
+}
+
+async function ensureSkillCategories() {
+  if (Object.keys(skillCategories.value).length > 0) return
+  const res = await getSkills()
+  skillCategories.value = res.data.categories || {}
+}
+
+async function loadActiveSkill() {
+  skillError.value = ''
+  activeSkillContent.value = ''
+  activeSkillFile.value = ''
+  activeSkillCategory.value = ''
+  skillFiles.value = []
+  expandedSkillDirs.value = new Set([''])
+  activeResourceKind.value = null
+
+  if (!activeResourceName.value) return
+
+  skillLoading.value = true
+  try {
+    let preferredFile: SkillFile | undefined
+
+    if (activeSkillName.value) {
+      activeResourceKind.value = 'skill'
+      await ensureSkillCategories()
+      const category = findSkillCategory(activeSkillName.value)
+      if (!category) {
+        skillError.value = `未找到 Skill：${activeSkillName.value}`
+        return
+      }
+      activeSkillCategory.value = category
+
+      const filesRes = await getSkillFiles(category, activeSkillName.value)
+      skillFiles.value = filesRes.data.files || []
+      preferredFile = skillFiles.value.find(file => file.path === 'SKILL.md') || skillFiles.value[0]
+    } else if (activeSubagentName.value) {
+      activeResourceKind.value = 'subagent'
+      const filesRes = await getSubAgentFiles(activeSubagentName.value)
+      skillFiles.value = filesRes.data.files || []
+      preferredFile =
+        skillFiles.value.find(file => file.path.toLowerCase() === 'agent.md')
+        || skillFiles.value.find(file => file.path.toLowerCase() === 'readme.md')
+        || skillFiles.value.find(file => file.name.toLowerCase().endsWith('.md'))
+        || skillFiles.value[0]
+    }
+
+    if (!preferredFile) {
+      skillError.value = `${activeResourceKind.value === 'subagent' ? 'SubAgent' : 'Skill'} ${activeResourceName.value} 没有可查看文件`
+      return
+    }
+
+    expandParentDirs(preferredFile.path)
+    await openSkillFile(preferredFile.path)
+  } catch (e: any) {
+    skillError.value = e?.response?.data?.detail || e?.message || 'Skill 内容加载失败'
+  } finally {
+    skillLoading.value = false
+  }
+}
+
+function expandParentDirs(filePath: string) {
+  const next = new Set(expandedSkillDirs.value)
+  const parts = filePath.split('/').filter(Boolean)
+  let currentPath = ''
+  parts.slice(0, -1).forEach((part) => {
+    currentPath = currentPath ? `${currentPath}/${part}` : part
+    next.add(currentPath)
+  })
+  expandedSkillDirs.value = next
+}
+
+function isSkillDirExpanded(path: string) {
+  return expandedSkillDirs.value.has(path)
+}
+
+function toggleSkillDir(path: string) {
+  const next = new Set(expandedSkillDirs.value)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  expandedSkillDirs.value = next
+}
+
+async function openSkillFile(filePath: string) {
+  if (!activeResourceName.value) return
+  activeSkillFile.value = filePath
+  activeResourcePreviewKind.value = previewKindForFile(filePath)
+  skillLoading.value = true
+  skillError.value = ''
+  try {
+    const contentRes = activeResourceKind.value === 'subagent'
+      ? await readSubAgentFile(activeSubagentName.value, filePath)
+      : await readSkillFile(activeSkillCategory.value, activeSkillName.value, filePath)
+    activeSkillContent.value = contentRes.data.content || ''
+  } catch (e: any) {
+    skillError.value = e?.response?.data?.detail || e?.message || '文件读取失败'
+    activeSkillContent.value = ''
+  } finally {
+    skillLoading.value = false
+  }
+}
+
+watch([activeSkillName, activeSubagentName, activeBottomTab], () => {
+  if (activeBottomTab.value === 'skill') loadActiveSkill()
+})
 
 const activeArtifacts = computed(() => {
   if (!activeNodeId.value) return []
@@ -518,7 +776,7 @@ const statusBadgeStyle = computed(() => {
 </script>
 
 <template>
-  <div class="flex flex-col min-h-full" v-if="task">
+  <div class="pipeline-run-page flex flex-col h-full min-h-0" v-if="task">
     <header class="bg-white border-b border-[var(--border-subtle)] px-6 py-3 flex items-center justify-between">
       <div class="flex items-center gap-3">
         <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ task.scenario_name }}</h3>
@@ -619,7 +877,7 @@ const statusBadgeStyle = computed(() => {
     </section>
 
     <!-- Bottom section with tabs: Log Output | Artifacts -->
-    <section class="flex flex-1 min-h-[560px] overflow-hidden">
+    <section class="pipeline-workspace flex flex-1 min-h-0 overflow-hidden">
       <div class="flex-1 flex flex-col min-w-0">
         <!-- Tab bar -->
         <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
@@ -632,6 +890,15 @@ const statusBadgeStyle = computed(() => {
               @click="activeBottomTab = 'log'"
             >
               日志输出
+            </button>
+            <button
+              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              :class="activeBottomTab === 'skill'
+                ? 'text-[#00d2ff] border-[#00d2ff]'
+                : 'text-white/40 border-transparent hover:text-white/70'"
+              @click="activeBottomTab = 'skill'"
+            >
+              Skills
             </button>
             <button
               class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
@@ -663,6 +930,88 @@ const statusBadgeStyle = computed(() => {
             :is-live="activeLogIsLive"
             class="flex-1"
           />
+        </div>
+
+        <!-- Tab content: Skills -->
+        <div v-show="activeBottomTab === 'skill'" class="skill-panel flex-1 overflow-hidden bg-white flex flex-col">
+          <div class="skill-panel-header">
+            <div>
+              <div class="skill-panel-title">{{ activePipelineNode?.name || '未选择节点' }}</div>
+              <div class="skill-panel-subtitle">
+                <span v-if="activeNodeId" class="font-mono">{{ activeNodeId }}</span>
+                <span v-if="activeSkillName" class="skill-chip">Skill: {{ activeSkillName }}</span>
+                <span v-for="agent in activeAgentItems" :key="agent.label" class="skill-chip is-agent">
+                  {{ agent.label }}: {{ agent.value }}
+                </span>
+              </div>
+            </div>
+            <el-button
+              size="small"
+              :disabled="!activeResourceName"
+              :loading="skillLoading"
+              @click="loadActiveSkill"
+            >
+              刷新
+            </el-button>
+          </div>
+          <div class="skill-panel-body">
+            <div v-if="!activeNodeId" class="skill-empty">请选择一个节点查看 Skill 和 Agent 信息。</div>
+            <div v-else-if="skillLoading" class="skill-empty">加载中...</div>
+            <div v-else-if="skillError" class="skill-empty is-error">{{ skillError }}</div>
+            <div v-else-if="!activeResourceName" class="skill-empty">
+              <div>当前节点没有绑定 Skill 或 SubAgent。</div>
+              <div v-if="activeAgentItems.length" class="skill-agent-list">
+                <span v-for="agent in activeAgentItems" :key="agent.label" class="skill-chip is-agent">
+                  {{ agent.label }}: {{ agent.value }}
+                </span>
+              </div>
+            </div>
+            <div v-else class="skill-browser">
+              <aside class="skill-tree-pane">
+                <div class="skill-tree-title">{{ activeResourceKind === 'subagent' ? 'SubAgent 目录' : 'Skill 目录' }}</div>
+                <div class="skill-tree">
+                  <button
+                    v-for="row in visibleSkillTreeRows"
+                    :key="row.node.path"
+                    type="button"
+                    class="skill-tree-row"
+                    :class="[
+                      row.node.type === 'directory' ? 'is-directory' : 'is-file',
+                      { active: activeSkillFile === row.node.path },
+                    ]"
+                    :style="{ '--tree-depth': row.depth }"
+                    @click="row.node.type === 'directory' ? toggleSkillDir(row.node.path) : openSkillFile(row.node.path)"
+                  >
+                    <span class="skill-tree-caret">
+                      {{ row.node.type === 'directory' ? (isSkillDirExpanded(row.node.path) ? '▾' : '▸') : '' }}
+                    </span>
+                    <span class="skill-tree-icon">{{ row.node.type === 'directory' ? 'DIR' : 'FILE' }}</span>
+                    <span class="skill-tree-name" :title="row.node.path">{{ row.node.name }}</span>
+                  </button>
+                </div>
+              </aside>
+              <section class="skill-preview-pane">
+                <div class="skill-preview-toolbar">
+                  <span class="skill-preview-file" :title="activeSkillFile">{{ activeSkillFile || '选择文件' }}</span>
+                  <span class="skill-preview-size">{{ skillFiles.length }} files</span>
+                </div>
+                <article
+                  v-if="activeSkillFile && activeResourcePreviewKind === 'markdown'"
+                  class="skill-markdown-body"
+                  v-html="activeSkillHtml"
+                ></article>
+                <pre
+                  v-else-if="activeSkillFile && activeResourcePreviewKind === 'code'"
+                  class="skill-code-body"
+                ><code v-html="activeSkillHtml"></code></pre>
+                <pre
+                  v-else-if="activeSkillFile"
+                  class="skill-text-body"
+                >{{ activeSkillContent }}</pre>
+                <div v-else class="skill-empty">选择左侧文件查看内容。</div>
+              </section>
+            </div>
+          </div>
         </div>
 
         <!-- Tab content: Artifacts -->
@@ -843,6 +1192,341 @@ const statusBadgeStyle = computed(() => {
 </template>
 
 <style scoped>
+.pipeline-run-page {
+  height: 100%;
+  max-height: 100vh;
+  overflow: hidden;
+}
+
+.pipeline-workspace {
+  min-height: 360px;
+}
+
+.skill-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #f8fafc;
+}
+
+.skill-panel-title {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.skill-panel-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border: 1px solid rgba(44, 123, 229, 0.18);
+  border-radius: 5px;
+  background: rgba(44, 123, 229, 0.07);
+  color: #225b9c;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.skill-chip.is-agent {
+  border-color: rgba(249, 115, 22, 0.18);
+  background: rgba(249, 115, 22, 0.08);
+  color: #b45309;
+}
+
+.skill-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.skill-empty {
+  display: grid;
+  place-content: center;
+  min-height: 220px;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.skill-empty.is-error {
+  color: var(--accent-red);
+}
+
+.skill-agent-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.skill-browser {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.skill-tree-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+  background: #f8fafc;
+}
+
+.skill-tree-title {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.skill-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.skill-tree-row {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 6px calc(8px + var(--tree-depth, 0) * 16px);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+
+.skill-tree-row:hover {
+  background: rgba(44, 123, 229, 0.07);
+  color: var(--text-primary);
+}
+
+.skill-tree-row.active {
+  background: rgba(44, 123, 229, 0.12);
+  color: #225b9c;
+}
+
+.skill-tree-caret {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.skill-tree-icon {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--text-muted);
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.skill-tree-row.is-directory .skill-tree-icon {
+  background: rgba(249, 115, 22, 0.12);
+  color: #b45309;
+}
+
+.skill-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-preview-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: #fff;
+}
+
+.skill-preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #fff;
+}
+
+.skill-preview-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.skill-preview-size {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.skill-markdown-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  max-width: 980px;
+  padding: 18px 22px;
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 1.72;
+}
+
+.skill-markdown-body :deep(h1),
+.skill-markdown-body :deep(h2),
+.skill-markdown-body :deep(h3) {
+  margin: 18px 0 8px;
+  color: #111827;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.skill-markdown-body :deep(h1) {
+  font-size: 22px;
+}
+
+.skill-markdown-body :deep(h2) {
+  font-size: 18px;
+}
+
+.skill-markdown-body :deep(h3) {
+  font-size: 15px;
+}
+
+.skill-markdown-body :deep(p),
+.skill-markdown-body :deep(ul),
+.skill-markdown-body :deep(ol),
+.skill-markdown-body :deep(pre),
+.skill-markdown-body :deep(blockquote) {
+  margin: 10px 0;
+}
+
+.skill-markdown-body :deep(ul),
+.skill-markdown-body :deep(ol) {
+  padding-left: 22px;
+}
+
+.skill-markdown-body :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.skill-markdown-body :deep(pre) {
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: #0f172a;
+}
+
+.skill-markdown-body :deep(pre code) {
+  padding: 0;
+  background: transparent;
+  color: #e5e7eb;
+}
+
+.skill-code-body,
+.skill-text-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 18px 22px;
+  background: #ffffff;
+  color: #1f2937;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: 1.68;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.skill-code-body code {
+  font-family: inherit;
+}
+
+.skill-code-body :deep(.hljs-comment),
+.skill-code-body :deep(.hljs-quote) {
+  color: #667085;
+  font-style: italic;
+}
+
+.skill-code-body :deep(.hljs-keyword),
+.skill-code-body :deep(.hljs-selector-tag),
+.skill-code-body :deep(.hljs-built_in) {
+  color: #7c3aed;
+  font-weight: 700;
+}
+
+.skill-code-body :deep(.hljs-string),
+.skill-code-body :deep(.hljs-attr),
+.skill-code-body :deep(.hljs-symbol) {
+  color: #047857;
+}
+
+.skill-code-body :deep(.hljs-number),
+.skill-code-body :deep(.hljs-literal) {
+  color: #c2410c;
+}
+
+.skill-code-body :deep(.hljs-title),
+.skill-code-body :deep(.hljs-function),
+.skill-code-body :deep(.hljs-name) {
+  color: #0f66c2;
+  font-weight: 650;
+}
+
+.skill-code-body :deep(.hljs-variable),
+.skill-code-body :deep(.hljs-template-variable) {
+  color: #b45309;
+}
+
+.skill-code-body :deep(.hljs-meta) {
+  color: #0369a1;
+}
+
+.skill-text-body {
+  white-space: pre-wrap;
+}
+
 .kill-inline-btn {
   background: rgba(239, 68, 68, 0.15);
   color: #ef4444;

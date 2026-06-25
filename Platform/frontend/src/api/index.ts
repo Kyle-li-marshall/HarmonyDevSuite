@@ -70,6 +70,11 @@ export const readSkillFile = (category: string, skillName: string, filePath: str
 export const writeSkillFile = (category: string, skillName: string, filePath: string, content: string) =>
   api.put<{ success: boolean; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`, { content })
 
+export const getSubAgentFiles = (subagentName: string) =>
+  api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/subagents/${subagentName}/files`)
+export const readSubAgentFile = (subagentName: string, filePath: string) =>
+  api.get<{ content: string; path: string; size: number }>(`/subagents/${subagentName}/files/${filePath}`)
+
 export const downloadSkill = (category: string, skillName: string) =>
   api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
 

@@ -54,12 +54,24 @@ KMP_MIGRATION_DELIVERABLES = (
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
 )
 KMP_VALIDATION_DELIVERABLES: tuple[tuple[str, str], ...] = ()
+KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
+    (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
+    (".a2c/kmp-migration/source_to_target_mapping.json", "Source mapping"),
+    (".a2c/kmp-migration/evaluation/functional_code_parity_matrix.json", "Functional code parity matrix"),
+    (".a2c/kmp-migration/reports/functional-parity-report.md", "Functional parity report"),
+    (".a2c/kmp-migration/evaluation/ui_code_parity_matrix.json", "UI code parity matrix"),
+    (".a2c/kmp-migration/nodes/phase3/fidelity-auditor.md", "Code-level fidelity report"),
+)
 KMP_TEST_DESIGN_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
 )
 KMP_FINAL_REPORT_DELIVERABLES = (
     (".a2c/kmp-migration/final-report.md", "Final report"),
     (".a2c/kmp-migration/reports/final-report.md", "Final report"),
+)
+KMP_BENCHMARK_SCORE_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-report.json", "Benchmark evaluation report"),
+    ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-summary.md", "Benchmark evaluation summary"),
 )
 
 
@@ -252,10 +264,15 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
         if node.id in {"validate", "phase3-validate"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at))
             result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at))
+        if node.id in {"benchmark-artifact-normalize"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id))
         if node.id in {"report", "phase4-report"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at))
+        if node.id in {"benchmark-score", "score"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id))
         for root, label in dirs_by_node.get(node.id, []):
             result[node.id].extend(_collect_files(root, target_root, node.id, label, task_started_at))
 

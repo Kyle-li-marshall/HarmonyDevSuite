@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2c.local/schemas/kmp-migration-evaluation-report.schema.json",
+  "title": "KMP Migration Evaluation Report",
+  "type": "object",
+  "required": ["benchmark_id", "run_id", "status", "score", "dimension_scores", "failures", "artifacts"],
+  "properties": {
+    "benchmark_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "status": { "enum": ["PASS", "PARTIAL", "FAIL", "INVALID"] },
+    "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "dimension_scores": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 100 }
+    },
+    "hard_gate_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["gate", "status"],
+        "properties": {
+          "gate": { "type": "string" },
+          "status": { "enum": ["PASS", "FAIL", "NOT_RUN", "NOT_APPLICABLE"] },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["taxonomy_id", "severity", "summary"],
+        "properties": {
+          "taxonomy_id": { "type": "string" },
+          "severity": { "enum": ["blocker", "major", "minor"] },
+          "summary": { "type": "string" },
+          "file": { "type": "string" },
+          "evidence": { "type": "string" },
+          "skill_improvement_target": { "type": "string" }
+        }
+      }
+    },
+    "fixed_failures_from_previous_run": { "type": "array", "items": { "type": "string" } },
+    "new_regressions": { "type": "array", "items": { "type": "string" } },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}
+

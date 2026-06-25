@@ -1,0 +1,71 @@
+id: jetcaster-home-detail
+version: 1
+status: active
+layer: L2_MEDIUM_APP
+source:
+  repo: https://github.com/android/compose-samples
+  subdir: Jetcaster
+  default_branch: main
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/kotlin-hands-on/jetcaster-kmp-migration
+  default_branch: main
+  pin_policy: pin_before_run
+scope:
+  type: feature
+  name: home_and_podcast_detail
+  description: Migrate the Jetcaster home screen and podcast detail flow to Compose Multiplatform.
+  in_scope:
+    - Home screen layout and adaptive states
+    - Podcast list and item rendering
+    - Podcast detail route and UI
+    - Shared models and repositories needed by the flow
+    - Image/resource handling needed by visible UI
+  out_of_scope:
+    - Player controls
+    - Wear, TV, and widget modules
+    - Full app migration beyond home/detail dependencies
+  entry_points:
+    - Jetcaster app navigation root
+    - home screen composables
+    - podcast detail composables
+  reference_paths:
+    - androidApp
+    - sharedLogic
+    - sharedUi
+targets:
+  android: optional
+  ios: optional
+  desktop: optional
+  web: optional
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew :Jetcaster:mobile:assembleDebug
+  source_tests: ./gradlew :Jetcaster:mobile:testDebugUnitTest
+  target_build_android: ./gradlew :androidApp:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew :sharedUi:compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 10
+    dependency_migration: 10
+    api_and_logic_parity: 15
+    ui_parity: 25
+    reference_alignment: 10
+    code_quality: 10
+  evidence:
+    - ui_tree.json for home and detail screens
+    - ui_parity_matrix.json with visible data binding chains
+    - Screenshots for home loading/content/error and detail content states
+    - Source-to-target mapping against sharedUi and sharedLogic
+hard_gates:
+  - required_targets_compile
+  - visual_evidence_for_ui_states
+  - no_parsed_but_not_rendered_visible_fields
+  - source_scope_not_expanded_to_player
+known_risks:
+  - Upstream compose-samples repository contains multiple samples; runner must use the Jetcaster subdir.
+

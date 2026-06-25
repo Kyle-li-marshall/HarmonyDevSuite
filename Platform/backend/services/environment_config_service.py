@@ -23,6 +23,10 @@ DEFAULT_RUNTIME_CONFIG: dict[str, Any] = {
     "feature_tree": {
         "source_path": "",
     },
+    "kmp_benchmark": {
+        "suite_path": str(BACKEND_DIR / "benchmarks" / "kmp-migration-bench" / "suite.yaml"),
+        "workspace_root": str(BACKEND_DIR / "data" / "kmp-benchmark-runs"),
+    },
 }
 
 DEFAULT_AUTOTEST_CONFIG: dict[str, Any] = {
@@ -89,6 +93,11 @@ def get_runtime_config() -> dict[str, Any]:
     source_path = feature_tree.get("source_path")
     if isinstance(source_path, str) and source_path and not Path(source_path).is_absolute():
         feature_tree["source_path"] = str((PROJECT_ROOT / source_path).resolve())
+    kmp_benchmark = config.get("kmp_benchmark", {})
+    for key in ("suite_path", "workspace_root"):
+        value = kmp_benchmark.get(key)
+        if isinstance(value, str) and value and not Path(value).is_absolute():
+            kmp_benchmark[key] = str((BACKEND_DIR / value).resolve())
     return config
 
 

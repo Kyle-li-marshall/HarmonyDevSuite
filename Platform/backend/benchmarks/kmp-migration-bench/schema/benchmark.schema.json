@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2c.local/schemas/kmp-migration-benchmark.schema.json",
+  "title": "KMP Migration Benchmark",
+  "type": "object",
+  "required": [
+    "id",
+    "version",
+    "layer",
+    "source",
+    "reference",
+    "scope",
+    "targets",
+    "commands",
+    "evaluation",
+    "hard_gates"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "layer": { "enum": ["L0_SDK", "L1_SMALL_APP", "L2_MEDIUM_APP", "L3_MULTI_MODULE", "L4_COMPLEX_REAL_APP"] },
+    "status": { "enum": ["draft", "active", "quarantine", "retired"] },
+    "source": { "$ref": "#/$defs/repository" },
+    "reference": { "$ref": "#/$defs/repository" },
+    "scope": {
+      "type": "object",
+      "required": ["type", "name", "description", "in_scope", "out_of_scope"],
+      "properties": {
+        "type": { "enum": ["sdk", "screen", "feature", "project_slice", "project"] },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "in_scope": { "type": "array", "items": { "type": "string" } },
+        "out_of_scope": { "type": "array", "items": { "type": "string" } },
+        "entry_points": { "type": "array", "items": { "type": "string" } },
+        "reference_paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "targets": {
+      "type": "object",
+      "additionalProperties": { "enum": ["required", "optional", "not_applicable"] }
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": ["weights", "evidence"],
+      "properties": {
+        "weights": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 100 }
+        },
+        "evidence": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "hard_gates": { "type": "array", "items": { "type": "string" } },
+    "known_risks": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "string" }
+  },
+  "$defs": {
+    "repository": {
+      "type": "object",
+      "required": ["repo", "default_branch", "pin_policy"],
+      "properties": {
+        "repo": { "type": "string" },
+        "default_branch": { "type": "string" },
+        "subdir": { "type": "string" },
+        "pin_policy": { "enum": ["pin_before_run", "floating_allowed_for_discovery"] },
+        "known_reference": { "type": "string" }
+      }
+    }
+  }
+}
+

@@ -281,6 +281,10 @@ export interface EnvironmentConfig {
     autotest: {
       hypium_mcp_startup_timeout_seconds: number
     }
+    kmp_benchmark?: {
+      suite_path?: string
+      workspace_root?: string
+    }
   }
   autotest: {
     agent_mode: 'single' | 'layered' | string

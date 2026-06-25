@@ -2,8 +2,8 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox, ElTree } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource } from '../api'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox, ElTree, ElSelect, ElOption } from 'element-plus'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getEnvironmentConfig } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 
@@ -75,7 +75,25 @@ const form = ref({
   max_rounds_review: 2,
   max_rounds_test: 2,
   skip_test: false,
+  benchmark_id: 'headline-duel-full-small-app',
 })
+
+const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
+const benchmarkCases = [
+  { id: 'headline-duel-full-small-app', name: 'Headline Duel · full small app' },
+  { id: 'sdk-newpipe-extractor-core', name: 'NewPipeExtractor · SDK core' },
+  { id: 'jetcaster-home-detail', name: 'Jetcaster · home/detail' },
+  { id: 'jetcaster-player-flow', name: 'Jetcaster · player flow' },
+  { id: 'nia-topic-bookmark-slice', name: 'NowInAndroid · topic/bookmark' },
+  { id: 'funnytranslation-basic-translate-settings', name: 'FunnyTranslation · translate/settings' },
+]
+
+const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
+
+function benchmarkPendingBase() {
+  const root = benchmarkWorkspaceRoot.value.replace(/\/+$/, '')
+  return `${root}/${form.value.benchmark_id}/_pending`
+}
 
 function initSelectedNodes(scenario: any) {
   const ids = new Set<string>()
@@ -144,9 +162,10 @@ const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length >
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
   const filteredNodes = selectedScenario.value.pipeline.nodes.filter((n: any) => selectedNodeIds.value.has(n.id))
+  const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
   return {
-    android_project_path: form.value.android_project_path,
-    target_project_path: form.value.target_project_path,
+    android_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/source` : form.value.android_project_path,
+    target_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/target` : form.value.target_project_path,
     assets_output_path: form.value.assets_output_path || undefined,
     coding_agent_type: selectedAgent.value,
     nodes: filteredNodes,
@@ -283,7 +302,8 @@ function buildFeatureSelectionPrompt() {
 }
 
 function buildSubmitPrompt() {
-  return `${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const benchmarkPrompt = isBenchmarkScenario.value ? `benchmark_id: ${form.value.benchmark_id}\n` : ''
+  return `${benchmarkPrompt}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -331,8 +351,10 @@ watch(showDialog, (v) => {
 
 onMounted(async () => {
   try {
-    const res = await getScenarioGroups()
-    groups.value = res.data
+    const [scenarioRes, configRes] = await Promise.all([getScenarioGroups(), getEnvironmentConfig().catch(() => null)])
+    groups.value = scenarioRes.data
+    const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
+    if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
     const selectId = route.query.select as string
     if (selectId) {
       for (const g of groups.value) {
@@ -358,6 +380,12 @@ function onStatusUpdated(statuses: AgentStatus[]) { agentStatuses.value = status
 
 async function submitTask() {
   if (!selectedScenario.value) return
+  if (isBenchmarkScenario.value) {
+    const base = benchmarkPendingBase()
+    form.value.android_project_path = `${base}/source`
+    form.value.target_project_path = `${base}/target`
+    form.value.assets_output_path = ''
+  }
   if (!form.value.android_project_path || !form.value.target_project_path) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
@@ -453,15 +481,33 @@ async function submitTask() {
 
     <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="960px" class="scenario-config-dialog" :close-on-click-modal="false">
       <el-form label-position="top">
-        <el-form-item :label="t('scenarios.androidPath')" required>
-          <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
-        </el-form-item>
-        <el-form-item :label="t('scenarios.targetPath')" required>
-          <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
-        </el-form-item>
-        <el-form-item :label="t('scenarios.outputPath')">
-          <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />
-        </el-form-item>
+        <template v-if="isBenchmarkScenario">
+          <el-form-item label="Benchmark Case" required>
+            <el-select v-model="form.benchmark_id" class="w-full" placeholder="选择benchmark case">
+              <el-option v-for="item in benchmarkCases" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <div class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
+            <div class="text-[12px] font-medium text-[var(--text-primary)] mb-1">自动工作区</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              {{ benchmarkWorkspaceRoot }}/{{ form.benchmark_id }}/&lt;task-id&gt;
+            </div>
+            <div class="text-[11px] text-[var(--text-muted)] mt-1">
+              任务启动后会自动 clone Android 源仓并解压 BiFrostEco KMP 模板，不需要手动选择 Android 路径和 KMP 路径。
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <el-form-item :label="t('scenarios.androidPath')" required>
+            <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
+          </el-form-item>
+          <el-form-item :label="t('scenarios.targetPath')" required>
+            <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
+          </el-form-item>
+          <el-form-item :label="t('scenarios.outputPath')">
+            <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />
+          </el-form-item>
+        </template>
         <el-form-item :label="t('scenarios.agentType')">
           <div class="flex gap-3">
             <div v-for="agent in (selectedScenario?.supported_agents || ['opencode'])" :key="agent"
