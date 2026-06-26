@@ -259,6 +259,122 @@ class BenchmarkScoreService:
                 return self._relative_files(root, {".kt", ".java", ".xml"})
         return self._relative_files(android_root, {".kt", ".java", ".xml"})
 
+    def _scope_terms(self, benchmark: dict[str, Any] | None) -> set[str]:
+        scope = (benchmark or {}).get("scope") or {}
+        chunks: list[str] = [
+            str(scope.get("name") or ""),
+            str(scope.get("description") or ""),
+        ]
+        for key in ("in_scope", "entry_points"):
+            chunks.extend(str(item) for item in (scope.get(key) or []))
+        stop_words = {
+            "and", "the", "for", "from", "with", "into", "needed", "required",
+            "screen", "screens", "layout", "route", "flow", "state", "states",
+            "shared", "model", "models", "repositories", "repository", "ui",
+            "app", "root", "target", "source", "kmp", "compose", "multiplatform",
+        }
+        terms: set[str] = set()
+        for chunk in chunks:
+            for token in re.findall(r"[A-Za-z][A-Za-z0-9_]{2,}", chunk.lower()):
+                if token not in stop_words:
+                    terms.add(token)
+        return terms
+
+    def _out_of_scope_terms(self, benchmark: dict[str, Any] | None) -> set[str]:
+        scope = (benchmark or {}).get("scope") or {}
+        ignored = {"and", "the", "for", "from", "with", "full", "beyond", "migration", "dependencies", "dependency", "app"}
+        in_scope_terms = self._scope_terms(benchmark)
+        terms: set[str] = set()
+        for item in scope.get("out_of_scope") or []:
+            for token in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,}", str(item).lower()):
+                if token not in ignored and token not in in_scope_terms:
+                    terms.add(token)
+        return terms
+
+    def _rel_matches_scope(self, rel_path: str, text: str, terms: set[str], benchmark: dict[str, Any] | None) -> bool:
+        scope = (benchmark or {}).get("scope") or {}
+        scope_type = str(scope.get("type") or "").lower()
+        if scope_type in {"project", "sdk"}:
+            return True
+        rel_lower = rel_path.lower()
+        if any(term in rel_lower for term in self._out_of_scope_terms(benchmark)):
+            return False
+        if not terms:
+            return True
+        haystack = f"{rel_path}\n{text[:20000]}".lower()
+        return any(term in haystack for term in terms)
+
+    def _read_rel_text(self, root: Path, rel_path: str) -> str:
+        path = root / rel_path
+        return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
+
+    def _sanitize_id(self, rel_path: str) -> str:
+        stem = re.sub(r"\.[^.]+$", "", rel_path)
+        return re.sub(r"[^a-zA-Z0-9]+", "_", stem).strip("_").lower()[:120] or "item"
+
+    def _target_matches_by_name(self, target_root: Path) -> dict[str, list[str]]:
+        target_by_name: dict[str, list[str]] = {}
+        for rel in self._target_source_files(target_root):
+            target_by_name.setdefault(Path(rel).name, []).append(rel)
+        return target_by_name
+
+    def _extract_code_signals(self, text: str, limit: int = 12) -> list[str]:
+        signals: list[str] = []
+        seen: set[str] = set()
+        for match in re.finditer(r"\b(?:class|interface|object|fun|val|var)\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+            name = match.group(1)
+            if name in seen or name.startswith("_"):
+                continue
+            seen.add(name)
+            signals.append(name)
+            if len(signals) >= limit:
+                break
+        return signals
+
+    def _source_files_for_category(
+        self,
+        android_root: Path,
+        benchmark: dict[str, Any] | None,
+        category: str,
+        limit: int,
+    ) -> list[dict[str, str]]:
+        terms = self._scope_terms(benchmark)
+        selected: list[dict[str, str]] = []
+        for rel in self._source_main_files(android_root):
+            lower = rel.lower()
+            if category == "ui":
+                category_match = (
+                    lower.endswith((".kt", ".java"))
+                    and (
+                        "/ui/" in f"/{lower}"
+                        or "screen" in lower
+                        or "activity" in lower
+                    )
+                )
+            else:
+                category_match = (
+                    lower.endswith((".kt", ".java"))
+                    and any(part in f"/{lower}" for part in [
+                        "/data/", "/domain/", "/repository/", "/network/", "/viewmodel/",
+                        "/model/", "/player/", "/usecase/", "/util/",
+                    ])
+                )
+            if not category_match:
+                continue
+            text = self._read_rel_text(android_root, rel)
+            if self._rel_matches_scope(rel, text, terms, benchmark):
+                selected.append({"source": rel, "text": text})
+            if len(selected) >= limit:
+                break
+        if selected:
+            return selected
+        for rel in self._source_main_files(android_root):
+            if rel.lower().endswith((".kt", ".java")):
+                selected.append({"source": rel, "text": self._read_rel_text(android_root, rel)})
+            if len(selected) >= limit:
+                break
+        return selected
+
     def _build_source_mapping(self, android_root: Path, target_root: Path) -> dict[str, Any]:
         source_files = self._source_main_files(android_root)
         target_files = self._target_source_files(target_root)
@@ -300,138 +416,105 @@ class BenchmarkScoreService:
             "mappings": mappings,
         }
 
-    def _build_ui_code_parity(self, android_root: Path, target_root: Path) -> dict[str, Any]:
-        source_files = self._source_main_files(android_root)
-        target_files = self._target_source_files(target_root)
-        target_set = set(target_files)
-
-        expected = [
-            {
-                "id": "headline_screen",
-                "source": "java/dev/myhappyplace/headlineduel/ui/screen/HeadlineScreen.kt",
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/ui/screen/HeadlineScreen.kt",
-                "requirements": ["question", "loading", "answer", "error", "category_buttons", "next", "retry"],
-            },
-            {
-                "id": "information_screen",
-                "source": "java/dev/myhappyplace/headlineduel/ui/screen/InformationScreen.kt",
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/ui/screen/InformationScreen.kt",
-                "requirements": ["top_app_bar", "back", "title", "body"],
-            },
-            {
-                "id": "headline_view_model",
-                "source": "java/dev/myhappyplace/headlineduel/ui/viewmodel/HeadlineViewModel.kt",
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/ui/viewmodel/HeadlineViewModel.kt",
-                "requirements": ["initial_headline", "answer_loading", "retry", "next_headline", "error_mapping"],
-            },
-            {
-                "id": "strings",
-                "source": "res/values/strings.xml",
-                "target": "composeApp/src/commonMain/composeResources/values/strings.xml",
-                "requirements": ["app_text", "labels", "error_messages", "information_copy"],
-            },
-        ]
+    def _build_ui_code_parity(
+        self,
+        android_root: Path,
+        target_root: Path,
+        benchmark: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        target_by_name = self._target_matches_by_name(target_root)
+        source_items = self._source_files_for_category(android_root, benchmark, "ui", limit=60)
 
         items = []
-        for item in expected:
-            target_rel = item["target"]
-            source_present = any(rel.endswith(item["source"]) for rel in source_files)
-            target_present = target_rel in target_set or (target_root / target_rel).is_file()
+        known_differences: list[dict[str, Any]] = []
+        for source_item in source_items:
+            source_rel = source_item["source"]
+            source_name = Path(source_rel).name
+            matches = target_by_name.get(source_name, [])
+            target_rel = matches[0] if matches else None
+            source_present = True
+            target_present = bool(target_rel)
+            requirements = sorted(
+                term for term in self._scope_terms(benchmark)
+                if term in f"{source_rel}\n{source_item['text'][:20000]}".lower()
+            )[:10]
             items.append({
-                **item,
+                "id": self._sanitize_id(source_rel),
+                "source": source_rel,
+                "target": target_rel,
+                "requirements": requirements,
                 "source_present": source_present,
                 "target_present": target_present,
-                "status": "match" if source_present and target_present else "missing",
-                "evidence": target_rel if target_present else None,
+                "status": "match" if target_present else "missing",
+                "evidence": target_rel,
             })
 
         matched = sum(1 for item in items if item["status"] == "match")
         return {
             "schema_version": 1,
             "generated_by": "benchmark-artifact-normalize",
+            "benchmark_id": (benchmark or {}).get("id"),
             "mode": "code_only",
             "pixel_level_parity": "not_evaluated",
             "summary": {
                 "items": len(items),
                 "matched": matched,
                 "missing": len(items) - matched,
-                "known_differences": 0,
+                "known_differences": len(known_differences),
                 "status": "partial" if matched < len(items) else "match",
             },
             "items": items,
-            "known_differences": [],
+            "known_differences": known_differences,
         }
 
-    def _build_functional_code_parity(self, android_root: Path, target_root: Path) -> dict[str, Any]:
-        def read_rel(rel_path: str) -> str:
-            path = target_root / rel_path
-            return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
-
-        checks = [
-            {
-                "id": "local_headline_data",
-                "weight": 15,
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/LocalHeadlineDataSource.kt",
-                "signals": ["maxLength = 250", "correctClassification", "Random.nextInt", "excludedIndices"],
-                "source_behavior": "Random non-repeated local headline selection with 250-character truncation.",
-            },
-            {
-                "id": "classification_usecase_repository",
-                "weight": 15,
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/data/repository/NewsClassifierRepositoryImpl.kt",
-                "signals": ["remoteDataSource.classifyHeadline"],
-                "source_behavior": "Use case delegates through repository to the remote classifier.",
-            },
-            {
-                "id": "prediction_parser",
-                "weight": 15,
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/NewsClassifierRemoteDataSource.kt",
-                "signals": ["extractDataLine", "parsePrediction", "substringAfter", "toDoubleOrNull"],
-                "source_behavior": "Parses Gradio SSE `data:` payload into label and numeric score.",
-            },
-            {
-                "id": "android_live_inference",
-                "weight": 20,
-                "target": "composeApp/src/androidMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-                "signals": ["hf.space/gradio_api/call/predict", "client.post", "client.get", "ContentType.Text.EventStream"],
-                "source_behavior": "Android performs live Hugging Face Spaces inference.",
-            },
-            {
-                "id": "ohos_live_inference",
-                "weight": 25,
-                "target": "composeApp/src/ohosMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/RemoteDataSourceFactory.ohos.kt",
-                "signals": ["hf.space/gradio_api/call/predict", "client.post", "client.get"],
-                "source_behavior": "Required ohosArm64 target should preserve the live model classification capability.",
-            },
-            {
-                "id": "answer_state_retry_next",
-                "weight": 10,
-                "target": "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/ui/viewmodel/HeadlineViewModel.kt",
-                "signals": ["onUserAnswer", "retry", "nextHeadline", "isLoading", "error"],
-                "source_behavior": "Answer, loading, retry, error, and next-headline state transitions.",
-            },
-        ]
+    def _build_functional_code_parity(
+        self,
+        android_root: Path,
+        target_root: Path,
+        benchmark: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        source_items = self._source_files_for_category(android_root, benchmark, "functional", limit=80)
+        target_by_name = self._target_matches_by_name(target_root)
+        checks = []
+        weight = max(1, round(100 / len(source_items))) if source_items else 0
+        for source_item in source_items:
+            source_rel = source_item["source"]
+            source_name = Path(source_rel).name
+            matches = target_by_name.get(source_name, [])
+            signals = self._extract_code_signals(source_item["text"])
+            checks.append({
+                "id": self._sanitize_id(source_rel),
+                "weight": weight,
+                "source": source_rel,
+                "target": matches[0] if matches else None,
+                "signals": signals,
+                "source_behavior": f"Source scope behavior represented by `{source_rel}`.",
+            })
 
         items = []
         known_differences = []
         earned = 0
         for check in checks:
             target_rel = check["target"]
-            text = read_rel(target_rel)
+            text = self._read_rel_text(target_root, target_rel) if target_rel else ""
             target_present = bool(text)
             matched_signals = [signal for signal in check["signals"] if signal in text]
-            status = "match" if target_present and len(matched_signals) == len(check["signals"]) else "missing"
-            score = check["weight"] if status == "match" else 0
-
-            if check["id"] == "ohos_live_inference" and target_present and "UnavailableRemoteDataSource" in text:
+            signal_count = len(check["signals"])
+            if target_present and (not signal_count or len(matched_signals) >= max(1, round(signal_count * 0.5))):
+                status = "match"
+            elif target_present:
                 status = "different"
-                score = 5
+            else:
+                status = "missing"
+            score = check["weight"] if status == "match" else 0
+            if status == "different":
+                score = max(1, check["weight"] // 4)
                 known_differences.append({
-                    "id": "ohos_live_inference_unavailable",
-                    "severity": "major",
-                    "source_behavior": "Android calls the Hugging Face Spaces Gradio API for live classification.",
-                    "target_behavior": "ohosArm64 returns UnavailableRemoteDataSource and shows a generic connection error.",
-                    "impact": "Core gameplay on ohosArm64 cannot compare the user's answer with the model prediction.",
+                    "id": f"{check['id']}_signals_partial",
+                    "severity": "medium",
+                    "source_behavior": check["source_behavior"],
+                    "target_behavior": "Target file exists, but source-derived behavior signals are only partially present.",
+                    "impact": "Functional parity needs review for this source-scope file.",
                     "evidence": target_rel,
                 })
 
@@ -441,6 +524,7 @@ class BenchmarkScoreService:
                 "weight": check["weight"],
                 "score": score,
                 "status": status,
+                "source": check["source"],
                 "source_behavior": check["source_behavior"],
                 "target": target_rel,
                 "target_present": target_present,
@@ -454,6 +538,7 @@ class BenchmarkScoreService:
         return {
             "schema_version": 1,
             "generated_by": "benchmark-artifact-normalize",
+            "benchmark_id": (benchmark or {}).get("id"),
             "mode": "code_only",
             "summary": {
                 "score": score,
@@ -481,6 +566,13 @@ class BenchmarkScoreService:
         if candidate.exists():
             return candidate
         return None
+
+    def _benchmark_source_root(self, android_root: Path, benchmark: dict[str, Any] | None) -> Path:
+        subdir = str(((benchmark or {}).get("source") or {}).get("subdir") or "").strip()
+        if not subdir:
+            return android_root
+        scoped_root = android_root / subdir
+        return scoped_root if scoped_root.exists() else android_root
 
     def _read_first_existing(self, root: Path, rel_paths: list[str]) -> tuple[str | None, str]:
         for rel_path in rel_paths:
@@ -579,136 +671,58 @@ class BenchmarkScoreService:
             search_roots = [reference_root / rel for rel in reference_paths if (reference_root / rel).exists()]
         else:
             search_roots = [reference_root]
-
-        def any_file(pattern: str, root: Path = reference_root) -> bool:
-            return any(root.glob(pattern))
-
-        ref_remote_rel, ref_remote_text = self._read_first_existing(reference_root, [
-            "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduelkmp/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-            "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-        ])
-        target_remote_rel, target_remote_text = self._read_first_existing(target_root, [
-            "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-            "composeApp/src/commonMain/kotlin/dev/myhappyplace/headlineduelkmp/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-            "composeApp/src/androidMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/NewsClassifierRemoteDataSourceImpl.kt",
-        ])
-        ohos_factory_rel, ohos_factory_text = self._read_first_existing(target_root, [
-            "composeApp/src/ohosMain/kotlin/dev/myhappyplace/headlineduel/data/datasource/RemoteDataSourceFactory.ohos.kt",
-            "composeApp/src/ohosMain/kotlin/dev/myhappyplace/headlineduelkmp/data/datasource/RemoteDataSourceFactory.ohos.kt",
-        ])
-
-        ref_build_rel, ref_build_text = self._read_first_existing(reference_root, ["composeApp/build.gradle.kts"])
-        target_build_rel, target_build_text = self._read_first_existing(target_root, ["composeApp/build.gradle.kts"])
-
         items: list[dict[str, Any]] = []
         known_differences: list[dict[str, Any]] = []
 
-        def add_item(
-            item_id: str,
-            status: str,
-            weight: int,
-            reference_evidence: str | None,
-            target_evidence: str | None,
-            description: str,
-            detail: str | None = None,
-        ) -> None:
+        terms = self._scope_terms(benchmark)
+        reference_files: list[tuple[str, str]] = []
+        for root in search_roots:
+            for path in sorted(root.rglob("*.kt")):
+                if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
+                    continue
+                rel = path.relative_to(reference_root).as_posix()
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                if self._rel_matches_scope(rel, text, terms, benchmark):
+                    reference_files.append((rel, text))
+                if len(reference_files) >= 120:
+                    break
+            if len(reference_files) >= 120:
+                break
+
+        target_by_name = self._target_matches_by_name(target_root)
+        weight = max(1, round(100 / len(reference_files))) if reference_files else 0
+        for ref_rel, ref_text in reference_files:
+            matches = target_by_name.get(Path(ref_rel).name, [])
+            target_rel = matches[0] if matches else None
+            target_text = self._read_rel_text(target_root, target_rel) if target_rel else ""
+            signals = self._extract_code_signals(ref_text)
+            matched_signals = [signal for signal in signals if signal in target_text]
+            if target_rel and (not signals or len(matched_signals) >= max(1, round(len(signals) * 0.5))):
+                status = "match"
+            elif target_rel:
+                status = "different"
+            else:
+                status = "missing"
+            score = weight if status == "match" else 0 if status == "missing" else max(1, weight // 4)
+            if status == "different":
+                known_differences.append({
+                    "id": f"{self._sanitize_id(ref_rel)}_reference_signals_partial",
+                    "severity": "medium",
+                    "reference_evidence": ref_rel,
+                    "target_evidence": target_rel,
+                    "impact": "Target has a same-named file, but does not preserve enough source-derived reference signals.",
+                })
             items.append({
-                "id": item_id,
+                "id": self._sanitize_id(ref_rel),
                 "weight": weight,
-                "score": weight if status == "match" else 0 if status == "missing" else max(0, weight // 4),
+                "score": score,
                 "status": status,
-                "description": description,
-                "reference_evidence": reference_evidence,
-                "target_evidence": target_evidence,
-                "detail": detail,
+                "description": "Reference KMP scoped file should have an aligned target implementation.",
+                "reference_evidence": ref_rel,
+                "target_evidence": target_rel,
+                "matched_signals": matched_signals,
+                "missing_signals": [signal for signal in signals if signal not in matched_signals],
             })
-
-        reference_has_shared_remote = bool(ref_remote_text) and self._contains_any(ref_remote_text, [
-            "gradio_api/call/predict",
-            "client.post",
-            "client.get",
-            "ContentType.Text.EventStream",
-        ])
-        target_has_remote = bool(target_remote_text) and self._contains_any(target_remote_text, [
-            "gradio_api/call/predict",
-            "client.post",
-            "client.get",
-        ])
-        ohos_unavailable = "UnavailableRemoteDataSource" in ohos_factory_text or "RemoteInferenceUnavailableException" in ohos_factory_text
-        if reference_has_shared_remote and target_has_remote and not ohos_unavailable:
-            remote_status = "match"
-            remote_detail = None
-        elif reference_has_shared_remote and target_has_remote and ohos_unavailable:
-            remote_status = "different"
-            remote_detail = "Reference KMP keeps live classifier behavior in shared code; target disables live inference for ohosMain."
-            known_differences.append({
-                "id": "reference_live_inference_not_preserved_for_ohos",
-                "severity": "major",
-                "reference_behavior": "Shared KMP remote data source performs live Gradio API inference.",
-                "target_behavior": "ohosMain returns an unavailable remote data source.",
-                "impact": "Required ohosArm64 target cannot run the core classification flow.",
-                "reference_evidence": ref_remote_rel,
-                "target_evidence": ohos_factory_rel,
-            })
-        elif reference_has_shared_remote:
-            remote_status = "missing"
-            remote_detail = "Reference KMP has a live classifier data source, but target evidence is missing."
-        else:
-            remote_status = "missing"
-            remote_detail = "Reference live classifier evidence is missing or unreadable."
-        add_item(
-            "reference_live_classifier_alignment",
-            remote_status,
-            45,
-            ref_remote_rel,
-            ohos_factory_rel or target_remote_rel,
-            "Live classifier implementation should align with the reference KMP architecture.",
-            remote_detail,
-        )
-
-        reference_engine_injection = "HttpClientEngine" in ref_build_text or any(
-            self._contains_any(path.read_text(encoding="utf-8", errors="ignore"), ["OkHttp.create()", "Darwin.create()"])
-            for root in search_roots
-            for path in root.rglob("*.kt")
-            if path.is_file()
-        )
-        target_engine_or_blocker = self._contains_any(target_build_text, [
-            "ktor-client",
-            "HttpClientEngine",
-            "OkHttp",
-            "Darwin",
-        ]) or ohos_unavailable
-        add_item(
-            "reference_network_engine_strategy",
-            "match" if reference_engine_injection and target_engine_or_blocker else "missing",
-            20,
-            ref_build_rel,
-            target_build_rel or ohos_factory_rel,
-            "Target should either implement the reference Ktor engine strategy or record an explicit target blocker.",
-            "Current target records an ohos blocker instead of implementing an engine." if ohos_unavailable else None,
-        )
-
-        ref_common_ui = any_file("composeApp/src/commonMain/kotlin/**/ui/**/*.kt")
-        target_common_ui = any_file("composeApp/src/commonMain/kotlin/**/ui/**/*.kt", target_root)
-        add_item(
-            "reference_shared_ui_structure",
-            "match" if ref_common_ui and target_common_ui else "missing",
-            20,
-            "composeApp/src/commonMain/kotlin/**/ui/**/*.kt" if ref_common_ui else None,
-            "composeApp/src/commonMain/kotlin/**/ui/**/*.kt" if target_common_ui else None,
-            "Compose UI should live in shared commonMain like the reference KMP project.",
-        )
-
-        ref_tests = any_file("composeApp/src/commonTest/kotlin/**/*.kt")
-        target_tests = any_file("composeApp/src/commonTest/kotlin/**/*.kt", target_root)
-        add_item(
-            "reference_common_tests",
-            "match" if ref_tests and target_tests else "missing",
-            15,
-            "composeApp/src/commonTest/kotlin/**/*.kt" if ref_tests else None,
-            "composeApp/src/commonTest/kotlin/**/*.kt" if target_tests else None,
-            "Target should preserve common tests for parser/repository/use-case behavior when reference tests exist.",
-        )
 
         earned = sum(int(item["score"]) for item in items)
         total = sum(int(item["weight"]) for item in items)
@@ -744,6 +758,7 @@ class BenchmarkScoreService:
         suite_path = Path(prompt_config.get("benchmark_suite_path") or self._default_suite_path()).expanduser()
         benchmark, _benchmark_path = self._resolve_benchmark(suite_path, prompt_config.get("benchmark_id"))
         reference_root = self._reference_root_for_task(task, benchmark)
+        android_root = self._benchmark_source_root(android_root, benchmark)
 
         a2c_root = target_root / ".a2c" / "kmp-migration"
         reports_dir = a2c_root / "reports"
@@ -753,8 +768,8 @@ class BenchmarkScoreService:
             directory.mkdir(parents=True, exist_ok=True)
 
         source_mapping = self._build_source_mapping(android_root, target_root)
-        ui_code_parity = self._build_ui_code_parity(android_root, target_root)
-        functional_code_parity = self._build_functional_code_parity(android_root, target_root)
+        ui_code_parity = self._build_ui_code_parity(android_root, target_root, benchmark)
+        functional_code_parity = self._build_functional_code_parity(android_root, target_root, benchmark)
         reference_alignment = self._build_reference_alignment(reference_root, target_root, benchmark)
         build_outputs_by_target = self._collect_build_outputs_by_target(target_root)
 
