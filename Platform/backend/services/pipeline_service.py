@@ -2,6 +2,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -462,6 +463,8 @@ class PipelineService:
             for node in prepare_nodes:
                 await self._run_benchmark_prepare_node(task_id, task, node)
 
+            prompt_override = self._build_benchmark_prompt_override(task)
+
             if not nodes_to_execute and (normalize_nodes or auto_direct_nodes):
                 for node in normalize_nodes:
                     await self._run_benchmark_artifact_normalize_node(task_id, task, node)
@@ -501,7 +504,7 @@ class PipelineService:
                     android_path=task.android_project_path,
                     target_path=task.target_project_path,
                     output_path=task.assets_output_path or "",
-                    custom_prompt=task.custom_prompt,
+                    custom_prompt=prompt_override,
             ):
                 if task.status == TaskStatus.CANCELLED:
                     break
@@ -611,6 +614,8 @@ class PipelineService:
                     node.ended_at = datetime.now()
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
+
+            await self._enforce_benchmark_artifact_gate(task_id, task, nodes_to_execute)
 
             for node in normalize_nodes:
                 await self._run_benchmark_artifact_normalize_node(task_id, task, node)
@@ -750,12 +755,108 @@ class PipelineService:
             for line in logs:
                 await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] {line}")
             await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Workspace ready: {workspace['run_dir']}")
+            self._refresh_benchmark_custom_prompt(task, workspace)
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Canonical artifact root: {task.target_project_path}/.a2c/kmp-migration")
             await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
             await self._persist_task_async(task)
         except Exception as e:
             await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] [ERROR] {type(e).__name__}: {e}")
             await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             raise
+
+    def _refresh_benchmark_custom_prompt(self, task: TaskExecution, workspace: dict):
+        """Replace pre-prepare placeholder paths with the persisted benchmark workspace paths."""
+        if not task.custom_prompt:
+            return
+
+        prompt = task.custom_prompt
+        run_dir = Path(str(workspace.get("run_dir") or "")).expanduser()
+        benchmark_dir = run_dir.parent if run_dir.name != "_pending" else run_dir.parent
+        replacements = [
+            (str(benchmark_dir / "_pending" / "target" / ".a2c" / "kmp-migration"), f"{task.target_project_path}/.a2c/kmp-migration"),
+            (str(benchmark_dir / "_pending" / "source"), str(workspace.get("source_dir") or task.android_project_path)),
+            (str(benchmark_dir / "_pending" / "target"), str(workspace.get("target_dir") or task.target_project_path)),
+        ]
+        for old, new in replacements:
+            prompt = prompt.replace(old, new)
+
+        output_path = str(workspace.get("output_dir") or task.assets_output_path or "")
+        if output_path:
+            prompt = re.sub(r"(?m)^  ★ Your output directory:\s*$", f"  ★ Your output directory: {output_path}", prompt)
+            prompt = re.sub(r"(?m)^  Your outputs go to:\s*$", f"  Your outputs go to: {output_path}", prompt)
+
+        prompt = re.sub(
+            r"(?m)^  ★ Canonical KMP orchestration artifacts MUST be written under: .*$",
+            f"  ★ Canonical KMP orchestration artifacts MUST be written under: {task.target_project_path}/.a2c/kmp-migration",
+            prompt,
+        )
+        task.custom_prompt = prompt
+
+    def _build_benchmark_prompt_override(self, task: TaskExecution) -> str:
+        prompt = task.custom_prompt or ""
+        if task.scenario_id != "full-migration-android-to-kmp-benchmark":
+            return prompt
+
+        canonical = f"{task.target_project_path}/.a2c/kmp-migration"
+        output_path = task.assets_output_path or ""
+        guard = [
+            "",
+            "BENCHMARK WORKSPACE PATH OVERRIDE:",
+            "-" * 40,
+            "The benchmark workspace has already been materialized. Ignore any stale `_pending` paths that may appear earlier in this prompt.",
+            f"Android source project: {task.android_project_path}",
+            f"Target project: {task.target_project_path}",
+            f"Output directory: {output_path}",
+            f"Canonical KMP artifact root: {canonical}",
+            f"All `.a2c/kmp-migration` artifacts MUST be written under: {canonical}",
+            "",
+        ]
+        return prompt + "\n" + "\n".join(guard)
+
+    async def _enforce_benchmark_artifact_gate(self, task_id: str, task: TaskExecution, nodes_to_execute: list[PipelineNode]):
+        if task.scenario_id != "full-migration-android-to-kmp-benchmark":
+            return
+        if not any(n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"} for n in nodes_to_execute):
+            return
+
+        target_root = Path(task.target_project_path).expanduser()
+        artifact_root = target_root / ".a2c" / "kmp-migration"
+        required_groups = {
+            "phase1_analysis": [
+                artifact_root / "nodes" / "phase1-analysis" / "SPEC.md",
+                artifact_root / "spec" / "prd.md",
+                artifact_root / "spec" / "parity-contract.md",
+            ],
+            "phase2_migration_report": [
+                artifact_root / "nodes" / "phase2-migration" / "migration-report.md",
+                artifact_root / "reports" / "migration-report.md",
+            ],
+            "phase3_validation_report": [
+                artifact_root / "nodes" / "phase3-validation" / "validation-report.md",
+                artifact_root / "reports" / "validation-report.md",
+                artifact_root / "reports" / "functional-parity-report.md",
+            ],
+        }
+        missing = [
+            name for name, candidates in required_groups.items()
+            if not any(path.is_file() for path in candidates)
+        ]
+        if not missing:
+            return
+
+        stale_hint = ""
+        run_dir = target_root.parents[1] if len(target_root.parents) > 1 else None
+        if run_dir:
+            pending_root = run_dir.parent / "_pending" / "target" / ".a2c" / "kmp-migration"
+            if pending_root.exists():
+                stale_hint = f"; stale artifacts found at {pending_root}"
+
+        message = (
+            "Benchmark artifact gate failed: missing canonical .a2c/kmp-migration artifacts "
+            f"under {artifact_root}: {', '.join(missing)}{stale_hint}"
+        )
+        await self.write_node_stdout(task_id, nodes_to_execute[-1].id, f"[artifact-gate] {message}")
+        raise RuntimeError(message)
 
     async def cancel_task(self, task_id: str):
         task = self._tasks.get(task_id)
