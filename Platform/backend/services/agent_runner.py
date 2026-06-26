@@ -1433,6 +1433,33 @@ class AgentRunner:
             if skill in known_skills:
                 return skill
 
+        # OpenCode often emits the required marker through a bash echo tool call.
+        # In that case the standalone marker is nested inside the tool_use JSON
+        # output, so parse only completed bash tool output instead of searching
+        # arbitrary logs for skill names.
+        if "[tool_use]" in text and "▶ [SKILL:" in text:
+            try:
+                payload = text[text.index("{"):]
+                event = json.loads(payload)
+                part = event.get("part") or {}
+                state = part.get("state") or {}
+                if part.get("tool") == "bash" and state.get("status") == "completed":
+                    candidate_text = "\n".join(
+                        str(value or "")
+                        for value in [
+                            state.get("output"),
+                            (state.get("metadata") or {}).get("output"),
+                        ]
+                    )
+                    for candidate_line in candidate_text.splitlines():
+                        nested = re.search(r'^\s*▶\s*\[SKILL:([a-zA-Z0-9_-]+)\]', candidate_line.strip())
+                        if nested:
+                            skill = nested.group(1)
+                            if skill in known_skills:
+                                return skill
+            except Exception:
+                pass
+
         return None
 
     @staticmethod
