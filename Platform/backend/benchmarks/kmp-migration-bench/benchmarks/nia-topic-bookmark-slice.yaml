@@ -60,6 +60,21 @@ evaluation:
     - Dependency migration ledger for Hilt, Room, DataStore, Firebase, and AndroidX APIs
     - Tests for bookmark state persistence and topic UI state changes
     - Screenshots or Roborazzi-style evidence for selected screens
+visual_references:
+  - visual_id: topic_detail_wear_os_populated
+    screen: topic_detail
+    state: populated_not_following
+    path: references/screenshots/nia-topic-bookmark-slice/topic_detail_wear_os_populated.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
+  - visual_id: bookmarks_empty
+    screen: bookmarks
+    state: empty
+    path: references/screenshots/nia-topic-bookmark-slice/bookmarks_empty.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
 hard_gates:
   - slicing_plan_exists_before_phase2
   - required_targets_compile
@@ -68,4 +83,3 @@ hard_gates:
 known_risks:
   - Reference fork is a work in progress; use it as structural oracle, not exact completeness oracle.
   - Large repository must not be attempted as full project in one pass.
-

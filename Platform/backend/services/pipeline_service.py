@@ -16,6 +16,7 @@ from models.models import (
 )
 from services.agent_runner import AgentRunner
 from services.benchmark_score_service import BenchmarkScoreService
+from services.environment_config_service import get_config_paths, get_platform_config
 from services.stdout_capture import StdoutCapture
 
 
@@ -197,6 +198,16 @@ class PipelineService:
                 if node.is_loop and any(sn.status == NodeStatus.FAILED for sn in node.sub_nodes):
                     failed_index = i
                     break
+        if failed_index is None:
+            failed_index = next(
+                (
+                    i
+                    for i, node in enumerate(nodes)
+                    if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS)
+                    or (node.is_loop and any(sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS) for sn in node.sub_nodes))
+                ),
+                None,
+            )
         if failed_index is None:
             return []
         return nodes[failed_index:]
@@ -799,6 +810,15 @@ class PipelineService:
 
         canonical = f"{task.target_project_path}/.a2c/kmp-migration"
         output_path = task.assets_output_path or ""
+        visual_references = self._benchmark_visual_reference_lines(task)
+        foundation_library_path = (
+            f"{task.target_project_path}/.opencode/skills/android-to-kmp-migrator-team/"
+            "references/harmonyos-kmp-foundation-libraries.md"
+        )
+        foundation_api_knowledge_path = (
+            f"{task.target_project_path}/.opencode/skills/android-to-kmp-migrator-team/"
+            "references/foundation-api-knowledge/index.json"
+        )
         guard = [
             "",
             "BENCHMARK WORKSPACE PATH OVERRIDE:",
@@ -809,9 +829,132 @@ class PipelineService:
             f"Output directory: {output_path}",
             f"Canonical KMP artifact root: {canonical}",
             f"All `.a2c/kmp-migration` artifacts MUST be written under: {canonical}",
+            "Do not read or inspect any paired KMP/CMP reference repository during migration, analysis, or validation.",
+            "Reference repositories are reserved for backend benchmark-artifact-normalize and benchmark-score evaluation only.",
+            "",
+            "BENCHMARK KMP FOUNDATION LIBRARY CONTRACT:",
+            "-" * 40,
+            f"Use the project-local HarmonyOS KMP foundation library reference for dependency decisions: {foundation_library_path}",
+            f"Use the fixed foundation API knowledge base for selected foundation-library APIs: {foundation_api_knowledge_path}",
+            "Do not infer APIs from library names and do not probe Maven during normal benchmark migration.",
+            "When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.",
+            "Before Phase 2 implementation, produce dependency artifacts under `.a2c/kmp-migration/nodes/phase2/`:",
+            "  - dependency_resolution.json",
+            "  - dependency_resolution_report.md",
+            "The dependency report MUST include `Source Dependency Inventory`, `Foundation Library Replacement Plan`, and `Foundation API Knowledge` sections.",
+            "Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.",
+            "For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.",
+            "For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.",
+            "Do not silently downgrade in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior to final in-memory repositories, fake API clients, manual service locators, placeholders, or unverified stubs when the foundation reference lists a compatible production library.",
+            "Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.",
+            "",
+            "BENCHMARK PHASE 1 REQUIRED ARTIFACT CONTRACT:",
+            "-" * 40,
+            "Do not collapse analysis, PRD, UI tree, and parity contracts into a single Markdown file.",
+            "Before marking the analyze/Phase 1 step complete, write these canonical files:",
+            "  - `.a2c/kmp-migration/spec/prd.md`",
+            "  - `.a2c/kmp-migration/spec/design.md`",
+            "  - `.a2c/kmp-migration/spec/verification.md`",
+            "  - `.a2c/kmp-migration/spec/migration-plan.md`",
+            "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.json`",
+            "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.schema.json`",
+            "  - `.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json`",
+            "  - `.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json`",
+            "  - `.a2c/kmp-migration/nodes/phase1/source_analysis_report.md`",
+            "  - `.a2c/kmp-migration/nodes/phase1-analysis/report.md`",
+            "If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.",
+            "If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.",
+            "Final migration/validation must consume these files by path; do not rely on prose-only `source_analysis_spec.md`.",
+            "",
+            "BENCHMARK POST-VISUAL LOGIC FILL CONTRACT:",
+            "-" * 40,
+            "For UI-bearing benchmark scopes, Phase 2 must not stop at screenshot alignment.",
+            "After visual alignment and before Phase 3 validation, fill the remaining in-scope logic while preserving the aligned UI state contract.",
+            "Write these canonical files under `.a2c/kmp-migration/nodes/phase2/`:",
+            "  - logic_fill_status.json",
+            "  - post_visual_logic_fill_report.md",
+            "`logic_fill_status.json` must include status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.",
+            "If a fixture/mock remains, explain whether it is outside benchmark scope or blocked by a concrete missing API/library; do not leave silent final fixtures.",
+            "Do not proceed from visual alignment directly to validation without these post-visual logic fill artifacts.",
             "",
         ]
+        if visual_references:
+            guard.extend(self._benchmark_visual_alignment_instruction_lines(task))
+            guard.extend([
+                "BENCHMARK VISUAL REFERENCES:",
+                "-" * 40,
+                "Use these Android reference screenshots for UI visual alignment when the migrated scope includes matching screens/states.",
+                "When visual references are present, do not skip visual alignment because the text model cannot read PNGs.",
+                "Generate KMP screenshots and run the project-local kmp-ui-visual-aligner-node workflow/scripts to produce PNG/JSON evidence under `.a2c/kmp-migration/nodes/ui-visual-aligner/`.",
+                "If screenshot capture or scoring cannot run, mark visual_alignment_status as BLOCKED with the exact missing prerequisite; do not claim COMPLETE with no PNG evidence.",
+                *visual_references,
+                "",
+            ])
         return prompt + "\n" + "\n".join(guard)
+
+    def _benchmark_visual_alignment_instruction_lines(self, task: TaskExecution) -> list[str]:
+        platform_config = get_platform_config()
+        multimodal_model = (
+            (platform_config.get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+        )
+        skill_root = Path(task.target_project_path).expanduser() / ".opencode" / "skills" / "kmp-ui-visual-aligner-node"
+        script_path = skill_root / "scripts" / "semantic_visual_inspect.py"
+        return [
+            "BENCHMARK UI VISUAL ALIGNER CONFIG:",
+            "-" * 40,
+            f"- Skill path: {skill_root}",
+            f"- Semantic inspector script: {script_path}",
+            f"- Runtime config file: {get_config_paths().get('runtime')}",
+            f"- Multimodal enabled: {bool(multimodal_model.get('enabled', True))}",
+            f"- Multimodal provider: {multimodal_model.get('provider') or ''}",
+            f"- Multimodal model: {multimodal_model.get('name') or ''}",
+            f"- Multimodal base URL: {multimodal_model.get('base_url') or ''}",
+            "- API key is stored in the runtime config file; do not print it in logs or reports.",
+            "- Expected semantic inspector command shape:",
+            f"  <python> {script_path} \\",
+            f"    --runtime-config {get_config_paths().get('runtime')} \\",
+            "    --reference <android-reference.png> \\",
+            "    --candidate <kmp-generated.png> \\",
+            "    --score <artifact-dir>/score-report/<visual_id>/score.json \\",
+            "    --out <artifact-dir>/visual-issues.json \\",
+            "    --visual-id <visual_id>",
+            "",
+        ]
+
+    def _benchmark_visual_reference_lines(self, task: TaskExecution) -> list[str]:
+        try:
+            suite_path, _benchmark_id, _suite, benchmark = BenchmarkScoreService()._benchmark_context(task.custom_prompt)
+        except Exception:
+            return []
+
+        suite_root = suite_path.parent
+        lines: list[str] = []
+        for item in benchmark.get("visual_references") or []:
+            if not isinstance(item, dict):
+                continue
+            raw_path = str(item.get("path") or "").strip()
+            if not raw_path:
+                continue
+            path = Path(raw_path).expanduser()
+            if not path.is_absolute():
+                path = suite_root / path
+            parts = [
+                f"visual_id={item.get('visual_id') or 'unnamed'}",
+                f"screen={item.get('screen') or 'unknown'}",
+                f"state={item.get('state') or 'unknown'}",
+                f"path={path.resolve()}",
+            ]
+            viewport = item.get("viewport") or {}
+            if isinstance(viewport, dict):
+                width = viewport.get("width_px")
+                height = viewport.get("height_px")
+                density = viewport.get("density")
+                if width and height:
+                    parts.append(f"viewport={width}x{height}")
+                if density:
+                    parts.append(f"density={density}")
+            lines.append("- " + "; ".join(parts))
+        return lines
 
     async def _enforce_benchmark_artifact_gate(self, task_id: str, task: TaskExecution, nodes_to_execute: list[PipelineNode]):
         if task.scenario_id != "full-migration-android-to-kmp-benchmark":
@@ -822,17 +965,43 @@ class PipelineService:
         target_root = Path(task.target_project_path).expanduser()
         artifact_root = target_root / ".a2c" / "kmp-migration"
         required_groups = {
-            "phase1_analysis": [
-                artifact_root / "nodes" / "phase1-analysis" / "SPEC.md",
+            "phase1_prd": [
                 artifact_root / "spec" / "prd.md",
-                artifact_root / "spec" / "parity-contract.md",
+            ],
+            "phase1_design": [
+                artifact_root / "spec" / "design.md",
+            ],
+            "phase1_ui_tree": [
+                artifact_root / "nodes" / "phase1" / "ui_tree.json",
+            ],
+            "phase1_ui_parity_matrix": [
+                artifact_root / "nodes" / "phase1" / "ui_parity_matrix.json",
+            ],
+            "phase1_logic_behavior_contract": [
+                artifact_root / "nodes" / "phase1" / "logic_behavior_contract.json",
+            ],
+            "phase1_analysis_report": [
+                artifact_root / "nodes" / "phase1" / "source_analysis_report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "source_analysis_report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "source-analysis-report.md",
             ],
             "phase2_migration_report": [
+                artifact_root / "nodes" / "phase2-migration" / "report.md",
                 artifact_root / "nodes" / "phase2-migration" / "migration-report.md",
+                artifact_root / "nodes" / "phase2-migration" / "migration_report.md",
                 artifact_root / "reports" / "migration-report.md",
             ],
+            "phase2_logic_fill_status": [
+                artifact_root / "nodes" / "phase2" / "logic_fill_status.json",
+            ],
+            "phase2_post_visual_logic_fill_report": [
+                artifact_root / "nodes" / "phase2" / "post_visual_logic_fill_report.md",
+            ],
             "phase3_validation_report": [
+                artifact_root / "nodes" / "phase3-validation" / "report.md",
                 artifact_root / "nodes" / "phase3-validation" / "validation-report.md",
+                artifact_root / "nodes" / "phase3-validation" / "validation_report.md",
                 artifact_root / "reports" / "validation-report.md",
                 artifact_root / "reports" / "functional-parity-report.md",
             ],
@@ -935,9 +1104,22 @@ class PipelineService:
             else:
                 # Unix: SIGTERM to process group, then SIGKILL
                 try:
-                    os.killpg(os.getpgid(proc_info.pid), signal.SIGTERM)
-                    await asyncio.sleep(1)
-                    os.killpg(os.getpgid(proc_info.pid), signal.SIGKILL)
+                    target_pgid = os.getpgid(proc_info.pid)
+                    backend_pgid = os.getpgrp()
+                    if target_pgid == backend_pgid:
+                        # Older task processes may have been launched in the
+                        # backend server's process group. Never kill that group,
+                        # because it terminates the Suite service itself.
+                        os.kill(proc_info.pid, signal.SIGTERM)
+                        await asyncio.sleep(1)
+                        try:
+                            os.kill(proc_info.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    else:
+                        os.killpg(target_pgid, signal.SIGTERM)
+                        await asyncio.sleep(1)
+                        os.killpg(target_pgid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError, OSError):
                     pass
         except Exception:

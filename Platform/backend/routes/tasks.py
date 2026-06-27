@@ -13,7 +13,8 @@ from pathlib import Path
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
-FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf"}
+IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf"} | IMAGE_ARTIFACT_SUFFIXES
 DIR_ARTIFACT_SUFFIXES = {".framework", ".xcframework"}
 ARTIFACT_SUFFIXES = TEXT_ARTIFACT_SUFFIXES | FILE_ARTIFACT_SUFFIXES | DIR_ARTIFACT_SUFFIXES
 ARTIFACT_MEDIA_TYPES = {
@@ -27,6 +28,10 @@ ARTIFACT_MEDIA_TYPES = {
     ".xml": "application/xml; charset=utf-8",
     ".html": "text/html; charset=utf-8",
     ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
 }
 IGNORED_ARTIFACT_PARTS = {
     ".git",
@@ -43,7 +48,15 @@ IGNORED_ARTIFACT_PARTS = {
 KMP_ANALYZE_DELIVERABLES = (
     (".a2c/kmp-migration/spec/prd.md", "PRD"),
     (".a2c/kmp-migration/spec/design.md", "Design"),
+    (".a2c/kmp-migration/spec/verification.md", "Verification plan"),
+    (".a2c/kmp-migration/spec/migration-plan.md", "Migration plan"),
     (".a2c/kmp-migration/nodes/phase1/ui_tree.json", "UI Tree"),
+    (".a2c/kmp-migration/nodes/phase1/ui_tree.schema.json", "UI Tree schema"),
+    (".a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", "UI parity matrix"),
+    (".a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", "Logic behavior contract"),
+    (".a2c/kmp-migration/nodes/phase1/source_analysis_report.md", "Source analysis report"),
+    (".a2c/kmp-migration/nodes/phase1/source_analysis_spec.md", "Source analysis spec"),
+    (".a2c/kmp-migration/nodes/phase1-analysis/report.md", "Phase 1 analysis report"),
 )
 KMP_PREFLIGHT_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/preflight/feature_tree.json", "Feature tree"),
@@ -52,8 +65,14 @@ KMP_PREFLIGHT_DELIVERABLES = (
 )
 KMP_MIGRATION_DELIVERABLES = (
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
+    (".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "Logic fill status"),
+    (".a2c/kmp-migration/nodes/phase2/post_visual_logic_fill_report.md", "Post-visual logic fill report"),
+    (".a2c/kmp-migration/nodes/phase2-migration/report.md", "Phase 2 migration report"),
+    (".a2c/kmp-migration/nodes/phase2-migration/visual_alignment.md", "Visual alignment note"),
 )
-KMP_VALIDATION_DELIVERABLES: tuple[tuple[str, str], ...] = ()
+KMP_VALIDATION_DELIVERABLES = (
+    (".a2c/kmp-migration/nodes/phase3-validation/report.md", "Phase 3 validation report"),
+)
 KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
     (".a2c/kmp-migration/source_to_target_mapping.json", "Source mapping"),
@@ -114,6 +133,8 @@ def _artifact_type(path: Path) -> str:
         return "framework"
     if suffix in {".md", ".txt", ".log"}:
         return "text"
+    if suffix in IMAGE_ARTIFACT_SUFFIXES:
+        return "image"
     if suffix in {".json", ".json5", ".yaml", ".yml", ".xml", ".html"}:
         return "data"
     if suffix == ".pdf":
@@ -233,7 +254,18 @@ def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: flo
 
 
 def _artifact_node_dirs(target_root: Path) -> dict[str, list[tuple[Path, str]]]:
-    return {}
+    visual_alignment_dirs = [
+        (
+            target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner",
+            "UI visual alignment artifact",
+        )
+    ]
+    return {
+        "ui-visual-align": visual_alignment_dirs,
+        "migrate": visual_alignment_dirs,
+        "phase2-migrate": visual_alignment_dirs,
+        "incremental-migrate": visual_alignment_dirs,
+    }
 
 
 def _dedupe_artifacts(items: list[dict]) -> list[dict]:

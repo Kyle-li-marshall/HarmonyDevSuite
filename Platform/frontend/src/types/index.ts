@@ -155,7 +155,7 @@ export interface TaskArtifact {
   name: string
   size: number
   modified_at: number
-  type: 'apk' | 'aab' | 'hap' | 'har' | 'ipa' | 'so' | 'klib' | 'framework' | 'text' | 'data' | 'report' | 'file'
+  type: 'apk' | 'aab' | 'hap' | 'har' | 'ipa' | 'so' | 'klib' | 'framework' | 'text' | 'data' | 'report' | 'image' | 'file'
   platform: 'android' | 'harmony' | 'ios' | 'common'
   is_text: boolean
   is_directory: boolean
@@ -261,6 +261,7 @@ export interface TestReportDetail {
 }
 
 export interface ModelRuntimeConfig {
+  enabled?: boolean
   name: string
   base_url: string
   api_key: string
@@ -270,6 +271,7 @@ export interface ModelRuntimeConfig {
   temperature?: number
   top_p?: number
   frequency_penalty?: number
+  max_tokens?: number
 }
 
 export interface EnvironmentConfig {
@@ -284,6 +286,9 @@ export interface EnvironmentConfig {
     kmp_benchmark?: {
       suite_path?: string
       workspace_root?: string
+    }
+    ui_visual_alignment?: {
+      multimodal_model: ModelRuntimeConfig
     }
   }
   autotest: {

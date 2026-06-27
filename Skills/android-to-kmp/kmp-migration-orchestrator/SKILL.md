@@ -252,6 +252,9 @@ Implementation rules:
 - Keep common logic in shared/common source sets when platform-neutral.
 - Follow the reference KMP blueprint for `commonMain` placement, source-set boundaries, dependency strategy, and tests unless the migration report documents a source-backed reason to diverge.
 - For required targets that the reference KMP project does not support, implement equivalent platform actuals/adapters where feasible. If impossible, record a concrete blocker with dependency/runtime evidence and user-visible impact; do not silently replace core behavior with an unavailable stub.
+- For UI-bearing incremental scopes, implement in this order: source-backed state/render contract, thin fixture-backed logic sufficient to render the target UI states, early compile gate, screenshot visual alignment when Android reference screenshots exist, full business/data logic fill, then final validation/package gates.
+- Thin fixture-backed logic is temporary migration scaffolding only. It must be named in `thin_ui_logic_contract.json`, replaced by source-backed logic before completion, or reported as a concrete blocker/accepted difference with user-visible impact.
+- If no Android reference screenshot is provided for a UI-bearing incremental scope, record `visual_alignment_status: SKIPPED_NO_REFERENCE_SCREENSHOT` instead of claiming visual parity.
 - Put Android-only or platform-specific behavior behind expect/actual, adapters, or existing target-platform boundaries.
 - Preserve UI structure, visual states, interaction behavior, navigation, loading/empty/error states, and resource usage.
 - Use the SPEC plus `ui_tree.json` as the structured UI contract for UI-bearing scopes.

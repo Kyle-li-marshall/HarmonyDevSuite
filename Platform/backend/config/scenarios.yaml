@@ -92,6 +92,23 @@ scenarios:
           execution_mode: benchmark-score
           description: "读取benchmark契约、迁移产物和构建证据，生成evaluation-report.json与evaluation-summary.md"
 
+  - id: kmp-ui-visual-align-debug
+    name: "KMP UI视觉对齐调试"
+    icon: "🖼️"
+    color: "#1976D2"
+    description: "输入KMP工程和Android参考截图，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行局部修复"
+    category: "评测场景"
+    group: "evaluation"
+    supported_agents: ["opencode", "claude"]
+    inputs: ["android_reference_screenshot", "kmp_project"]
+    outputs: ["visual_alignment_report", "kmp_screenshots"]
+    pipeline:
+      nodes:
+        - id: ui-visual-align
+          name: "UI视觉对齐节点"
+          skill: kmp-ui-visual-aligner-node
+          description: "单节点执行：Preview/截图入口补齐 → KMP截图生成 → 视觉评分/问题选择 → 最小UI修复 → 重跑对齐"
+
   - id: full-migration-android-to-arkts
     name: "安卓转ArkTS"
     icon: "🔧"
@@ -180,7 +197,7 @@ scenarios:
         - id: incremental-migrate
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "按scope_binding.json和feature_scope_selection.json限定范围增量迁移业务逻辑到KMP并编译构建产出hap"
+          description: "按scope_binding.json限定范围先实现薄逻辑+UI可运行闭环，编译通过后进行可选截图对齐，再补齐完整业务逻辑并构建产物"
         - id: validate
           name: "代码验证"
           skill: kmp-test-validator-team

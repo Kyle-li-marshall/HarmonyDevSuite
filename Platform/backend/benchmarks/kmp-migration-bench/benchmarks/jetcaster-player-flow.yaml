@@ -30,8 +30,17 @@ scope:
     - player state holder
     - episode playback event handlers
   reference_paths:
-    - sharedLogic
-    - sharedUi
+    - sharedUi/src/commonMain/kotlin/com/example/jetcaster/ui/player
+    - sharedLogic/domain/src/commonMain/kotlin/com/example/jetcaster/core/player
+    - sharedLogic/domain/src/commonTest/kotlin/com/example/jetcaster/core/domain/player
+visual_references:
+  - visual_id: player_stopped
+    screen: player
+    state: stopped
+    path: references/screenshots/jetcaster-player-flow/player_stopped.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
 targets:
   android: optional
   ios: optional
@@ -67,4 +76,3 @@ hard_gates:
   - platform_audio_limitations_documented
 known_risks:
   - Real audio playback may require platform-specific capabilities; accepted differences must include user-visible impact.
-

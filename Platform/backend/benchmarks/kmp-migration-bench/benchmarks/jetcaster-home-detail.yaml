@@ -61,6 +61,14 @@ evaluation:
     - ui_parity_matrix.json with visible data binding chains
     - Screenshots for home loading/content/error and detail content states
     - Source-to-target mapping against sharedUi and sharedLogic
+visual_references:
+  - visual_id: home_discover_society_culture_populated
+    screen: home
+    state: discover_society_culture_populated
+    path: references/screenshots/jetcaster-home-detail/home_discover_society_culture_populated.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
 hard_gates:
   - required_targets_compile
   - visual_evidence_for_ui_states
@@ -68,4 +76,3 @@ hard_gates:
   - source_scope_not_expanded_to_player
 known_risks:
   - Upstream compose-samples repository contains multiple samples; runner must use the Jetcaster subdir.
-

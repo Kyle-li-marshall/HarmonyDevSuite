@@ -95,6 +95,9 @@ class BenchmarkScoreService:
         ]
 
         run_dir.mkdir(parents=True, exist_ok=True)
+        if reference_dir.exists():
+            shutil.rmtree(reference_dir)
+            logs.append("Existing reference KMP repo removed before migration; it will be recloned for scoring")
 
         source_repo = ((benchmark.get("source") or {}).get("repo") or "").strip()
         if not source_repo:
@@ -111,21 +114,6 @@ class BenchmarkScoreService:
             )
         else:
             logs.append(f"Source repo already exists: {source_dir}")
-
-        reference_repo = ((benchmark.get("reference") or {}).get("repo") or "").strip()
-        if reference_repo:
-            if not reference_dir.exists():
-                logs.append(f"Cloning reference KMP repo: {reference_repo}")
-                subprocess.run(
-                    ["git", "clone", "--depth", "1", reference_repo, str(reference_dir)],
-                    check=True,
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    timeout=1800,
-                )
-            else:
-                logs.append(f"Reference KMP repo already exists: {reference_dir}")
 
         template = suite.get("default_target_template") or {}
         zip_path = Path(str(template.get("zip_path") or "")).expanduser()
@@ -159,14 +147,13 @@ class BenchmarkScoreService:
 
         logs.extend([
             f"Android source path: {task.android_project_path}",
-            f"Reference KMP path: {reference_dir if reference_repo else 'none'}",
+            "Reference KMP path: reserved for benchmark scoring only",
             f"KMP target path: {task.target_project_path}",
             f"Output path: {task.assets_output_path}",
         ])
         return logs, {
             "run_dir": str(run_dir),
             "source_dir": task.android_project_path,
-            "reference_dir": str(reference_dir) if reference_repo else "",
             "target_dir": task.target_project_path,
             "output_dir": task.assets_output_path,
         }
@@ -282,12 +269,17 @@ class BenchmarkScoreService:
 
     def _out_of_scope_terms(self, benchmark: dict[str, Any] | None) -> set[str]:
         scope = (benchmark or {}).get("scope") or {}
-        ignored = {"and", "the", "for", "from", "with", "full", "beyond", "migration", "dependencies", "dependency", "app"}
+        ignored = {
+            "and", "the", "for", "from", "with", "full", "beyond", "migration",
+            "dependencies", "dependency", "app", "in", "on", "of", "to", "or",
+            "if", "is", "are", "already", "unless", "scope", "reference",
+            "every", "platform",
+        }
         in_scope_terms = self._scope_terms(benchmark)
         terms: set[str] = set()
         for item in scope.get("out_of_scope") or []:
             for token in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,}", str(item).lower()):
-                if token not in ignored and token not in in_scope_terms:
+                if len(token) >= 3 and token not in ignored and token not in in_scope_terms:
                     terms.add(token)
         return terms
 
@@ -555,6 +547,440 @@ class BenchmarkScoreService:
             "known_differences": known_differences,
         }
 
+    def _target_text_corpus(self, target_root: Path) -> tuple[str, set[str]]:
+        texts: list[str] = []
+        rels: set[str] = set()
+        for rel in self._target_source_files(target_root):
+            path = target_root / rel
+            if not path.is_file():
+                continue
+            rels.add(rel)
+            texts.append(f"\n// FILE: {rel}\n")
+            texts.append(path.read_text(encoding="utf-8", errors="ignore"))
+        for path in sorted(target_root.rglob("*.xml")):
+            rel = path.relative_to(target_root).as_posix()
+            if "/build/test-results/" in f"/{rel}":
+                rels.add(rel)
+                texts.append(f"\n// FILE: {rel}\n")
+                texts.append(path.read_text(encoding="utf-8", errors="ignore"))
+        for path in sorted(target_root.rglob("*.hap")):
+            rels.add(path.relative_to(target_root).as_posix())
+        return "\n".join(texts), rels
+
+    def _feature_capability_definitions(self, benchmark: dict[str, Any] | None) -> list[dict[str, Any]]:
+        scope = (benchmark or {}).get("scope") or {}
+        haystack = " ".join([
+            str((benchmark or {}).get("id") or ""),
+            str(scope.get("name") or ""),
+            str(scope.get("description") or ""),
+            " ".join(str(item) for item in scope.get("in_scope") or []),
+            " ".join(str(item) for item in scope.get("entry_points") or []),
+        ]).lower()
+        if "topic" in haystack and "bookmark" in haystack:
+            return [
+                {
+                    "id": "topic_detail_display",
+                    "title": "Topic detail page displays selected topic content",
+                    "signals": ["TopicScreen", "TopicHeader", "TopicUiState", "topicId", "description"],
+                    "test_signals": ["TopicViewModelTest", "uiStateTopic_whenSuccess"],
+                    "reference_terms": ["TopicScreen", "TopicViewModel"],
+                },
+                {
+                    "id": "topic_follow_toggle",
+                    "title": "Topic follow/unfollow action updates topic state",
+                    "signals": ["followTopicToggle", "setTopicIdFollowed", "isFollowed"],
+                    "test_signals": ["uiStateTopic_whenFollowingTopic"],
+                    "reference_terms": ["followTopicToggle", "setTopicIdFollowed"],
+                },
+                {
+                    "id": "topic_news_feed",
+                    "title": "Topic page shows related news resources",
+                    "signals": ["NewsUiState", "UserNewsResource", "NewsResourceCard", "getNewsResources"],
+                    "test_signals": ["uiStateNews", "NewsUiState"],
+                    "reference_terms": ["NewsUiState", "UserNewsResource"],
+                },
+                {
+                    "id": "bookmark_toggle",
+                    "title": "News bookmark action updates saved state",
+                    "signals": ["bookmarkNews", "setNewsResourceBookmarked", "isSaved"],
+                    "test_signals": ["bookmarkIsRestored", "oneBookmark"],
+                    "reference_terms": ["setNewsResourceBookmarked", "bookmarkNews"],
+                },
+                {
+                    "id": "bookmarks_list_filtering",
+                    "title": "Bookmarks page lists only saved resources",
+                    "signals": ["BookmarksScreen", "BookmarksViewModel", "observeAllBookmarked", "LazyVerticalStaggeredGrid"],
+                    "test_signals": ["oneBookmark_showsInFeed", "stateIsInitiallyLoading"],
+                    "reference_terms": ["BookmarksScreen", "BookmarksViewModel"],
+                },
+                {
+                    "id": "remove_bookmark",
+                    "title": "Removing a bookmark updates the feed",
+                    "signals": ["removeFromSavedResources", "setNewsResourceBookmarked"],
+                    "test_signals": ["oneBookmark_whenRemoving_removesFromFeed"],
+                    "reference_terms": ["removeFromSavedResources"],
+                },
+                {
+                    "id": "undo_bookmark_removal",
+                    "title": "Undo snackbar restores removed bookmark",
+                    "signals": ["undoBookmarkRemoval", "shouldDisplayUndoBookmark", "SnackbarHost", "clearUndoState"],
+                    "test_signals": ["undoneBookmarkRemoval_bookmarkIsRestored"],
+                    "reference_terms": ["undoBookmarkRemoval", "shouldDisplayUndoBookmark"],
+                },
+                {
+                    "id": "bookmark_persistence",
+                    "title": "Bookmark state is persisted beyond in-memory UI state",
+                    "signals": ["DataStore", "Room", "database", "datastore", "SavedState"],
+                    "anti_signals": ["InMemoryUserDataRepository", "sample data", "MutableStateFlow(UserData"],
+                    "test_signals": ["persistence", "restart", "recreate"],
+                    "reference_terms": ["UserDataRepository", "DataStore"],
+                },
+                {
+                    "id": "loading_empty_error_states",
+                    "title": "Loading, empty, and error UI states are represented",
+                    "signals": ["Loading", "Error", "EmptyState", "LoadingState", "CircularProgressIndicator"],
+                    "test_signals": ["stateIsInitiallyLoading", "whenInitialized_thenShowLoading"],
+                    "reference_terms": ["Loading", "EmptyState"],
+                },
+                {
+                    "id": "harmony_packaging",
+                    "title": "HarmonyOS HAP package can be produced",
+                    "signals": [".hap"],
+                    "test_signals": [],
+                    "reference_terms": ["harmonyApp"],
+                    "artifact": "hap",
+                },
+            ]
+        return []
+
+    def _build_feature_capability_matrix(
+        self,
+        reference_root: Path | None,
+        target_root: Path,
+        benchmark: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        definitions = self._feature_capability_definitions(benchmark)
+        corpus, rels = self._target_text_corpus(target_root)
+        lower_corpus = corpus.lower()
+        items: list[dict[str, Any]] = []
+        total = 0
+        earned = 0
+        for definition in definitions:
+            weight = 10
+            total += weight
+            signals = definition.get("signals") or []
+            test_signals = definition.get("test_signals") or []
+            anti_signals = definition.get("anti_signals") or []
+            matched = [signal for signal in signals if signal.lower() in lower_corpus]
+            matched_tests = [signal for signal in test_signals if signal.lower() in lower_corpus]
+            matched_anti = [signal for signal in anti_signals if signal.lower() in lower_corpus]
+            artifact_ok = False
+            if definition.get("artifact") == "hap":
+                artifact_ok = any(rel.endswith(".hap") for rel in rels)
+                if artifact_ok:
+                    matched.append(".hap")
+            signal_ratio = (len(matched) / len(signals)) if signals else 0
+            test_bonus = bool(matched_tests)
+            if artifact_ok or (signal_ratio >= 0.75 and test_bonus and not matched_anti):
+                status = "match"
+                score = weight
+            elif signal_ratio >= 0.5 or (signal_ratio >= 0.35 and test_bonus):
+                status = "partial"
+                score = round(weight * 0.6)
+            elif signal_ratio > 0 or test_bonus:
+                status = "weak"
+                score = round(weight * 0.3)
+            else:
+                status = "missing"
+                score = 0
+            if matched_anti and status in {"match", "partial"}:
+                status = "partial"
+                score = min(score, round(weight * 0.5))
+            earned += score
+            items.append({
+                "id": definition["id"],
+                "title": definition["title"],
+                "weight": weight,
+                "score": score,
+                "status": status,
+                "matched_signals": matched,
+                "matched_test_signals": matched_tests,
+                "limiting_signals": matched_anti,
+                "missing_signals": [signal for signal in signals if signal not in matched],
+                "reference_terms": definition.get("reference_terms") or [],
+                "reference_usage": "behavior_oracle_only",
+            })
+        score = round((earned / total) * 100) if total else None
+        status = (
+            "match" if score is not None and score >= 85
+            else "partial" if score is not None and score >= 60
+            else "fail" if score is not None
+            else "missing"
+        )
+        return {
+            "schema_version": 1,
+            "generated_by": "benchmark-artifact-normalize",
+            "benchmark_id": (benchmark or {}).get("id"),
+            "mode": "feature_capability",
+            "reference_root": str(reference_root) if reference_root else None,
+            "reference_policy": "Reference is used as a behavior oracle; target structure is not required to match reference file layout.",
+            "summary": {
+                "score": score,
+                "earned": earned,
+                "total": total,
+                "items": len(items),
+                "matched": sum(1 for item in items if item["status"] == "match"),
+                "partial": sum(1 for item in items if item["status"] == "partial"),
+                "weak": sum(1 for item in items if item["status"] == "weak"),
+                "missing": sum(1 for item in items if item["status"] == "missing"),
+                "status": status,
+            },
+            "items": items,
+            "known_differences": [
+                {
+                    "id": f"{item['id']}_not_complete",
+                    "severity": "medium" if item["status"] in {"partial", "weak"} else "high",
+                    "impact": item["title"],
+                    "evidence": item["matched_signals"] or item["matched_test_signals"] or "missing",
+                }
+                for item in items
+                if item["status"] != "match"
+            ],
+        }
+
+    def _sample_files(
+        self,
+        root: Path | None,
+        rel_candidates: list[str],
+        max_chars: int = 4000,
+    ) -> list[dict[str, str]]:
+        if not root or not root.exists():
+            return []
+        samples: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for rel in rel_candidates:
+            path = root / rel
+            if not path.is_file() or rel in seen:
+                continue
+            seen.add(rel)
+            samples.append({
+                "path": rel,
+                "excerpt": path.read_text(encoding="utf-8", errors="ignore")[:max_chars],
+            })
+        return samples
+
+    def _select_reference_samples(self, reference_root: Path | None, benchmark: dict[str, Any] | None) -> list[dict[str, str]]:
+        if not reference_root or not reference_root.exists():
+            return []
+        terms = self._scope_terms(benchmark)
+        priority = ["topic", "bookmark", "userdata", "repository", "screen", "viewmodel", "navigation"]
+        candidates: list[str] = []
+        for path in sorted(reference_root.rglob("*.kt")):
+            if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
+                continue
+            rel = path.relative_to(reference_root).as_posix()
+            lower = rel.lower()
+            if any(item in lower for item in priority):
+                candidates.append(rel)
+            elif len(candidates) < 12:
+                text = path.read_text(encoding="utf-8", errors="ignore")[:12000].lower()
+                if terms and any(term in text or term in lower for term in terms):
+                    candidates.append(rel)
+            if len(candidates) >= 18:
+                break
+        return self._sample_files(reference_root, candidates[:18], max_chars=3000)
+
+    def _select_platform_actual_samples(
+        self,
+        root: Path | None,
+        platform_terms: list[str],
+        limit: int = 18,
+        extensions: tuple[str, ...] = (".kt",),
+    ) -> list[dict[str, str]]:
+        if not root or not root.exists():
+            return []
+        candidates: list[str] = []
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
+                continue
+            if path.suffix.lower() not in extensions:
+                continue
+            rel = path.relative_to(root).as_posix()
+            lower = rel.lower()
+            if any(term in lower for term in platform_terms):
+                candidates.append(rel)
+            if len(candidates) >= limit:
+                break
+        return self._sample_files(root, candidates, max_chars=3000)
+
+    def _build_evidence_pack(
+        self,
+        task: TaskExecution,
+        android_root: Path,
+        reference_root: Path | None,
+        target_root: Path,
+        benchmark: dict[str, Any] | None,
+        static_evidence: dict[str, Any],
+    ) -> dict[str, Any]:
+        target_files = self._target_source_files(target_root)
+        target_priority = [
+            rel for rel in target_files
+            if any(term in rel.lower() for term in ["topic", "bookmark", "repository", "appcontainer", "app.kt", "navigator"])
+        ][:24]
+        common_main_files = [
+            rel for rel in target_files
+            if "/commonmain/" in f"/{rel.lower()}/"
+        ]
+        ohos_target_files = [
+            rel for rel in target_files
+            if any(term in rel.lower() for term in ["/ohosmain/", "/harmony", "harmonyapp/"])
+        ]
+        ohos_target_extensions = {".kt", ".kts", ".ets", ".ts", ".js", ".json5", ".json", ".xml"}
+        ohos_generated_dirs = {"build", ".hvigor", "oh_modules", ".idea", ".cxx", ".gradle", "node_modules"}
+        ohos_app_files = [
+            path.relative_to(target_root).as_posix()
+            for path in sorted(target_root.rglob("*"))
+            if path.is_file()
+            and path.suffix.lower() in ohos_target_extensions
+            and any(term in path.relative_to(target_root).as_posix().lower() for term in [
+                "harmonyapp",
+                "/ohosmain/",
+                "/ets/",
+                "/arkts/",
+                "module.json5",
+                "app.json5",
+            ])
+            and not any(part in ohos_generated_dirs for part in path.parts)
+        ]
+        ohos_target_files = list(dict.fromkeys([*ohos_target_files, *ohos_app_files]))
+        ohos_target_files.sort(key=lambda rel: (
+            0 if rel.endswith(".ets") else
+            1 if "/ohosMain/" in rel or "/ohosmain/" in rel.lower() else
+            2 if rel.endswith((".json5", ".xml")) else
+            3,
+            rel,
+        ))
+        if not ohos_target_files:
+            ohos_target_files = [
+                path.relative_to(target_root).as_posix()
+                for path in sorted(target_root.rglob("*"))
+                if path.is_file()
+                and path.suffix.lower() in ohos_target_extensions
+                and any(term in path.relative_to(target_root).as_posix().lower() for term in ["harmonyapp", "ohos"])
+                and not any(part in ohos_generated_dirs for part in path.parts)
+            ][:80]
+        source_priority = [
+            rel for rel in self._source_main_files(android_root)
+            if any(term in rel.lower() for term in ["topic", "bookmark", "userdata", "repository", "screen", "viewmodel"])
+        ][:24]
+        build_outputs_by_target = self._collect_build_outputs_by_target(target_root)
+        return {
+            "schema_version": 1,
+            "generated_by": "benchmark-artifact-normalize",
+            "review_mode": "ai_semantic_prd_reference_review",
+            "task": {
+                "id": task.id,
+                "scenario_id": task.scenario_id,
+                "android_project_path": task.android_project_path,
+                "target_project_path": str(target_root),
+            },
+            "benchmark": benchmark or {},
+            "review_policy": {
+                "primary_goal": "Score HarmonyOS/OHOS-side user-visible effectiveness for the generated KMP project.",
+                "common_main_policy": "commonMain shared business logic must preserve PRD/source/reference behavior because HarmonyOS consumes this logic through the OHOS target.",
+                "ohos_actual_policy": "When the paired reference KMP project has no HarmonyOS/OHOS target, evaluate generated ohosMain, Harmony-specific actual implementations, and ArkTS/ETS app code against source Android behavior plus reference Android/iOS/native actual behavior. Do not mark OHOS behavior unscored just because the reference lacks an OHOS target.",
+                "reference_usage": "Use the reference KMP project as behavior and platform-strategy oracle. Do not require identical package, module, file, or symbol structure.",
+                "static_checks_are_auxiliary": True,
+                "must_penalize": [
+                    "stub or sample-only data replacing required behavior",
+                    "missing persistence for state required by PRD",
+                    "commonMain logic that diverges from source/reference behavior",
+                    "ohosMain or ETS/ArkTS behavior that is weaker than comparable source/reference Android/iOS/native behavior without an explicit accepted blocker",
+                    "missing build/runtime evidence for required targets",
+                    "UI states or interactions absent despite compiling",
+                    "tests that do not cover the PRD behavior they claim",
+                ],
+            },
+            "static_evidence": static_evidence,
+            "artifacts": {
+                "build_outputs_by_target": build_outputs_by_target,
+                "hap_files": [
+                    path.relative_to(target_root).as_posix()
+                    for path in sorted(target_root.rglob("*.hap"))
+                ],
+                "test_result_files": [
+                    path.relative_to(target_root).as_posix()
+                    for path in sorted(target_root.rglob("TEST-*.xml"))
+                    if "/build/test-results/" in f"/{path.relative_to(target_root).as_posix()}"
+                ][:80],
+            },
+            "target": {
+                "source_files": target_files[:240],
+                "key_file_excerpts": self._sample_files(target_root, target_priority, max_chars=3500),
+                "common_main_files": common_main_files[:120],
+                "ohos_or_harmony_files": ohos_target_files[:120],
+                "ohos_or_harmony_excerpts": self._sample_files(target_root, ohos_target_files[:20], max_chars=3000),
+            },
+            "source": {
+                "root": str(android_root),
+                "key_file_excerpts": self._sample_files(android_root, source_priority, max_chars=2500),
+            },
+            "reference": {
+                "root": str(reference_root) if reference_root else None,
+                "key_file_excerpts": self._select_reference_samples(reference_root, benchmark),
+                "android_actual_excerpts": self._select_platform_actual_samples(reference_root, ["androidmain", "/android/", ".android."], limit=16),
+                "ios_or_native_actual_excerpts": self._select_platform_actual_samples(reference_root, ["iosmain", "nativemain", "/ios/", "/native/"], limit=16),
+                "ohos_target_available": bool(reference_root and any("ohos" in path.as_posix().lower() for path in reference_root.rglob("*.kt"))),
+            },
+            "expected_ai_report_schema": {
+                "overall_score": "integer 0..100",
+                "status": "PASS|PARTIAL|FAIL|INVALID",
+                "feature_scores": [
+                    {
+                        "id": "string",
+                        "title": "string",
+                        "score": "integer 0..10",
+                        "status": "match|partial|missing|not_applicable",
+                        "evidence": ["file paths or artifact references"],
+                        "reason": "string",
+                    }
+                ],
+                "reference_behavior_assessment": "string",
+                "harmony_assessment": "string",
+                "top_gaps": ["string"],
+                "recommended_fixes": ["string"],
+            },
+        }
+
+    def _build_ai_review_prompt(self, evidence_pack_path: Path, report_schema_path: Path | None = None) -> str:
+        schema_note = f"\nSchema file: `{report_schema_path}`" if report_schema_path else ""
+        return "\n".join([
+            "# AI Benchmark Review Prompt",
+            "",
+            "You are evaluating an Android-to-KMP migration benchmark.",
+            "",
+            "Use the evidence pack as the source of truth:",
+            f"- Evidence pack: `{evidence_pack_path}`",
+            schema_note.strip(),
+            "",
+            "Primary scoring policy:",
+            "- Score HarmonyOS/OHOS-side user-visible effectiveness first.",
+            "- Score by PRD/benchmark feature behavior and generated app effectiveness.",
+            "- commonMain shared business logic must align with PRD, source Android, and reference behavior because the HarmonyOS target consumes it.",
+            "- If the reference project has no HarmonyOS/OHOS target, evaluate generated ohosMain/Harmony actual implementations and ArkTS/ETS app code against source Android behavior plus reference Android/iOS/native actual behavior.",
+            "- Use the reference KMP project as a behavior oracle and implementation comparison aid.",
+            "- Do not require identical package, module, file, or symbol structure.",
+            "- Treat deterministic static matrices as auxiliary evidence, not final truth.",
+            "- Penalize sample-only or in-memory stubs when the PRD requires persistent behavior.",
+            "- Penalize commonMain divergence or weaker OHOS actual/ArkTS/ETS behavior unless the evidence pack documents an accepted blocker.",
+            "- Every score must cite evidence from target files, tests, build artifacts, source, or reference excerpts.",
+            "",
+            "Required output:",
+            "- `evaluation-report.json` following the `expected_ai_report_schema` in the evidence pack.",
+            "- `evaluation-summary.md` with concise findings, score breakdown, top gaps, and next fixes.",
+            "",
+        ])
+
     def _reference_root_for_task(self, task: TaskExecution, benchmark: dict[str, Any] | None = None) -> Path | None:
         if not benchmark or not ((benchmark.get("reference") or {}).get("repo")):
             return None
@@ -566,6 +992,29 @@ class BenchmarkScoreService:
         if candidate.exists():
             return candidate
         return None
+
+    def _ensure_reference_root_for_scoring(self, task: TaskExecution, benchmark: dict[str, Any] | None = None) -> Path | None:
+        """Materialize the paired KMP reference only after migration has finished."""
+        reference_repo = ((benchmark or {}).get("reference") or {}).get("repo")
+        if not reference_repo:
+            return None
+        try:
+            android_root = Path(task.android_project_path).expanduser().resolve()
+        except Exception:
+            return None
+        reference_root = android_root.parent / "reference"
+        if reference_root.exists():
+            return reference_root
+        reference_root.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["git", "clone", "--depth", "1", str(reference_repo).strip(), str(reference_root)],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=1800,
+        )
+        return reference_root
 
     def _benchmark_source_root(self, android_root: Path, benchmark: dict[str, Any] | None) -> Path:
         subdir = str(((benchmark or {}).get("source") or {}).get("subdir") or "").strip()
@@ -616,10 +1065,12 @@ class BenchmarkScoreService:
             "required_target_outputs_missing": "必需 target 产物缺失",
             "functional_parity_evidence_missing": "功能还原证据缺失",
             "functional_code_parity_partial": "功能代码还原不完整",
+            "feature_capability_partial": "PRD 功能点未完整达成",
             "ui_parity_evidence_missing": "UI 还原证据缺失",
             "ui_code_parity_partial": "UI 代码还原不完整",
             "reference_alignment_missing": "KMP 参考仓对齐证据缺失",
             "reference_alignment_partial": "KMP 参考仓对齐不完整",
+            "reference_behavior_partial": "参考实现行为对照未完整达成",
             "common_main_platform_pollution": "commonMain 存在平台污染",
         }
         return f"{labels.get(failure_id, failure_id)} ({failure_id})"
@@ -757,7 +1208,7 @@ class BenchmarkScoreService:
         prompt_config = self._parse_custom_prompt(task.custom_prompt)
         suite_path = Path(prompt_config.get("benchmark_suite_path") or self._default_suite_path()).expanduser()
         benchmark, _benchmark_path = self._resolve_benchmark(suite_path, prompt_config.get("benchmark_id"))
-        reference_root = self._reference_root_for_task(task, benchmark)
+        reference_root = self._ensure_reference_root_for_scoring(task, benchmark)
         android_root = self._benchmark_source_root(android_root, benchmark)
 
         a2c_root = target_root / ".a2c" / "kmp-migration"
@@ -771,20 +1222,51 @@ class BenchmarkScoreService:
         ui_code_parity = self._build_ui_code_parity(android_root, target_root, benchmark)
         functional_code_parity = self._build_functional_code_parity(android_root, target_root, benchmark)
         reference_alignment = self._build_reference_alignment(reference_root, target_root, benchmark)
+        feature_capability = self._build_feature_capability_matrix(reference_root, target_root, benchmark)
         build_outputs_by_target = self._collect_build_outputs_by_target(target_root)
 
         source_mapping_path = a2c_root / "source_to_target_mapping.json"
         ui_code_parity_path = evaluation_dir / "ui_code_parity_matrix.json"
         functional_code_parity_path = evaluation_dir / "functional_code_parity_matrix.json"
         reference_alignment_path = evaluation_dir / "reference_alignment_matrix.json"
+        feature_capability_path = evaluation_dir / "feature_capability_matrix.json"
+        evidence_pack_path = evaluation_dir / "evidence-pack.json"
         functional_report_path = reports_dir / "functional-parity-report.md"
         fidelity_path = phase3_dir / "fidelity-auditor.md"
         migration_report_path = reports_dir / "migration-report.md"
+        ai_review_prompt_path = reports_dir / "ai-review-prompt.md"
 
         source_mapping_path.write_text(json.dumps(source_mapping, ensure_ascii=False, indent=2), encoding="utf-8")
         ui_code_parity_path.write_text(json.dumps(ui_code_parity, ensure_ascii=False, indent=2), encoding="utf-8")
         functional_code_parity_path.write_text(json.dumps(functional_code_parity, ensure_ascii=False, indent=2), encoding="utf-8")
         reference_alignment_path.write_text(json.dumps(reference_alignment, ensure_ascii=False, indent=2), encoding="utf-8")
+        feature_capability_path.write_text(json.dumps(feature_capability, ensure_ascii=False, indent=2), encoding="utf-8")
+        evidence_pack = self._build_evidence_pack(
+            task=task,
+            android_root=android_root,
+            reference_root=reference_root,
+            target_root=target_root,
+            benchmark=benchmark,
+            static_evidence={
+                "source_to_target_mapping_path": source_mapping_path.relative_to(target_root).as_posix(),
+                "ui_code_parity_path": ui_code_parity_path.relative_to(target_root).as_posix(),
+                "functional_code_parity_path": functional_code_parity_path.relative_to(target_root).as_posix(),
+                "reference_structure_alignment_path": reference_alignment_path.relative_to(target_root).as_posix(),
+                "feature_capability_path": feature_capability_path.relative_to(target_root).as_posix(),
+                "feature_capability_summary": feature_capability.get("summary"),
+                "ui_code_parity_summary": ui_code_parity.get("summary"),
+                "reference_structure_alignment_summary": reference_alignment.get("summary"),
+            },
+        )
+        evidence_pack_path.write_text(json.dumps(evidence_pack, ensure_ascii=False, indent=2), encoding="utf-8")
+        schema_path = Path(__file__).resolve().parent.parent / "benchmarks" / "kmp-migration-bench" / "templates" / "evaluation-report.schema.json"
+        ai_review_prompt_path.write_text(
+            self._build_ai_review_prompt(
+                evidence_pack_path.relative_to(target_root),
+                schema_path if schema_path.is_file() else None,
+            ),
+            encoding="utf-8",
+        )
 
         target_files = self._target_source_files(target_root)
         known_difference_lines = [
@@ -802,6 +1284,9 @@ class BenchmarkScoreService:
             f"- UI 代码还原矩阵: `.a2c/kmp-migration/evaluation/ui_code_parity_matrix.json`",
             f"- 功能代码还原矩阵: `.a2c/kmp-migration/evaluation/functional_code_parity_matrix.json`",
             f"- KMP 参考仓对齐矩阵: `.a2c/kmp-migration/evaluation/reference_alignment_matrix.json`",
+            f"- PRD 功能点能力矩阵: `.a2c/kmp-migration/evaluation/feature_capability_matrix.json`",
+            f"- AI 评审证据包: `.a2c/kmp-migration/evaluation/evidence-pack.json`",
+            f"- AI 评审提示: `.a2c/kmp-migration/reports/ai-review-prompt.md`",
             f"- 目标 Kotlin 文件数: `{len(target_files)}`",
             f"- Android 产物数: `{len(build_outputs_by_target.get('android') or [])}`",
             f"- HarmonyOS 产物数: `{len(build_outputs_by_target.get('harmonyos') or [])}`",
@@ -809,6 +1294,8 @@ class BenchmarkScoreService:
             f"- UI 代码还原状态: `{self._zh_status(ui_code_parity['summary']['status'])}`",
             f"- 功能得分: `{functional_code_parity['summary']['score']}`",
             f"- 功能状态: `{self._zh_status(functional_code_parity['summary']['status'])}`",
+            f"- PRD 功能点得分: `{feature_capability['summary']['score']}`",
+            f"- PRD 功能点状态: `{self._zh_status(feature_capability['summary']['status'])}`",
             f"- KMP 参考仓对齐得分: `{reference_alignment['summary']['score']}`",
             f"- KMP 参考仓对齐状态: `{self._zh_status(reference_alignment['summary']['status'])}`",
             "",
@@ -858,11 +1345,15 @@ class BenchmarkScoreService:
             f"UI code parity: {ui_code_parity_path.relative_to(target_root).as_posix()}",
             f"Functional code parity: {functional_code_parity_path.relative_to(target_root).as_posix()}",
             f"Reference alignment: {reference_alignment_path.relative_to(target_root).as_posix()}",
+            f"Feature capability: {feature_capability_path.relative_to(target_root).as_posix()}",
+            f"Evidence pack: {evidence_pack_path.relative_to(target_root).as_posix()}",
+            f"AI review prompt: {ai_review_prompt_path.relative_to(target_root).as_posix()}",
             f"Functional parity report: {functional_report_path.relative_to(target_root).as_posix()}",
             f"Fidelity auditor report: {fidelity_path.relative_to(target_root).as_posix()}",
             f"Source mappings: {source_mapping['summary']['mapped']} mapped, {source_mapping['summary']['missing']} missing",
             f"UI code parity: {ui_code_parity['summary']['status']}",
             f"Functional score: {functional_code_parity['summary']['score']} ({functional_code_parity['summary']['status']})",
+            f"Feature capability score: {feature_capability['summary']['score']} ({feature_capability['summary']['status']})",
             f"Reference alignment score: {reference_alignment['summary']['score']} ({reference_alignment['summary']['status']})",
         ]
         return logs, str(a2c_root)
@@ -963,6 +1454,25 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
+    def _feature_capability(self, target_root: Path) -> tuple[int | None, str | None, int, str | None]:
+        rel = self._find_evidence_file(target_root, {"feature_capability_matrix.json"})
+        if not rel:
+            return None, None, 0, None
+        path = target_root / rel
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return 0, "unreadable", 0, rel
+        summary = data.get("summary") or {}
+        known_differences = data.get("known_differences") or []
+        raw_score = summary.get("score")
+        try:
+            score = int(raw_score)
+        except Exception:
+            score = None
+        status = str(summary.get("status") or "").strip() or None
+        return score, status, len(known_differences), rel
+
     def _ui_evidence_required(self, benchmark: dict[str, Any] | None) -> bool:
         if not benchmark:
             return False
@@ -973,6 +1483,7 @@ class BenchmarkScoreService:
     def _has_functional_evidence(self, target_root: Path) -> tuple[bool, str | None]:
         evidence = self._find_evidence_file(target_root, {
             "functional_code_parity_matrix.json",
+            "feature_capability_matrix.json",
             "functional-parity-report.md",
             "functional_parity_matrix.json",
             "logic_behavior_contract.json",
@@ -1010,7 +1521,9 @@ class BenchmarkScoreService:
                 continue
             for path in sorted(root.rglob("*.kt")):
                 text = path.read_text(encoding="utf-8", errors="ignore")
-                if regex.search(text):
+                code_text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+                code_text = re.sub(r'"""[\s\S]*?"""', '""""""', code_text)
+                if regex.search(code_text):
                     findings.append(path.relative_to(target_root).as_posix())
                     if len(findings) >= 50:
                         return findings
@@ -1043,9 +1556,10 @@ class BenchmarkScoreService:
         if not checks["functional_evidence_found"]:
             score = min(score - 15, 79)
             failures.append("functional_parity_evidence_missing")
-        if checks.get("functional_code_parity_status") in {"partial", "different", "missing", "unreadable", "fail"}:
+        functional_status = checks.get("feature_capability_status") or checks.get("functional_code_parity_status")
+        if functional_status in {"partial", "different", "missing", "unreadable", "fail"}:
             score = min(score - 15, 84)
-            failures.append("functional_code_parity_partial")
+            failures.append("feature_capability_partial" if checks.get("feature_capability_status") else "functional_code_parity_partial")
         if checks["ui_evidence_required"] and not checks["ui_evidence_found"]:
             score = min(score - 15, 79)
             failures.append("ui_parity_evidence_missing")
@@ -1057,7 +1571,7 @@ class BenchmarkScoreService:
             failures.append("reference_alignment_missing")
         if checks.get("reference_alignment_status") in {"partial", "different", "missing", "unreadable", "fail"}:
             score = min(score - 10, 84)
-            failures.append("reference_alignment_partial")
+            failures.append("reference_behavior_partial" if checks.get("feature_capability_status") else "reference_alignment_partial")
         if checks["common_main_platform_pollution"]:
             score = min(score - 25, 59)
             failures.append("common_main_platform_pollution")
@@ -1111,7 +1625,12 @@ class BenchmarkScoreService:
         ui_code_parity_status, ui_code_parity_known_differences, ui_code_parity_path = self._ui_code_parity_status(target_root)
         functional_score, functional_code_parity_status, functional_code_parity_known_differences, functional_code_parity_path = self._functional_code_parity(target_root)
         reference_alignment_score, reference_alignment_status, reference_alignment_known_differences, reference_alignment_path = self._reference_alignment(target_root)
+        feature_capability_score, feature_capability_status, feature_capability_known_differences, feature_capability_path = self._feature_capability(target_root)
+        effective_functional_score = feature_capability_score if feature_capability_score is not None else functional_score
+        effective_functional_status = feature_capability_status or functional_code_parity_status
         functional_report_path = self._find_evidence_file(target_root, {"functional-parity-report.md"})
+        evidence_pack_path = self._find_evidence_file(target_root, {"evidence-pack.json"})
+        ai_review_prompt_path = self._find_evidence_file(target_root, {"ai-review-prompt.md"})
         functional_evidence_found, functional_evidence_path = self._has_functional_evidence(target_root)
 
         checks = {
@@ -1129,14 +1648,23 @@ class BenchmarkScoreService:
             "missing_required_targets": missing_required_targets,
             "functional_evidence_found": functional_evidence_found,
             "functional_evidence_path": functional_evidence_path,
-            "functional_score": functional_score,
+            "functional_score": effective_functional_score,
+            "functional_code_parity_score": functional_score,
             "functional_code_parity_status": functional_code_parity_status,
             "functional_code_parity_known_differences": functional_code_parity_known_differences,
             "functional_code_parity_path": functional_code_parity_path,
+            "feature_capability_score": feature_capability_score,
+            "feature_capability_status": feature_capability_status,
+            "feature_capability_known_differences": feature_capability_known_differences,
+            "feature_capability_path": feature_capability_path,
             "functional_report_path": functional_report_path,
+            "evidence_pack_path": evidence_pack_path,
+            "ai_review_prompt_path": ai_review_prompt_path,
             "reference_required": bool((benchmark or {}).get("reference", {}).get("repo")),
-            "reference_alignment_score": reference_alignment_score,
-            "reference_alignment_status": reference_alignment_status,
+            "reference_alignment_score": feature_capability_score if feature_capability_score is not None else reference_alignment_score,
+            "reference_alignment_status": feature_capability_status or reference_alignment_status,
+            "reference_structure_alignment_score": reference_alignment_score,
+            "reference_structure_alignment_status": reference_alignment_status,
             "reference_alignment_known_differences": reference_alignment_known_differences,
             "reference_alignment_path": reference_alignment_path,
             "ui_evidence_required": self._ui_evidence_required(benchmark),
@@ -1151,6 +1679,9 @@ class BenchmarkScoreService:
 
         report = {
             "schema_version": 1,
+            "scoring_mode": "static_fallback",
+            "preferred_scoring_mode": "ai_semantic_prd_reference_review",
+            "note": "Static fallback score is auxiliary. Preferred final evaluation should be generated by AI from evidence-pack.json and validated against the report schema.",
             "task_id": task.id,
             "scenario_id": task.scenario_id,
             "benchmark_suite_path": str(suite_path),
@@ -1164,13 +1695,19 @@ class BenchmarkScoreService:
             "status": status,
             "failures": failures,
             "dimension_scores": {
-                "functional": functional_score,
-                "reference_alignment": reference_alignment_score,
+                "functional": effective_functional_score,
+                "reference_behavior": feature_capability_score,
+                "reference_structure_alignment": reference_alignment_score,
                 "ui_code": 100 if ui_code_parity_status == "match" else 80 if ui_code_parity_status == "partial" else None,
                 "target_outputs": 100 if not missing_required_targets else 0,
                 "build_outputs": 100 if build_outputs else 0,
             },
             "checks": checks,
+            "artifacts": {
+                "evidence_pack": evidence_pack_path or "",
+                "ai_review_prompt": ai_review_prompt_path or "",
+                "static_evaluation_report": "test_pipeline_outputs/{}/benchmark_score/evaluation-report.json".format(task.id),
+            },
             "suite_error": suite_error,
             "created_at": datetime.now().isoformat(),
         }
@@ -1198,10 +1735,13 @@ class BenchmarkScoreService:
             "",
             f"- 任务: `{report.get('task_id')}`",
             f"- Benchmark: `{report.get('benchmark_id')}`",
+            f"- 评分模式: `{report.get('scoring_mode')}`",
+            f"- 推荐评分模式: `{report.get('preferred_scoring_mode')}`",
             f"- 总状态: `{self._zh_status(report.get('status'))}`",
             f"- 总分: `{report.get('score')}`",
             f"- 功能得分: `{dimension_scores.get('functional') if dimension_scores.get('functional') is not None else '缺失'}`",
-            f"- KMP 参考仓对齐得分: `{dimension_scores.get('reference_alignment') if dimension_scores.get('reference_alignment') is not None else '缺失'}`",
+            f"- 参考行为功能点得分: `{dimension_scores.get('reference_behavior') if dimension_scores.get('reference_behavior') is not None else '缺失'}`",
+            f"- 参考结构辅助得分: `{dimension_scores.get('reference_structure_alignment') if dimension_scores.get('reference_structure_alignment') is not None else '缺失'}`",
             f"- UI 代码还原得分: `{dimension_scores.get('ui_code') if dimension_scores.get('ui_code') is not None else '缺失'}`",
             f"- 目标产物得分: `{dimension_scores.get('target_outputs')}`",
             f"- 失败项: `{failure_text}`",
@@ -1212,10 +1752,14 @@ class BenchmarkScoreService:
             f"- 缺失必需 target: `{', '.join(missing_targets) if missing_targets else '无'}`",
             f"- 功能还原证据: `{checks.get('functional_evidence_path') or '缺失'}`",
             f"- 功能还原报告: `{checks.get('functional_report_path') or '缺失'}`",
-            f"- 功能代码还原状态: `{self._zh_status(checks.get('functional_code_parity_status') or 'not_applicable')}`",
-            f"- 功能代码已知差异数: `{checks.get('functional_code_parity_known_differences') or 0}`",
-            f"- KMP 参考仓对齐矩阵: `{checks.get('reference_alignment_path') or '缺失'}`",
-            f"- KMP 参考仓对齐状态: `{self._zh_status(checks.get('reference_alignment_status') or 'not_applicable')}`",
+            f"- PRD 功能点矩阵: `{checks.get('feature_capability_path') or '缺失'}`",
+            f"- AI 评审证据包: `{checks.get('evidence_pack_path') or '缺失'}`",
+            f"- AI 评审提示: `{checks.get('ai_review_prompt_path') or '缺失'}`",
+            f"- PRD 功能点状态: `{self._zh_status(checks.get('feature_capability_status') or 'not_applicable')}`",
+            f"- 旧版功能代码结构状态: `{self._zh_status(checks.get('functional_code_parity_status') or 'not_applicable')}`",
+            f"- 旧版功能代码结构差异数: `{checks.get('functional_code_parity_known_differences') or 0}`",
+            f"- KMP 参考结构矩阵: `{checks.get('reference_alignment_path') or '缺失'}`",
+            f"- KMP 参考结构状态: `{self._zh_status(checks.get('reference_structure_alignment_status') or 'not_applicable')}`",
             f"- KMP 参考仓已知差异数: `{checks.get('reference_alignment_known_differences') or 0}`",
             f"- UI 还原证据: `{', '.join(checks.get('ui_evidence_paths') or []) or '缺失'}`",
             f"- UI 代码还原状态: `{self._zh_status(checks.get('ui_code_parity_status') or 'not_applicable')}`",

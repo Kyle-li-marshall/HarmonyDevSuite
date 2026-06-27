@@ -38,13 +38,17 @@ const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
-const canResumeFromFailed = computed(() => liveStatus.value === 'failed' && task.value?.pipeline.nodes.some(node => node.status === 'failed' || node.sub_nodes.some(subNode => subNode.status === 'failed')))
+const canResumeFromFailed = computed(() => {
+  if (liveStatus.value !== 'failed') return false
+  const resumable = new Set(['failed', 'pending', 'in_progress'])
+  return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status) || node.sub_nodes.some(subNode => resumable.has(subNode.status)))
+})
 const artifactsByNode = ref<Record<string, TaskArtifact[]>>({})
 const artifactsLoading = ref(false)
 const ARTIFACT_PREVIEW_LIMIT = 8
 const artifactPreviewLoading = ref(false)
 const artifactPreviewError = ref('')
-const artifactPreviewKind = ref<'markdown' | 'json' | 'text' | 'frame'>('text')
+const artifactPreviewKind = ref<'markdown' | 'json' | 'text' | 'frame' | 'image'>('text')
 const artifactPreviewContent = ref('')
 const artifactPreviewHtml = ref('')
 const artifactPreviewUrl = ref('')
@@ -520,8 +524,9 @@ function startArtifactPaneResize(event: MouseEvent) {
 function isArtifactPreviewable(artifact: TaskArtifact) {
   if (artifact.is_directory) return false
   const name = artifact.name.toLowerCase()
+  if (artifact.type === 'image') return true
   if (artifact.is_text || artifact.type === 'data' || artifact.type === 'report') return true
-  return name.endsWith('.pdf') || name.endsWith('.html') || name.endsWith('.htm')
+  return name.endsWith('.pdf') || name.endsWith('.html') || name.endsWith('.htm') || /\.(png|jpe?g|webp)$/i.test(name)
 }
 
 function artifactOriginLabel(artifact: TaskArtifact) {
@@ -541,6 +546,7 @@ function artifactTypeLabel(artifact: TaskArtifact) {
     text: 'TEXT',
     data: 'DATA',
     report: 'REPORT',
+    image: 'IMAGE',
     file: 'FILE',
   }
   return labels[artifact.type] || 'FILE'
@@ -594,6 +600,12 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
   }
 
   const lowerName = artifact.name.toLowerCase()
+  if (artifact.type === 'image' || /\.(png|jpe?g|webp)$/i.test(lowerName)) {
+    artifactPreviewKind.value = 'image'
+    artifactPreviewLoading.value = false
+    return
+  }
+
   if (lowerName.endsWith('.pdf') || lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
     artifactPreviewKind.value = 'frame'
     artifactPreviewLoading.value = false
@@ -1114,6 +1126,16 @@ const statusBadgeStyle = computed(() => {
                 class="artifact-inline-frame"
                 :src="artifactPreviewUrl"
               ></iframe>
+              <div
+                v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'image'"
+                class="artifact-image-stage"
+              >
+                <img
+                  class="artifact-inline-image"
+                  :src="artifactPreviewUrl"
+                  :alt="selectedArtifact.name"
+                />
+              </div>
               <article
                 v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'markdown'"
                 class="artifact-markdown-body"
@@ -2087,6 +2109,35 @@ const statusBadgeStyle = computed(() => {
   width: 100%;
   border: 0;
   background: white;
+}
+
+.artifact-image-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 18px;
+  background:
+    linear-gradient(45deg, #f1f5f9 25%, transparent 25%),
+    linear-gradient(-45deg, #f1f5f9 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #f1f5f9 75%),
+    linear-gradient(-45deg, transparent 75%, #f1f5f9 75%);
+  background-color: #ffffff;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-size: 20px 20px;
+}
+
+.artifact-inline-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: white;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
 }
 
 .artifact-binary-title {

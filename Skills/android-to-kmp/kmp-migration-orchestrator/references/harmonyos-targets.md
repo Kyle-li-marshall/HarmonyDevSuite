@@ -47,9 +47,14 @@ For HarmonyOS/OpenHarmony targets:
 - Classify `ohosArm64()`, `ohosX64()`, and `harmonyApp` targets as HarmonyOS KMP.
 - Check the HarmonyOS KMP foundation library knowledge base before selecting versions or declaring required KMP libraries unsupported.
 - For target-sensitive libraries used by `commonMain`, `ohosMain`, or HarmonyOS-reachable code, use the knowledge-base coordinate/version when available.
+- Use the foundation library `Target Variant Support Audit` to record `ohosArm64` and `ohosX64` support separately. A library with `ohosArm64=yes` and `ohosX64=no` is compatible with the default benchmark target matrix when only `ohosArm64` is required.
+- If the template declares `ohosX64()` but the user/benchmark did not require x64, do not let missing x64 variants downgrade behavior or fail migration readiness; remove x64 from required packaging/build gates or mark it `optional_x64_unsupported`.
 - Dependency resolution must fail if target-sensitive versions are generated without `references/harmonyos-kmp-foundation-libraries.md` as `Version source` when a matching knowledge-base coordinate exists.
+- Dependency resolution must inventory Android-only source dependencies and imports before implementation. At minimum check Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.
+- Each in-scope Android-only dependency must be mapped to one of: `reuse_existing`, `replace_with_foundation_library`, `wrap_with_expect_actual`, `out_of_scope`, or `blocked`.
+- Do not replace in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior with final stubs, fixtures, manual service locators, fake API clients, or placeholders when the foundation library knowledge base lists a production-capable KMP/HarmonyOS library. Use the library or record a concrete build/API blocker and user-visible impact.
 
-Target-sensitive libraries include Ktor, Coil, kotlinx serialization, kotlinx coroutines, Compose Multiplatform, Okio, SQLDelight, Koin, and image/network/storage libraries.
+Target-sensitive libraries include Ktor, Coil, kotlinx serialization, kotlinx coroutines, Compose Multiplatform, Okio, SQLDelight, Room3, AndroidX SQLite, DataStore, multiplatform-settings, Koin, Kodein, Kermit, paging, Wire/pbandk, Turbine, and image/network/storage libraries.
 
 ## Packaging And Runtime Trap Index
 

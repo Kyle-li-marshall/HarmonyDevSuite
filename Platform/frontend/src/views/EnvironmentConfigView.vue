@@ -16,6 +16,17 @@ const form = reactive<EnvironmentConfig>({
     autotest: {
       hypium_mcp_startup_timeout_seconds: 60,
     },
+    ui_visual_alignment: {
+      multimodal_model: {
+        enabled: true,
+        name: '',
+        base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        api_key: '',
+        provider: 'openai',
+        temperature: 0.1,
+        max_tokens: 4096,
+      },
+    },
   },
   autotest: {
     agent_mode: 'single',
@@ -54,6 +65,20 @@ const form = reactive<EnvironmentConfig>({
 function assignConfig(data: EnvironmentConfig) {
   Object.assign(form.platform.tools, data.platform.tools)
   Object.assign(form.platform.autotest, data.platform.autotest)
+  if (data.platform.ui_visual_alignment?.multimodal_model) {
+    form.platform.ui_visual_alignment ||= {
+      multimodal_model: {
+        enabled: true,
+        name: '',
+        base_url: '',
+        api_key: '',
+        provider: 'openai',
+        temperature: 0.1,
+        max_tokens: 4096,
+      },
+    }
+    Object.assign(form.platform.ui_visual_alignment.multimodal_model, data.platform.ui_visual_alignment.multimodal_model)
+  }
   form.autotest.agent_mode = data.autotest.agent_mode
   Object.assign(form.autotest.unified_model, data.autotest.unified_model)
   Object.assign(form.autotest.decision_model, data.autotest.decision_model)
@@ -127,6 +152,45 @@ onMounted(loadConfig)
             <el-form-item label="Hypium MCP 启动等待时间（秒）">
               <el-input-number v-model="form.platform.autotest.hypium_mcp_startup_timeout_seconds" :min="5" :max="180" :step="5" />
             </el-form-item>
+          </el-form>
+        </div>
+      </section>
+
+      <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
+        <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div>
+            <h3 class="text-[15px] font-semibold">UI视觉对齐多模态模型</h3>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">仅用于截图语义检查和视觉问题选择，不影响普通转码文本模型</p>
+          </div>
+          <el-switch v-model="form.platform.ui_visual_alignment!.multimodal_model.enabled" active-text="启用" inactive-text="关闭" />
+        </div>
+        <div class="p-5">
+          <el-form label-position="top">
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <el-form-item label="模型名">
+                <el-input v-model="form.platform.ui_visual_alignment!.multimodal_model.name" placeholder="qwen-vl-max / gpt-4.1 / glm-4v-plus" />
+              </el-form-item>
+              <el-form-item label="Provider">
+                <el-input v-model="form.platform.ui_visual_alignment!.multimodal_model.provider" placeholder="openai" />
+              </el-form-item>
+              <el-form-item label="Base URL">
+                <el-input v-model="form.platform.ui_visual_alignment!.multimodal_model.base_url" />
+              </el-form-item>
+              <el-form-item label="API Key">
+                <el-input
+                  v-model="form.platform.ui_visual_alignment!.multimodal_model.api_key"
+                  type="password"
+                  show-password
+                  :placeholder="apiKeyPlaceholder(form.platform.ui_visual_alignment!.multimodal_model)"
+                />
+              </el-form-item>
+              <el-form-item label="Temperature">
+                <el-input-number v-model="form.platform.ui_visual_alignment!.multimodal_model.temperature" :min="0" :max="2" :step="0.1" />
+              </el-form-item>
+              <el-form-item label="Max Tokens">
+                <el-input-number v-model="form.platform.ui_visual_alignment!.multimodal_model.max_tokens" :min="512" :max="32768" :step="512" />
+              </el-form-item>
+            </div>
           </el-form>
         </div>
       </section>

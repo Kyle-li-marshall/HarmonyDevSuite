@@ -89,6 +89,7 @@ const benchmarkCases = [
 ]
 
 const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
+const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
 
 function benchmarkPendingBase() {
   const root = benchmarkWorkspaceRoot.value.replace(/\/+$/, '')
@@ -303,7 +304,16 @@ function buildFeatureSelectionPrompt() {
 
 function buildSubmitPrompt() {
   const benchmarkPrompt = isBenchmarkScenario.value ? `benchmark_id: ${form.value.benchmark_id}\n` : ''
-  return `${benchmarkPrompt}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const visualAlignPrompt = isUiVisualAlignScenario.value
+    ? [
+        'UI_VISUAL_ALIGN_INPUT:',
+        `android_reference_screenshot_path: ${form.value.android_project_path}`,
+        `kmp_project_path: ${form.value.target_project_path}`,
+        form.value.assets_output_path ? `suite_output_path: ${form.value.assets_output_path}` : '',
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -498,11 +508,11 @@ async function submitTask() {
           </div>
         </template>
         <template v-else>
-          <el-form-item :label="t('scenarios.androidPath')" required>
-            <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
+          <el-form-item :label="isUiVisualAlignScenario ? 'Android参考截图路径' : t('scenarios.androidPath')" required>
+            <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/android-reference.png 或 /path/to/screenshots' : '/path/to/android'" />
           </el-form-item>
-          <el-form-item :label="t('scenarios.targetPath')" required>
-            <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
+          <el-form-item :label="isUiVisualAlignScenario ? 'KMP工程路径' : t('scenarios.targetPath')" required>
+            <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/kmp-project' : '/path/to/harmonyos'" />
           </el-form-item>
           <el-form-item :label="t('scenarios.outputPath')">
             <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />

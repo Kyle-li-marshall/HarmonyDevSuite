@@ -2,7 +2,9 @@
 
 Benchmark: `{{benchmark_id}}`
 
-Use the configured Android source repository and KMP/CMP reference repository from `benchmark.yaml`.
+Use the configured Android source repository from `benchmark.yaml`.
+Do not read or inspect the paired KMP/CMP reference repository during migration.
+The reference repository is reserved for benchmark scoring after migration outputs are produced.
 
 Run the migration using the benchmark scope only.
 
@@ -18,4 +20,3 @@ Required outputs:
 - build and test logs for every required target
 
 Do not mark the run complete unless the benchmark hard gates have been evaluated.
-

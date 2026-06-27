@@ -27,6 +27,17 @@ DEFAULT_RUNTIME_CONFIG: dict[str, Any] = {
         "suite_path": str(BACKEND_DIR / "benchmarks" / "kmp-migration-bench" / "suite.yaml"),
         "workspace_root": str(BACKEND_DIR / "data" / "kmp-benchmark-runs"),
     },
+    "ui_visual_alignment": {
+        "multimodal_model": {
+            "enabled": True,
+            "name": "",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "api_key": "",
+            "provider": "openai",
+            "temperature": 0.1,
+            "max_tokens": 4096,
+        },
+    },
 }
 
 DEFAULT_AUTOTEST_CONFIG: dict[str, Any] = {
@@ -135,6 +146,16 @@ def mask_api_keys(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def mask_runtime_api_keys(config: dict[str, Any]) -> dict[str, Any]:
+    result = deepcopy(config)
+    model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
+    if isinstance(model, dict):
+        key = model.get("api_key") or ""
+        model["api_key_configured"] = bool(key)
+        model["api_key"] = ""
+    return result
+
+
 def get_config_paths() -> dict[str, str]:
     return {
         "runtime": str(RUNTIME_CONFIG_PATH),
@@ -151,4 +172,16 @@ def merge_preserving_blank_api_keys(incoming: dict[str, Any]) -> dict[str, Any]:
             continue
         if model.get("api_key", "") == "":
             model["api_key"] = (current.get(section) or {}).get("api_key", "")
+    return result
+
+
+def merge_preserving_blank_runtime_api_keys(incoming: dict[str, Any]) -> dict[str, Any]:
+    current = get_runtime_config()
+    result = deepcopy(incoming)
+    model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
+    if isinstance(model, dict):
+        model.pop("api_key_configured", None)
+        if model.get("api_key", "") == "":
+            current_model = ((current.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
+            model["api_key"] = current_model.get("api_key", "")
     return result

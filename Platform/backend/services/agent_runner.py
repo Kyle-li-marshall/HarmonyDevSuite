@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
 from services.agent_status_service import AgentStatusService
-from services.environment_config_service import get_platform_config
+from services.environment_config_service import get_config_paths, get_platform_config
 
 
 class AgentRunner:
@@ -23,6 +23,18 @@ class AgentRunner:
 
     def _ts(self) -> str:
         return datetime.now().strftime('%H:%M:%S')
+
+    @staticmethod
+    def _subprocess_session_kwargs() -> dict:
+        """Run agent processes in their own process group on Unix.
+
+        Pipeline cancellation kills the tracked process group. Without a new
+        session, the agent can share the backend server's process group and
+        cancelling a task can terminate the Suite backend itself.
+        """
+        if sys.platform == "win32":
+            return {}
+        return {"start_new_session": True}
 
     def _agent_available(self) -> tuple[bool, str | None]:
         if self.coding_agent_type == CodingAgentType.OPENCODE:
@@ -294,6 +306,7 @@ class AgentRunner:
                 cwd=target_path,
                 limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
                 env=env,
+                **self._subprocess_session_kwargs(),
             )
             yield f"__PID__:{proc.pid}:skill"
             # Send prompt via stdin
@@ -319,6 +332,7 @@ class AgentRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+                **self._subprocess_session_kwargs(),
             )
             yield f"__PID__:{proc.pid}:skill"
             # Send prompt via stdin
@@ -377,6 +391,7 @@ class AgentRunner:
                 cwd=str(subagent_dir),
                 limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
                 env=env,
+                **self._subprocess_session_kwargs(),
             )
             yield f"__PID__:{proc.pid}:subagent"
             # Send prompt via stdin
@@ -403,6 +418,7 @@ class AgentRunner:
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=str(subagent_dir),
                 limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+                **self._subprocess_session_kwargs(),
             )
             yield f"__PID__:{proc.pid}:subagent"
             # Send prompt via stdin
@@ -983,10 +999,11 @@ class AgentRunner:
                     skills[skill_dir.name] = skill_dir
         return skills
 
-    def _setup_target_skills(self, target_path: str) -> int:
+    def _setup_target_skills(self, target_path: str, extra_opencode_roots: list[str] | None = None) -> int:
         """Setup skills in target project for both OpenCode and Claude Code.
 
-        OpenCode: symlinks in .opencode/skills/{name}/
+        OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
+        execution roots.
         Claude Code:
           - .claude/commands/{name}.md  (slash commands)
           - .claude/skills/{name}/      (Skill tool discovery, symlink to source)
@@ -995,8 +1012,19 @@ class AgentRunner:
         all_skills = self._get_all_skills()
 
         # --- OpenCode: .opencode/skills/ symlinks ---
-        opencode_dir = target / ".opencode" / "skills"
-        opencode_dir.mkdir(parents=True, exist_ok=True)
+        opencode_roots = [target]
+        for root in extra_opencode_roots or []:
+            try:
+                root_path = Path(root).expanduser().resolve()
+            except Exception:
+                continue
+            if root_path not in opencode_roots:
+                opencode_roots.append(root_path)
+        opencode_dirs = []
+        for root in opencode_roots:
+            opencode_dir = root / ".opencode" / "skills"
+            opencode_dir.mkdir(parents=True, exist_ok=True)
+            opencode_dirs.append(opencode_dir)
 
         # --- Claude Code: .claude/commands/ (slash commands) ---
         claude_cmd_dir = target / ".claude" / "commands"
@@ -1008,20 +1036,21 @@ class AgentRunner:
 
         count = 0
         for skill_name, skill_path in all_skills.items():
-            # OpenCode symlink
-            link_path = opencode_dir / skill_name
-            if link_path.exists() or link_path.is_symlink():
-                if link_path.is_symlink():
-                    link_path.unlink()
-                elif link_path.is_dir():
-                    shutil.rmtree(link_path)
-            try:
-                os.symlink(str(skill_path.resolve()), str(link_path))
-            except Exception:
+            # OpenCode symlink(s)
+            for opencode_dir in opencode_dirs:
+                link_path = opencode_dir / skill_name
+                if link_path.exists() or link_path.is_symlink():
+                    if link_path.is_symlink():
+                        link_path.unlink()
+                    elif link_path.is_dir():
+                        shutil.rmtree(link_path)
                 try:
-                    shutil.copytree(str(skill_path), str(link_path))
+                    os.symlink(str(skill_path.resolve()), str(link_path))
                 except Exception:
-                    pass
+                    try:
+                        shutil.copytree(str(skill_path), str(link_path))
+                    except Exception:
+                        pass
 
             # Claude Code: slash command (.claude/commands/{name}.md)
             skill_md = skill_path / "SKILL.md"
@@ -1114,7 +1143,74 @@ class AgentRunner:
             return target_path
         return str(common)
 
-    def build_e2e_prompt(self, nodes: list, android_path: str, target_path: str, output_path: str) -> str:
+    @staticmethod
+    def _flatten_nodes(nodes: list) -> list:
+        flat_nodes = []
+        for node in nodes:
+            if getattr(node, "is_loop", False) and getattr(node, "sub_nodes", None):
+                flat_nodes.extend(AgentRunner._flatten_nodes(node.sub_nodes))
+            else:
+                flat_nodes.append(node)
+        return flat_nodes
+
+    @staticmethod
+    def _is_ui_visual_align_task(nodes: list) -> bool:
+        return any(node.skill == "kmp-ui-visual-aligner-node" for node in AgentRunner._flatten_nodes(nodes))
+
+    @staticmethod
+    def _is_inside_path(path: Path, root: Path) -> bool:
+        try:
+            path.resolve().relative_to(root.resolve())
+            return True
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _mirror_visual_reference(android_path: str, target_path: str, output_path: str) -> tuple[str, str | None]:
+        """Mirror external visual reference screenshots into the target tree.
+
+        OpenCode discovers project-local skills from the --dir project. For UI
+        visual alignment the Android input is a screenshot path, so we can copy
+        it into the target/output tree and run the agent from the KMP project
+        without losing access to the reference image.
+        """
+        source = Path(android_path).expanduser()
+        target_root = Path(target_path).expanduser().resolve()
+        if not source.exists():
+            return android_path, f"reference path does not exist, using original path: {android_path}"
+
+        try:
+            source_resolved = source.resolve()
+            if AgentRunner._is_inside_path(source_resolved, target_root):
+                return str(source_resolved), None
+        except Exception:
+            source_resolved = source
+
+        mirror_root = Path(output_path).expanduser() if output_path else target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
+        mirror_root = mirror_root / "reference_screenshots"
+        mirror_root.mkdir(parents=True, exist_ok=True)
+
+        if source_resolved.is_file():
+            destination = mirror_root / source_resolved.name
+            if source_resolved.resolve() != destination.resolve():
+                shutil.copy2(source_resolved, destination)
+            return str(destination.resolve()), f"mirrored reference screenshot to target-local path: {destination}"
+
+        if source_resolved.is_dir():
+            destination = mirror_root / source_resolved.name
+            shutil.copytree(source_resolved, destination, dirs_exist_ok=True)
+            return str(destination.resolve()), f"mirrored reference screenshot directory to target-local path: {destination}"
+
+        return android_path, f"reference path is neither file nor directory, using original path: {android_path}"
+
+    def build_e2e_prompt(
+        self,
+        nodes: list,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        execution_dir: str | None = None,
+    ) -> str:
         """Build E2E prompt — concise version that relies on auto-loaded skills."""
         # Flatten loop nodes to get all skills
         flat_nodes = []
@@ -1144,20 +1240,92 @@ class AgentRunner:
             or n.id in {"e2e-case-gen", "e2e-case-run", "e2e-report"}
             for n in flat_nodes
         )
+        is_ui_visual_align = any(n.skill == "kmp-ui-visual-aligner-node" for n in flat_nodes)
 
         prompt_parts = []
         prompt_parts.append("=" * 60)
-        prompt_parts.append("E2E MIGRATION TASK — FULL-LINK EXECUTION")
+        if is_ui_visual_align:
+            prompt_parts.append("KMP UI VISUAL ALIGNMENT TASK — SINGLE NODE EXECUTION")
+        else:
+            prompt_parts.append("E2E MIGRATION TASK — FULL-LINK EXECUTION")
         prompt_parts.append("=" * 60)
         prompt_parts.append("")
-        prompt_parts.append(f"Android source project: {android_path}")
-        prompt_parts.append(f"Target project: {target_path}")
+        if is_ui_visual_align:
+            platform_config = get_platform_config()
+            multimodal_model = (
+                (platform_config.get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+            )
+            prompt_parts.append(f"Android reference screenshot path: {android_path}")
+            prompt_parts.append(f"KMP project path: {target_path}")
+            prompt_parts.append("")
+            prompt_parts.append("UI VISUAL ALIGNER INPUT CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("- Treat `android_path` as the Android reference screenshot file or screenshot directory, not an Android project.")
+            prompt_parts.append("- Treat `target_path` as the KMP project root.")
+            prompt_parts.append("- Run the `kmp-ui-visual-aligner-node` skill as a standalone node.")
+            prompt_parts.append("- Generate node artifacts under the KMP project at `.a2c/kmp-migration/nodes/ui-visual-aligner/`.")
+            prompt_parts.append("- Also mirror the final report or a short pointer under the task output directory for Suite visibility when useful.")
+            prompt_parts.append("")
+            prompt_parts.append("Multimodal model config for semantic screenshot inspection:")
+            prompt_parts.append(f"- Config file: {get_config_paths().get('runtime')}")
+            prompt_parts.append(f"- Enabled: {bool(multimodal_model.get('enabled', True))}")
+            prompt_parts.append(f"- Provider: {multimodal_model.get('provider') or ''}")
+            prompt_parts.append(f"- Model: {multimodal_model.get('name') or ''}")
+            prompt_parts.append(f"- Base URL: {multimodal_model.get('base_url') or ''}")
+            prompt_parts.append("- API key is stored in the runtime config file; do not print it in logs or reports.")
+            prompt_parts.append("- If enabled but model name, base URL, or API key is missing, mark semantic visual inspection as BLOCKED instead of guessing.")
+            prompt_parts.append("- You MUST run the skill script `scripts/semantic_visual_inspect.py` for semantic issue selection after deterministic scoring.")
+            prompt_parts.append("- Do not use the coding agent's text model as a substitute for semantic screenshot inspection.")
+            prompt_parts.append("Expected semantic inspector command shape:")
+            prompt_parts.append("  <python> <skill-path>/scripts/semantic_visual_inspect.py \\")
+            prompt_parts.append(f"    --runtime-config {get_config_paths().get('runtime')} \\")
+            prompt_parts.append("    --reference <android-reference.png> \\")
+            prompt_parts.append("    --candidate <kmp-generated.png> \\")
+            prompt_parts.append("    --score <artifact-dir>/score-report/<visual_id>/score.json \\")
+            prompt_parts.append("    --out <artifact-dir>/visual-issues.json \\")
+            prompt_parts.append("    --visual-id <visual_id>")
+        else:
+            prompt_parts.append(f"Android source project: {android_path}")
+            prompt_parts.append(f"Target project: {target_path}")
         if output_path:
             prompt_parts.append(f"Output directory: {output_path}")
         prompt_parts.append("")
 
+        if skill_names:
+            prompt_parts.append("PROJECT-LOCAL SKILL RESOLUTION:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Prefer project-local skill files over global/user skill installations when names duplicate.")
+            for skill_name in skill_names:
+                if execution_dir:
+                    prompt_parts.append(f"- {skill_name}: {execution_dir}/.opencode/skills/{skill_name}/SKILL.md")
+                prompt_parts.append(f"- {skill_name} target mirror: {target_path}/.opencode/skills/{skill_name}/SKILL.md")
+            prompt_parts.append("If a skill tool reports the skill is missing or a duplicate global skill is selected, read the listed project-local SKILL.md directly and follow it.")
+            prompt_parts.append("")
+
+        if is_ui_visual_align:
+            prompt_parts.append("UI VISUAL ALIGNMENT CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Execute exactly one node. The node must:")
+            prompt_parts.append("  1. Add or repair deterministic Compose preview/screenshot capture in the KMP project.")
+            prompt_parts.append("  2. Generate KMP screenshots.")
+            prompt_parts.append("  3. Produce deterministic score evidence: score.json, heatmap.png, side-by-side.png.")
+            prompt_parts.append("  4. Use multimodal/semantic inspection to select zero, one, or two actionable visual issues.")
+            prompt_parts.append("  5. Apply only targeted UI fixes for selected issues, then rerun screenshot generation and scoring.")
+            prompt_parts.append("  6. Stop after PASS, BLOCKED, or 3 repair loops.")
+            prompt_parts.append("Do not run the full KMP migration or validator pipeline.")
+            prompt_parts.append("Do not treat status bar time/battery/signal differences as visual issues.")
+            prompt_parts.append("")
+
         if use_kmp_orchestrator:
             kmp_artifact_root = f"{target_path}/.a2c/kmp-migration"
+            foundation_library_path = (
+                f"{target_path}/.opencode/skills/android-to-kmp-migrator-team/"
+                "references/harmonyos-kmp-foundation-libraries.md"
+            )
+            foundation_api_knowledge_path = (
+                f"{target_path}/.opencode/skills/android-to-kmp-migrator-team/"
+                "references/foundation-api-knowledge/index.json"
+            )
             prompt_parts.append("KMP ORCHESTRATOR CONTRACT:")
             prompt_parts.append("-" * 40)
             prompt_parts.append("This incremental Android-to-KMP pipeline MUST use /kmp-migration-orchestrator as the governing migration contract.")
@@ -1178,6 +1346,60 @@ class AgentRunner:
             prompt_parts.append("Canonical KMP artifact root:")
             prompt_parts.append(f"  {kmp_artifact_root}")
             prompt_parts.append("The task output directory may be used as a platform mirror, but KMP orchestration artifacts and gate evidence must be written under the canonical root.")
+            prompt_parts.append("")
+
+            prompt_parts.append("KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("When the target has HarmonyOS/OpenHarmony markers or the benchmark requires ohosArm64, dependency resolution MUST use the project-local HarmonyOS KMP foundation library reference:")
+            prompt_parts.append(f"  {foundation_library_path}")
+            prompt_parts.append("It MUST also use the fixed API knowledge base for selected foundation-library APIs; do not infer APIs from library names and do not probe Maven during normal migration:")
+            prompt_parts.append(f"  {foundation_api_knowledge_path}")
+            prompt_parts.append("When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.")
+            prompt_parts.append("Before implementation, write dependency artifacts under:")
+            prompt_parts.append(f"  {kmp_artifact_root}/nodes/phase2/dependency_resolution.json")
+            prompt_parts.append(f"  {kmp_artifact_root}/nodes/phase2/dependency_resolution_report.md")
+            prompt_parts.append("Those artifacts MUST include `Source Dependency Inventory`, `Foundation Library Replacement Plan`, and `Foundation API Knowledge` sections.")
+            prompt_parts.append("Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.")
+            prompt_parts.append("For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.")
+            prompt_parts.append("For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.")
+            prompt_parts.append("Do not silently downgrade in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior to final in-memory repositories, fake API clients, manual service locators, placeholders, or unverified stubs when the foundation reference lists a compatible production library.")
+            prompt_parts.append("Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.")
+            prompt_parts.append("")
+
+            prompt_parts.append("KMP PHASE 1 REQUIRED ARTIFACT CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Phase 1 MUST NOT collapse analysis, PRD, UI tree, and parity contracts into a single Markdown file.")
+            prompt_parts.append("Before marking the Phase 1/analyze step complete, write these canonical files under the KMP artifact root:")
+            prompt_parts.append(f"  - {kmp_artifact_root}/spec/prd.md")
+            prompt_parts.append(f"  - {kmp_artifact_root}/spec/design.md")
+            prompt_parts.append(f"  - {kmp_artifact_root}/spec/verification.md")
+            prompt_parts.append(f"  - {kmp_artifact_root}/spec/migration-plan.md")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.schema.json")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/source_analysis_report.md")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1-analysis/report.md")
+            prompt_parts.append("If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.")
+            prompt_parts.append("If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.")
+            prompt_parts.append("Final migration/validation must consume these files by path; do not rely on prose-only source_analysis_spec.md.")
+            prompt_parts.append("")
+
+            prompt_parts.append("KMP INCREMENTAL IMPLEMENTATION ORDER:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("For UI-bearing incremental scopes, do not implement pure static UI first and do not attempt full UI+full logic in one pass.")
+            prompt_parts.append("Use this order inside the migration implementation phase:")
+            prompt_parts.append("  1. State contract: define the screen state, events, navigation parameters, and minimal data models needed to render the selected UI.")
+            prompt_parts.append("  2. Thin logic + UI: implement the Compose UI together with a minimal ViewModel/state holder and mock or fixture repository so the screen renders from state, not hardcoded literals.")
+            prompt_parts.append("  3. Early compile gate: run a narrow Gradle/source-set compile check before visual or deep logic work.")
+            prompt_parts.append("  4. Visual alignment: if Android reference screenshots are provided in the user prompt or artifact contract, generate KMP screenshots and run the UI visual aligner workflow before deep logic fill. If no screenshots are provided, record `visual_alignment_status: SKIPPED_NO_REFERENCE_SCREENSHOT`.")
+            prompt_parts.append("  5. Full logic fill: replace fixtures with source-backed repositories, API/cache/persistence/platform adapters, permissions, and navigation effects while preserving the already-aligned UI state contract.")
+            prompt_parts.append(f"     Before leaving Phase 2, write {kmp_artifact_root}/nodes/phase2/logic_fill_status.json with status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.")
+            prompt_parts.append(f"     Also write {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md explaining what logic was filled after visual alignment and why any fixture/mock remains.")
+            prompt_parts.append("  6. Regression gate: rerun compile and, when screenshots exist, rerun screenshot scoring after full logic is wired.")
+            prompt_parts.append("  7. Final validation/package gate: only then run broader validation, HAP packaging, and final report synthesis.")
+            prompt_parts.append("Do not mark a UI-bearing slice complete if the UI is hardcoded without state surfaces, or if full logic rewires the UI without a regression screenshot/visual note.")
+            prompt_parts.append("Do not proceed from visual alignment directly to validation without the post-visual logic fill artifacts above.")
             prompt_parts.append("")
 
         if has_feature_scope:
@@ -1213,6 +1435,21 @@ class AgentRunner:
             prompt_parts.append("and test generation MUST use this file as the in-scope boundary.")
             prompt_parts.append("")
 
+        if is_ui_visual_align:
+            prompt_parts.append("UI VISUAL ALIGNMENT OUTPUTS:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append(f"Canonical node artifact directory: {target_path}/.a2c/kmp-migration/nodes/ui-visual-aligner")
+            prompt_parts.append("Required files:")
+            prompt_parts.append("  - input-contract.json")
+            prompt_parts.append("  - preview-plan.md")
+            prompt_parts.append("  - screenshot-run.md")
+            prompt_parts.append("  - score-report/<visual_id>/score.json")
+            prompt_parts.append("  - score-report/<visual_id>/heatmap.png")
+            prompt_parts.append("  - score-report/<visual_id>/side-by-side.png")
+            prompt_parts.append("  - visual-issues.json")
+            prompt_parts.append("  - visual-alignment-report.md")
+            prompt_parts.append("")
+
         if use_kmp_orchestrator:
             scope_binding_path = f"{target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json"
             prompt_parts.append("STRICT SCOPED INCREMENTAL EXECUTION:")
@@ -1239,9 +1476,13 @@ class AgentRunner:
             prompt_parts.append("When the target contains `harmonyApp`, Phase 3 must attempt HarmonyOS packaging after KMP publish when the required tools are available.")
             prompt_parts.append("Required order:")
             prompt_parts.append("  1. Run the relevant Gradle publish task, for example `./gradlew :composeApp:publishDebugBinariesToHarmonyApp`, when it exists.")
-            prompt_parts.append("  2. Run HAP packaging from the HarmonyOS app directory using `./hvigorw assembleHap`, `hvigorw assembleHap`, or `hvigor assembleHap`, whichever is available.")
-            prompt_parts.append("  3. Collect produced `.hap` files from `harmonyApp/**/build/**/outputs/**/*.hap` or equivalent output directories.")
-            prompt_parts.append("If HAP packaging cannot run, write an explicit `hap_packaging_status: BLOCKED` or `SKIPPED_WITH_REASON` entry in validation and final reports with the exact missing prerequisite: hvigor/hvigorw, DevEco SDK, signing config, Node/npm runtime, or HarmonyOS SDK.")
+            prompt_parts.append("  2. Prefer the target template runscript when present, for example `runscript/runOhosApp-Mac.sh` on macOS or `runscript/runOhosApp-Win.bat` on Windows, because it sets DevEco/ohpm/hvigor paths correctly.")
+            prompt_parts.append("  3. If running commands manually from `harmonyApp`, run `ohpm install --all` before any hvigor assemble command so `compose.har` is expanded into `oh_modules` and CMake can find `compose::skikobridge`.")
+            prompt_parts.append("  4. Run hvigor sync with DevEco's bundled hvigor when available, for example `node \"$DEVECO_HOME/tools/hvigor/bin/hvigorw.js\" --sync -p product=default -p buildMode=debug --analyze=normal --parallel --incremental --daemon`.")
+            prompt_parts.append("  5. Run HAP packaging using DevEco's bundled hvigor when available, for example `node \"$DEVECO_HOME/tools/hvigor/bin/hvigorw.js\" --mode module -p module=entry@default -p product=default -p buildMode=debug -p requiredDeviceType=phone assembleHap --analyze=normal --parallel --incremental --daemon`; fall back to `./hvigorw assembleHap`, `hvigorw assembleHap`, or `hvigor assembleHap` only when bundled hvigor is unavailable.")
+            prompt_parts.append("  6. Collect produced `.hap` files from `harmonyApp/**/build/**/outputs/**/*.hap` or equivalent output directories.")
+            prompt_parts.append("Capture `ohpm install`, hvigor sync, and hvigor assemble logs. If HAP packaging cannot run, write an explicit `hap_packaging_status: BLOCKED` or `SKIPPED_WITH_REASON` entry in validation and final reports with the exact missing prerequisite: ohpm, hvigor/hvigorw, DevEco SDK, signing config, Node/npm runtime, HarmonyOS SDK, or missing/invalid compose.har.")
+            prompt_parts.append("Do not report `skikobridge` as a missing standalone HAR. In this template it is provided by `compose.har` after `ohpm install --all`; if CMake cannot find `compose::skikobridge`, first verify that `harmonyApp/oh_modules` contains the expanded compose package.")
             prompt_parts.append("Do not claim HarmonyOS package validation is complete when `harmonyApp` exists but HAP packaging was not attempted or not explained.")
             prompt_parts.append("")
 
@@ -1302,6 +1543,10 @@ class AgentRunner:
             prompt_parts.append(f"  ★ Canonical KMP orchestration artifacts MUST be written under: {target_path}/.a2c/kmp-migration")
             prompt_parts.append("  ★ The task output directory is only for platform-visible mirrors and legacy task artifacts.")
             prompt_parts.append("  ★ Do NOT write to stale shared locations (e.g. ./source_analysis/, ./test_pipeline_outputs/ outside this task, ./testcase_design/, ./test_report/).")
+        elif is_ui_visual_align:
+            prompt_parts.append(f"  ★ Canonical UI visual alignment artifacts MUST be written under: {target_path}/.a2c/kmp-migration/nodes/ui-visual-aligner")
+            prompt_parts.append(f"  ★ Task output directory for Suite-visible mirrors: {output_path}")
+            prompt_parts.append("  ★ Do NOT use stale screenshots or stale score reports from previous runs.")
         else:
             prompt_parts.append("  ★ ALL generated files MUST be written to this directory ONLY.")
             prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./source_analysis/, ./test_pipeline_outputs/).")
@@ -1817,12 +2062,29 @@ class AgentRunner:
 
         # Real E2E execution
         ts = self._ts
-        execution_dir = self._agent_execution_dir(android_path, target_path)
+        is_ui_visual_align = self._is_ui_visual_align_task(nodes)
+        effective_android_path = android_path
+        reference_mirror_message = None
+        if is_ui_visual_align:
+            try:
+                effective_android_path, reference_mirror_message = await asyncio.to_thread(
+                    self._mirror_visual_reference,
+                    android_path,
+                    target_path,
+                    output_path,
+                )
+            except Exception as e:
+                reference_mirror_message = f"reference screenshot mirror failed, using original path: {type(e).__name__}: {e}"
+                effective_android_path = android_path
+
+        execution_dir = target_path if is_ui_visual_align and effective_android_path != android_path else self._agent_execution_dir(effective_android_path, target_path)
         yield f"[{ts()}] ═══ E2E PIPELINE START ═══"
         yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
         yield f"[{ts()}] Agent path: {agent_path}"
         yield f"[{ts()}] Agent execution dir: {execution_dir}"
-        yield f"[{ts()}] Android: {android_path}"
+        yield f"[{ts()}] Android: {effective_android_path}"
+        if reference_mirror_message:
+            yield f"[{ts()}] {reference_mirror_message}"
         yield f"[{ts()}] Target: {target_path}"
         yield f"[{ts()}] Output: {output_path}"
 
@@ -1872,7 +2134,7 @@ class AgentRunner:
             try:
                 scope_bound = await asyncio.to_thread(
                     self._materialize_scope_binding,
-                    android_path,
+                    effective_android_path,
                     target_path,
                     output_path,
                 )
@@ -1894,18 +2156,27 @@ class AgentRunner:
                 yield f"[{ts()}] Skipping LLM execution for scope-bind; next agent phase starts at diff/analyze"
 
         # Setup skills in target project — run in thread to avoid blocking event loop
-        yield f"[{ts()}] Setting up skills in target project..."
-        skill_count = await asyncio.to_thread(self._setup_target_skills, target_path)
-        yield f"[{ts()}] ✓ {skill_count} skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)"
+        yield f"[{ts()}] Setting up skills in target and execution directories..."
+        skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir])
+        yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.claude + execution-dir .opencode/skills)"
 
         # Always build E2E prompt with the correct output_path from the task
         # The output_path is set at task creation time and must match assets_output_path
-        prompt = await asyncio.to_thread(self.build_e2e_prompt, agent_nodes, android_path, target_path, output_path)
+        prompt = await asyncio.to_thread(
+            self.build_e2e_prompt,
+            agent_nodes,
+            effective_android_path,
+            target_path,
+            output_path,
+            execution_dir,
+        )
         yield f"[{ts()}] E2E prompt built ({len(prompt)} chars, {len(prompt.splitlines())} lines)"
 
         if custom_prompt and custom_prompt.strip() != prompt.strip():
             yield f"[{ts()}] User-edited prompt detected, applying it to the runtime prompt"
             prompt = self._apply_custom_prompt(prompt, custom_prompt, output_path)
+            if effective_android_path != android_path:
+                prompt = prompt.replace(android_path, effective_android_path)
 
         yield ""
 
@@ -1947,6 +2218,7 @@ class AgentRunner:
                 cwd=target_path,
                 limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
                 env=env,
+                **self._subprocess_session_kwargs(),
             )
 
             # Report PID to pipeline service for process monitoring
@@ -2000,6 +2272,7 @@ class AgentRunner:
                     cwd=execution_dir,
                     limit=100 * 1024 * 1024,
                     env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
+                    **self._subprocess_session_kwargs(),
                 )
 
                 # Report PID to pipeline service for process monitoring
