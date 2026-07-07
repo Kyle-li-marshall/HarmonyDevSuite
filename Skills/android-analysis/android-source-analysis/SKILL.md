@@ -1,7 +1,7 @@
 ---
 name: android-source-analysis
 title: Android 源码分析方法论（内部知识库）
-description: "⚠️ 方法论知识库，非执行入口。仅供 sub-agent（analyze-android-app / validate-hierarchy）预加载作为推导规则参考，禁止直接调用。执行流程（Phase 调度、并行策略、脚本调用、完成性检查）由编排层 app-testcase-design 或 a2h-e2e-test 定义。用户说"生成功能清单""生成功能树""从源码分析"时，必须使用 app-testcase-design。"
+description: "⚠️ 方法论知识库，非执行入口。仅供 sub-agent（analyze-android-app / validate-hierarchy）预加载作为推导规则参考，禁止直接调用。执行流程（Phase 调度、并行策略、脚本调用、完成性检查）由编排层 feature-checklist-gen 或 a2h-e2e-test 定义。用户说"生成功能清单""生成功能树""从源码分析"时，必须使用 feature-checklist-gen。"
 allow_delegation: false
 ---
 
@@ -34,7 +34,7 @@ allow_delegation: false
 
 **脚本只是你的助手**，处理纯机械性任务（如写 Excel 格式、生成索引），不做任何智能决策。
 
-> ⚠️ 本 Skill 是方法论参考，不定义执行流程。执行流程（Phase 调度、并行策略、脚本调用、完成性检查）由编排层（`app-testcase-design` / `a2h-e2e-test`）定义。
+> ⚠️ 本 Skill 是方法论参考，不定义执行流程。执行流程（Phase 调度、并行策略、脚本调用、完成性检查）由编排层（`feature-checklist-gen` / `a2h-e2e-test`）定义。
 
 **关键原则：**
 - 先理解全局再深入细节，不要一次性读完所有文件

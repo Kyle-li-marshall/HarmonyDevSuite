@@ -42,7 +42,7 @@ export default {
     outputPath: '资源输出路径',
     agentType: '编码代理',
     customPrompt: '自定义提示词',
-    configure: '配置 — {name}',
+    configure: '{name}',
     scenarios: '场景列表',
     reviewRounds: '审查循环轮数',
     testRounds: '测试循环轮数',

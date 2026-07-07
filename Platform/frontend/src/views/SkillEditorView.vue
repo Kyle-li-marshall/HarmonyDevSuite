@@ -41,7 +41,7 @@ const searchText = ref('')
 // Predefined categories (from scenarios) — these can't be deleted
 const predefinedCategories = [
   'android-source-analysis',
-  'app-testcase-design',
+  'testcase-gen',
 ]
 
 const categoryList = computed(() => Object.values(categories.value))

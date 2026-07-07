@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag, ElCheckbox, ElTree, ElSelect, ElOption } from 'element-plus'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getEnvironmentConfig } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
+import TestDesignDialog from '../components/TestDesignDialog.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -13,6 +14,7 @@ const route = useRoute()
 const groups = ref<ScenarioGroup[]>([])
 const selectedScenario = ref<any>(null)
 const showDialog = ref(false)
+const showTestDesignDialog = ref(false)
 const loading = ref(true)
 const selectedAgent = ref<CodingAgentType>('opencode')
 const agentStatuses = ref<AgentStatus[]>([])
@@ -20,10 +22,12 @@ const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
-const expandedPromptNodes = ref<string[]>([])
+const promptDialogVisible = ref(false)
+const currentPromptItem = ref<PromptPreviewItem | null>(null)
 const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 const selectedNodeIds = ref<Set<string>>(new Set())
+const nodeTableRef = ref<InstanceType<typeof ElTable> | null>(null)
 const featureTreeLoading = ref(false)
 const featureTreeError = ref('')
 const featureTreeSourcePath = ref('')
@@ -99,25 +103,60 @@ function benchmarkPendingBase() {
 }
 
 function initSelectedNodes(scenario: any) {
-  const ids = new Set<string>()
-  for (const node of scenario.pipeline.nodes) {
-    ids.add(node.id)
-  }
-  selectedNodeIds.value = ids
+  selectedNodeIds.value = new Set()
+  nextTick(() => {
+    const table = nodeTableRef.value
+    if (!table) return
+    table.clearSelection()
+    table.toggleAllSelection()
+  })
 }
 
 function toggleNode(nodeId: string) {
-  const next = new Set(selectedNodeIds.value)
-  if (next.has(nodeId)) next.delete(nodeId)
-  else next.add(nodeId)
-  selectedNodeIds.value = next
+  const table = nodeTableRef.value
+  if (!table || !selectedScenario.value) return
+  const node = selectedScenario.value.pipeline.nodes.find((n: any) => n.id === nodeId)
+  if (!node) return
+  const isSelected = selectedNodeIds.value.has(nodeId)
+  table.toggleRowSelection(node, !isSelected)
 }
 
 function toggleAllNodes() {
-  if (!selectedScenario.value) return
+  const table = nodeTableRef.value
+  if (!table || !selectedScenario.value) return
   const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
   const allSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
-  selectedNodeIds.value = allSelected ? new Set() : new Set(allIds)
+  if (allSelected) {
+    table.clearSelection()
+  } else {
+    table.toggleAllSelection()
+  }
+}
+
+function onTableSelectionChange(selection: any[]) {
+  selectedNodeIds.value = new Set(selection.map((row: any) => row.id))
+}
+
+function getPromptItem(nodeId: string): PromptPreviewItem | undefined {
+  return promptPreviewItems.value.find(item => item.node_id === nodeId)
+}
+
+function openPromptDialog(nodeId: string) {
+  const node = selectedScenario.value?.pipeline.nodes.find((n: any) => n.id === nodeId)
+  // 没有 skill 的节点禁用提示词详情
+  if (!node?.skill) return
+  const item = getPromptItem(nodeId)
+  if (item) {
+    currentPromptItem.value = item
+    promptDialogVisible.value = true
+  } else if (promptPreviewLoading.value) {
+    currentPromptItem.value = null
+    promptDialogVisible.value = true
+  }
+}
+
+function canOpenPrompt(row: any): boolean {
+  return Boolean(row.skill)
 }
 
 const allNodesSelected = computed(() => {
@@ -164,14 +203,13 @@ const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length >
 
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
-  const filteredNodes = selectedScenario.value.pipeline.nodes.filter((n: any) => selectedNodeIds.value.has(n.id))
   const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
   return {
     android_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/source` : form.value.android_project_path,
     target_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/target` : form.value.target_project_path,
     assets_output_path: form.value.assets_output_path || undefined,
     coding_agent_type: selectedAgent.value,
-    nodes: filteredNodes,
+    nodes: selectedScenario.value.pipeline.nodes,
   }
 }
 
@@ -382,6 +420,10 @@ onMounted(async () => {
 function selectScenario(s: any) {
   selectedScenario.value = s
   if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
+  if (s.id === 'e2e-test-design') {
+    showTestDesignDialog.value = true
+    return
+  }
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
   if (s.id === 'incremental-android-to-kmp') loadFeatureTree()
@@ -492,8 +534,8 @@ async function submitTask() {
       </section>
     </div>
 
-    <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="960px" class="scenario-config-dialog" :close-on-click-modal="false">
-      <el-form label-position="top">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" direction="rtl" size="800px" :close-on-click-modal="true" class="scenario-config-drawer">
+      <el-form label-width="180px">
         <template v-if="isBenchmarkScenario">
           <el-form-item label="Benchmark Case" required>
             <el-select v-model="form.benchmark_id" class="w-full" placeholder="选择benchmark case">
@@ -525,12 +567,12 @@ async function submitTask() {
           </el-form-item>
         </template>
         <el-form-item :label="t('scenarios.agentType')">
-          <div class="flex gap-3">
+          <div class="flex gap-2">
             <div v-for="agent in (selectedScenario?.supported_agents || ['opencode'])" :key="agent"
-              :class="['flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer transition-all', selectedAgent === agent ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]']"
+              :class="['flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-all', selectedAgent === agent ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]']"
               @click="selectedAgent = agent as CodingAgentType">
-              <span class="text-[13px] font-medium">{{ agentLabels[agent] || agent }}</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === agent)?.ready" class="text-[10px] text-[var(--accent-green)]">●</span>
+              <span class="text-[12px] font-medium">{{ agentLabels[agent] || agent }}</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === agent)?.ready" class="text-[9px] text-[var(--accent-green)]">●</span>
             </div>
           </div>
         </el-form-item>
@@ -542,41 +584,6 @@ async function submitTask() {
             <el-input v-model.number="form.max_rounds_test" type="number" :min="1" />
           </el-form-item>
         </div>
-        <el-form-item :label="t('scenarios.selectNodes')" v-if="selectedScenario?.pipeline.nodes?.length">
-          <div class="w-full">
-            <div class="flex items-center gap-2 mb-2">
-              <button class="text-[12px] text-[var(--accent-blue)] hover:underline cursor-pointer" @click="toggleAllNodes">
-                {{ allNodesSelected ? t('scenarios.deselectAll') : t('scenarios.selectAll') }}
-              </button>
-              <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}</span>
-            </div>
-            <div class="space-y-1 border border-[var(--border-card)] rounded-lg p-3 max-h-[240px] overflow-y-auto">
-              <div v-for="(node, index) in selectedScenario?.pipeline.nodes" :key="node.id"
-                :class="['flex items-start gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors', selectedNodeIds.has(node.id) ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]']"
-                @click="toggleNode(node.id)">
-                <div class="mt-0.5">
-                  <el-checkbox :model-value="selectedNodeIds.has(node.id)" @click.stop @change="toggleNode(node.id)" />
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[12px] text-[var(--text-muted)] font-mono w-5 shrink-0">{{ index + 1 }}</span>
-                    <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ node.name }}</span>
-                    <el-tag v-if="node.skill" size="small" type="info" class="text-[10px] shrink-0">{{ node.skill }}</el-tag>
-                    <el-tag v-if="node.is_loop" size="small" type="warning" class="text-[10px] shrink-0">Loop ×{{ node.max_rounds }}</el-tag>
-                  </div>
-                  <p v-if="node.description" class="text-[11px] text-[var(--text-muted)] mt-0.5 ml-7 truncate">{{ node.description }}</p>
-                  <div v-if="node.sub_nodes?.length" class="mt-1 ml-7 space-y-0.5">
-                    <div v-for="sn in node.sub_nodes" :key="sn.id" class="flex items-center gap-1.5">
-                      <span class="w-3 h-px bg-[var(--border-card)]" />
-                      <span class="text-[11px] text-[var(--text-secondary)]">{{ sn.name }}</span>
-                      <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </el-form-item>
         <el-form-item v-if="showFeatureTreePicker" label="选择迁移页面/功能" required>
           <div class="w-full border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
             <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb] flex items-center justify-between gap-3">
@@ -660,6 +667,48 @@ async function submitTask() {
         </el-form-item>
       </el-form>
 
+      <!-- 执行节点表格 -->
+      <div v-if="selectedScenario?.pipeline.nodes?.length" class="mt-4">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectNodes') }}</span>
+          <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}</span>
+        </div>
+        <el-table ref="nodeTableRef" :data="selectedScenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
+          <el-table-column type="selection" width="40" :selectable="() => true" />
+          <el-table-column type="index" label="序号" width="55" align="center" />
+          <el-table-column prop="name" label="节点名称" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ row.name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[11px] text-[var(--text-muted)]">{{ row.description }}</span>
+              <template v-if="row.sub_nodes?.length">
+                <div v-for="sn in row.sub_nodes" :key="sn.id" class="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                  └ {{ sn.name }}
+                  <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
+                </div>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <span
+                :class="['text-[11px] whitespace-nowrap', canOpenPrompt(row) ? 'text-[var(--accent-blue)] hover:underline cursor-pointer' : 'text-[var(--text-muted)] cursor-not-allowed opacity-50']"
+                @click.stop="canOpenPrompt(row) && openPromptDialog(row.id)">
+                提示词详情
+              </span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <div v-if="showDialog" class="mt-4 border border-[var(--border-subtle)] rounded-lg">
         <div class="px-3 py-2 bg-[#1e1e2e] text-white/80 text-[12px] flex items-center justify-between rounded-t-lg">
           <span class="flex items-center gap-2">
@@ -684,55 +733,40 @@ async function submitTask() {
         </div>
       </div>
 
-      <div v-if="promptPreviewItems.length > 0" class="mt-3 border border-[var(--border-subtle)] rounded-lg">
-        <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
-          <el-collapse-item :title="t('scenarios.perNodePrompt')" name="__header__">
-            <template #title>
-              <div class="flex items-center gap-2 text-[12px] text-[var(--text-muted)] px-1">
-                <span>{{ t('scenarios.perNodePrompt') }}</span>
-                <span class="text-[10px]">({{ promptPreviewItems.length }} {{ t('scenarios.nodes') }})</span>
-              </div>
-            </template>
-            <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
-              <el-collapse-item v-for="item in promptPreviewItems" :key="item.node_id" :name="item.node_id">
-                <template #title>
-                  <div class="flex items-center gap-2 text-[12px]">
-                    <span class="font-medium">{{ item.node_name }}</span>
-                    <el-tag v-if="item.skill" size="small" type="info" class="text-[10px]">{{ item.skill }}</el-tag>
-                    <el-tag v-if="item.subagent_type" size="small" type="warning" class="text-[10px]">{{ item.subagent_type }}</el-tag>
-                    <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ item.prompt.length }} chars</span>
-                  </div>
-                </template>
-                <pre class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[300px] overflow-y-auto">{{ item.prompt }}</pre>
-              </el-collapse-item>
-            </el-collapse>
-          </el-collapse-item>
-        </el-collapse>
+    <!-- 提示词详情弹窗 -->
+    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || '提示词详情'" width="720px" :close-on-click-modal="true" append-to-body>
+      <div v-if="currentPromptItem" class="flex items-center gap-2 mb-2">
+        <el-tag v-if="currentPromptItem.skill" size="small" type="info" class="text-[10px]">{{ currentPromptItem.skill }}</el-tag>
+        <el-tag v-if="currentPromptItem.subagent_type" size="small" type="warning" class="text-[10px]">{{ currentPromptItem.subagent_type }}</el-tag>
+        <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ currentPromptItem.prompt.length }} chars</span>
       </div>
+      <pre v-if="currentPromptItem" class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[500px] overflow-y-auto">{{ currentPromptItem.prompt }}</pre>
+      <div v-else class="px-4 py-12 text-center text-[12px] text-[var(--text-muted)]">
+        <div class="inline-block w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-2 align-middle" />
+        <span>提示词生成中...</span>
+      </div>
+    </el-dialog>
 
       <template #footer>
         <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="submitTask">{{ t('scenarios.createStart') }}</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
+
+    <TestDesignDialog
+      v-model="showTestDesignDialog"
+      :scenario="selectedScenario"
+      :selected-agent="selectedAgent"
+      :agent-statuses="agentStatuses"
+      @update:selectedAgent="onAgentSelect"
+    />
   </div>
 </template>
 
 <style scoped>
-:deep(.el-dialog.scenario-config-dialog) {
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-}
-:deep(.el-dialog.scenario-config-dialog .el-dialog__body) {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-top: 12px;
-}
-:deep(.el-dialog.scenario-config-dialog .el-dialog__footer) {
-  border-top: 1px solid var(--border-subtle);
-}
+.scenario-config-drawer :deep(.el-drawer__body) { padding: 16px 20px; overflow-y: auto; }
+.scenario-config-drawer :deep(.el-drawer__footer) { border-top: 1px solid var(--border-subtle); padding: 12px 20px; }
+.node-table :deep(.el-table__row) { cursor: pointer; }
 .prompt-collapse :deep(.el-collapse-item__header) { height: auto !important; line-height: 1.5 !important; padding: 4px 0 !important; }
 .prompt-collapse :deep(.el-collapse-item__wrap) { border-bottom: none !important; }
 .prompt-collapse :deep(.el-collapse-item__content) { padding: 0 8px 8px !important; }

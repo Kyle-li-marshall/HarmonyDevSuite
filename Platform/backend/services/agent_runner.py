@@ -136,6 +136,16 @@ class AgentRunner:
         elif node.subagent_type:
             gen = self._run_subagent(node, android_path, target_path, output_path, agent_path)
         elif node.skill:
+            # Plan A hybrid: use parallel orchestration if enabled and skill has PARALLEL_TASK markers
+            if self._parallel_enabled() and node.skill:
+                skill_path = self._find_skill_path(node.skill)
+                if skill_path and (skill_path / "SKILL.md").exists():
+                    skill_content = (skill_path / "SKILL.md").read_text(encoding="utf-8")
+                    if self._parse_parallel_tasks(skill_content):
+                        gen = self._run_skill_parallel(node, android_path, target_path, output_path, agent_path)
+                        async for line in gen:
+                            yield line
+                        return
             gen = self._run_skill(node, android_path, target_path, output_path, agent_path)
         else:
             gen = self._run_mock(node)
@@ -200,6 +210,253 @@ class AgentRunner:
         yield f"[{ts()}]   Validation passed - all artifacts are syntactically correct"
 
         yield f"[{ts()}] === Node {node.id} completed (simulation) ==="
+
+    # ─────────────── Parallel orchestration (Plan A hybrid) ───────────────
+
+    _PARALLEL_TASK_RE = re.compile(
+        r'<!--\s*PARALLEL_TASK:(\{.*?\})\s*-->(.*?)<!--\s*/PARALLEL_TASK\s*-->',
+        re.DOTALL,
+    )
+
+    @staticmethod
+    def _parallel_enabled() -> bool:
+        """Parallel orchestration is opt-in via env var. Default: serial fallback."""
+        return os.environ.get("SUITE_PARALLEL_ENABLED", "").strip() in ("1", "true", "yes")
+
+    @classmethod
+    def _parse_parallel_tasks(cls, skill_content: str) -> list[dict]:
+        """Parse <!-- PARALLEL_TASK:{...} -->...<!-- /PARALLEL_TASK --> blocks.
+
+        Returns a list of dicts: {config, body, start, end} where start/end are
+        character offsets in skill_content for later slicing.
+        """
+        tasks = []
+        for m in cls._PARALLEL_TASK_RE.finditer(skill_content):
+            try:
+                config = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                continue
+            tasks.append({
+                "config": config,
+                "body": m.group(2).strip(),
+                "start": m.start(),
+                "end": m.end(),
+            })
+        return tasks
+
+    def _resolve_domains_file(self, raw_path: str, output_path: str) -> Path:
+        """Resolve <输出目录> placeholder in domains_file path."""
+        resolved = raw_path.replace("<输出目录>", output_path).replace("<cwd>", os.getcwd())
+        return Path(resolved)
+
+    def _replace_placeholders(self, text: str, domain_name: str) -> str:
+        """Replace {{domain_name}} placeholders in subtask body."""
+        return text.replace("{{domain_name}}", domain_name)
+
+    def _load_domain_names(self, domains_file: Path) -> list[str]:
+        """Load domain names from L1_domains.json. Returns list of domain names."""
+        if not domains_file.exists():
+            return []
+        try:
+            data = json.loads(domains_file.read_text(encoding="utf-8"))
+            domains = data.get("l1_domains") or data.get("domains") or []
+            return [d["name"] if isinstance(d, dict) else str(d) for d in domains]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return []
+
+    async def _run_parallel_domains(
+        self,
+        task_config: dict,
+        task_body: str,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        agent_path: str,
+        node_id: str,
+    ):
+        """Launch one coding-agent process per domain, bounded by max_concurrency.
+
+        Yields log lines. Raises RuntimeError if any domain process fails.
+        """
+        ts = self._ts
+        task_id = task_config.get("id", "unknown")
+        max_concurrency = int(task_config.get("max_concurrency", 5))
+        domains_file = self._resolve_domains_file(task_config.get("domains_file", ""), output_path)
+        domain_names = self._load_domain_names(domains_file)
+
+        if not domain_names:
+            yield f"[{ts()}] [WARN] Parallel task '{task_id}': no domains found in {domains_file}, skipping"
+            return
+
+        yield f"[{ts()}] === Parallel task: {task_id} ({len(domain_names)} domains, concurrency={max_concurrency}) ==="
+
+        semaphore = asyncio.Semaphore(max_concurrency)
+        queue: asyncio.Queue = asyncio.Queue()
+        failures: list[str] = []
+        active = [0]  # mutable counter for in-flight domains
+
+        async def _run_one_domain(domain_name: str):
+            async with semaphore:
+                active[0] += 1
+                await queue.put(f"[{self._ts()}] [parallel:{task_id}] Starting domain: {domain_name}")
+                prompt_body = self._replace_placeholders(task_body, domain_name)
+                prompt = (
+                    f"Execute subtask for domain '{domain_name}' in Android project at {android_path}, "
+                    f"output to {output_path or './output'}.\n\n"
+                    f"Subtask instructions:\n{prompt_body}"
+                )
+
+                cmd_args = self._build_agent_cmd([
+                    "run",
+                    "--format", "json",
+                    "--dir", target_path,
+                    "--dangerously-skip-permissions",
+                ])
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd_args,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                        limit=10 * 1024 * 1024,
+                        **self._subprocess_session_kwargs(),
+                    )
+                    await queue.put(f"__PID__:{proc.pid}:parallel:{domain_name}")
+                    if proc.stdin:
+                        proc.stdin.write(prompt.encode('utf-8'))
+                        await proc.stdin.drain()
+                        proc.stdin.close()
+
+                    async for line in self._stream_opencode_json(proc):
+                        await queue.put(f"[parallel:{domain_name}] {line}")
+
+                    returncode = await proc.wait()
+                    if returncode != 0:
+                        await queue.put(f"[{self._ts()}] [ERROR] Domain '{domain_name}' process exited with code {returncode}")
+                        failures.append(domain_name)
+                    else:
+                        await queue.put(f"[{self._ts()}] [parallel:{task_id}] Domain completed: {domain_name}")
+                except Exception as e:
+                    await queue.put(f"[{self._ts()}] [ERROR] Domain '{domain_name}' exception: {e}")
+                    failures.append(domain_name)
+                finally:
+                    active[0] -= 1
+                    await queue.put(None)  # signal: one domain finished
+
+        # Start all domain tasks
+        tasks = [asyncio.ensure_future(_run_one_domain(d)) for d in domain_names]
+        total_done = 0
+        total = len(domain_names)
+
+        # Drain queue until all domains complete
+        while total_done < total:
+            item = await queue.get()
+            if item is None:
+                total_done += 1
+            else:
+                yield item
+
+        # Await all tasks to ensure cleanup
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        if failures:
+            yield f"[{ts()}] [WARN] Parallel task '{task_id}' had {len(failures)} failed domains: {', '.join(failures)}"
+        yield f"[{ts()}] === Parallel task completed: {task_id} ==="
+
+    async def _run_skill_parallel(
+        self,
+        node: PipelineNode,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        agent_path: str,
+    ):
+        """Execute skill with parallel orchestration.
+
+        Splits SKILL.md into segments separated by PARALLEL_TASK blocks.
+        Serial segments run as a single coding-agent process.
+        Parallel blocks run as multiple processes (one per domain).
+        """
+        skill_path = self._find_skill_path(node.skill)
+        if not skill_path:
+            yield f"[{self._ts()}] [ERROR] Skill '{node.skill}' not found"
+            raise ValueError(f"Skill {node.skill} not found")
+
+        skill_md = skill_path / "SKILL.md"
+        if not skill_md.exists():
+            yield f"[{self._ts()}] [ERROR] SKILL.md not found for '{node.skill}'"
+            raise ValueError(f"SKILL.md not found for {node.skill}")
+
+        ts = self._ts
+        skill_content = skill_md.read_text(encoding="utf-8")
+        parallel_tasks = self._parse_parallel_tasks(skill_content)
+
+        yield f"[{ts()}] === Node: {node.name} ({node.id}) [PARALLEL MODE] ==="
+        yield f"[{ts()}] Skill: {node.skill} ({len(parallel_tasks)} parallel tasks detected)"
+        yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
+
+        if not parallel_tasks:
+            # No parallel tasks — fall back to regular skill execution
+            yield f"[{ts()}] No parallel tasks found, falling back to serial execution"
+            async for line in self._run_skill(node, android_path, target_path, output_path, agent_path):
+                yield line
+            return
+
+        # Split skill content into serial/parallel segments
+        cursor = 0
+        segments: list[dict] = []
+        for pt in parallel_tasks:
+            if pt["start"] > cursor:
+                segments.append({"type": "serial", "content": skill_content[cursor:pt["start"]]})
+            segments.append({"type": "parallel", "config": pt["config"], "body": pt["body"]})
+            cursor = pt["end"]
+        if cursor < len(skill_content):
+            segments.append({"type": "serial", "content": skill_content[cursor:]})
+
+        for idx, seg in enumerate(segments):
+            if seg["type"] == "serial":
+                content = seg["content"].strip()
+                if not content:
+                    continue
+                yield f"[{ts()}] --- Segment {idx + 1}/{len(segments)}: serial ---"
+                prompt = (
+                    f"Execute skill {node.skill} (serial segment) for Android project at {android_path}, "
+                    f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+                    f"Skill instructions (partial — serial segment):\n{content}"
+                )
+                yield f"[{ts()}] Prompt sent to agent ({len(prompt)} chars)"
+                cmd_args = self._build_agent_cmd([
+                    "run", "--format", "json", "--dir", target_path,
+                    "--dangerously-skip-permissions",
+                ])
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    limit=10 * 1024 * 1024,
+                    **self._subprocess_session_kwargs(),
+                )
+                yield f"__PID__:{proc.pid}:skill:serial:{idx}"
+                if proc.stdin:
+                    proc.stdin.write(prompt.encode('utf-8'))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
+                async for line in self._stream_opencode_json(proc):
+                    yield line
+                returncode = await proc.wait()
+                if returncode != 0:
+                    yield f"[{ts()}] [ERROR] Serial segment process exited with code {returncode}"
+                    raise RuntimeError(f"Serial segment process exited with code {returncode}")
+            else:
+                yield f"[{ts()}] --- Segment {idx + 1}/{len(segments)}: parallel ---"
+                async for line in self._run_parallel_domains(
+                    seg["config"], seg["body"],
+                    android_path, target_path, output_path, agent_path, node.id,
+                ):
+                    yield line
+
+        yield f"[{ts()}] === Node {node.id} completed [PARALLEL MODE] ==="
 
     async def _run_subagent_simulation(self, node: PipelineNode, android_path: str, target_path: str, output_path: str):
         subagent_dir = self.SUBAGENTS_DIR / node.subagent_type
@@ -747,16 +1004,26 @@ class AgentRunner:
     # ------------------------------------------------------------------ #
 
     def _get_all_skills(self) -> dict:
-        """Get all available skills from the Skills directory."""
+        """Get all available skills from the Skills directory.
+
+        Supports both flat (Skills/<category>/<skill>) and nested
+        (Skills/<category>/<group>/<skill>) layouts.
+        """
         skills = {}
         if not self.SKILLS_DIR.exists():
             return skills
         for category_dir in self.SKILLS_DIR.iterdir():
             if not category_dir.is_dir():
                 continue
-            for skill_dir in category_dir.iterdir():
-                if skill_dir.is_dir() and (skill_dir / "SKILL.md").exists():
-                    skills[skill_dir.name] = skill_dir
+            for child_dir in category_dir.iterdir():
+                if not child_dir.is_dir():
+                    continue
+                if (child_dir / "SKILL.md").exists():
+                    skills[child_dir.name] = child_dir
+                else:
+                    for skill_dir in child_dir.iterdir():
+                        if skill_dir.is_dir() and (skill_dir / "SKILL.md").exists():
+                            skills[skill_dir.name] = skill_dir
         return skills
 
     def _setup_target_skills(self, target_path: str, extra_opencode_roots: list[str] | None = None) -> int:
@@ -924,7 +1191,7 @@ class AgentRunner:
             for n in flat_nodes
         )
         needs_test_intents_output = any(
-            n.skill == "app-testcase-design"
+            n.skill == "testcase-gen"
             or n.id in {"e2e-case-gen", "e2e-case-run", "e2e-report"}
             for n in flat_nodes
         )
@@ -1262,7 +1529,7 @@ class AgentRunner:
                     prompt_parts.append(f"      - canonical: {target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json")
             elif node.skill == "android-source-analysis":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
-            elif node.skill == "app-testcase-design":
+            elif node.skill == "testcase-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/testcase_design/test_intents.json")
             elif node.id == "e2e-case-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]:")

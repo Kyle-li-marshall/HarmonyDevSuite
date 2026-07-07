@@ -39,7 +39,7 @@ scenarios:
           description: "9角色验证管道"
         - id: test-design
           name: "测试用例生成"
-          skill: app-testcase-design
+          skill: testcase-gen
           description: "参考场景意图测试能力，从迁移范围与源码分析结果生成test_intents.json"
         - id: test-execution
           name: "自动化测试执行"
@@ -204,7 +204,7 @@ scenarios:
           description: "代码层/单元测试验证增量迁移结果"
         - id: test-design
           name: "测试用例生成"
-          skill: app-testcase-design
+          skill: testcase-gen
           description: "按scope_binding.json限定范围从Android源码生成test_intents.json(可与validate并行)"
         - id: test-execution
           name: "自动化测试执行"
@@ -466,28 +466,24 @@ scenarios:
   # ================================================================
   - id: e2e-test-design
     name: "测试设计"
-    icon: "🧩"
-    color: "#7B1FA2"
+    icon: "🔍"
+    color: "#1976D2"
     description: "输入PRD&安卓代码/鸿蒙代码，输出测试用例"
     category: "E2E测试"
     group: "e2e-test"
     supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
-    inputs: ["prd", "source_code"]
-    outputs: ["test_cases"]
+    inputs: ["android_project"]
+    outputs: ["feature_checklist", "test_intents"]
     pipeline:
       nodes:
-        - id: source-analysis
-          name: "源码分析"
-          skill: android-source-analysis
-          description: "分析源码推导功能树"
-        - id: testcase-design
-          name: "测试用例设计"
-          skill: app-testcase-design
-          description: "从功能清单生成测试用例"
-        - id: review
-          name: "用例审查"
-          skill: null
-          description: "审查测试用例完整性"
+        - id: feature-checklist-gen
+          name: "功能清单生成"
+          skill: feature-checklist-gen
+          description: "从Android源码逆向生成功能树，转换为功能清单feature_checklist.md和Excel"
+        - id: testcase-gen
+          name: "测试用例生成"
+          skill: testcase-gen
+          description: "基于功能清单生成测试意图test_intents.json，分流为independent/setup/dependent/blocked四组"
 
   - id: e2e-test-execution
     name: "测试执行"
@@ -632,7 +628,7 @@ scenarios:
               description: "从 Android 源码推导功能树骨架"
             - id: e2e-testcase-design
               name: "测试用例设计"
-              skill: app-testcase-design
+              skill: testcase-gen
               description: "从功能清单生成测试意图"
         - id: e2e-case-run
           name: "E2E用例执行"
@@ -671,6 +667,6 @@ scenarios:
         - android-to-kmp-migrator-team
         - kmp-test-validator-team
         - android-source-analysis
-        - app-testcase-design
+        - testcase-gen
       available_subagents:
         - AutoTestAgent

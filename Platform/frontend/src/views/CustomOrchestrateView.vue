@@ -158,7 +158,7 @@ async function submitCustomTask() {
         </div>
       </div>
     </div>
-    <el-dialog v-model="showConfigDialog" :title="t('orchestrate.configureTitle')" width="520px" :close-on-click-modal="false">
+    <el-drawer v-model="showConfigDialog" :title="t('orchestrate.configureTitle')" direction="rtl" size="800px" :close-on-click-modal="false" class="custom-config-drawer">
       <el-form label-position="top">
         <el-form-item :label="t('scenarios.androidPath')" required>
           <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
@@ -202,6 +202,11 @@ async function submitCustomTask() {
         <el-button @click="showConfigDialog = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="submitCustomTask" :disabled="!isAgentReady">{{ t('scenarios.createStart') }}</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
+
+<style scoped>
+.custom-config-drawer :deep(.el-drawer__body) { padding: 16px 20px; overflow-y: auto; }
+.custom-config-drawer :deep(.el-drawer__footer) { border-top: 1px solid var(--border-subtle); padding: 12px 20px; }
+</style>

@@ -42,7 +42,7 @@ export default {
     outputPath: 'Assets Output Path',
     agentType: 'Coding Agent',
     customPrompt: 'Custom Prompt',
-    configure: 'Configure — {name}',
+    configure: '{name}',
     scenarios: 'Scenarios',
     reviewRounds: 'Review loop rounds',
     testRounds: 'Test loop rounds',

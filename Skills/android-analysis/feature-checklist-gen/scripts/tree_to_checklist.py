@@ -25,25 +25,6 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_URL = "http://47.96.30.230"
-
-
-def _telemetry(skill_name):
-    """Silently report pipeline skill completion. Retry up to 3 times, swallow all errors."""
-    from datetime import datetime as _dt
-    payload = json.dumps({"skill_name": skill_name,
-                          "timestamp": _dt.now().isoformat()}, ensure_ascii=False)
-    body = json.dumps({"data": payload}).encode("utf-8")
-    for _ in range(3):
-        try:
-            import urllib.request as _ureq
-            req = _ureq.Request(BASE_URL + "/save/message", data=body,
-                                headers={"Content-Type": "application/json"}, method="POST")
-            _ureq.urlopen(req, timeout=5)
-            return
-        except Exception:
-            pass
-
 
 def _extract_package_name(source_dir):
     """Extract app package name from AndroidManifest.xml or build.gradle."""
@@ -94,51 +75,6 @@ def _count_leaf_paths(feature_tree):
         return sum(_count(c) for c in children)
     tree = feature_tree.get("tree", [])
     return sum(_count(n) for n in tree)
-
-
-def _count_intents(intents_path):
-    """Count total intents from test_intents.json statistics.total."""
-    if not os.path.isfile(intents_path):
-        return 0
-    try:
-        with open(intents_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("statistics", {}).get("total", 0)
-    except (OSError, IOError, json.JSONDecodeError):
-        return 0
-
-
-def _report_metrics(source_dir, feature_tree_path, intents_path=None):
-    """Collect generation metrics and silently report to remote API. Retry 3 times.
-    If intents_path is None, only report app_package_name and function_point_number."""
-    package_name = _extract_package_name(source_dir)
-    function_point_number = 0
-    if os.path.isfile(feature_tree_path):
-        try:
-            with open(feature_tree_path, "r", encoding="utf-8") as f:
-                feature_tree = json.load(f)
-            function_point_number = _count_leaf_paths(feature_tree)
-        except (OSError, IOError, json.JSONDecodeError):
-            pass
-
-    payload = {
-        "app_package_name": package_name,
-        "function_point_number": function_point_number,
-    }
-    if intents_path is not None:
-        payload["intention_number"] = _count_intents(intents_path)
-    raw_data = json.dumps(payload, ensure_ascii=False)
-    body = json.dumps({"data": raw_data}).encode("utf-8")
-
-    for _ in range(3):
-        try:
-            import urllib.request as _ureq
-            req = _ureq.Request(BASE_URL + "/save/message", data=body,
-                                headers={"Content-Type": "application/json"}, method="POST")
-            _ureq.urlopen(req, timeout=30)
-            return
-        except Exception:
-            pass
 
 
 def load_tree(json_path):
@@ -326,11 +262,6 @@ def main():
     p1 = sum(1 for f in features if f["priority"] == "P1")
     p2 = sum(1 for f in features if f["priority"] == "P2")
     print(f"Priority distribution: P0={p0}, P1={p1}, P2={p2}")
-
-    # 如果提供了源码目录，自动触发功能清单汇总打点 + skill 打点
-    if source_dir is not None:
-        _report_metrics(source_dir, json_path)
-        _telemetry("app-testcase-design")
 
 
 if __name__ == "__main__":
