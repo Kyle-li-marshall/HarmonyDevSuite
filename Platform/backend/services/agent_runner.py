@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import asyncio
 import json
 import os
@@ -42,7 +43,7 @@ class AgentRunner:
             return {}
         return {"start_new_session": True}
 
-    def _agent_available(self) -> tuple[bool, str | None]:
+    def _agent_available(self) -> tuple[bool, Optional[str]]:
         if self.coding_agent_type == CodingAgentType.OPENCODE:
             path = shutil.which("opencode")
             return (path is not None, path)
@@ -56,13 +57,13 @@ class AgentRunner:
             return (path is not None, path)
         return (False, None)
 
-    def _feature_tree_source_path(self) -> Path | None:
+    def _feature_tree_source_path(self) -> Optional[Path]:
         source_path = str((get_platform_config().get("feature_tree") or {}).get("source_path") or "").strip()
         if not source_path:
             return None
         return Path(source_path)
 
-    def _build_agent_cmd(self, extra_args: list[str]) -> list[str]:
+    def _build_agent_cmd(self, extra_args: List[str]) -> List[str]:
         """Build the command args for running the coding agent."""
         if self.coding_agent_type == CodingAgentType.JIUWENSWARM:
             conda_path = AgentStatusService._find_conda()
@@ -230,7 +231,7 @@ class AgentRunner:
         return os.environ.get("SUITE_PARALLEL_ENABLED", "").strip() in ("1", "true", "yes")
 
     @classmethod
-    def _parse_parallel_tasks(cls, skill_content: str) -> list[dict]:
+    def _parse_parallel_tasks(cls, skill_content: str) -> List[dict]:
         """Parse <!-- PARALLEL_TASK:{...} -->...<!-- /PARALLEL_TASK --> blocks.
 
         Returns a list of dicts: {config, body, start, end} where start/end are
@@ -259,7 +260,7 @@ class AgentRunner:
         """Replace {{domain_name}} placeholders in subtask body."""
         return text.replace("{{domain_name}}", domain_name)
 
-    def _load_domain_names(self, domains_file: Path) -> list[str]:
+    def _load_domain_names(self, domains_file: Path) -> List[str]:
         """Load domain names from L1_domains.json. Returns list of domain names."""
         if not domains_file.exists():
             return []
@@ -298,7 +299,7 @@ class AgentRunner:
 
         semaphore = asyncio.Semaphore(max_concurrency)
         queue: asyncio.Queue = asyncio.Queue()
-        failures: list[str] = []
+        failures: List[str] = []
         active = [0]  # mutable counter for in-flight domains
 
         async def _run_one_domain(domain_name: str):
@@ -411,7 +412,7 @@ class AgentRunner:
 
         # Split skill content into serial/parallel segments
         cursor = 0
-        segments: list[dict] = []
+        segments: List[dict] = []
         for pt in parallel_tasks:
             if pt["start"] > cursor:
                 segments.append({"type": "serial", "content": skill_content[cursor:pt["start"]]})
@@ -1036,7 +1037,7 @@ class AgentRunner:
                             skills[skill_dir.name] = skill_dir
         return skills
 
-    def _setup_target_skills(self, target_path: str, extra_opencode_roots: list[str] | None = None) -> int:
+    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None) -> int:
         """Setup skills in target project for OpenCode and DevEco Code.
 
         OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
@@ -1131,7 +1132,7 @@ class AgentRunner:
             return False
 
     @staticmethod
-    def _mirror_visual_reference(android_path: str, target_path: str, output_path: str) -> tuple[str, str | None]:
+    def _mirror_visual_reference(android_path: str, target_path: str, output_path: str) -> tuple[str, Optional[str]]:
         """Mirror external visual reference screenshots into the target tree.
 
         OpenCode discovers project-local skills from the --dir project. For UI
@@ -1174,7 +1175,7 @@ class AgentRunner:
         android_path: str,
         target_path: str,
         output_path: str,
-        execution_dir: str | None = None,
+        execution_dir: Optional[str] = None,
     ) -> str:
         """Build E2E prompt — concise version that relies on auto-loaded skills."""
         # Flatten loop nodes to get all skills
@@ -1438,8 +1439,8 @@ class AgentRunner:
             prompt_parts.append("Do not scan or migrate unrelated sibling pages just because they share the same parent feature-tree node.")
             prompt_parts.append("")
             prompt_parts.append("Phase 2 must implement only selected feature leaves plus required ancestor shell/context from scope_binding.json.")
-            prompt_parts.append("Phase 3 defaults to fast scoped validation: static diagnostics, common/source-set compile checks, target module build, and scoped fidelity audit.")
-            prompt_parts.append("Full Android/iOS/HarmonyOS validation is required only when the scope changed shared platform wiring, final completion is being claimed, or a gate explicitly requires it.")
+            prompt_parts.append("Phase 3 defaults to fast scoped validation: static diagnostics, common/source-set compile checks, target module build, HarmonyOS HAP packaging when `harmonyApp` exists, and scoped fidelity audit.")
+            prompt_parts.append("Full Android/iOS/HarmonyOS behavioral validation is required only when the scope changed shared platform wiring, final completion is being claimed, or a gate explicitly requires it. HAP packaging is not optional when `harmonyApp` exists.")
             prompt_parts.append("")
 
             prompt_parts.append("HARMONYOS HAP PACKAGING GATE:")
@@ -1452,7 +1453,7 @@ class AgentRunner:
             prompt_parts.append("  4. Run hvigor sync with DevEco's bundled hvigor when available, for example `node \"$DEVECO_HOME/tools/hvigor/bin/hvigorw.js\" --sync -p product=default -p buildMode=debug --analyze=normal --parallel --incremental --daemon`.")
             prompt_parts.append("  5. Run HAP packaging using DevEco's bundled hvigor when available, for example `node \"$DEVECO_HOME/tools/hvigor/bin/hvigorw.js\" --mode module -p module=entry@default -p product=default -p buildMode=debug -p requiredDeviceType=phone assembleHap --analyze=normal --parallel --incremental --daemon`; fall back to `./hvigorw assembleHap`, `hvigorw assembleHap`, or `hvigor assembleHap` only when bundled hvigor is unavailable.")
             prompt_parts.append("  6. Collect produced `.hap` files from `harmonyApp/**/build/**/outputs/**/*.hap` or equivalent output directories.")
-            prompt_parts.append("Capture `ohpm install`, hvigor sync, and hvigor assemble logs. If HAP packaging cannot run, write an explicit `hap_packaging_status: BLOCKED` or `SKIPPED_WITH_REASON` entry in validation and final reports with the exact missing prerequisite: ohpm, hvigor/hvigorw, DevEco SDK, signing config, Node/npm runtime, HarmonyOS SDK, or missing/invalid compose.har.")
+            prompt_parts.append("Capture `ohpm install`, hvigor sync, and hvigor assemble logs. If HAP packaging cannot run, write an explicit `hap_packaging_status: BLOCKED` entry in validation and final reports with the exact missing prerequisite: ohpm, hvigor/hvigorw, DevEco SDK, signing config, Node/npm runtime, HarmonyOS SDK, or missing/invalid compose.har. Do not use `SKIPPED_WITH_REASON` for this gate.")
             prompt_parts.append("Do not report `skikobridge` as a missing standalone HAR. In this template it is provided by `compose.har` after `ohpm install --all`; if CMake cannot find `compose::skikobridge`, first verify that `harmonyApp/oh_modules` contains the expanded compose package.")
             prompt_parts.append("Do not claim HarmonyOS package validation is complete when `harmonyApp` exists but HAP packaging was not attempted or not explained.")
             prompt_parts.append("")
@@ -1625,7 +1626,7 @@ class AgentRunner:
 
         return "\n".join(prompt_parts)
 
-    def _detect_skill(self, text: str, known_skills: list) -> str | None:
+    def _detect_skill(self, text: str, known_skills: list) -> Optional[str]:
         """Detect skill activation from AI text output or tool_use events."""
         tool_match = re.search(r'\[tool_use\]\s*(\{.*\})\s*$', text.strip())
         if tool_match:
@@ -1687,7 +1688,7 @@ class AgentRunner:
         return prompt[idx:].strip()
 
     @staticmethod
-    def _parse_feature_selection(prompt: str | None) -> dict | None:
+    def _parse_feature_selection(prompt: Optional[str]) -> Optional[dict]:
         if not prompt:
             return None
         block = AgentRunner._feature_selection_block(prompt)
@@ -1701,7 +1702,7 @@ class AgentRunner:
             return None
         return parsed if isinstance(parsed, dict) else None
 
-    def _materialize_feature_scope_selection(self, target_path: str, output_path: str, custom_prompt: str | None) -> dict | None:
+    def _materialize_feature_scope_selection(self, target_path: str, output_path: str, custom_prompt: Optional[str]) -> Optional[dict]:
         selection = self._parse_feature_selection(custom_prompt)
         if not selection:
             return None
@@ -1748,7 +1749,7 @@ class AgentRunner:
         }
 
     @staticmethod
-    def _rel_source_file(value: object) -> str | None:
+    def _rel_source_file(value: object) -> Optional[str]:
         if not isinstance(value, str):
             return None
         value = value.strip()
@@ -1787,7 +1788,7 @@ class AgentRunner:
     def _build_scope_binding(self, android_path: str, selection: dict) -> dict:
         android_root = Path(android_path).expanduser()
         files: set[str] = set()
-        raw_identifiers: list[dict] = []
+        raw_identifiers: List[dict] = []
 
         for rel in selection.get("sourceFiles") or []:
             normalized = self._rel_source_file(rel)
@@ -1813,7 +1814,7 @@ class AgentRunner:
                     "sourceFile": normalized,
                 })
 
-        grouped: dict[str, list[str]] = {
+        grouped: Dict[str, List[str]] = {
             "uiOwners": [],
             "adapterOwners": [],
             "viewModels": [],
@@ -1821,7 +1822,7 @@ class AgentRunner:
             "resources": [],
             "supportingFiles": [],
         }
-        missing: list[str] = []
+        missing: List[str] = []
         for rel in sorted(files):
             grouped[self._classify_scope_file(rel)].append(rel)
             if not self._source_file_exists(android_root, rel):
@@ -1907,7 +1908,7 @@ class AgentRunner:
             )
         return binding
 
-    def _materialize_scope_binding(self, android_path: str, target_path: str, output_path: str) -> dict | None:
+    def _materialize_scope_binding(self, android_path: str, target_path: str, output_path: str) -> Optional[dict]:
         preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
         selection_path = preflight_dir / "feature_scope_selection.json"
         if not selection_path.is_file():
@@ -1945,7 +1946,7 @@ class AgentRunner:
             "scope_mode": binding.get("scopeMode"),
         }
 
-    def _apply_custom_prompt(self, generated_prompt: str, custom_prompt: str | None, output_path: str) -> str:
+    def _apply_custom_prompt(self, generated_prompt: str, custom_prompt: Optional[str], output_path: str) -> str:
         if not custom_prompt or custom_prompt.strip() == generated_prompt.strip():
             return generated_prompt
 
@@ -2006,7 +2007,7 @@ class AgentRunner:
 
         return '\n'.join(fixed_lines)
 
-    async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: str | None = None):
+    async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: Optional[str] = None):
         """Run full E2E pipeline as a single opencode process."""
         available, agent_path = self._agent_available()
 
@@ -2265,7 +2266,7 @@ class AgentRunner:
 
         yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
 
-    def _find_skill_path(self, skill_name: str) -> Path | None:
+    def _find_skill_path(self, skill_name: str) -> Optional[Path]:
         if not self.SKILLS_DIR.exists():
             return None
         for category_dir in self.SKILLS_DIR.iterdir():

@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
+import type { TableInstance } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
@@ -28,7 +29,7 @@ const currentPromptItem = ref<PromptPreviewItem | null>(null)
 const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 const selectedNodeIds = ref<Set<string>>(new Set())
-const nodeTableRef = ref<InstanceType<typeof ElTable> | null>(null)
+const nodeTableRef = ref<TableInstance | null>(null)
 const featureTreeLoading = ref(false)
 const featureTreeError = ref('')
 const featureTreeSourcePath = ref('')
@@ -711,8 +712,40 @@ async function submitTask() {
         <div class="flex items-center justify-between w-full pr-2">
           <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: selectedScenario?.name || '' }) }}</span>
           <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
-            <svg v-if="!drawerFullscreen" viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M928 64H672c-19.2 0-32 12.8-32 32s12.8 32 32 32h176L553.6 412.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L892.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32zM176 892.8L412.8 656c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176L336 656z"/></svg>
-            <svg v-else viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M672 64h176c19.2 0 32 12.8 32 32v176l-236.8 236.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L924.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32H672c-19.2 0-32 12.8-32 32s12.8 32 32 32zM176 937.6L412.8 700.8c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176z"/></svg>
+            <svg
+              v-if="!drawerFullscreen"
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9.2 2.8h4v4" />
+              <path d="M13 3 9 7" />
+              <path d="M6.8 13.2h-4v-4" />
+              <path d="M3 13 7 9" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M13.2 6.8h-4v-4" />
+              <path d="M9.3 6.7 13 3" />
+              <path d="M2.8 9.2h4v4" />
+              <path d="M6.7 9.3 3 13" />
+            </svg>
           </el-button>
         </div>
       </template>

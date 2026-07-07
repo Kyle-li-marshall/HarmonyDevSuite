@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import asyncio
 import json
 import os
@@ -20,8 +21,28 @@ AUTOTEST_DIR = SUBAGENTS_DIR / "AutoTestAgent-master"
 AUTOTEST_WORK_DIR = AUTOTEST_DIR / "AutoTest"
 
 
+def resolve_autotest_python(autotest_dir: Path = AUTOTEST_DIR) -> Path:
+    if sys.platform == "win32":
+        candidates = [
+            autotest_dir / ".venv" / "Scripts" / "python.exe",
+            autotest_dir / "venv" / "Scripts" / "python.exe",
+        ]
+    else:
+        candidates = [
+            autotest_dir / ".venv" / "bin" / "python",
+            autotest_dir / ".venv" / "bin" / "python3",
+            autotest_dir / "venv" / "bin" / "python",
+            autotest_dir / "venv" / "bin" / "python3",
+        ]
+
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return Path(sys.executable)
+
+
 class TestExecutionService:
-    _executions: dict[str, dict] = {}
+    _executions: Dict[str, dict] = {}
 
     def __init__(self):
         pass
@@ -69,8 +90,8 @@ class TestExecutionService:
         self,
         task_id: str,
         android_path: str,
-        selected_ids: list[str] | None = None,
-        model_override: dict | None = None,
+        selected_ids: Optional[List[str]] = None,
+        model_override: Optional[dict] = None,
         broadcast_ws=None,
         pipeline_service=None,
     ) -> dict:
@@ -138,7 +159,7 @@ class TestExecutionService:
         reports_dir: Path,
         broadcast_ws=None,
         pipeline_service=None,
-        override_config_file: Path | None = None,
+        override_config_file: Optional[Path] = None,
     ):
         exec_record = self._executions[task_id]
 
@@ -154,8 +175,9 @@ class TestExecutionService:
                 await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": err})
             return
 
+        autotest_python = resolve_autotest_python()
         cmd = [
-            sys.executable,
+            str(autotest_python),
             str(AUTOTEST_WORK_DIR / "batch.py"),
             "--task-dir", str(reports_dir),
             "--testcases", str(testcases_file),
@@ -171,7 +193,7 @@ class TestExecutionService:
         env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
-        venv_bin = str(Path(sys.executable).parent)
+        venv_bin = str(autotest_python.parent)
         env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
         timeout_seconds = str(get_platform_config().get("autotest", {}).get("hypium_mcp_startup_timeout_seconds", 60))
         env["HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS"] = timeout_seconds
@@ -187,6 +209,11 @@ class TestExecutionService:
         exec_record["stdout_lines"].append(msg)
         if pipeline_service:
             await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
+
+        python_msg = f"[INFO] Using AutoTest Python: {autotest_python}"
+        exec_record["stdout_lines"].append(python_msg)
+        if pipeline_service:
+            await pipeline_service.write_node_stdout(task_id, "test-execution", python_msg)
 
         if override_config_file:
             override_msg = f"[INFO] Using test execution model override: {override_config_file}"
@@ -328,7 +355,7 @@ class TestExecutionService:
         exec_record["ended_at"] = datetime.now().isoformat()
         return True
 
-    def get_execution_status(self, task_id: str) -> dict | None:
+    def get_execution_status(self, task_id: str) -> Optional[dict]:
         exec_record = self._executions.get(task_id)
         if not exec_record:
             return None
@@ -355,7 +382,7 @@ class TestExecutionService:
             "reports_dir": exec_record.get("reports_dir"),
         }
 
-    def get_execution_status_from_task(self, task_id: str, android_path: str, task=None) -> dict | None:
+    def get_execution_status_from_task(self, task_id: str, android_path: str, task=None) -> Optional[dict]:
         status = self.get_execution_status(task_id)
         if status:
             return status
@@ -420,13 +447,13 @@ class TestExecutionService:
             "reports_dir": reports_dir,
         }
 
-    def get_execution_stdout(self, task_id: str) -> list[str]:
+    def get_execution_stdout(self, task_id: str) -> List[str]:
         exec_record = self._executions.get(task_id)
         if not exec_record:
             return []
         return exec_record["stdout_lines"]
 
-    def _find_intents_file(self, task_id: str, android_path: str) -> Path | None:
+    def _find_intents_file(self, task_id: str, android_path: str) -> Optional[Path]:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
         legacy_base = android / "test_pipeline_outputs"
@@ -461,7 +488,7 @@ class TestExecutionService:
         elif "结果: ? UNKNOWN" in line:
             progress["unknown"] += 1
 
-    def _load_summary(self, reports_dir: Path) -> dict | None:
+    def _load_summary(self, reports_dir: Path) -> Optional[dict]:
         summary_file = reports_dir / "summary.json"
         if summary_file.exists():
             try:
@@ -480,7 +507,7 @@ class TestExecutionService:
         progress["fail"] = sum(1 for r in results if r.get("status") == "FAIL")
         progress["unknown"] = sum(1 for r in results if r.get("status") not in ("PASS", "FAIL"))
 
-    def _write_model_override_config(self, reports_dir: Path, model_override: dict | None) -> Path | None:
+    def _write_model_override_config(self, reports_dir: Path, model_override: Optional[dict]) -> Optional[Path]:
         if not isinstance(model_override, dict) or not model_override:
             return None
 
@@ -522,7 +549,7 @@ class TestExecutionService:
     def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
         return Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
 
-    def list_reports(self, task_id: str, android_path: str) -> list[dict]:
+    def list_reports(self, task_id: str, android_path: str) -> List[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path)
         if not base_dir.exists():
             return []
@@ -568,7 +595,7 @@ class TestExecutionService:
             })
         return result
 
-    def _load_case_results(self, reports_dir: Path) -> list[dict]:
+    def _load_case_results(self, reports_dir: Path) -> List[dict]:
         results_file = reports_dir / "task_results.jsonl"
         if not results_file.exists():
             return []
@@ -582,7 +609,7 @@ class TestExecutionService:
                     pass
         return cases
 
-    def get_report_detail(self, task_id: str, android_path: str, exec_id: str) -> dict | None:
+    def get_report_detail(self, task_id: str, android_path: str, exec_id: str) -> Optional[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path)
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
@@ -595,7 +622,7 @@ class TestExecutionService:
             "cases": cases,
         }
 
-    def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str) -> str | None:
+    def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str) -> Optional[str]:
         import re
         base_dir = self._get_reports_base_dir(task_id, android_path)
         exec_dir = base_dir / exec_id

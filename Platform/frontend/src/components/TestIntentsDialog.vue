@@ -40,7 +40,7 @@ function normalizeIntent(item: any) {
 }
 
 function normalizeIntentData(raw: any) {
-  const independent = (raw.independent_intents || raw.independentIntents || raw.test_intents || raw.testIntents || []).map(normalizeIntent)
+  const independent = (raw.independent_intents || raw.independentIntents || raw.test_intents || raw.testIntents || raw.intents || []).map(normalizeIntent)
   const setup = (raw.setup_intents || raw.setupIntents || []).map(normalizeIntent)
   const dependent = (raw.dependent_intents || raw.dependentIntents || []).map(normalizeIntent)
   const blocked = (raw.blocked_intents || raw.blockedIntents || []).map(normalizeIntent)

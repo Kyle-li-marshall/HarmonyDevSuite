@@ -26,8 +26,8 @@ class BenchmarkScoreService:
     def _ts(self) -> str:
         return datetime.now().strftime("%H:%M:%S")
 
-    def _parse_custom_prompt(self, custom_prompt: str | None) -> dict[str, str]:
-        result: dict[str, str] = {}
+    def _parse_custom_prompt(self, custom_prompt: Optional[str]) -> Dict[str, str]:
+        result: Dict[str, str] = {}
         if not custom_prompt:
             return result
         for raw_line in custom_prompt.splitlines():
@@ -48,11 +48,11 @@ class BenchmarkScoreService:
         )
         return Path(str(configured)).expanduser()
 
-    def _load_yaml(self, path: Path) -> dict[str, Any]:
+    def _load_yaml(self, path: Path) -> Dict[str, Any]:
         with path.open("r", encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
 
-    def _resolve_benchmark(self, suite_path: Path, benchmark_id: str | None) -> tuple[dict[str, Any] | None, Path | None]:
+    def _resolve_benchmark(self, suite_path: Path, benchmark_id: Optional[str]) -> tuple[Dict[str, Any] | None, Optional[Path]]:
         if not benchmark_id:
             return None, None
         benchmark_path = suite_path.parent / "benchmarks" / f"{benchmark_id}.yaml"
@@ -66,7 +66,7 @@ class BenchmarkScoreService:
             return Path(str(configured)).expanduser()
         return Path(__file__).resolve().parent.parent / "data" / "kmp-benchmark-runs"
 
-    def _benchmark_context(self, custom_prompt: str | None) -> tuple[Path, str, dict[str, Any], dict[str, Any]]:
+    def _benchmark_context(self, custom_prompt: Optional[str]) -> tuple[Path, str, Dict[str, Any], Dict[str, Any]]:
         prompt_config = self._parse_custom_prompt(custom_prompt)
         suite_path = Path(prompt_config.get("benchmark_suite_path") or self._default_suite_path()).expanduser()
         benchmark_id = prompt_config.get("benchmark_id")
@@ -80,7 +80,7 @@ class BenchmarkScoreService:
             raise FileNotFoundError(f"benchmark case not found: {benchmark_path}")
         return suite_path, benchmark_id, suite, benchmark
 
-    def prepare_task_workspace(self, task: TaskExecution) -> tuple[list[str], dict[str, str]]:
+    def prepare_task_workspace(self, task: TaskExecution) -> tuple[List[str], Dict[str, str]]:
         suite_path, benchmark_id, suite, benchmark = self._benchmark_context(task.custom_prompt)
         workspace_root = self._default_workspace_root()
         run_dir = workspace_root / benchmark_id / task.id
@@ -158,18 +158,18 @@ class BenchmarkScoreService:
             "output_dir": task.assets_output_path,
         }
 
-    def _exists_any(self, root: Path, rel_paths: list[str]) -> tuple[bool, str | None]:
+    def _exists_any(self, root: Path, rel_paths: List[str]) -> tuple[bool, Optional[str]]:
         for rel_path in rel_paths:
             if (root / rel_path).exists():
                 return True, rel_path
         return False, None
 
-    def _collect_build_outputs(self, target_root: Path) -> list[str]:
+    def _collect_build_outputs(self, target_root: Path) -> List[str]:
         if not target_root.exists():
             return []
         suffixes = {".apk", ".aab", ".hap", ".har", ".ipa", ".framework", ".xcframework", ".so", ".klib"}
         ignored = {".git", ".gradle", ".idea", ".kotlin", "node_modules", "oh_modules"}
-        outputs: list[str] = []
+        outputs: List[str] = []
         for path in sorted(target_root.rglob("*")):
             if len(outputs) >= 200:
                 break
@@ -182,7 +182,7 @@ class BenchmarkScoreService:
                 outputs.append(rel)
         return outputs
 
-    def _target_for_output(self, rel_path: str) -> str | None:
+    def _target_for_output(self, rel_path: str) -> Optional[str]:
         rel = rel_path.lower()
         suffix = Path(rel).suffix
         if suffix in {".apk", ".aab"}:
@@ -201,19 +201,19 @@ class BenchmarkScoreService:
             return "ios"
         return None
 
-    def _collect_build_outputs_by_target(self, target_root: Path) -> dict[str, list[str]]:
-        result: dict[str, list[str]] = {"android": [], "ios": [], "harmonyos": [], "ohosArm64": [], "ohosX64": []}
+    def _collect_build_outputs_by_target(self, target_root: Path) -> Dict[str, List[str]]:
+        result: Dict[str, List[str]] = {"android": [], "ios": [], "harmonyos": [], "ohosArm64": [], "ohosX64": []}
         for rel_path in self._collect_build_outputs(target_root):
             target = self._target_for_output(rel_path)
             if target:
                 result.setdefault(target, []).append(rel_path)
         return result
 
-    def _relative_files(self, root: Path, suffixes: set[str], ignored_parts: set[str] | None = None) -> list[str]:
+    def _relative_files(self, root: Path, suffixes: set[str], ignored_parts: set[str] | None = None) -> List[str]:
         if not root.exists():
             return []
         ignored = ignored_parts or {".git", ".gradle", ".idea", ".kotlin", "build", "node_modules", "oh_modules"}
-        files: list[str] = []
+        files: List[str] = []
         for path in sorted(root.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in suffixes:
                 continue
@@ -222,7 +222,7 @@ class BenchmarkScoreService:
             files.append(path.relative_to(root).as_posix())
         return files
 
-    def _target_source_files(self, target_root: Path) -> list[str]:
+    def _target_source_files(self, target_root: Path) -> List[str]:
         source_roots = [
             target_root / "composeApp" / "src" / "commonMain",
             target_root / "composeApp" / "src" / "androidMain",
@@ -230,13 +230,13 @@ class BenchmarkScoreService:
             target_root / "composeApp" / "src" / "ohosMain",
             target_root / "shared" / "src" / "commonMain",
         ]
-        files: list[str] = []
+        files: List[str] = []
         for source_root in source_roots:
             for rel in self._relative_files(source_root, {".kt"}):
                 files.append(source_root.relative_to(target_root).as_posix() + "/" + rel)
         return sorted(files)
 
-    def _source_main_files(self, android_root: Path) -> list[str]:
+    def _source_main_files(self, android_root: Path) -> List[str]:
         candidates = [
             android_root / "app" / "src" / "main",
             android_root / "src" / "main",
@@ -246,9 +246,9 @@ class BenchmarkScoreService:
                 return self._relative_files(root, {".kt", ".java", ".xml"})
         return self._relative_files(android_root, {".kt", ".java", ".xml"})
 
-    def _scope_terms(self, benchmark: dict[str, Any] | None) -> set[str]:
+    def _scope_terms(self, benchmark: Dict[str, Any] | None) -> set[str]:
         scope = (benchmark or {}).get("scope") or {}
-        chunks: list[str] = [
+        chunks: List[str] = [
             str(scope.get("name") or ""),
             str(scope.get("description") or ""),
         ]
@@ -267,7 +267,7 @@ class BenchmarkScoreService:
                     terms.add(token)
         return terms
 
-    def _out_of_scope_terms(self, benchmark: dict[str, Any] | None) -> set[str]:
+    def _out_of_scope_terms(self, benchmark: Dict[str, Any] | None) -> set[str]:
         scope = (benchmark or {}).get("scope") or {}
         ignored = {
             "and", "the", "for", "from", "with", "full", "beyond", "migration",
@@ -283,7 +283,7 @@ class BenchmarkScoreService:
                     terms.add(token)
         return terms
 
-    def _rel_matches_scope(self, rel_path: str, text: str, terms: set[str], benchmark: dict[str, Any] | None) -> bool:
+    def _rel_matches_scope(self, rel_path: str, text: str, terms: set[str], benchmark: Dict[str, Any] | None) -> bool:
         scope = (benchmark or {}).get("scope") or {}
         scope_type = str(scope.get("type") or "").lower()
         if scope_type in {"project", "sdk"}:
@@ -304,14 +304,14 @@ class BenchmarkScoreService:
         stem = re.sub(r"\.[^.]+$", "", rel_path)
         return re.sub(r"[^a-zA-Z0-9]+", "_", stem).strip("_").lower()[:120] or "item"
 
-    def _target_matches_by_name(self, target_root: Path) -> dict[str, list[str]]:
-        target_by_name: dict[str, list[str]] = {}
+    def _target_matches_by_name(self, target_root: Path) -> Dict[str, List[str]]:
+        target_by_name: Dict[str, List[str]] = {}
         for rel in self._target_source_files(target_root):
             target_by_name.setdefault(Path(rel).name, []).append(rel)
         return target_by_name
 
-    def _extract_code_signals(self, text: str, limit: int = 12) -> list[str]:
-        signals: list[str] = []
+    def _extract_code_signals(self, text: str, limit: int = 12) -> List[str]:
+        signals: List[str] = []
         seen: set[str] = set()
         for match in re.finditer(r"\b(?:class|interface|object|fun|val|var)\s+([A-Za-z_][A-Za-z0-9_]*)", text):
             name = match.group(1)
@@ -326,12 +326,12 @@ class BenchmarkScoreService:
     def _source_files_for_category(
         self,
         android_root: Path,
-        benchmark: dict[str, Any] | None,
+        benchmark: Dict[str, Any] | None,
         category: str,
         limit: int,
-    ) -> list[dict[str, str]]:
+    ) -> List[Dict[str, str]]:
         terms = self._scope_terms(benchmark)
-        selected: list[dict[str, str]] = []
+        selected: List[Dict[str, str]] = []
         for rel in self._source_main_files(android_root):
             lower = rel.lower()
             if category == "ui":
@@ -367,10 +367,10 @@ class BenchmarkScoreService:
                 break
         return selected
 
-    def _build_source_mapping(self, android_root: Path, target_root: Path) -> dict[str, Any]:
+    def _build_source_mapping(self, android_root: Path, target_root: Path) -> Dict[str, Any]:
         source_files = self._source_main_files(android_root)
         target_files = self._target_source_files(target_root)
-        target_by_name: dict[str, list[str]] = {}
+        target_by_name: Dict[str, List[str]] = {}
         for rel in target_files:
             target_by_name.setdefault(Path(rel).name, []).append(rel)
 
@@ -412,13 +412,13 @@ class BenchmarkScoreService:
         self,
         android_root: Path,
         target_root: Path,
-        benchmark: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        benchmark: Dict[str, Any] | None = None,
+    ) -> Dict[str, Any]:
         target_by_name = self._target_matches_by_name(target_root)
         source_items = self._source_files_for_category(android_root, benchmark, "ui", limit=60)
 
         items = []
-        known_differences: list[dict[str, Any]] = []
+        known_differences: List[Dict[str, Any]] = []
         for source_item in source_items:
             source_rel = source_item["source"]
             source_name = Path(source_rel).name
@@ -463,8 +463,8 @@ class BenchmarkScoreService:
         self,
         android_root: Path,
         target_root: Path,
-        benchmark: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        benchmark: Dict[str, Any] | None = None,
+    ) -> Dict[str, Any]:
         source_items = self._source_files_for_category(android_root, benchmark, "functional", limit=80)
         target_by_name = self._target_matches_by_name(target_root)
         checks = []
@@ -548,7 +548,7 @@ class BenchmarkScoreService:
         }
 
     def _target_text_corpus(self, target_root: Path) -> tuple[str, set[str]]:
-        texts: list[str] = []
+        texts: List[str] = []
         rels: set[str] = set()
         for rel in self._target_source_files(target_root):
             path = target_root / rel
@@ -567,7 +567,7 @@ class BenchmarkScoreService:
             rels.add(path.relative_to(target_root).as_posix())
         return "\n".join(texts), rels
 
-    def _feature_capability_definitions(self, benchmark: dict[str, Any] | None) -> list[dict[str, Any]]:
+    def _feature_capability_definitions(self, benchmark: Dict[str, Any] | None) -> List[Dict[str, Any]]:
         scope = (benchmark or {}).get("scope") or {}
         haystack = " ".join([
             str((benchmark or {}).get("id") or ""),
@@ -655,14 +655,14 @@ class BenchmarkScoreService:
 
     def _build_feature_capability_matrix(
         self,
-        reference_root: Path | None,
+        reference_root: Optional[Path],
         target_root: Path,
-        benchmark: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        benchmark: Dict[str, Any] | None = None,
+    ) -> Dict[str, Any]:
         definitions = self._feature_capability_definitions(benchmark)
         corpus, rels = self._target_text_corpus(target_root)
         lower_corpus = corpus.lower()
-        items: list[dict[str, Any]] = []
+        items: List[Dict[str, Any]] = []
         total = 0
         earned = 0
         for definition in definitions:
@@ -750,13 +750,13 @@ class BenchmarkScoreService:
 
     def _sample_files(
         self,
-        root: Path | None,
-        rel_candidates: list[str],
+        root: Optional[Path],
+        rel_candidates: List[str],
         max_chars: int = 4000,
-    ) -> list[dict[str, str]]:
+    ) -> List[Dict[str, str]]:
         if not root or not root.exists():
             return []
-        samples: list[dict[str, str]] = []
+        samples: List[Dict[str, str]] = []
         seen: set[str] = set()
         for rel in rel_candidates:
             path = root / rel
@@ -769,12 +769,12 @@ class BenchmarkScoreService:
             })
         return samples
 
-    def _select_reference_samples(self, reference_root: Path | None, benchmark: dict[str, Any] | None) -> list[dict[str, str]]:
+    def _select_reference_samples(self, reference_root: Optional[Path], benchmark: Dict[str, Any] | None) -> List[Dict[str, str]]:
         if not reference_root or not reference_root.exists():
             return []
         terms = self._scope_terms(benchmark)
         priority = ["topic", "bookmark", "userdata", "repository", "screen", "viewmodel", "navigation"]
-        candidates: list[str] = []
+        candidates: List[str] = []
         for path in sorted(reference_root.rglob("*.kt")):
             if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
                 continue
@@ -792,14 +792,14 @@ class BenchmarkScoreService:
 
     def _select_platform_actual_samples(
         self,
-        root: Path | None,
-        platform_terms: list[str],
+        root: Optional[Path],
+        platform_terms: List[str],
         limit: int = 18,
         extensions: tuple[str, ...] = (".kt",),
-    ) -> list[dict[str, str]]:
+    ) -> List[Dict[str, str]]:
         if not root or not root.exists():
             return []
-        candidates: list[str] = []
+        candidates: List[str] = []
         for path in sorted(root.rglob("*")):
             if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
                 continue
@@ -817,11 +817,11 @@ class BenchmarkScoreService:
         self,
         task: TaskExecution,
         android_root: Path,
-        reference_root: Path | None,
+        reference_root: Optional[Path],
         target_root: Path,
-        benchmark: dict[str, Any] | None,
-        static_evidence: dict[str, Any],
-    ) -> dict[str, Any]:
+        benchmark: Dict[str, Any] | None,
+        static_evidence: Dict[str, Any],
+    ) -> Dict[str, Any]:
         target_files = self._target_source_files(target_root)
         target_priority = [
             rel for rel in target_files
@@ -952,7 +952,7 @@ class BenchmarkScoreService:
             },
         }
 
-    def _build_ai_review_prompt(self, evidence_pack_path: Path, report_schema_path: Path | None = None) -> str:
+    def _build_ai_review_prompt(self, evidence_pack_path: Path, report_schema_path: Optional[Path] = None) -> str:
         schema_note = f"\nSchema file: `{report_schema_path}`" if report_schema_path else ""
         return "\n".join([
             "# AI Benchmark Review Prompt",
@@ -981,7 +981,7 @@ class BenchmarkScoreService:
             "",
         ])
 
-    def _reference_root_for_task(self, task: TaskExecution, benchmark: dict[str, Any] | None = None) -> Path | None:
+    def _reference_root_for_task(self, task: TaskExecution, benchmark: Dict[str, Any] | None = None) -> Optional[Path]:
         if not benchmark or not ((benchmark.get("reference") or {}).get("repo")):
             return None
         try:
@@ -993,7 +993,7 @@ class BenchmarkScoreService:
             return candidate
         return None
 
-    def _ensure_reference_root_for_scoring(self, task: TaskExecution, benchmark: dict[str, Any] | None = None) -> Path | None:
+    def _ensure_reference_root_for_scoring(self, task: TaskExecution, benchmark: Dict[str, Any] | None = None) -> Optional[Path]:
         """Materialize the paired KMP reference only after migration has finished."""
         reference_repo = ((benchmark or {}).get("reference") or {}).get("repo")
         if not reference_repo:
@@ -1016,21 +1016,21 @@ class BenchmarkScoreService:
         )
         return reference_root
 
-    def _benchmark_source_root(self, android_root: Path, benchmark: dict[str, Any] | None) -> Path:
+    def _benchmark_source_root(self, android_root: Path, benchmark: Dict[str, Any] | None) -> Path:
         subdir = str(((benchmark or {}).get("source") or {}).get("subdir") or "").strip()
         if not subdir:
             return android_root
         scoped_root = android_root / subdir
         return scoped_root if scoped_root.exists() else android_root
 
-    def _read_first_existing(self, root: Path, rel_paths: list[str]) -> tuple[str | None, str]:
+    def _read_first_existing(self, root: Path, rel_paths: List[str]) -> tuple[Optional[str], str]:
         for rel_path in rel_paths:
             path = root / rel_path
             if path.is_file():
                 return rel_path, path.read_text(encoding="utf-8", errors="ignore")
         return None, ""
 
-    def _contains_any(self, text: str, needles: list[str]) -> bool:
+    def _contains_any(self, text: str, needles: List[str]) -> bool:
         return any(needle in text for needle in needles)
 
     def _zh_status(self, status: Any) -> str:
@@ -1075,7 +1075,7 @@ class BenchmarkScoreService:
         }
         return f"{labels.get(failure_id, failure_id)} ({failure_id})"
 
-    def _zh_known_difference(self, item: dict[str, Any]) -> str:
+    def _zh_known_difference(self, item: Dict[str, Any]) -> str:
         diff_id = str(item.get("id") or "unknown")
         severity = str(item.get("severity") or "unknown")
         if diff_id == "ohos_live_inference_unavailable":
@@ -1096,10 +1096,10 @@ class BenchmarkScoreService:
 
     def _build_reference_alignment(
         self,
-        reference_root: Path | None,
+        reference_root: Optional[Path],
         target_root: Path,
-        benchmark: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+        benchmark: Dict[str, Any] | None,
+    ) -> Dict[str, Any]:
         if not reference_root or not reference_root.exists():
             return {
                 "schema_version": 1,
@@ -1122,11 +1122,11 @@ class BenchmarkScoreService:
             search_roots = [reference_root / rel for rel in reference_paths if (reference_root / rel).exists()]
         else:
             search_roots = [reference_root]
-        items: list[dict[str, Any]] = []
-        known_differences: list[dict[str, Any]] = []
+        items: List[Dict[str, Any]] = []
+        known_differences: List[Dict[str, Any]] = []
 
         terms = self._scope_terms(benchmark)
-        reference_files: list[tuple[str, str]] = []
+        reference_files: List[tuple[str, str]] = []
         for root in search_roots:
             for path in sorted(root.rglob("*.kt")):
                 if not path.is_file() or any(part.lower() in {".git", ".gradle", "build"} for part in path.parts):
@@ -1199,7 +1199,7 @@ class BenchmarkScoreService:
             "known_differences": known_differences,
         }
 
-    def normalize_task_artifacts(self, task: TaskExecution) -> tuple[list[str], str]:
+    def normalize_task_artifacts(self, task: TaskExecution) -> tuple[List[str], str]:
         """Materialize canonical benchmark evidence files under .a2c/kmp-migration."""
         android_root = Path(task.android_project_path).expanduser().resolve()
         target_root = Path(task.target_project_path).expanduser().resolve()
@@ -1358,7 +1358,7 @@ class BenchmarkScoreService:
         ]
         return logs, str(a2c_root)
 
-    def _required_targets(self, suite: dict[str, Any] | None, benchmark: dict[str, Any] | None) -> list[str]:
+    def _required_targets(self, suite: Dict[str, Any] | None, benchmark: Dict[str, Any] | None) -> List[str]:
         required: set[str] = set()
         for source in [
             ((suite or {}).get("default_target_template") or {}).get("targets") or {},
@@ -1369,7 +1369,7 @@ class BenchmarkScoreService:
                     required.add(str(target))
         return sorted(required)
 
-    def _find_evidence_file(self, target_root: Path, names: set[str]) -> str | None:
+    def _find_evidence_file(self, target_root: Path, names: set[str]) -> Optional[str]:
         if not target_root.exists():
             return None
         ignored = {".git", ".gradle", ".idea", ".kotlin", "node_modules", "oh_modules"}
@@ -1380,7 +1380,7 @@ class BenchmarkScoreService:
                 return path.relative_to(target_root).as_posix()
         return None
 
-    def _has_ui_evidence(self, target_root: Path) -> tuple[bool, list[str]]:
+    def _has_ui_evidence(self, target_root: Path) -> tuple[bool, List[str]]:
         evidence = []
         matrix = self._find_evidence_file(target_root, {
             "ui_parity_matrix.json",
@@ -1402,7 +1402,7 @@ class BenchmarkScoreService:
                         evidence.append(rel)
         return bool(evidence), evidence
 
-    def _ui_code_parity_status(self, target_root: Path) -> tuple[str | None, int, str | None]:
+    def _ui_code_parity_status(self, target_root: Path) -> tuple[Optional[str], int, Optional[str]]:
         rel = self._find_evidence_file(target_root, {"ui_code_parity_matrix.json"})
         if not rel:
             return None, 0, None
@@ -1416,7 +1416,7 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return status, len(known_differences), rel
 
-    def _functional_code_parity(self, target_root: Path) -> tuple[int | None, str | None, int, str | None]:
+    def _functional_code_parity(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
         rel = self._find_evidence_file(target_root, {"functional_code_parity_matrix.json"})
         if not rel:
             return None, None, 0, None
@@ -1435,7 +1435,7 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
-    def _reference_alignment(self, target_root: Path) -> tuple[int | None, str | None, int, str | None]:
+    def _reference_alignment(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
         rel = self._find_evidence_file(target_root, {"reference_alignment_matrix.json"})
         if not rel:
             return None, None, 0, None
@@ -1454,7 +1454,7 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
-    def _feature_capability(self, target_root: Path) -> tuple[int | None, str | None, int, str | None]:
+    def _feature_capability(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
         rel = self._find_evidence_file(target_root, {"feature_capability_matrix.json"})
         if not rel:
             return None, None, 0, None
@@ -1473,14 +1473,14 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
-    def _ui_evidence_required(self, benchmark: dict[str, Any] | None) -> bool:
+    def _ui_evidence_required(self, benchmark: Dict[str, Any] | None) -> bool:
         if not benchmark:
             return False
         ui_weight = (((benchmark.get("evaluation") or {}).get("weights") or {}).get("ui_parity") or 0)
         hard_gates = set(benchmark.get("hard_gates") or [])
         return ui_weight > 0 or "visual_evidence_for_ui_states" in hard_gates
 
-    def _has_functional_evidence(self, target_root: Path) -> tuple[bool, str | None]:
+    def _has_functional_evidence(self, target_root: Path) -> tuple[bool, Optional[str]]:
         evidence = self._find_evidence_file(target_root, {
             "functional_code_parity_matrix.json",
             "feature_capability_matrix.json",
@@ -1500,7 +1500,7 @@ class BenchmarkScoreService:
                     return True, rel
         return evidence is not None, evidence
 
-    def _scan_common_main_platform_pollution(self, target_root: Path) -> list[str]:
+    def _scan_common_main_platform_pollution(self, target_root: Path) -> List[str]:
         common_roots = [
             target_root / "composeApp" / "src" / "commonMain",
             target_root / "shared" / "src" / "commonMain",
@@ -1515,7 +1515,7 @@ class BenchmarkScoreService:
             r"\bcom\.huawei\.",
         ]
         regex = re.compile("|".join(patterns))
-        findings: list[str] = []
+        findings: List[str] = []
         for root in common_roots:
             if not root.exists():
                 continue
@@ -1529,9 +1529,9 @@ class BenchmarkScoreService:
                         return findings
         return findings
 
-    def _score(self, checks: dict[str, Any]) -> tuple[int, str, list[str]]:
+    def _score(self, checks: Dict[str, Any]) -> tuple[int, str, List[str]]:
         score = 100
-        failures: list[str] = []
+        failures: List[str] = []
 
         if not checks["target_project_exists"]:
             return 0, "INVALID", ["target_project_missing"]
@@ -1585,13 +1585,13 @@ class BenchmarkScoreService:
             status = "FAIL"
         return score, status, failures
 
-    def score_task(self, task: TaskExecution) -> tuple[dict[str, Any], str]:
+    def score_task(self, task: TaskExecution) -> tuple[Dict[str, Any], str]:
         prompt_config = self._parse_custom_prompt(task.custom_prompt)
         suite_path = Path(prompt_config.get("benchmark_suite_path") or self._default_suite_path()).expanduser()
         benchmark_id = prompt_config.get("benchmark_id")
 
-        suite: dict[str, Any] | None = None
-        suite_error: str | None = None
+        suite: Dict[str, Any] | None = None
+        suite_error: Optional[str] = None
         if suite_path.is_file():
             try:
                 suite = self._load_yaml(suite_path)
@@ -1721,7 +1721,7 @@ class BenchmarkScoreService:
         summary_path.write_text(self._summary_markdown(report), encoding="utf-8")
         return report, str(evaluation_dir)
 
-    def _summary_markdown(self, report: dict[str, Any]) -> str:
+    def _summary_markdown(self, report: Dict[str, Any]) -> str:
         failures = report.get("failures") or []
         checks = report.get("checks") or {}
         build_outputs = checks.get("build_outputs") or []

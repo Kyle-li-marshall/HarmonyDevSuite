@@ -1,4 +1,5 @@
 import asyncio
+from typing import Optional, List, Dict, Any
 import json
 import logging
 import subprocess
@@ -176,7 +177,7 @@ async def list_devices():
     return {"devices": devices, "hdc_available": hdc_available, "hdc_detail": hdc_detail}
 
 
-async def _detect_screenshot_method(device_sn: str) -> str | None:
+async def _detect_screenshot_method(device_sn: str) -> Optional[str]:
     device_tmp_path = "/data/local/tmp/ws_detect.jpeg"
     for method_name, cmd, flag in SCREENSHOT_METHODS:
         result = await asyncio.to_thread(_run_hdc, [
@@ -199,17 +200,17 @@ class ScreencastSession:
     def __init__(self, device_sn: str, method_name: str):
         self.device_sn = device_sn
         self.method_name = method_name
-        self._latest_frame: bytes | None = None
+        self._latest_frame: Optional[bytes] = None
         self._frame_seq: int = 0
         self._lock = threading.Lock()
         self._running = False
-        self._thread: threading.Thread | None = None
+        self._thread: threading.Optional[Thread] = None
         self._consecutive_errors = 0
-        self._fatal_error: str | None = None
+        self._fatal_error: Optional[str] = None
         self._fps = 0.0
         self._frame_count = 0
         self._fps_start = time.monotonic()
-        self._next_cap_proc: subprocess.Popen | None = None
+        self._next_cap_proc: subprocess.Optional[Popen] = None
         self._cur_idx: int = 0
 
     def start(self):
@@ -229,7 +230,7 @@ class ScreencastSession:
         if self._thread:
             self._thread.join(timeout=3)
 
-    def get_frame(self) -> tuple[bytes | None, int, str | None, float]:
+    def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
         with self._lock:
             return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
 
@@ -272,7 +273,7 @@ class ScreencastSession:
             self._device_path(idx), self._local_path(idx)
         ])
 
-    def _read_local(self, idx: int) -> bytes | None:
+    def _read_local(self, idx: int) -> Optional[bytes]:
         path = self._local_path(idx)
         if not os.path.isfile(path):
             return None
@@ -355,10 +356,10 @@ class SdkScreencastSession:
     def __init__(self, device_sn: str, scale: int = 2):
         self.device_sn = device_sn
         self._scale = scale
-        self._latest_frame: bytes | None = None
+        self._latest_frame: Optional[bytes] = None
         self._frame_seq: int = 0
         self._lock = threading.Lock()
-        self._fatal_error: str | None = None
+        self._fatal_error: Optional[str] = None
         self._fps = 0.0
         self._frame_count = 0
         self._fps_start = time.monotonic()
@@ -373,7 +374,7 @@ class SdkScreencastSession:
         self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
         self._codec_ctx.open()
 
-    def _try_decode(self, data: bytes) -> list | None:
+    def _try_decode(self, data: bytes) -> Optional[list]:
         if self._codec_ctx is None:
             return None
         try:
@@ -387,7 +388,7 @@ class SdkScreencastSession:
         except Exception:
             return None
 
-    def _frames_to_jpeg(self, frames) -> bytes | None:
+    def _frames_to_jpeg(self, frames) -> Optional[bytes]:
         last_jpeg = None
         for frame in frames:
             try:
@@ -399,7 +400,7 @@ class SdkScreencastSession:
                 pass
         return last_jpeg
 
-    def _decode_h264_to_jpeg(self, data: bytes) -> bytes | None:
+    def _decode_h264_to_jpeg(self, data: bytes) -> Optional[bytes]:
         with self._decoder_lock:
             if self._codec_ctx is None:
                 return None
@@ -554,7 +555,7 @@ class SdkScreencastSession:
                 pass
         logger.info(f"SDK screencast stopped for {self.device_sn}")
 
-    def get_frame(self) -> tuple[bytes | None, int, str | None, float]:
+    def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
         with self._lock:
             return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
 

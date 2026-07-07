@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import json
 from pathlib import Path
 
@@ -9,6 +10,8 @@ DEFAULT_HARMONY_APP_PACKAGE = "com.example.harmonyapp"
 def _intent_id(intent: dict) -> str:
     return str(
         intent.get("id")
+        or intent.get("intent_id")
+        or intent.get("intentId")
         or intent.get("test_id")
         or intent.get("testId")
         or intent.get("case_id")
@@ -17,10 +20,14 @@ def _intent_id(intent: dict) -> str:
     )
 
 
+def _flat_intents(data: dict) -> list[dict]:
+    return data.get("test_intents") or data.get("testIntents") or data.get("intents") or []
+
+
 def convert_intents_to_testcases(
     intents_path: str | Path,
     output_path: str | Path,
-    selected_ids: list[str] | None = None,
+    selected_ids: Optional[List[str]] = None,
 ) -> dict:
     with open(intents_path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -28,17 +35,17 @@ def convert_intents_to_testcases(
     app_package = data.get("app_package_name") or data.get("appPackageName") or DEFAULT_HARMONY_APP_PACKAGE
     independent = data.get("independent_intents") or data.get("independentIntents") or []
     if not independent:
-        independent = data.get("test_intents") or data.get("testIntents") or []
+        independent = _flat_intents(data)
     setup_list = data.get("setup_intents") or data.get("setupIntents") or []
     dependent = data.get("dependent_intents") or data.get("dependentIntents") or []
 
-    setup_map: dict[str, dict] = {}
+    setup_map: Dict[str, dict] = {}
     for s in setup_list:
         sid = _intent_id(s)
         if sid:
             setup_map[sid] = s
 
-    testcases: list[dict] = []
+    testcases: List[dict] = []
     stats = {"total": 0, "independent": 0, "setup_dependent": 0, "skipped_blocked": 0}
 
     for intent in independent:
@@ -109,8 +116,8 @@ def get_intents_summary(intents_path: str | Path) -> dict:
     with open(intents_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    domains: dict[str, dict] = {}
-    flat_intents = data.get("test_intents") or data.get("testIntents") or []
+    domains: Dict[str, dict] = {}
+    flat_intents = _flat_intents(data)
 
     for intent in flat_intents:
         feature_path = intent.get("feature_path") or intent.get("featurePath", "")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from enum import Enum
 from datetime import datetime
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 
 
@@ -31,27 +32,27 @@ class TaskStatus(str, Enum):
 class PipelineNode(BaseModel):
     id: str
     name: str
-    skill: str | None = None
-    subagent_type: str | None = None
+    skill: Optional[str] = None
+    subagent_type: Optional[str] = None
     description: str = ""
-    execution_mode: str | None = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
+    execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
     is_loop: bool = False
     max_rounds: int = 1
-    sub_nodes: list[PipelineNode] = Field(default_factory=list)
+    sub_nodes: List[PipelineNode] = Field(default_factory=list)
     status: NodeStatus = NodeStatus.PENDING
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    duration_seconds: float | None = None
-    stdout_lines: list[str] = Field(default_factory=list)
-    error_message: str | None = None
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+    stdout_lines: List[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
     current_round: int = 0
 
 
 class Pipeline(BaseModel):
-    nodes: list[PipelineNode] = Field(default_factory=list)
+    nodes: List[PipelineNode] = Field(default_factory=list)
     custom: bool = False
-    available_skills: list[str] = Field(default_factory=list)
-    available_subagents: list[str] = Field(default_factory=list)
+    available_skills: List[str] = Field(default_factory=list)
+    available_subagents: List[str] = Field(default_factory=list)
 
 
 class Scenario(BaseModel):
@@ -62,9 +63,9 @@ class Scenario(BaseModel):
     description: str
     category: str
     group: str = ""
-    supported_agents: list[str] = Field(default_factory=lambda: ["opencode"])
-    inputs: list[str] = Field(default_factory=list)
-    outputs: list[str] = Field(default_factory=list)
+    supported_agents: List[str] = Field(default_factory=lambda: ["opencode"])
+    inputs: List[str] = Field(default_factory=list)
+    outputs: List[str] = Field(default_factory=list)
     pipeline: Pipeline
 
 
@@ -72,41 +73,41 @@ class TaskRequest(BaseModel):
     scenario_id: str
     android_project_path: str
     target_project_path: str
-    assets_output_path: str | None = None
+    assets_output_path: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    custom_prompt: str | None = None
-    selected_nodes: list[str] | None = None  # Node IDs to run; None = all
+    custom_prompt: Optional[str] = None
+    selected_nodes: Optional[List[str]] = None  # Node IDs to run; None = all
 
 
 class CustomTaskRequest(BaseModel):
     android_project_path: str
     target_project_path: str
-    assets_output_path: str | None = None
-    nodes: list[PipelineNode]
+    assets_output_path: Optional[str] = None
+    nodes: List[PipelineNode]
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    custom_prompt: str | None = None
+    custom_prompt: Optional[str] = None
 
 
 class TaskExecution(BaseModel):
     id: str
-    scenario_id: str | None = None
-    scenario_name: str | None = None
+    scenario_id: Optional[str] = None
+    scenario_name: Optional[str] = None
     status: TaskStatus = TaskStatus.CREATED
     pipeline: Pipeline
     android_project_path: str
     target_project_path: str
-    assets_output_path: str | None = None
+    assets_output_path: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    custom_prompt: str | None = None
+    custom_prompt: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.now)
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
 
 
 class StdoutLine(BaseModel):
@@ -114,15 +115,15 @@ class StdoutLine(BaseModel):
     node_id: str
     line: str
     timestamp: datetime = Field(default_factory=datetime.now)
-    round_num: int | None = None
+    round_num: Optional[int] = None
 
 
 class TaskSummary(BaseModel):
     id: str
-    scenario_name: str | None = None
+    scenario_name: Optional[str] = None
     status: TaskStatus
     created_at: datetime
-    duration_seconds: float | None = None
+    duration_seconds: Optional[float] = None
     completed_nodes: int = 0
     total_nodes: int = 0
 
