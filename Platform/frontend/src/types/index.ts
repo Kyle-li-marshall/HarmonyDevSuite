@@ -1,4 +1,4 @@
-export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder' | 'claude'
+export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder'
 
 export interface AgentStatus {
   agent_type: CodingAgentType

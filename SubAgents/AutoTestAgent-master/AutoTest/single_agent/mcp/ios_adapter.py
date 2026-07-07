@@ -228,10 +228,14 @@ class IOSMCPAdapter(MCPDeviceAdapter):
             screenshot_path=None,
         )
     
-    async def reset(self) -> None:
+    async def reset(self, app_package: Optional[str] = None) -> None:
         """重置应用状态（返回桌面）
         
         通过按下HOME键返回桌面，清理当前应用状态。
+
+        Args:
+            app_package: 被测应用包名。iOS 暂不按包名单独终止，
+                保留以与基类签名对齐；当前仍通过 HOME 键返回桌面。
         """
         try:
             await self.call_mcp_tool(

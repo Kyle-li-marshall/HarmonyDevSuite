@@ -96,11 +96,11 @@ scenarios:
     name: "KMP UI视觉对齐调试"
     icon: "🖼️"
     color: "#1976D2"
-    description: "输入KMP工程和Android参考截图，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行局部修复"
+    description: "输入KMP工程、Android参考截图和可选Android源工程，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行源代码支撑的局部修复"
     category: "评测场景"
     group: "evaluation"
-    supported_agents: ["opencode", "claude"]
-    inputs: ["android_reference_screenshot", "kmp_project"]
+    supported_agents: ["opencode", "deveco-coder"]
+    inputs: ["android_reference_screenshot", "android_project", "kmp_project"]
     outputs: ["visual_alignment_report", "kmp_screenshots"]
     pipeline:
       nodes:

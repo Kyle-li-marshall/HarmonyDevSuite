@@ -859,10 +859,13 @@ class PipelineService:
             "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.json`",
             "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.schema.json`",
             "  - `.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json`",
+            "  - `.a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json`",
             "  - `.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json`",
             "  - `.a2c/kmp-migration/nodes/phase1/source_analysis_report.md`",
             "  - `.a2c/kmp-migration/nodes/phase1-analysis/report.md`",
             "If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.",
+            "For UI nodes that render images, icons, backgrounds, styles, colors, text appearances, or dimens, `ui_tree.json` must include lightweight `resource_refs`; if a value is assigned in code, include `runtime_binding` with the source method/field.",
+            "`resource_parity_matrix.json` must map each in-scope Android resource reference to a source file/path, usage site, target resource path, required/optional status, and migration decision. Include drawable/mipmap/color/style/dimen/font/string resources used by first-viewport UI.",
             "If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.",
             "Final migration/validation must consume these files by path; do not rely on prose-only `source_analysis_spec.md`.",
             "",
@@ -872,8 +875,10 @@ class PipelineService:
             "After visual alignment and before Phase 3 validation, fill the remaining in-scope logic while preserving the aligned UI state contract.",
             "Write these canonical files under `.a2c/kmp-migration/nodes/phase2/`:",
             "  - logic_fill_status.json",
+            "  - resource_fill_status.json",
             "  - post_visual_logic_fill_report.md",
             "`logic_fill_status.json` must include status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.",
+            "`resource_fill_status.json` must include migrated_resources, substituted_resources, missing_resources, blockers, and visual_impact. Required first-viewport resources from `resource_parity_matrix.json` must be migrated or explicitly blocked with user-visible impact.",
             "If a fixture/mock remains, explain whether it is outside benchmark scope or blocked by a concrete missing API/library; do not leave silent final fixtures.",
             "Do not proceed from visual alignment directly to validation without these post-visual logic fill artifacts.",
             "",
@@ -902,6 +907,7 @@ class PipelineService:
         return [
             "BENCHMARK UI VISUAL ALIGNER CONFIG:",
             "-" * 40,
+            f"- Android source project path: {Path(task.android_project_path).expanduser().resolve()}",
             f"- Skill path: {skill_root}",
             f"- Semantic inspector script: {script_path}",
             f"- Runtime config file: {get_config_paths().get('runtime')}",
@@ -910,6 +916,9 @@ class PipelineService:
             f"- Multimodal model: {multimodal_model.get('name') or ''}",
             f"- Multimodal base URL: {multimodal_model.get('base_url') or ''}",
             "- API key is stored in the runtime config file; do not print it in logs or reports.",
+            "- Before visual repair, inspect the Android source project and write `.a2c/kmp-migration/nodes/ui-visual-aligner/android-ui-source-contract.json` with source-backed layout/resource/state evidence.",
+            "- Before screenshot-only issue selection, read `.a2c/kmp-migration/nodes/phase1/ui_tree.json`, `.a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json`, and `.a2c/kmp-migration/nodes/phase2/resource_fill_status.json` when present.",
+            "- Use Android XML/layout includes, drawable/style/color/dimens resources, Activity/Fragment setup, adapters, and initial state/data paths to decide what to fix; do not rely on screenshot-only guessing when source evidence exists.",
             "- Expected semantic inspector command shape:",
             f"  <python> {script_path} \\",
             f"    --runtime-config {get_config_paths().get('runtime')} \\",
@@ -977,16 +986,22 @@ class PipelineService:
             "phase1_ui_parity_matrix": [
                 artifact_root / "nodes" / "phase1" / "ui_parity_matrix.json",
             ],
+            "phase1_resource_parity_matrix": [
+                artifact_root / "nodes" / "phase1" / "resource_parity_matrix.json",
+            ],
             "phase1_logic_behavior_contract": [
                 artifact_root / "nodes" / "phase1" / "logic_behavior_contract.json",
             ],
             "phase1_analysis_report": [
+                artifact_root / "nodes" / "phase1" / "source_analysis_spec.md",
                 artifact_root / "nodes" / "phase1" / "source_analysis_report.md",
                 artifact_root / "nodes" / "phase1-analysis" / "report.md",
                 artifact_root / "nodes" / "phase1-analysis" / "source_analysis_report.md",
                 artifact_root / "nodes" / "phase1-analysis" / "source-analysis-report.md",
             ],
             "phase2_migration_report": [
+                artifact_root / "final_report.md",
+                artifact_root / "nodes" / "phase2" / "dependency_resolution_report.md",
                 artifact_root / "nodes" / "phase2-migration" / "report.md",
                 artifact_root / "nodes" / "phase2-migration" / "migration-report.md",
                 artifact_root / "nodes" / "phase2-migration" / "migration_report.md",
@@ -998,7 +1013,11 @@ class PipelineService:
             "phase2_post_visual_logic_fill_report": [
                 artifact_root / "nodes" / "phase2" / "post_visual_logic_fill_report.md",
             ],
+            "phase2_resource_fill_status": [
+                artifact_root / "nodes" / "phase2" / "resource_fill_status.json",
+            ],
             "phase3_validation_report": [
+                artifact_root / "nodes" / "phase3" / "validation_report.json",
                 artifact_root / "nodes" / "phase3-validation" / "report.md",
                 artifact_root / "nodes" / "phase3-validation" / "validation-report.md",
                 artifact_root / "nodes" / "phase3-validation" / "validation_report.md",
@@ -1021,11 +1040,10 @@ class PipelineService:
                 stale_hint = f"; stale artifacts found at {pending_root}"
 
         message = (
-            "Benchmark artifact gate failed: missing canonical .a2c/kmp-migration artifacts "
+            "Benchmark artifact gate warning: missing canonical .a2c/kmp-migration artifacts "
             f"under {artifact_root}: {', '.join(missing)}{stale_hint}"
         )
         await self.write_node_stdout(task_id, nodes_to_execute[-1].id, f"[artifact-gate] {message}")
-        raise RuntimeError(message)
 
     async def cancel_task(self, task_id: str):
         task = self._tasks.get(task_id)

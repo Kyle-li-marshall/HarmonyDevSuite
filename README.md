@@ -69,8 +69,8 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 │  Port: 21002                                  │
 ├─────────────────────────────────────────────┤
 │              Agent Layer                      │
-│  opencode / claude / jiuwenswarm             │
-│  + Skills (.claude/commands + .opencode/)    │
+│  opencode / deveco-coder / jiuwenswarm       │
+│  + Skills (.deveco/skills + .opencode/)      │
 ├─────────────────────────────────────────────┤
 │           Target Projects                     │
 │  Android Source / HarmonyOS / KMP             │
@@ -174,7 +174,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 工具 | 检测方式 | Skills 目录 |
 | --- | --- | --- |
 | OpenClaw | `~/.openclaw` 或 `openclaw` CLI | `~/.openclaw/skills` |
-| Claude Code | `~/.claude` 或 `claude` CLI | `~/.claude/skills` |
+| DevEco Code | `~/.config/deveco` 或 `deveco` CLI | `~/.config/deveco/skills` |
 | OpenCode | `~/.config/opencode` 或 `opencode` CLI | `~/.config/opencode/skills` |
 | Codex | `~/.codex` 或 `codex` CLI | `~/.codex/skills` |
 | Cursor | `~/.cursor` 或 `cursor` CLI | `~/.cursor/skills` |
@@ -184,7 +184,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 ## 更多参考
 ---
 
-安装完成后，JiuwenSwarm、OpenCode、Claude Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
+安装完成后，JiuwenSwarm、OpenCode、DevEco Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
 
 用户可以先阅读下面两个端到端指南，它们会从工具安装、API Key 配置、A2K skills 安装开始，一步步发起 Android → KMP 迁移：
 
@@ -218,7 +218,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 场景能力 | 增量迁移、增量功能生成、D2C、评测、E2E、DFX | 🔴 | Pipeline 或页面已规划，核心能力待接入 |
 | 平台能力 | 场景配置、Pipeline、任务、日志、流程图、产物、进程监控 | ✅ | 核心执行闭环可用 |
 | 平台能力 | 功能清单、测试用例、测试执行、Prompt 预览、输出隔离、旧产物清理 | ✅ | 任务产物与执行辅助能力可用 |
-| 平台能力 | 多 Agent、远程真机 | 🟡 / 🔴 | opencode 完整支持，claude 基础支持；真机投屏待实现 |
+| 平台能力 | 多 Agent、远程真机 | 🟡 / 🔴 | opencode 完整支持，DevEco Code 基础支持；真机投屏待实现 |
 | 编排能力 | 循环节点、direct 执行、自定义 Pipeline | ✅ / 🟡 | 基础编排可用，自定义 UI 待完善 |
 | 编排能力 | 自定义编排页面、节点库、条件分支、并行节点 | 🔴 / ⚫ | 页面与模板待完善，分支和并行暂未支持 |
 | Skill 管理 | 自动部署、检测激活、列表 API、编辑器 | ✅ / 🟡 / 🔴 | 部署和激活可用，列表与编辑能力继续完善 |
@@ -226,7 +226,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 后端服务 | 测试执行、Agent 状态、设备管理 | 🟡 / ⚫ | 基础框架已具备，真实执行和设备管理待补齐 |
 | 前端页面 | 仪表盘、场景选择、任务执行、历史任务 | ✅ | 主流程页面可用 |
 | 前端页面 | 自定义编排、Skill 管理 | 🔴 | 页面已创建，核心编辑能力待实现 |
-| Agent 适配 | opencode、Claude Code、jiuwenswarm、deveco-coder | ✅ / 🟡 / 🔴 | opencode 完整支持，Claude 基础支持，其余待适配 |
+| Agent 适配 | opencode、DevEco Code、jiuwenswarm、deveco-coder | ✅ / 🟡 / 🔴 | opencode 完整支持，DevEco Code 基础支持，其余待适配 |
 | 国际化 | 中文、英文 | ✅ / 🟡 | 中文完整支持，英文文案待补全 |
 
 ---

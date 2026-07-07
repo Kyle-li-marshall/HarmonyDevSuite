@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 PLATFORM_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = PLATFORM_DIR.parent
 BACKEND_DIR = PLATFORM_DIR / "backend"
 FRONTEND_DIR = PLATFORM_DIR / "frontend"
 CONFIG_DIR = BACKEND_DIR / "config"
@@ -101,9 +102,12 @@ def start_backend(backend_only=False):
 
     env = os.environ.copy()
     env["PYTHONPATH"] = str(BACKEND_DIR)
+    python_executable = REPO_DIR / ".venv" / ("Scripts/python.exe" if platform.system().lower() == "windows" else "bin/python")
+    if not python_executable.exists():
+        python_executable = Path(sys.executable)
 
     backend_proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "main:app",
+        [str(python_executable), "-m", "uvicorn", "main:app",
          "--host", backend_host, "--port", str(backend_port)],
         cwd=str(BACKEND_DIR),
         env=env,

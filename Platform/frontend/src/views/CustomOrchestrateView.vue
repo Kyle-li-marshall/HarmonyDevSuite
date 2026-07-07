@@ -185,9 +185,9 @@ async function submitCustomTask() {
             </div>
             <div :class="[
               'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'claude' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
-            ]" @click="selectedAgent = 'claude'">
-              <span class="text-[13px] font-medium">🟣 Claude</span>
+              selectedAgent === 'deveco-coder' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
+            ]" @click="selectedAgent = 'deveco-coder'">
+              <span class="text-[13px] font-medium">🔧 DevEco Code</span>
             </div>
           </div>
         </el-form-item>

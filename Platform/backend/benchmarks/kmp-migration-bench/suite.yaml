@@ -22,6 +22,7 @@ execution_order:
   - jetcaster-home-detail
   - jetcaster-player-flow
   - nia-topic-bookmark-slice
+  - goodweather-home-weather
   - funnytranslation-basic-translate-settings
 phases:
   discovery:
@@ -58,6 +59,7 @@ first_pass_policy:
     next:
       - jetcaster-player-flow
       - nia-topic-bookmark-slice
+      - goodweather-home-weather
       - funnytranslation-basic-translate-settings
 regression_policy:
   rerun_on_skill_change:

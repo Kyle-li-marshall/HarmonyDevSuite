@@ -79,7 +79,7 @@ const groupLabels: Record<string, string> = {
 const agentLabels: Record<string, string> = {
   'opencode': 'OpenCode',
   'jiuwenswarm': 'JiuwenSwarm',
-  'deveco-coder': 'Deveco Coder',
+  'deveco-coder': 'DevEco Code',
 }
 </script>
 

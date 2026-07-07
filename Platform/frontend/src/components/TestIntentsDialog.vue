@@ -18,6 +18,11 @@ function normalizeSteps(value: any): string {
   return value ? String(value) : ''
 }
 
+function normalizeList(value: any): string[] {
+  if (Array.isArray(value)) return value.map(String).filter(Boolean)
+  return value ? [String(value)] : []
+}
+
 function normalizeIntent(item: any) {
   return {
     ...item,
@@ -26,8 +31,9 @@ function normalizeIntent(item: any) {
     feature_path: item.feature_path || item.featurePath || '',
     source_file: item.source_file || item.sourceFile || '',
     raw_identifier: item.raw_identifier || item.rawIdentifier || '',
-    expected_results: item.expected_results || item.expectedResults || item.expected_result || item.expectedResult || [],
-    depends_on_setup: item.depends_on_setup || item.dependsOnSetup || [],
+    expected_results: normalizeList(item.expected_results || item.expectedResults || item.expected_result || item.expectedResult),
+    depends_on_setup: normalizeList(item.depends_on_setup || item.dependsOnSetup),
+    preconditions: normalizeList(item.preconditions || item.preConditions || item.precondition),
     setup_type: item.setup_type || item.setupType || '',
     steps: normalizeSteps(item.steps),
   }
@@ -260,7 +266,12 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
               <div class="detail-content">{{ item.description }}</div>
             </div>
 
-            <div v-if="item.expected_results?.length" class="detail-section">
+            <div v-if="item.preconditions?.length" class="detail-section">
+              <div class="detail-label">前置条件</div>
+              <div class="detail-content steps-content">{{ item.preconditions.join('，') }}</div>
+            </div>
+
+            <div v-if="item.expected_results.length" class="detail-section">
               <div class="detail-label">预期结果</div>
               <div class="detail-content steps-content">{{ item.expected_results.join('，') }}</div>
             </div>
@@ -270,7 +281,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
               <div class="detail-content reason-content">{{ item.reason }}</div>
             </div>
 
-            <div v-if="item.depends_on_setup" class="detail-section">
+            <div v-if="item.depends_on_setup.length" class="detail-section">
               <div class="detail-label">依赖前置</div>
               <div class="detail-meta">
                 <span v-for="dep in item.depends_on_setup" :key="dep" class="dep-tag">{{ dep }}</span>

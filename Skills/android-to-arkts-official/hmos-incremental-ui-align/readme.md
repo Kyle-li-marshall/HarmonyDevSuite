@@ -65,7 +65,7 @@ HarmonyOS-Android UI 自动对齐流水线。
 
 ## 使用方式
 
-在 Claude Code 里直接调用 skill，**必须把准备好的 `config.json` 的绝对路径附在需求里**：
+在 DevEco Code 里直接调用 skill，**必须把准备好的 `config.json` 的绝对路径附在需求里**：
 
 ```
 /hmos-ui-align config: <绝对路径/config.json>  <自然语言需求，描述要对齐的页面+点击路径>

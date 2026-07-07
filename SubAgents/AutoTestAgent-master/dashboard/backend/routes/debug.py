@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from logger import logger
 from services.debug_service import DebugService
 # TASK-2 (RC-3 修复): 使用带缓存的路径查找函数，避免重复文件操作
-from utils.path_cache import find_case_dir_by_index, find_session_db
+from utils.path_cache import find_case_dir_by_index, find_session_db, find_case_bundle_name_by_index
 from constants import DASHBOARD_DIR, PROJECT_DIR
 
 
@@ -98,8 +98,11 @@ def register_debug_routes(app: FastAPI, debug_service: DebugService, plans_store
         if debug_session.get_debug_session(session_key):
             return {"status": "already_active"}
         
+        # 查询被测应用包名：reset() 时仅终止该应用，避免清理所有后台应用
+        app_package = find_case_bundle_name_by_index(task_dir, exec_index)
+        
         try:
-            await debug_session.start_debug_session(session_key, case_dir)
+            await debug_session.start_debug_session(session_key, case_dir, app_package=app_package)
             return {"status": "started"}
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))

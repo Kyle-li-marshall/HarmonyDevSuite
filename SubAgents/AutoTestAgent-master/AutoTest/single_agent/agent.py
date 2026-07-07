@@ -162,12 +162,13 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
     
     try:
         adapter = create_adapter_from_device_info(device_sn, ip, port, config)
+        # 前置取被测应用包名：reset() 传入时仅终止被测应用，避免清理所有后台应用
+        app_package = getattr(args, 'app_package', None)
         
         async with adapter:
-            await adapter.reset()
+            await adapter.reset(app_package=app_package)
             
             # 预启动目标应用（通过 bundle name 确保打开正确的应用）
-            app_package = getattr(args, 'app_package', None)
             if app_package:
                 logger.info(f"预启动目标应用: {app_package}")
                 try:

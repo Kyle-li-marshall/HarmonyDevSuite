@@ -5,8 +5,8 @@ import { getAgentStatusAll, installAgent, validateAgent } from '../api'
 import type { AgentStatus, CodingAgentType } from '../types'
 
 const agentStatuses = ref<AgentStatus[]>([])
-const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false, claude: false })
-const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false, claude: false })
+const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
+const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
 
 const emit = defineEmits<{
   (e: 'select', agentType: CodingAgentType): void
@@ -27,7 +27,6 @@ async function refreshStatus() {
       { agent_type: 'opencode', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
       { agent_type: 'jiuwenswarm', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
       { agent_type: 'deveco-coder', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
-      { agent_type: 'claude', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
     ]
   }
 }
@@ -79,13 +78,13 @@ function getStatus(status: AgentStatus | undefined): AgentStatus {
 function agentIcon(type: CodingAgentType): string {
   if (type === 'opencode') return '⚡'
   if (type === 'jiuwenswarm') return '🐝'
-  return '🟣'
+  return '🔧'
 }
 
 function agentLabel(type: CodingAgentType): string {
   if (type === 'opencode') return 'OpenCode'
   if (type === 'jiuwenswarm') return 'JiuwenSwarm'
-  return 'Claude'
+  return 'DevEco Code'
 }
 
 onMounted(() => {
@@ -109,7 +108,7 @@ onMounted(() => {
     </div>
     <div class="p-4 grid grid-cols-3 gap-3">
       <div
-        v-for="type in (['opencode', 'jiuwenswarm', 'claude'] as CodingAgentType[])"
+        v-for="type in (['opencode', 'jiuwenswarm', 'deveco-coder'] as CodingAgentType[])"
         :key="type"
         @click="emit('select', type)"
         :class="[

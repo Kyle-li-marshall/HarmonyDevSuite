@@ -39,6 +39,7 @@ IGNORED_ARTIFACT_PARTS = {
     ".idea",
     ".kotlin",
     ".opencode",
+    ".deveco",
     ".claude",
     "node_modules",
     "oh_modules",
@@ -49,14 +50,8 @@ KMP_ANALYZE_DELIVERABLES = (
     (".a2c/kmp-migration/spec/prd.md", "PRD"),
     (".a2c/kmp-migration/spec/design.md", "Design"),
     (".a2c/kmp-migration/spec/verification.md", "Verification plan"),
-    (".a2c/kmp-migration/spec/migration-plan.md", "Migration plan"),
     (".a2c/kmp-migration/nodes/phase1/ui_tree.json", "UI Tree"),
-    (".a2c/kmp-migration/nodes/phase1/ui_tree.schema.json", "UI Tree schema"),
-    (".a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", "UI parity matrix"),
-    (".a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", "Logic behavior contract"),
-    (".a2c/kmp-migration/nodes/phase1/source_analysis_report.md", "Source analysis report"),
-    (".a2c/kmp-migration/nodes/phase1/source_analysis_spec.md", "Source analysis spec"),
-    (".a2c/kmp-migration/nodes/phase1-analysis/report.md", "Phase 1 analysis report"),
+    (".a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json", "Resource parity matrix"),
 )
 KMP_PREFLIGHT_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/preflight/feature_tree.json", "Feature tree"),
@@ -66,6 +61,7 @@ KMP_PREFLIGHT_DELIVERABLES = (
 KMP_MIGRATION_DELIVERABLES = (
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
     (".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "Logic fill status"),
+    (".a2c/kmp-migration/nodes/phase2/resource_fill_status.json", "Resource fill status"),
     (".a2c/kmp-migration/nodes/phase2/post_visual_logic_fill_report.md", "Post-visual logic fill report"),
     (".a2c/kmp-migration/nodes/phase2-migration/report.md", "Phase 2 migration report"),
     (".a2c/kmp-migration/nodes/phase2-migration/visual_alignment.md", "Visual alignment note"),

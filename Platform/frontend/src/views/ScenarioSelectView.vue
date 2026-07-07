@@ -65,11 +65,12 @@ const groupLabels: Record<string, string> = {
 const agentLabels: Record<string, string> = {
   'opencode': '⚡ OpenCode',
   'jiuwenswarm': '🐝 JiuwenSwarm',
-  'deveco-coder': '🔧 Deveco Coder',
+  'deveco-coder': '🔧 DevEco Code',
 }
 
 const form = ref({
   android_project_path: '',
+  android_source_project_path: '',
   target_project_path: '',
   assets_output_path: '',
   max_rounds_review: 2,
@@ -85,6 +86,7 @@ const benchmarkCases = [
   { id: 'jetcaster-home-detail', name: 'Jetcaster · home/detail' },
   { id: 'jetcaster-player-flow', name: 'Jetcaster · player flow' },
   { id: 'nia-topic-bookmark-slice', name: 'NowInAndroid · topic/bookmark' },
+  { id: 'goodweather-home-weather', name: 'GoodWeather · 首页' },
   { id: 'funnytranslation-basic-translate-settings', name: 'FunnyTranslation · translate/settings' },
 ]
 
@@ -308,6 +310,7 @@ function buildSubmitPrompt() {
     ? [
         'UI_VISUAL_ALIGN_INPUT:',
         `android_reference_screenshot_path: ${form.value.android_project_path}`,
+        form.value.android_source_project_path ? `android_source_project_path: ${form.value.android_source_project_path}` : '',
         `kmp_project_path: ${form.value.target_project_path}`,
         form.value.assets_output_path ? `suite_output_path: ${form.value.assets_output_path}` : '',
         '',
@@ -510,6 +513,9 @@ async function submitTask() {
         <template v-else>
           <el-form-item :label="isUiVisualAlignScenario ? 'Android参考截图路径' : t('scenarios.androidPath')" required>
             <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/android-reference.png 或 /path/to/screenshots' : '/path/to/android'" />
+          </el-form-item>
+          <el-form-item v-if="isUiVisualAlignScenario" label="Android源工程路径">
+            <el-input v-model="form.android_source_project_path" placeholder="/path/to/android-source-project (optional)" />
           </el-form-item>
           <el-form-item :label="isUiVisualAlignScenario ? 'KMP工程路径' : t('scenarios.targetPath')" required>
             <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/kmp-project' : '/path/to/harmonyos'" />

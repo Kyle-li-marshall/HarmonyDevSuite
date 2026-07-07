@@ -45,8 +45,8 @@ class AgentRunner:
             if not conda_path:
                 return (False, None)
             return (True, conda_path)
-        elif self.coding_agent_type == CodingAgentType.CLAUDE:
-            path = shutil.which("claude")
+        elif self.coding_agent_type == CodingAgentType.DEVECO_CODER:
+            path = shutil.which("deveco")
             return (path is not None, path)
         return (False, None)
 
@@ -61,25 +61,13 @@ class AgentRunner:
         if self.coding_agent_type == CodingAgentType.JIUWENSWARM:
             conda_path = AgentStatusService._find_conda()
             return [conda_path, "run", "-n", "jiuwenclaw", "jiuwenswarm-start"] + extra_args
-        elif self.coding_agent_type == CodingAgentType.CLAUDE:
-            claude_path = shutil.which("claude")
-            cmd = [claude_path, "-p", "--output-format", "stream-json", "--dangerously-skip-permissions", "--verbose"]
-
-            # System-level instructions that override skill-level behavior
-            system_prompt = (
-                "IMPORTANT TOOL RULES: "
-                "1) You MUST always call Read on a file path before using Write on it, "
-                "even if the file does not exist yet (the Read will return an error — "
-                "that is expected, then proceed to Write). This is a hard requirement. "
-            )
-            if sys.platform == "win32":
-                system_prompt += (
-                    "2) There is no 'Bash' tool on this platform — always use 'PowerShell' tool "
-                    "for shell commands. Adapt all shell commands to PowerShell syntax. "
-                )
-            cmd += ["--append-system-prompt", system_prompt]
-
-            return cmd + extra_args
+        elif self.coding_agent_type == CodingAgentType.DEVECO_CODER:
+            deveco_path = shutil.which("deveco")
+            if sys.platform == "win32" and deveco_path and deveco_path.lower().endswith(".cmd"):
+                exe_path = Path(deveco_path).parent / "node_modules" / "@deveco" / "deveco-code-windows-x64" / "bin" / "deveco.exe"
+                if exe_path.exists():
+                    deveco_path = str(exe_path)
+            return [deveco_path] + extra_args
         # opencode (default)
         opencode_path = shutil.which("opencode")
         # On Windows, .CMD wrappers cause issues — find the actual .exe
@@ -289,60 +277,31 @@ class AgentRunner:
         if len(prompt.splitlines()) > 8:
             yield f"[{ts()}]   ... ({len(prompt.splitlines())} lines total, see prompt preview in UI)"
 
-        if self.coding_agent_type == CodingAgentType.CLAUDE:
-            cmd_args = self._build_agent_cmd([])  # Don't include prompt in CLI args
-            yield f"[{ts()}] Running: claude -p --output-format stream-json (prompt via stdin)"
+        yield f"[{ts()}] Running: {self.coding_agent_type.value} run --format json --dir {target_path}"
 
-            env = os.environ.copy()
-            claude_exe_dir = str(Path(shutil.which("claude")).resolve().parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin")
-            if os.path.isdir(claude_exe_dir):
-                env["PATH"] = claude_exe_dir + os.pathsep + env.get("PATH", "")
+        cmd_args = self._build_agent_cmd([
+            "run",
+            "--format", "json",
+            "--dir", target_path,
+            "--dangerously-skip-permissions",
+        ])
+        proc = await asyncio.create_subprocess_exec(
+            *cmd_args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+            **self._subprocess_session_kwargs(),
+        )
+        yield f"__PID__:{proc.pid}:skill"
+        # Send prompt via stdin
+        if proc.stdin:
+            proc.stdin.write(prompt.encode('utf-8'))
+            await proc.stdin.drain()
+            proc.stdin.close()
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=target_path,
-                limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
-                env=env,
-                **self._subprocess_session_kwargs(),
-            )
-            yield f"__PID__:{proc.pid}:skill"
-            # Send prompt via stdin
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
-
-            async for line in self._stream_claude_json(proc):
-                yield line
-        else:
-            yield f"[{ts()}] Running: opencode run --format json --dir {target_path}"
-
-            cmd_args = self._build_agent_cmd([
-                "run",
-                "--format", "json",
-                "--dir", target_path,
-                "--dangerously-skip-permissions",
-            ])
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
-                **self._subprocess_session_kwargs(),
-            )
-            yield f"__PID__:{proc.pid}:skill"
-            # Send prompt via stdin
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
-
-            async for line in self._stream_opencode_json(proc):
-                yield line
+        async for line in self._stream_opencode_json(proc):
+            yield line
 
         returncode = await proc.wait()
         if returncode != 0:
@@ -373,62 +332,32 @@ class AgentRunner:
         for line in prompt.splitlines()[:8]:
             yield f"[{ts()}]   {line}"
 
-        if self.coding_agent_type == CodingAgentType.CLAUDE:
-            yield f"[{ts()}] Running: claude -p --output-format stream-json (prompt via stdin)"
+        yield f"[{ts()}] Running: {self.coding_agent_type.value} run --format json --dir {target_path}"
 
-            cmd_args = self._build_agent_cmd([])  # Don't include prompt in CLI args
+        cmd_args = self._build_agent_cmd([
+            "run",
+            "--format", "json",
+            "--dir", target_path,
+            "--dangerously-skip-permissions",
+        ])
+        proc = await asyncio.create_subprocess_exec(
+            *cmd_args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            cwd=str(subagent_dir),
+            limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+            **self._subprocess_session_kwargs(),
+        )
+        yield f"__PID__:{proc.pid}:subagent"
+        # Send prompt via stdin
+        if proc.stdin:
+            proc.stdin.write(prompt.encode('utf-8'))
+            await proc.stdin.drain()
+            proc.stdin.close()
 
-            env = os.environ.copy()
-            claude_exe_dir = str(Path(shutil.which("claude")).resolve().parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin")
-            if os.path.isdir(claude_exe_dir):
-                env["PATH"] = claude_exe_dir + os.pathsep + env.get("PATH", "")
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=str(subagent_dir),
-                limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
-                env=env,
-                **self._subprocess_session_kwargs(),
-            )
-            yield f"__PID__:{proc.pid}:subagent"
-            # Send prompt via stdin
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
-
-            async for line in self._stream_claude_json(proc):
-                yield line
-        else:
-            yield f"[{ts()}] Running: opencode run --format json --dir {target_path}"
-
-            cmd_args = self._build_agent_cmd([
-                "run",
-                "--format", "json",
-                "--dir", target_path,
-                "--dangerously-skip-permissions",
-            ])
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=str(subagent_dir),
-                limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
-                **self._subprocess_session_kwargs(),
-            )
-            yield f"__PID__:{proc.pid}:subagent"
-            # Send prompt via stdin
-            if proc.stdin:
-                proc.stdin.write(prompt.encode('utf-8'))
-                await proc.stdin.drain()
-                proc.stdin.close()
-
-            async for line in self._stream_opencode_json(proc):
-                yield line
+        async for line in self._stream_opencode_json(proc):
+            yield line
 
         returncode = await proc.wait()
         if returncode != 0:
@@ -813,175 +742,6 @@ class AgentRunner:
             content_preview = raw[:500] if len(raw) > 500 else raw
             yield f"[{ts}] [{event_type}] {content_preview}"
 
-    async def _stream_claude_json(self, proc: asyncio.subprocess.Process):
-        """Stream Claude Code stream-json output (one JSON object per line).
-
-        The --output-format stream-json flag makes Claude CLI flush each event
-        as a complete JSON line in real-time, avoiding the pipe buffering issue
-        that causes text-mode output to be held until process exit.
-        """
-        heartbeat_interval = 15
-        last_activity = asyncio.get_event_loop().time()
-        line_count = 0
-
-        while True:
-            try:
-                line_bytes = await asyncio.wait_for(
-                    proc.stdout.readline(),
-                    timeout=heartbeat_interval,
-                )
-            except asyncio.TimeoutError:
-                elapsed = int(asyncio.get_event_loop().time() - last_activity)
-                ts = self._ts()
-                yield f"[{ts}] 💓 Agent is working... ({elapsed}s, {line_count} events)"
-                last_activity = asyncio.get_event_loop().time()
-                continue
-            except (ValueError, asyncio.LimitOverrunError):
-                try:
-                    await proc.stdout.read(1024 * 1024)
-                except Exception:
-                    pass
-                yield f"[{self._ts()}] [WARN] Skipped oversized output line"
-                continue
-            except (OSError, Exception) as e:
-                ts = self._ts()
-                yield f"[{ts}] [WARN] Stream read error: {e}"
-                break
-
-            if not line_bytes:
-                # Stream ended (EOF from subprocess)
-                ts = self._ts()
-                yield f"[{ts}] Agent output stream ended ({line_count} events received)"
-                break
-
-            last_activity = asyncio.get_event_loop().time()
-            line_count += 1
-            raw = line_bytes.decode("utf-8", errors="replace").rstrip()
-            if not raw:
-                continue
-
-            try:
-                event = json.loads(raw)
-                for line in self._format_claude_event(event):
-                    yield line
-            except json.JSONDecodeError:
-                if raw.strip():
-                    yield f"[{self._ts()}] {raw}"
-
-    def _format_claude_event(self, event: dict):
-        """Format a Claude stream-json event into display lines."""
-        if not isinstance(event, dict):
-            return
-
-        event_type = event.get("type", "")
-        ts = self._ts()
-
-        if event_type == "system":
-            subtype = event.get("subtype", "")
-            if subtype == "init":
-                model = event.get("model", "")
-                yield f"[{ts}] Session started (model: {model})"
-            elif subtype == "task_started":
-                desc = event.get("description", "")
-                yield f"[{ts}] ▶ {desc or 'tool started'}"
-            elif subtype == "task_notification":
-                status = event.get("status", "")
-                summary = event.get("summary", "")
-                yield f"[{ts}] ✓ {summary or 'tool completed'} ({status})"
-            # thinking_tokens updates are too noisy — skip
-            return
-
-        if event_type == "assistant":
-            message = event.get("message", {})
-            if not isinstance(message, dict):
-                return
-            content_blocks = message.get("content", [])
-            if not isinstance(content_blocks, list):
-                return
-            for block in content_blocks:
-                if not isinstance(block, dict):
-                    continue
-                block_type = block.get("type", "")
-                if block_type == "text":
-                    text = block.get("text", "")
-                    if text and isinstance(text, str):
-                        for line in text.splitlines():
-                            stripped = line.strip()
-                            if stripped:
-                                yield f"[{ts}] {stripped}"
-                elif block_type == "tool_use":
-                    name = block.get("name", "")
-                    tool_input = block.get("input", {})
-                    input_str = json.dumps(tool_input, ensure_ascii=False) if isinstance(tool_input, dict) else str(tool_input)
-                    if len(input_str) > 200:
-                        input_str = input_str[:200] + "..."
-                    yield f"[{ts}] 🔧 {name}: {input_str}"
-                # Skip "thinking" blocks
-
-        elif event_type == "user":
-            # Tool results come back as user messages with tool_result content
-            message = event.get("message", {})
-            if not isinstance(message, dict):
-                return
-            content_blocks = message.get("content", [])
-            if not isinstance(content_blocks, list):
-                return
-            for block in content_blocks:
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "tool_result":
-                    content = block.get("content", "")
-                    if isinstance(content, list):
-                        text_parts = []
-                        for c in content:
-                            if isinstance(c, dict):
-                                text_parts.append(c.get("text", ""))
-                            elif isinstance(c, str):
-                                text_parts.append(c)
-                        content = "\n".join(text_parts)
-                    content_str = str(content)[:300]
-                    if content_str.strip():
-                        is_error = block.get("is_error", False)
-                        # "File/Directory does not exist" is expected Read-before-Write — suppress entirely
-                        if is_error and "does not exist" in content_str:
-                            continue  # Don't show expected Read-before-Write messages
-                        elif is_error:
-                            prefix = "[ERROR]"
-                        else:
-                            prefix = "📋"
-                        yield f"[{ts}] {prefix} {content_str}"
-            # Also check tool_use_result shorthand
-            tool_result = event.get("tool_use_result", {})
-            if isinstance(tool_result, dict):
-                stdout = tool_result.get("stdout", "")
-                if isinstance(stdout, str) and stdout.strip():
-                    yield f"[{ts}] 📋 {stdout.strip()[:300]}"
-
-        elif event_type == "tool_result":
-            content = event.get("content", "")
-            if isinstance(content, list):
-                text_parts = []
-                for c in content:
-                    if isinstance(c, dict):
-                        text_parts.append(c.get("text", ""))
-                    elif isinstance(c, str):
-                        text_parts.append(c)
-                content = "\n".join(text_parts)
-            content_str = str(content)[:300]
-            if content_str.strip():
-                yield f"[{ts}] 📋 {content_str}"
-
-        elif event_type == "result":
-            is_error = event.get("is_error", False)
-            if is_error:
-                err = event.get("result", "") or event.get("error", "")
-                yield f"[{ts}] [ERROR] {str(err)[:300]}"
-            else:
-                duration_ms = event.get("duration_ms", 0)
-                turns = event.get("num_turns", 0)
-                cost = event.get("total_cost_usd", 0)
-                yield f"[{ts}] ✅ Done ({duration_ms}ms, {turns} turns, ${cost:.4f})"
-
     # ------------------------------------------------------------------ #
     # E2E execution methods
     # ------------------------------------------------------------------ #
@@ -1000,13 +760,12 @@ class AgentRunner:
         return skills
 
     def _setup_target_skills(self, target_path: str, extra_opencode_roots: list[str] | None = None) -> int:
-        """Setup skills in target project for both OpenCode and Claude Code.
+        """Setup skills in target project for OpenCode and DevEco Code.
 
         OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
         execution roots.
-        Claude Code:
-          - .claude/commands/{name}.md  (slash commands)
-          - .claude/skills/{name}/      (Skill tool discovery, symlink to source)
+        DevEco Code: symlinks in .deveco/skills/{name}/ for target and optional
+        execution roots.
         """
         target = Path(target_path)
         all_skills = self._get_all_skills()
@@ -1026,19 +785,17 @@ class AgentRunner:
             opencode_dir.mkdir(parents=True, exist_ok=True)
             opencode_dirs.append(opencode_dir)
 
-        # --- Claude Code: .claude/commands/ (slash commands) ---
-        claude_cmd_dir = target / ".claude" / "commands"
-        claude_cmd_dir.mkdir(parents=True, exist_ok=True)
-
-        # --- Claude Code: .claude/skills/ (Skill tool discovery) ---
-        claude_skill_dir = target / ".claude" / "skills"
-        claude_skill_dir.mkdir(parents=True, exist_ok=True)
+        deveco_dirs = []
+        for root in opencode_roots:
+            deveco_dir = root / ".deveco" / "skills"
+            deveco_dir.mkdir(parents=True, exist_ok=True)
+            deveco_dirs.append(deveco_dir)
 
         count = 0
         for skill_name, skill_path in all_skills.items():
-            # OpenCode symlink(s)
-            for opencode_dir in opencode_dirs:
-                link_path = opencode_dir / skill_name
+            # OpenCode and DevEco Code skill symlink(s)
+            for skills_dir in [*opencode_dirs, *deveco_dirs]:
+                link_path = skills_dir / skill_name
                 if link_path.exists() or link_path.is_symlink():
                     if link_path.is_symlink():
                         link_path.unlink()
@@ -1051,78 +808,9 @@ class AgentRunner:
                         shutil.copytree(str(skill_path), str(link_path))
                     except Exception:
                         pass
-
-            # Claude Code: slash command (.claude/commands/{name}.md)
-            skill_md = skill_path / "SKILL.md"
-            if skill_md.exists():
-                cmd_file = claude_cmd_dir / f"{skill_name}.md"
-                try:
-                    content = skill_md.read_text(encoding="utf-8")
-                    cmd_file.write_text(content, encoding="utf-8")
-                    count += 1
-                except Exception:
-                    pass
-
-            # Claude Code: Skill tool discovery (.claude/skills/{name}/ → symlink)
-            claude_link = claude_skill_dir / skill_name
-            if claude_link.exists() or claude_link.is_symlink():
-                if claude_link.is_symlink():
-                    claude_link.unlink()
-                elif claude_link.is_dir():
-                    shutil.rmtree(claude_link)
-            try:
-                os.symlink(str(skill_path.resolve()), str(claude_link))
-            except Exception:
-                try:
-                    shutil.copytree(str(skill_path), str(claude_link))
-                except Exception:
-                    pass
-
-        # Create CLAUDE.md with platform-specific tool rules
-        self._setup_claude_md(target_path)
+            count += 1
 
         return count
-
-    def _setup_claude_md(self, target_path: str) -> None:
-        """Create CLAUDE.md in target project with essential tool usage rules."""
-        target = Path(target_path)
-        claude_md = target / "CLAUDE.md"
-
-        rules = [
-            "# Project Rules (Auto-generated by platform)",
-            "",
-            "## CRITICAL: Write Tool Usage",
-            "",
-            "**You MUST call the Read tool on a file path BEFORE calling the Write tool on that path.**",
-            "This applies to ALL files, including new files that don't exist yet.",
-            "",
-            "For new files:",
-            "1. Call Read with the target file path (it will return a \"File does not exist\" error — this is expected)",
-            "2. Then call Write to create the file",
-            "",
-            "**Never skip the Read step. The Write tool will refuse to operate on files that have not been Read in the current session.**",
-            "",
-        ]
-
-        if sys.platform == "win32":
-            rules += [
-                "## Platform: Windows",
-                "",
-                "- There is **no Bash tool** available. Always use the **PowerShell** tool for shell commands.",
-                "- When skills or workflows reference 'Bash', substitute with 'PowerShell'.",
-                "- PowerShell command equivalents:",
-                "  - `mkdir -p X` → `New-Item -ItemType Directory -Force -Path X`",
-                "  - `cat X` → `Get-Content X`",
-                "  - `find . -name X` → `Get-ChildItem -Recurse -Filter X`",
-                "  - `rm -rf X` → `Remove-Item -Recurse -Force X`",
-                "  - `2>/dev/null` → `2>$null`",
-                "",
-            ]
-
-        try:
-            claude_md.write_text("\n".join(rules), encoding="utf-8")
-        except Exception:
-            pass
 
     @staticmethod
     def _agent_execution_dir(android_path: str, target_path: str) -> str:
@@ -1261,6 +949,8 @@ class AgentRunner:
             prompt_parts.append("UI VISUAL ALIGNER INPUT CONTRACT:")
             prompt_parts.append("-" * 40)
             prompt_parts.append("- Treat `android_path` as the Android reference screenshot file or screenshot directory, not an Android project.")
+            prompt_parts.append("- If the user prompt contains `android_source_project_path`, treat it as the Android source project root and inspect it before visual repair.")
+            prompt_parts.append("- When an Android source project is available, write `android-ui-source-contract.json` from source XML/resources/adapters/state setup before editing KMP UI.")
             prompt_parts.append("- Treat `target_path` as the KMP project root.")
             prompt_parts.append("- Run the `kmp-ui-visual-aligner-node` skill as a standalone node.")
             prompt_parts.append("- Generate node artifacts under the KMP project at `.a2c/kmp-migration/nodes/ui-visual-aligner/`.")
@@ -1377,10 +1067,13 @@ class AgentRunner:
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json")
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.schema.json")
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json")
+            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json")
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json")
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/source_analysis_report.md")
             prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1-analysis/report.md")
             prompt_parts.append("If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.")
+            prompt_parts.append("For UI nodes that render images, icons, backgrounds, styles, colors, text appearances, or dimens, `ui_tree.json` must include lightweight `resource_refs`; if a value is assigned in code, include `runtime_binding` with the source method/field.")
+            prompt_parts.append("`resource_parity_matrix.json` must map each in-scope Android resource reference to a source file/path, usage site, target resource path, required/optional status, and migration decision. Include drawable/mipmap/color/style/dimen/font/string resources used by first-viewport UI.")
             prompt_parts.append("If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.")
             prompt_parts.append("Final migration/validation must consume these files by path; do not rely on prose-only source_analysis_spec.md.")
             prompt_parts.append("")
@@ -1395,6 +1088,7 @@ class AgentRunner:
             prompt_parts.append("  4. Visual alignment: if Android reference screenshots are provided in the user prompt or artifact contract, generate KMP screenshots and run the UI visual aligner workflow before deep logic fill. If no screenshots are provided, record `visual_alignment_status: SKIPPED_NO_REFERENCE_SCREENSHOT`.")
             prompt_parts.append("  5. Full logic fill: replace fixtures with source-backed repositories, API/cache/persistence/platform adapters, permissions, and navigation effects while preserving the already-aligned UI state contract.")
             prompt_parts.append(f"     Before leaving Phase 2, write {kmp_artifact_root}/nodes/phase2/logic_fill_status.json with status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.")
+            prompt_parts.append(f"     Also write {kmp_artifact_root}/nodes/phase2/resource_fill_status.json with migrated_resources, substituted_resources, missing_resources, blockers, and visual_impact.")
             prompt_parts.append(f"     Also write {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md explaining what logic was filled after visual alignment and why any fixture/mock remains.")
             prompt_parts.append("  6. Regression gate: rerun compile and, when screenshots exist, rerun screenshot scoring after full logic is wired.")
             prompt_parts.append("  7. Final validation/package gate: only then run broader validation, HAP packaging, and final report synthesis.")
@@ -1640,7 +1334,7 @@ class AgentRunner:
             prompt_parts.append("    • '2>/dev/null' → '2>$null'")
             prompt_parts.append("  When skills reference 'Bash' tool, always use 'PowerShell' tool instead.")
             prompt_parts.append("")
-            prompt_parts.append("TOOL USAGE RULES (Claude Code specific):")
+            prompt_parts.append("TOOL USAGE RULES:")
             prompt_parts.append("-" * 40)
             prompt_parts.append("  - Write tool: You MUST Read a file before Writing to it.")
             prompt_parts.append("    For new files that don't exist yet, Read them first (will return an error)")
@@ -2158,7 +1852,7 @@ class AgentRunner:
         # Setup skills in target project — run in thread to avoid blocking event loop
         yield f"[{ts()}] Setting up skills in target and execution directories..."
         skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir])
-        yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.claude + execution-dir .opencode/skills)"
+        yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.deveco + execution-dir .opencode/.deveco skills)"
 
         # Always build E2E prompt with the correct output_path from the task
         # The output_path is set at task creation time and must match assets_output_path
@@ -2197,148 +1891,102 @@ class AgentRunner:
             skill_names.append(n.id)
 
         # Build command based on agent type
-        if self.coding_agent_type == CodingAgentType.CLAUDE:
-            cmd_args = self._build_agent_cmd([])  # Don't include prompt in CLI args
-            yield f"[{ts()}] Launching: claude -p --output-format stream-json (prompt via stdin)"
-            yield f"[{ts()}] Prompt length: {len(prompt)} chars"
-            yield ""
+        run_args = [
+            "run",
+            "--format", "json",
+            "--dir", execution_dir,
+            "--dangerously-skip-permissions",
+            "--pure",  # Disable plugins/MCP to avoid "UnknownError" in non-interactive mode
+            "--print-logs",      # Print logs to stderr for subagent progress visibility
+            "--log-level", "INFO",  # INFO level shows subagent dispatch/completion
+        ]
+        if self.coding_agent_type == CodingAgentType.OPENCODE:
+            run_args += ["--model", self._get_opencode_model(target_path)]
+        cmd_args = self._build_agent_cmd(run_args)
 
-            # Build environment with claude.exe directory in PATH
-            # Claude Code's internal tools (Glob, Grep) need to find claude.exe
-            env = os.environ.copy()
-            claude_exe_dir = str(Path(shutil.which("claude")).resolve().parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin")
-            if os.path.isdir(claude_exe_dir):
-                env["PATH"] = claude_exe_dir + os.pathsep + env.get("PATH", "")
+        MAX_RETRIES = 2
+        TRANSIENT_ERROR_PATTERNS = ["UnknownError", "Unexpected server error", "server error", "connection refused"]
+
+        for attempt in range(MAX_RETRIES + 1):
+            if attempt > 0:
+                delay = attempt * 5  # 5s, 10s delay
+                yield f"[{ts()}] 🔄 Retrying in {delay}s (attempt {attempt + 1}/{MAX_RETRIES + 1})..."
+                await asyncio.sleep(delay)
+                yield f"[{ts()}] Retrying..."
+
+            yield f"[{ts()}] Launching: {' '.join(cmd_args[:8])}..."
+            yield f"[{ts()}] Prompt: {len(prompt)} chars"
+            yield ""
 
             proc = await asyncio.create_subprocess_exec(
                 *cmd_args,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=target_path,
-                limit=10 * 1024 * 1024,  # 10MB buffer for long JSON lines
-                env=env,
+                stderr=asyncio.subprocess.PIPE,  # Separate stderr for --print-logs
+                cwd=execution_dir,
+                limit=100 * 1024 * 1024,
+                env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
                 **self._subprocess_session_kwargs(),
             )
 
-            # Report PID to pipeline service for process monitoring
             yield f"__PID__:{proc.pid}:e2e"
 
-            # Send prompt via stdin (avoids OS command-line length limits)
             if proc.stdin:
                 proc.stdin.write(prompt.encode('utf-8'))
                 await proc.stdin.drain()
                 proc.stdin.close()
+                try:
+                    await proc.stdin.wait_closed()
+                except Exception:
+                    pass
 
-            # Stream output and detect skill transitions
-            async for line in self._stream_claude_json(proc):
-                # Check for skill activation in the line
+            output_lines = []
+            saw_normal_stop = False
+            async for line in self._stream_opencode_merged(proc):
+                output_lines.append(line)
                 detected = self._detect_skill(line, skill_names)
                 if detected:
                     yield f"__SKILL__:{detected}"
                 yield line
-        else:
-            # OpenCode or JiuwenSwarm with retry logic for transient errors
-            cmd_args = self._build_agent_cmd([
-                "run",
-                "--format", "json",
-                "--dir", execution_dir,
-                "--dangerously-skip-permissions",
-                "--model", self._get_opencode_model(target_path),
-                "--pure",  # Disable plugins/MCP to avoid "UnknownError" in non-interactive mode
-                "--print-logs",      # Print logs to stderr for subagent progress visibility
-                "--log-level", "INFO",  # INFO level shows subagent dispatch/completion
-            ])
-            
-            MAX_RETRIES = 2
-            TRANSIENT_ERROR_PATTERNS = ["UnknownError", "Unexpected server error", "server error", "connection refused"]
-            
-            for attempt in range(MAX_RETRIES + 1):
-                if attempt > 0:
-                    delay = attempt * 5  # 5s, 10s delay
-                    yield f"[{ts()}] 🔄 Retrying in {delay}s (attempt {attempt + 1}/{MAX_RETRIES + 1})..."
-                    await asyncio.sleep(delay)
-                    yield f"[{ts()}] Retrying..."
-                
-                yield f"[{ts()}] Launching: {' '.join(cmd_args[:8])}..."
-                yield f"[{ts()}] Prompt: {len(prompt)} chars"
-                yield ""
+                if "✓ step finished (stop)" in line:
+                    saw_normal_stop = True
+                    break
 
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd_args,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,  # Separate stderr for --print-logs
-                    cwd=execution_dir,
-                    limit=100 * 1024 * 1024,
-                    env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
-                    **self._subprocess_session_kwargs(),
-                )
-
-                # Report PID to pipeline service for process monitoring
-                yield f"__PID__:{proc.pid}:e2e"
-
-                # Send prompt via stdin
-                if proc.stdin:
-                    proc.stdin.write(prompt.encode('utf-8'))
-                    await proc.stdin.drain()
-                    proc.stdin.close()
+            if saw_normal_stop:
+                try:
+                    returncode = await asyncio.wait_for(proc.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    yield f"[{ts()}] Agent reported normal stop but process did not exit within 5s; terminating lingering process"
+                    proc.terminate()
                     try:
-                        await proc.stdin.wait_closed()
-                    except Exception:
-                        pass
+                        await asyncio.wait_for(proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                        await proc.wait()
+                    returncode = 0
+            else:
+                returncode = await proc.wait()
 
-                # Stream stdout + stderr merged, detect skill transitions
-                output_lines = []
-                saw_normal_stop = False
-                async for line in self._stream_opencode_merged(proc):
-                    output_lines.append(line)
-                    detected = self._detect_skill(line, skill_names)
-                    if detected:
-                        yield f"__SKILL__:{detected}"
-                    yield line
-                    if "✓ step finished (stop)" in line:
-                        saw_normal_stop = True
+            yield ""
+            yield f"[{ts()}] Agent process exited with code {returncode}"
+
+            is_transient = False
+            if returncode != 0 and attempt < MAX_RETRIES:
+                for line in output_lines:
+                    if any(pattern in line for pattern in TRANSIENT_ERROR_PATTERNS):
+                        is_transient = True
                         break
 
-                if saw_normal_stop:
-                    try:
-                        returncode = await asyncio.wait_for(proc.wait(), timeout=5)
-                    except asyncio.TimeoutError:
-                        yield f"[{ts()}] Agent reported normal stop but process did not exit within 5s; terminating lingering process"
-                        proc.terminate()
-                        try:
-                            await asyncio.wait_for(proc.wait(), timeout=5)
-                        except asyncio.TimeoutError:
-                            proc.kill()
-                            await proc.wait()
-                        returncode = 0
-                else:
-                    returncode = await proc.wait()
+            if is_transient:
+                yield f"[{ts()}] ⚠️ Detected transient error, will retry..."
+                continue
 
-                yield ""
-                yield f"[{ts()}] Agent process exited with code {returncode}"
-                
-                # Check if this is a transient error that should be retried
-                is_transient = False
-                if returncode != 0 and attempt < MAX_RETRIES:
-                    # Check output for transient error patterns
-                    for line in output_lines:
-                        if any(pattern in line for pattern in TRANSIENT_ERROR_PATTERNS):
-                            is_transient = True
-                            break
-                
-                if is_transient:
-                    yield f"[{ts()}] ⚠️ Detected transient error, will retry..."
-                    continue
-                else:
-                    # Not a transient error or max retries reached
-                    if returncode != 0:
-                        yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
-                        raise RuntimeError(f"E2E process exited with code {returncode}")
-                    break  # Success
-            
-            yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
+            if returncode != 0:
+                yield f"[{ts()}] [ERROR] E2E process exited with code {returncode}"
+                raise RuntimeError(f"E2E process exited with code {returncode}")
+            break
+
+        yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
 
     def _find_skill_path(self, skill_name: str) -> Path | None:
         if not self.SKILLS_DIR.exists():
