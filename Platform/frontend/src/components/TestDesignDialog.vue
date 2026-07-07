@@ -21,6 +21,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const creating = ref(false)
+const drawerFullscreen = ref(false)
 const androidPath = ref('')
 const selectedNodeIds = ref<Set<string>>(new Set())
 const nodeTableRef = ref<InstanceType<typeof ElTable> | null>(null)
@@ -212,7 +213,16 @@ async function submit() {
 </script>
 
 <template>
-  <el-drawer v-model="visible" :title="`${scenario?.name || ''}`" direction="rtl" size="800px" :close-on-click-modal="true" class="test-design-drawer">
+  <el-drawer v-model="visible" :title="`${scenario?.name || ''}`" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="test-design-drawer">
+    <template #header>
+      <div class="flex items-center justify-between w-full pr-2">
+        <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ scenario?.name || '' }}</span>
+        <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
+          <svg v-if="!drawerFullscreen" viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M928 64H672c-19.2 0-32 12.8-32 32s12.8 32 32 32h176L553.6 412.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L892.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32zM176 892.8L412.8 656c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176L336 656z"/></svg>
+          <svg v-else viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M672 64h176c19.2 0 32 12.8 32 32v176l-236.8 236.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L924.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32H672c-19.2 0-32 12.8-32 32s12.8 32 32 32zM176 937.6L412.8 700.8c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176z"/></svg>
+        </el-button>
+      </div>
+    </template>
     <el-form label-width="150px">
       <el-form-item label="Android 项目路径" required>
         <el-input v-model="androidPath" placeholder="/path/to/android" />

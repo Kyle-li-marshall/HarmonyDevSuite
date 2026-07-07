@@ -14,7 +14,7 @@ from pathlib import Path
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
 IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
-FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf"} | IMAGE_ARTIFACT_SUFFIXES
+FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv"} | IMAGE_ARTIFACT_SUFFIXES
 DIR_ARTIFACT_SUFFIXES = {".framework", ".xcframework"}
 ARTIFACT_SUFFIXES = TEXT_ARTIFACT_SUFFIXES | FILE_ARTIFACT_SUFFIXES | DIR_ARTIFACT_SUFFIXES
 ARTIFACT_MEDIA_TYPES = {
@@ -79,6 +79,15 @@ KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
 )
 KMP_TEST_DESIGN_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
+)
+FEATURE_CHECKLIST_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree.json", "Feature tree"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_checklist.md", "Feature checklist"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree_en.json", "Feature tree (EN)"),
+)
+TESTCASE_GEN_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/intent-manifest.md", "Intent manifest"),
 )
 KMP_FINAL_REPORT_DELIVERABLES = (
     (".a2c/kmp-migration/final-report.md", "Final report"),
@@ -296,6 +305,10 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id))
+        if node.id == "feature-checklist-gen":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id))
+        if node.id == "testcase-gen":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id))
         if node.id in {"report", "phase4-report"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at))
         if node.id in {"benchmark-score", "score"}:

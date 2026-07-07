@@ -126,6 +126,15 @@ const nodeListExpanded = ref(true)
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution') || false)
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
+const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
+const artifactFileTitle = computed(() => {
+  if (!isTestDesignScenario.value) return 'KMP 节点产物'
+  const nodeId = activeNodeId.value
+  if (nodeId === 'feature-checklist-gen') return '功能清单产物'
+  if (nodeId === 'testcase-gen') return '测试用例产物'
+  return '节点产物'
+})
+const artifactEmptyText = computed(() => isTestDesignScenario.value ? '当前节点暂无功能清单或测试用例产物。' : '当前节点暂无 KMP 分析、迁移、验证或构建产物。')
 
 watch(directExecutionReady, (ready) => {
   if (ready) {
@@ -1037,7 +1046,7 @@ const statusBadgeStyle = computed(() => {
             <aside class="artifact-file-pane">
               <div class="artifact-file-header">
                 <div>
-                  <div class="artifact-file-title">KMP 节点产物</div>
+                  <div class="artifact-file-title">{{ artifactFileTitle }}</div>
                   <div v-if="activeNodeId" class="artifact-file-node">{{ activeNodeId }}</div>
                 </div>
                 <el-button size="small" text :loading="artifactsLoading" @click="refreshArtifacts">刷新</el-button>
@@ -1078,7 +1087,7 @@ const statusBadgeStyle = computed(() => {
                 </div>
               </div>
               <div v-else class="artifact-empty">
-                当前节点暂无 KMP 分析、迁移、验证或构建产物。
+                {{ artifactEmptyText }}
               </div>
             </aside>
             <div

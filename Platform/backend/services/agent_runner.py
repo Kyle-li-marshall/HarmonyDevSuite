@@ -17,6 +17,12 @@ from services.environment_config_service import get_config_paths, get_platform_c
 class AgentRunner:
     SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
     SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
+    SUITE_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+
+    def _agent_env(self) -> dict:
+        """Build env dict for agent subprocesses, includes SUITE_ROOT."""
+        return {**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0",
+                "SUITE_ROOT": str(self.SUITE_ROOT)}
 
     def __init__(self, coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE):
         self.coding_agent_type = coding_agent_type
@@ -319,6 +325,7 @@ class AgentRunner:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.STDOUT,
                         limit=10 * 1024 * 1024,
+                        env=self._agent_env(),
                         **self._subprocess_session_kwargs(),
                     )
                     await queue.put(f"__PID__:{proc.pid}:parallel:{domain_name}")
@@ -435,6 +442,7 @@ class AgentRunner:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                     limit=10 * 1024 * 1024,
+                    env=self._agent_env(),
                     **self._subprocess_session_kwargs(),
                 )
                 yield f"__PID__:{proc.pid}:skill:serial:{idx}"
@@ -548,6 +556,7 @@ class AgentRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+            env=self._agent_env(),
             **self._subprocess_session_kwargs(),
         )
         yield f"__PID__:{proc.pid}:skill"
@@ -604,6 +613,7 @@ class AgentRunner:
             stderr=asyncio.subprocess.STDOUT,
             cwd=str(subagent_dir),
             limit=10 * 1024 * 1024,  # 10MB buffer for large JSON lines
+            env=self._agent_env(),
             **self._subprocess_session_kwargs(),
         )
         yield f"__PID__:{proc.pid}:subagent"
@@ -2192,7 +2202,7 @@ class AgentRunner:
                 stderr=asyncio.subprocess.PIPE,  # Separate stderr for --print-logs
                 cwd=execution_dir,
                 limit=100 * 1024 * 1024,
-                env={**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0"},
+                env=self._agent_env(),
                 **self._subprocess_session_kwargs(),
             )
 
