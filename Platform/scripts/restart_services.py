@@ -120,13 +120,17 @@ def start_frontend():
     frontend_port = ports["frontend"]["port"]
     kill_port(frontend_port)
 
+    is_windows = platform.system().lower() == "windows"
+    npm_cmd = "npm.cmd" if is_windows else "npm"
+
     if not (FRONTEND_DIR / "node_modules").exists():
         print("Installing frontend dependencies...")
-        subprocess.run(["npm", "install"], cwd=str(FRONTEND_DIR), check=True)
+        subprocess.run([npm_cmd, "install"], cwd=str(FRONTEND_DIR), check=True, shell=is_windows)
 
     frontend_proc = subprocess.Popen(
-        ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", str(frontend_port)],
+        [npm_cmd, "run", "dev", "--", "--host", "0.0.0.0", "--port", str(frontend_port)],
         cwd=str(FRONTEND_DIR),
+        shell=is_windows,
     )
     print(f"Frontend started on port {frontend_port} (PID: {frontend_proc.pid})")
     return frontend_proc
