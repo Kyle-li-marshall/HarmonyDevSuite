@@ -110,7 +110,7 @@
           {
             "id": "e2e-testcase-design",
             "name": "测试用例设计",
-            "skill": "app-testcase-design",
+            "skill": "testcase-gen",
             "subagent_type": null,
             "description": "从功能清单生成测试意图",
             "execution_mode": null,
