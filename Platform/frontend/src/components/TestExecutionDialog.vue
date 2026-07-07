@@ -241,6 +241,7 @@ function getDomainColor(domain: string): string {
                 :disabled="isBlockedItem(item.id, domainGroup)"
                 class="intent-checkbox"
                 @click.stop
+                @change.stop="toggleIntent(item.id)"
               />
               <span class="intent-id">{{ item.id }}</span>
               <span class="intent-desc">{{ item.steps_preview || item.description || item.feature_path }}</span>

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
@@ -68,6 +71,13 @@ KMP_MIGRATION_DELIVERABLES = (
 )
 KMP_VALIDATION_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/phase3-validation/report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3-validation/validation-report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3-validation/validation_report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3/validation_report.json", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3/gate-audit.md", "Phase 3 gate audit"),
+    (".a2c/kmp-migration/reports/validation-report.md", "Validation report"),
+    (".a2c/kmp-migration/reports/functional-parity-report.md", "Functional parity report"),
+    ("test_pipeline_outputs/{task_id}/hap_packaging/hap-packaging.log", "HAP packaging log"),
 )
 KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
@@ -108,9 +118,9 @@ def get_test_execution_service():
 class PromptPreviewRequest(BaseModel):
     android_project_path: str
     target_project_path: str
-    assets_output_path: str | None = None
+    assets_output_path: Optional[str] = None
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    nodes: list[PipelineNode]
+    nodes: List[PipelineNode]
 
 
 def _is_inside(path: Path, root: Path) -> bool:
@@ -155,7 +165,7 @@ def _artifact_platform(path: Path) -> str:
     return "common"
 
 
-def _artifact_payload(path: Path, target_root: Path, node_id: str, label: str, task_started_at: float | None) -> dict:
+def _artifact_payload(path: Path, target_root: Path, node_id: str, label: str, task_started_at: Optional[float]) -> dict:
     stat = path.stat()
     is_directory = path.is_dir()
     is_current = task_started_at is None or stat.st_mtime >= task_started_at - 1
@@ -194,9 +204,9 @@ def _collect_explicit_files(
     target_root: Path,
     node_id: str,
     files_to_collect: tuple[tuple[str, str], ...],
-    task_started_at: float | None,
-    task_id: str | None = None,
-) -> list[dict]:
+    task_started_at: Optional[float],
+    task_id: Optional[str] = None,
+) -> List[dict]:
     items = []
     for rel_path, label in files_to_collect:
         resolved_rel_path = rel_path.format(task_id=task_id) if task_id else rel_path
@@ -206,7 +216,7 @@ def _collect_explicit_files(
     return items
 
 
-def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task_started_at: float | None) -> list[dict]:
+def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task_started_at: Optional[float]) -> List[dict]:
     if not root.exists():
         return []
     items = []
@@ -223,7 +233,7 @@ def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task
     return items
 
 
-def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: float | None) -> list[dict]:
+def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: Optional[float]) -> List[dict]:
     items = []
     for path in sorted(target_root.rglob("*")):
         if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
@@ -249,7 +259,7 @@ def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: flo
     return items
 
 
-def _artifact_node_dirs(target_root: Path) -> dict[str, list[tuple[Path, str]]]:
+def _artifact_node_dirs(target_root: Path) -> Dict[str, List[tuple[Path, str]]]:
     visual_alignment_dirs = [
         (
             target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner",
@@ -264,7 +274,7 @@ def _artifact_node_dirs(target_root: Path) -> dict[str, list[tuple[Path, str]]]:
     }
 
 
-def _dedupe_artifacts(items: list[dict]) -> list[dict]:
+def _dedupe_artifacts(items: List[dict]) -> List[dict]:
     seen: set[str] = set()
     unique = []
     for item in items:
@@ -278,7 +288,7 @@ def _dedupe_artifacts(items: list[dict]) -> list[dict]:
 
 def _build_task_artifacts(task: TaskExecution) -> dict:
     target_root = Path(task.target_project_path).expanduser().resolve()
-    result: dict[str, list[dict]] = {node.id: [] for node in task.pipeline.nodes}
+    result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
     dirs_by_node = _artifact_node_dirs(target_root)
 
@@ -290,7 +300,7 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
         if node.id in {"incremental-migrate", "migrate", "phase2-migrate"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at))
         if node.id in {"validate", "phase3-validate"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id))
             result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at))
         if node.id in {"benchmark-artifact-normalize"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
@@ -448,7 +458,7 @@ async def preview_prompt(request: PromptPreviewRequest):
     }
 
 
-@router.get("", response_model=list[TaskSummary])
+@router.get("", response_model=List[TaskSummary])
 async def list_tasks(ps: PipelineService = Depends(get_pipeline_service)):
     return ps.list_tasks()
 
@@ -678,7 +688,7 @@ def _read_json_file(path: str):
 # Test execution endpoints (driven by TestExecutionService / AutoTestAgent)
 # ------------------------------------------------------------------ #
 
-def _find_output_file(project_path: Path, task_id: str, filename: str) -> Path | None:
+def _find_output_file(project_path: Path, task_id: str, filename: str) -> Optional[Path]:
     output_roots = [
         project_path / "test_pipeline_outputs" / task_id,
     ]
@@ -690,7 +700,7 @@ def _find_output_file(project_path: Path, task_id: str, filename: str) -> Path |
     return None
 
 
-def _find_task_output_file(task: TaskExecution, filename: str) -> Path | None:
+def _find_task_output_file(task: TaskExecution, filename: str) -> Optional[Path]:
     if task.assets_output_path:
         output_root = Path(task.assets_output_path)
         for subdir in ("testcase_design", "source_analysis"):
@@ -804,8 +814,8 @@ async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipel
 
 
 class StartTestExecutionRequest(BaseModel):
-    selected_ids: list[str] | None = None
-    model_override: dict | None = None
+    selected_ids: Optional[List[str]] = None
+    model_override: Optional[dict] = None
 
 
 @router.get("/{task_id}/test-execution/intents")

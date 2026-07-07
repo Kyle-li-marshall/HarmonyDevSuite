@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import asyncio
 import os
 import shutil
@@ -15,7 +16,7 @@ if os.name == 'nt':
 
 class AgentStatusInfo:
     def __init__(self, agent_type: CodingAgentType, installed: bool, ready: bool,
-                 version: str | None = None, path: str | None = None, error: str | None = None):
+                 version: Optional[str] = None, path: Optional[str] = None, error: Optional[str] = None):
         self.agent_type = agent_type
         self.installed = installed
         self.ready = ready
@@ -35,7 +36,7 @@ class AgentStatusInfo:
 
 
 class AgentStatusService:
-    _cache: dict[str, tuple[list[dict], float]] = {}
+    _cache: Dict[str, tuple[List[dict], float]] = {}
     _CACHE_TTL = 30.0
     _refreshing = False
 
@@ -44,7 +45,7 @@ class AgentStatusService:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def _find_conda() -> str | None:
+    def _find_conda() -> Optional[str]:
         """Locate conda executable — check PATH first, then common install dirs."""
         found = shutil.which("conda")
         if found:
@@ -52,7 +53,7 @@ class AgentStatusService:
 
         # Common Miniconda / Anaconda install locations (Windows + Unix)
         home = Path.home()
-        candidates: list[Path] = []
+        candidates: List[Path] = []
 
         # Windows common paths
         for base in [
@@ -94,7 +95,7 @@ class AgentStatusService:
                 return r
         return AgentStatusInfo(agent_type, installed=False, ready=False, error="Unknown agent type")
 
-    async def check_all(self) -> list[AgentStatusInfo]:
+    async def check_all(self) -> List[AgentStatusInfo]:
         cached = self._cache.get("all")
         if cached and time.time() - cached[1] < self._CACHE_TTL:
             if not self._refreshing:
@@ -107,7 +108,7 @@ class AgentStatusService:
             ) for r in cached[0]]
         return await self._do_refresh()
 
-    async def _do_refresh(self) -> list[AgentStatusInfo]:
+    async def _do_refresh(self) -> List[AgentStatusInfo]:
         try:
             results = await asyncio.gather(
                 self._fast_check_opencode(),
@@ -174,7 +175,7 @@ class AgentStatusService:
                 )
 
             # Step 2: try to grab the version via pip show
-            version: str | None = None
+            version: Optional[str] = None
             try:
                 proc2 = await asyncio.create_subprocess_shell(
                     f'"{conda_path}" run -n jiuwenclaw pip show jiuwenswarm',

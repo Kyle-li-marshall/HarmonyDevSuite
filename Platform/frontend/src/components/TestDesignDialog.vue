@@ -3,6 +3,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElDrawer, ElForm, ElFormItem, ElInput, ElButton, ElTag, ElDialog, ElTable, ElTableColumn, ElMessage } from 'element-plus'
+import type { TableInstance } from 'element-plus'
 import { createTask, startTask, previewPrompt } from '../api'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
@@ -23,7 +24,7 @@ const router = useRouter()
 const creating = ref(false)
 const androidPath = ref('')
 const selectedNodeIds = ref<Set<string>>(new Set())
-const nodeTableRef = ref<InstanceType<typeof ElTable> | null>(null)
+const nodeTableRef = ref<TableInstance | null>(null)
 const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
 const promptDialogVisible = ref(false)

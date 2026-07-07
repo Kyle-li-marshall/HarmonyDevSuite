@@ -12,7 +12,7 @@ PROJECT_ROOT = BACKEND_DIR.parent.parent
 RUNTIME_CONFIG_PATH = BACKEND_DIR / "config" / "runtime.yaml"
 AUTOTEST_CONFIG_PATH = PROJECT_ROOT / "SubAgents" / "AutoTestAgent-master" / "AutoTest" / "config" / "config.local.yaml"
 
-DEFAULT_RUNTIME_CONFIG: dict[str, Any] = {
+DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
     "tools": {
         "hdc_path": "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc",
         "hos_scrcpy_jar": str(BACKEND_DIR / "libs" / "hosScrcpy-1.0.15-beta.jar"),
@@ -40,7 +40,7 @@ DEFAULT_RUNTIME_CONFIG: dict[str, Any] = {
     },
 }
 
-DEFAULT_AUTOTEST_CONFIG: dict[str, Any] = {
+DEFAULT_AUTOTEST_CONFIG: Dict[str, Any] = {
     "agent_mode": "single",
     "execute_model": {
         "name": "gui-plus-2026-02-26",
@@ -70,7 +70,7 @@ DEFAULT_AUTOTEST_CONFIG: dict[str, Any] = {
 }
 
 
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     result = deepcopy(base)
     for key, value in (override or {}).items():
         if isinstance(value, dict) and isinstance(result.get(key), dict):
@@ -80,20 +80,20 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return result
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
+def _read_yaml(path: Path) -> Dict[str, Any]:
     if not path.exists():
         return {}
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
-def _write_yaml(path: Path, data: dict[str, Any]) -> None:
+def _write_yaml(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
 
-def get_runtime_config() -> dict[str, Any]:
+def get_runtime_config() -> Dict[str, Any]:
     config = _deep_merge(DEFAULT_RUNTIME_CONFIG, _read_yaml(RUNTIME_CONFIG_PATH))
     tools = config.get("tools", {})
     for key in ("hdc_path", "hos_scrcpy_jar"):
@@ -112,29 +112,29 @@ def get_runtime_config() -> dict[str, Any]:
     return config
 
 
-def save_runtime_config(config: dict[str, Any]) -> dict[str, Any]:
+def save_runtime_config(config: Dict[str, Any]) -> Dict[str, Any]:
     current = get_runtime_config()
     merged = _deep_merge(current, config)
     _write_yaml(RUNTIME_CONFIG_PATH, merged)
     return merged
 
 
-def get_platform_config() -> dict[str, Any]:
+def get_platform_config() -> Dict[str, Any]:
     return get_runtime_config()
 
 
-def get_autotest_config() -> dict[str, Any]:
+def get_autotest_config() -> Dict[str, Any]:
     return _deep_merge(DEFAULT_AUTOTEST_CONFIG, _read_yaml(AUTOTEST_CONFIG_PATH))
 
 
-def save_autotest_config(config: dict[str, Any]) -> dict[str, Any]:
+def save_autotest_config(config: Dict[str, Any]) -> Dict[str, Any]:
     current = get_autotest_config()
     merged = _deep_merge(current, config)
     _write_yaml(AUTOTEST_CONFIG_PATH, merged)
     return merged
 
 
-def mask_api_keys(config: dict[str, Any]) -> dict[str, Any]:
+def mask_api_keys(config: Dict[str, Any]) -> Dict[str, Any]:
     result = deepcopy(config)
     for section in ("execute_model", "decision_model", "unified_model"):
         model = result.get(section)
@@ -146,7 +146,7 @@ def mask_api_keys(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def mask_runtime_api_keys(config: dict[str, Any]) -> dict[str, Any]:
+def mask_runtime_api_keys(config: Dict[str, Any]) -> Dict[str, Any]:
     result = deepcopy(config)
     model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
     if isinstance(model, dict):
@@ -156,14 +156,14 @@ def mask_runtime_api_keys(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def get_config_paths() -> dict[str, str]:
+def get_config_paths() -> Dict[str, str]:
     return {
         "runtime": str(RUNTIME_CONFIG_PATH),
         "autotest": str(AUTOTEST_CONFIG_PATH),
     }
 
 
-def merge_preserving_blank_api_keys(incoming: dict[str, Any]) -> dict[str, Any]:
+def merge_preserving_blank_api_keys(incoming: Dict[str, Any]) -> Dict[str, Any]:
     current = get_autotest_config()
     result = deepcopy(incoming)
     for section in ("execute_model", "decision_model", "unified_model"):
@@ -175,7 +175,7 @@ def merge_preserving_blank_api_keys(incoming: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def merge_preserving_blank_runtime_api_keys(incoming: dict[str, Any]) -> dict[str, Any]:
+def merge_preserving_blank_runtime_api_keys(incoming: Dict[str, Any]) -> Dict[str, Any]:
     current = get_runtime_config()
     result = deepcopy(incoming)
     model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})

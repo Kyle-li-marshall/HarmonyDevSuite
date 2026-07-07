@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Optional, List, Dict, Any
 
 from fastapi import APIRouter, HTTPException
 
@@ -7,7 +8,7 @@ router = APIRouter(prefix="/api/subagents", tags=["subagents"])
 SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
 
 
-def _resolve_subagent_dir(subagent_name: str) -> Path | None:
+def _resolve_subagent_dir(subagent_name: str) -> Optional[Path]:
     direct = SUBAGENTS_DIR / subagent_name
     if direct.is_dir():
         return direct
