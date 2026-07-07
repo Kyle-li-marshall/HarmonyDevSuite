@@ -37,7 +37,9 @@ export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pag
 export const getTaskArtifact = (taskId: string, artifactType: string) =>
   api.get(`/tasks/${taskId}/artifacts/${artifactType}`)
 export const getFeatureTreeSource = () =>
-  api.get<{ source_path: string; data: any }>('/tasks/feature-tree-source')
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-source')
+export const getFeatureTreeFromProject = (androidPath: string) =>
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-from-project', { params: { android_path: androidPath } })
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)

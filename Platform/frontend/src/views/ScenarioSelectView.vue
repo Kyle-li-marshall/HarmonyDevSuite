@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getEnvironmentConfig } from '../api'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
@@ -14,6 +14,7 @@ const route = useRoute()
 const groups = ref<ScenarioGroup[]>([])
 const selectedScenario = ref<any>(null)
 const showDialog = ref(false)
+const drawerFullscreen = ref(false)
 const showTestDesignDialog = ref(false)
 const loading = ref(true)
 const selectedAgent = ref<CodingAgentType>('opencode')
@@ -32,11 +33,16 @@ const featureTreeLoading = ref(false)
 const featureTreeError = ref('')
 const featureTreeSourcePath = ref('')
 const featureTreeAppName = ref('')
+const featureTreeModifiedTime = ref<string | null>(null)
 const featureTreeNodes = ref<FeatureTreeNode[]>([])
 const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
 const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
 const featureTreeFileInput = ref<HTMLInputElement | null>(null)
+const generatingFeatureTree = ref(false)
+const generatedTaskId = ref<string | null>(null)
+let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
+const featureTreePollStartTime = ref<number>(0)
 
 interface FeatureTreeNode {
   id: string
@@ -247,14 +253,15 @@ function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
   featureNodeMap.value = map
 }
 
-function applyFeatureTreeData(data: any, sourcePath: string) {
+function applyFeatureTreeData(data: any, sourcePath: string, modifiedTime?: string | null) {
   const roots = Array.isArray(data?.tree) ? data.tree : Array.isArray(data) ? data : []
   const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
   if (!nodes.length) {
-    throw new Error('feature_tree.json 中没有可用的 tree 节点')
+    throw new Error('功能树中没有可用的节点')
   }
   featureTreeSourcePath.value = sourcePath
   featureTreeAppName.value = String(data?.app_name || '')
+  featureTreeModifiedTime.value = modifiedTime ?? null
   featureTreeNodes.value = nodes
   selectedFeatureKeys.value = []
   defaultExpandedFeatureKeys.value = nodes.map(node => node.id)
@@ -262,20 +269,64 @@ function applyFeatureTreeData(data: any, sourcePath: string) {
   featureTreeError.value = ''
 }
 
-async function loadFeatureTree() {
-  if (!showFeatureTreePicker.value || featureTreeNodes.value.length || featureTreeLoading.value) return
+async function loadFeatureTree(force = false) {
+  if (!showFeatureTreePicker.value) return
+  if (!force && featureTreeNodes.value.length) return
+  if (featureTreeLoading.value) return
   featureTreeLoading.value = true
   featureTreeError.value = ''
   try {
+    // Prefer the Android project path if provided — search test_pipeline_outputs for the latest feature_tree.json
+    const androidPath = form.value.android_project_path?.trim()
+    if (androidPath) {
+      try {
+        const res = await getFeatureTreeFromProject(androidPath)
+        applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
+        return
+      } catch (e: any) {
+        // 404 means no feature_tree.json yet under the project — fall through to runtime config
+        if (e.response?.status !== 404) {
+          throw e
+        }
+        // No feature_tree.json found under project; clear any stale data and show hint
+        featureTreeNodes.value = []
+        featureTreeModifiedTime.value = null
+        featureTreeSourcePath.value = ''
+        featureTreeAppName.value = ''
+        featureTreeError.value = '未找到功能树文件，可点击"自动生成"按钮创建'
+        return
+      }
+    }
+    // Fallback: runtime-configured source
     const res = await getFeatureTreeSource()
-    const data = res.data.data || {}
-    applyFeatureTreeData(data, res.data.source_path)
+    applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
   } catch (e: any) {
-    featureTreeError.value = e.response?.data?.detail || '加载 feature_tree.json 失败'
+    // Suppress the "not configured" / "not found" errors — just leave the panel empty
+    const detail = e.response?.data?.detail || ''
+    if (e.response?.status === 404 || detail.includes('not configured') || detail.includes('not found')) {
+      featureTreeError.value = ''
+    } else {
+      featureTreeError.value = detail || '加载功能树失败'
+    }
   } finally {
     featureTreeLoading.value = false
   }
 }
+
+// Watch android_project_path: reload feature tree when the path changes (for incremental-android-to-kmp scenario)
+watch(() => form.value.android_project_path, (newPath) => {
+  if (!showFeatureTreePicker.value) return
+  if (!newPath?.trim()) {
+    // Path cleared — reset tree state
+    featureTreeNodes.value = []
+    featureTreeModifiedTime.value = null
+    featureTreeSourcePath.value = ''
+    featureTreeAppName.value = ''
+    featureTreeError.value = ''
+    return
+  }
+  loadFeatureTree(true)
+})
 
 function triggerFeatureTreeImport() {
   featureTreeFileInput.value?.click()
@@ -289,11 +340,119 @@ async function onFeatureTreeFileChange(event: Event) {
   try {
     const text = await file.text()
     const data = JSON.parse(text)
-    applyFeatureTreeData(data, `imported:${file.name}`)
+    applyFeatureTreeData(data, `imported:${file.name}`, null)
     ElMessage.success(`已导入 ${file.name}`)
   } catch (e: any) {
-    featureTreeError.value = e?.message || '导入 feature_tree.json 失败'
+    featureTreeError.value = e?.message || '导入功能树失败'
     ElMessage.error(featureTreeError.value)
+  }
+}
+
+function formatModifiedTime(ts: string | null): string {
+  if (!ts) return ''
+  try {
+    const d = new Date(ts)
+    if (isNaN(d.getTime())) return ts
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  } catch {
+    return ts
+  }
+}
+
+async function autoGenerateFeatureTree() {
+  const androidPath = form.value.android_project_path?.trim()
+  if (!androidPath) {
+    ElMessage.warning('请先填写 Android 项目路径')
+    return
+  }
+  if (generatingFeatureTree.value) return
+  generatingFeatureTree.value = true
+  featureTreeError.value = ''
+  try {
+    // Create an e2e-test-design scenario task that only runs the feature-checklist-gen node
+    const res = await createTask({
+      scenario_id: 'e2e-test-design',
+      android_project_path: androidPath,
+      target_project_path: androidPath, // backend requires this field; reuse android path
+      coding_agent_type: selectedAgent.value,
+      selected_nodes: ['feature-checklist-gen'],
+    })
+    const taskId = res.data.id
+    generatedTaskId.value = taskId
+    ElMessage.success(`功能树生成任务已创建（${taskId}），正在后台执行...`)
+    // Start the task
+    startTask(taskId).catch(e => console.error('Failed to start feature tree generation task:', e))
+    // Start polling for task completion
+    startFeatureTreePolling(taskId)
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || '创建功能树生成任务失败')
+    generatingFeatureTree.value = false
+  }
+}
+
+function startFeatureTreePolling(taskId: string) {
+  // Clear any existing timer
+  if (featureTreePollTimer) {
+    clearInterval(featureTreePollTimer)
+    featureTreePollTimer = null
+  }
+  featureTreePollStartTime.value = Date.now()
+  const POLL_INTERVAL = 3000 // 3 seconds
+  const MAX_POLL_DURATION = 10 * 60 * 1000 // 10 minutes
+
+  featureTreePollTimer = setInterval(async () => {
+    const elapsed = Date.now() - featureTreePollStartTime.value
+    if (elapsed > MAX_POLL_DURATION) {
+      stopFeatureTreePolling()
+      ElMessage.warning('功能树生成任务执行时间较长，请稍后手动刷新')
+      generatingFeatureTree.value = false
+      return
+    }
+    try {
+      const res = await getTask(taskId)
+      const status = res.data.status
+      if (status === 'completed') {
+        stopFeatureTreePolling()
+        await loadFeatureTreeFromTask(taskId)
+      } else if (status === 'failed' || status === 'cancelled') {
+        stopFeatureTreePolling()
+        generatingFeatureTree.value = false
+        ElMessage.error(`功能树生成任务${status === 'failed' ? '失败' : '已取消'}`)
+      }
+    } catch (e) {
+      // Network error — keep polling
+      console.error('Failed to poll task status:', e)
+    }
+  }, POLL_INTERVAL)
+}
+
+function stopFeatureTreePolling() {
+  if (featureTreePollTimer) {
+    clearInterval(featureTreePollTimer)
+    featureTreePollTimer = null
+  }
+}
+
+async function loadFeatureTreeFromTask(taskId: string) {
+  try {
+    const res = await getTaskArtifact(taskId, 'feature_tree')
+    applyFeatureTreeData(res.data.data || {}, res.data.file_path, null)
+    ElMessage.success('功能树已自动加载')
+  } catch (e: any) {
+    // Fallback: search the latest feature_tree.json under the android project path
+    try {
+      await loadFeatureTree(true)
+      if (featureTreeNodes.value.length) {
+        ElMessage.success('功能树已自动加载')
+      } else {
+        ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')
+      }
+    } catch {
+      ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')
+    }
+  } finally {
+    generatingFeatureTree.value = false
   }
 }
 
@@ -400,6 +559,10 @@ watch(showDialog, (v) => {
   else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
 })
 
+onUnmounted(() => {
+  stopFeatureTreePolling()
+})
+
 onMounted(async () => {
   try {
     const [scenarioRes, configRes] = await Promise.all([getScenarioGroups(), getEnvironmentConfig().catch(() => null)])
@@ -424,8 +587,17 @@ function selectScenario(s: any) {
     showTestDesignDialog.value = true
     return
   }
+  // Stop any in-progress feature tree generation polling when switching scenarios
+  stopFeatureTreePolling()
+  generatingFeatureTree.value = false
+  generatedTaskId.value = null
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
+  featureTreeNodes.value = []
+  featureTreeModifiedTime.value = null
+  featureTreeSourcePath.value = ''
+  featureTreeAppName.value = ''
+  featureTreeError.value = ''
   if (s.id === 'incremental-android-to-kmp') loadFeatureTree()
   showDialog.value = true
 }
@@ -534,7 +706,16 @@ async function submitTask() {
       </section>
     </div>
 
-    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" direction="rtl" size="800px" :close-on-click-modal="true" class="scenario-config-drawer">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
+      <template #header>
+        <div class="flex items-center justify-between w-full pr-2">
+          <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: selectedScenario?.name || '' }) }}</span>
+          <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
+            <svg v-if="!drawerFullscreen" viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M928 64H672c-19.2 0-32 12.8-32 32s12.8 32 32 32h176L553.6 412.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L892.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32zM176 892.8L412.8 656c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176L336 656z"/></svg>
+            <svg v-else viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M672 64h176c19.2 0 32 12.8 32 32v176l-236.8 236.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L924.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32H672c-19.2 0-32 12.8-32 32s12.8 32 32 32zM176 937.6L412.8 700.8c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176z"/></svg>
+          </el-button>
+        </div>
+      </template>
       <el-form label-width="180px">
         <template v-if="isBenchmarkScenario">
           <el-form-item label="Benchmark Case" required>
@@ -584,88 +765,102 @@ async function submitTask() {
             <el-input v-model.number="form.max_rounds_test" type="number" :min="1" />
           </el-form-item>
         </div>
-        <el-form-item v-if="showFeatureTreePicker" label="选择迁移页面/功能" required>
-          <div class="w-full border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
-            <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb] flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || 'Feature Tree' }}</span>
-                  <el-tag size="small" type="info" class="text-[10px]">runtime</el-tag>
-                </div>
-                <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{{ featureTreeSourcePath || '未配置 feature_tree.source_path' }}</p>
-              </div>
-              <div class="shrink-0 flex items-center gap-2">
-                <input
-                  ref="featureTreeFileInput"
-                  type="file"
-                  accept=".json,application/json"
-                  class="hidden"
-                  @change="onFeatureTreeFileChange"
-                >
-                <el-button size="small" @click="triggerFeatureTreeImport">导入</el-button>
-                <div class="text-[11px] text-[var(--text-secondary)]">
-                  已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能
-                </div>
-              </div>
+      </el-form>
+
+      <!-- 功能树选择面板（全宽，与执行节点表格同布局） -->
+      <Transition name="feature-tree-panel">
+      <div v-if="showFeatureTreePicker" class="mt-4">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="text-[13px] font-medium text-[var(--text-primary)]">选择迁移页面/功能</span>
+            <span class="text-[11px] text-[var(--text-muted)]">已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              ref="featureTreeFileInput"
+              type="file"
+              accept=".json,application/json"
+              class="hidden"
+              @change="onFeatureTreeFileChange"
+            >
+            <el-button size="small" :loading="generatingFeatureTree" @click="autoGenerateFeatureTree">自动生成</el-button>
+            <el-button size="small" @click="triggerFeatureTreeImport">导入文件</el-button>
+          </div>
+        </div>
+        <div class="border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
+          <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb]">
+            <div class="flex items-center gap-2">
+              <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || '功能树' }}</span>
+              <el-tag v-if="featureTreeModifiedTime" size="small" type="info" class="text-[10px]">生成时间: {{ formatModifiedTime(featureTreeModifiedTime) }}</el-tag>
             </div>
-            <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
-              当前选择会展开 {{ selectedLeafFeatures.length }} 个功能点，已经接近大范围迁移；建议取消过宽父节点，只选择具体页面或功能组。
+          </div>
+          <div v-if="generatingFeatureTree" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+            <div class="flex flex-col items-center gap-2">
+              <div class="w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin"></div>
+              <span>功能树生成任务正在执行中，请稍候...</span>
             </div>
-            <div v-if="featureTreeLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">加载 feature_tree.json...</div>
-            <div v-else-if="featureTreeError && !featureTreeNodes.length" class="px-4 py-4 text-[12px] text-red-500">{{ featureTreeError }}</div>
-            <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
-              <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
-                <el-tree
-                  :data="featureTreeNodes"
-                  :props="featureTreeProps"
-                  node-key="id"
-                  show-checkbox
-                  check-strictly
-                  :default-expanded-keys="defaultExpandedFeatureKeys"
-                  :expand-on-click-node="false"
-                  @check="onFeatureCheck"
-                  class="feature-tree"
-                >
-                  <template #default="{ data }">
-                    <div class="flex items-center gap-2 min-w-0 pr-2">
-                      <span class="text-[12px] text-[var(--text-primary)] truncate">{{ data.label }}</span>
-                      <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">leaf</el-tag>
-                      <span v-if="data.sourceFile" class="text-[10px] text-[var(--text-muted)] truncate">{{ data.sourceFile }}</span>
-                    </div>
-                  </template>
-                </el-tree>
+          </div>
+          <template v-else>
+          <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
+            当前选择会展开 {{ selectedLeafFeatures.length }} 个功能点，已经接近大范围迁移；建议取消过宽父节点，只选择具体页面或功能组。
+          </div>
+          <div v-if="featureTreeLoading" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">正在加载功能树...</div>
+          <div v-else-if="featureTreeError && !featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-red-500">{{ featureTreeError }}</div>
+          <div v-else-if="!featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">请填写 Android 项目自动识别或者点击"自动生成"，或"导入文件"</div>
+          <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
+            <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
+              <el-tree
+                :data="featureTreeNodes"
+                :props="featureTreeProps"
+                node-key="id"
+                show-checkbox
+                check-strictly
+                :default-expanded-keys="defaultExpandedFeatureKeys"
+                :expand-on-click-node="false"
+                @check="onFeatureCheck"
+                class="feature-tree"
+              >
+                <template #default="{ data }">
+                  <div class="flex items-center gap-2 min-w-0 pr-2">
+                    <span class="text-[12px] text-[var(--text-primary)] truncate flex-1 min-w-0">{{ data.label }}</span>
+                    <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">叶子</el-tag>
+                    <span v-if="data.sourceFile" class="text-[10px] text-[var(--text-muted)] truncate shrink-0 max-w-[180px]" :title="data.sourceFile">{{ data.sourceFile }}</span>
+                  </div>
+                </template>
+              </el-tree>
+            </div>
+            <div class="min-h-0 overflow-y-auto p-3 bg-[#fbfcfd]">
+              <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">选择摘要</div>
+              <div v-if="selectedFeatureNodes.length === 0" class="text-[12px] text-[var(--text-muted)] leading-relaxed">
+                从左侧选择一个页面、功能组或具体功能点。
               </div>
-              <div class="min-h-0 overflow-y-auto p-3 bg-[#fbfcfd]">
-                <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">选择摘要</div>
-                <div v-if="selectedFeatureNodes.length === 0" class="text-[12px] text-[var(--text-muted)] leading-relaxed">
-                  从左侧选择一个页面、功能组或具体功能点。
+              <div v-else class="space-y-3">
+                <div class="text-[11px] text-[var(--text-muted)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                  选中中间层级时，其父级路径会作为页面/导航/容器上下文纳入；其下所有叶子功能会展开进入迁移范围。
                 </div>
-                <div v-else class="space-y-3">
-                  <div class="text-[11px] text-[var(--text-muted)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
-                    选中中间层级时，其父级路径会作为页面/导航/容器上下文纳入；其下所有叶子功能会展开进入迁移范围。
-                  </div>
-                  <div>
-                    <div class="text-[11px] text-[var(--text-muted)] mb-1">选中路径</div>
-                    <div class="space-y-1">
-                      <div v-for="node in selectedFeatureNodes" :key="node.id" class="text-[11px] text-[var(--text-secondary)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
-                        {{ node.path.join(' > ') }}
-                      </div>
+                <div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">选中路径</div>
+                  <div class="space-y-1">
+                    <div v-for="node in selectedFeatureNodes" :key="node.id" class="text-[11px] text-[var(--text-secondary)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                      {{ node.path.join(' > ') }}
                     </div>
                   </div>
-                  <div>
-                    <div class="text-[11px] text-[var(--text-muted)] mb-1">源文件 {{ selectedSourceFiles.length }}</div>
-                    <div class="space-y-1 max-h-[130px] overflow-auto">
-                      <div v-for="file in selectedSourceFiles" :key="file" class="text-[10px] text-[var(--text-secondary)] font-mono truncate bg-white border border-[var(--border-subtle)] rounded px-2 py-1" :title="file">
-                        {{ file }}
-                      </div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">源文件 {{ selectedSourceFiles.length }}</div>
+                  <div class="space-y-1 max-h-[130px] overflow-auto">
+                    <div v-for="file in selectedSourceFiles" :key="file" class="text-[10px] text-[var(--text-secondary)] font-mono truncate bg-white border border-[var(--border-subtle)] rounded px-2 py-1" :title="file">
+                      {{ file }}
                     </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </el-form-item>
-      </el-form>
+          </template>
+        </div>
+      </div>
+      </Transition>
 
       <!-- 执行节点表格 -->
       <div v-if="selectedScenario?.pipeline.nodes?.length" class="mt-4">
@@ -772,6 +967,19 @@ async function submitTask() {
 .prompt-collapse :deep(.el-collapse-item__content) { padding: 0 8px 8px !important; }
 .feature-tree :deep(.el-tree-node__content) {
   height: 28px;
+}
+/* 功能树面板显示/隐藏过渡动画 */
+.feature-tree-panel-enter-active,
+.feature-tree-panel-leave-active {
+  transition: opacity 0.3s ease, transform 0.3s ease, max-height 0.3s ease;
+  max-height: 500px;
+  overflow: hidden;
+}
+.feature-tree-panel-enter-from,
+.feature-tree-panel-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+  max-height: 0;
 }
 textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
 textarea::-webkit-scrollbar { width: 6px; }

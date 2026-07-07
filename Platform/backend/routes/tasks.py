@@ -328,6 +328,60 @@ async def get_feature_tree_source():
     return {
         "source_path": str(feature_tree_source_path),
         "data": data,
+        "modified_time": _get_file_modified_time(feature_tree_source_path),
+    }
+
+
+def _get_file_modified_time(path: Path) -> str | None:
+    """Return the last-modified time of a file as an ISO 8601 string."""
+    import os
+    from datetime import datetime, timezone
+    try:
+        ts = os.path.getmtime(str(path))
+        return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat()
+    except Exception:
+        return None
+
+
+@router.get("/feature-tree-from-project")
+async def get_feature_tree_from_project(android_path: str = Query(..., description="Absolute path to the Android project")):
+    """Search the latest feature_tree.json under <android_path>/test_pipeline_outputs.
+
+    Recursively finds all feature_tree.json files, picks the most recently modified one,
+    and returns its parsed content along with source path and modification time.
+    """
+    import glob
+    import os
+
+    if not android_path:
+        raise HTTPException(status_code=400, detail="android_path is required")
+    android_root = Path(android_path)
+    if not android_root.is_dir():
+        raise HTTPException(status_code=404, detail=f"Android project path not found: {android_path}")
+
+    search_root = android_root / "test_pipeline_outputs"
+    if not search_root.is_dir():
+        raise HTTPException(status_code=404, detail=f"test_pipeline_outputs directory not found under: {android_path}")
+
+    pattern = str(search_root / "**" / "feature_tree.json")
+    matches = glob.glob(pattern, recursive=True)
+    # Filter out irrelevant directories
+    matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
+
+    # Pick the most recently modified file
+    latest = max(matches, key=lambda f: os.path.getmtime(f))
+    latest_path = Path(latest)
+    try:
+        data = json.loads(latest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"Invalid feature tree JSON: {e}") from e
+
+    return {
+        "source_path": str(latest_path),
+        "data": data,
+        "modified_time": _get_file_modified_time(latest_path),
     }
 
 
