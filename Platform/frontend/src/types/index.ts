@@ -76,6 +76,7 @@ export type TaskStatus = 'created' | 'running' | 'paused' | 'completed' | 'faile
 
 export interface TaskSummary {
   id: string
+  scenario_id: string | null
   scenario_name: string | null
   status: TaskStatus
   created_at: string

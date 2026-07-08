@@ -32,6 +32,17 @@ const task = ref<TaskExecution | null>(null)
 const activeNodeId = ref<string | null>(null)
 const autoScroll = ref(true)
 
+function scenarioNameByObj(s: any): string {
+  if (!s) return ''
+  if (s.scenario_id) return t(`scenarioData.${s.scenario_id}.name`, s.scenario_name || '')
+  return s.scenario_name || s.id || ''
+}
+
+function nodeName(node: any): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
+
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
@@ -128,13 +139,13 @@ const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const artifactFileTitle = computed(() => {
-  if (!isTestDesignScenario.value) return 'KMP 节点产物'
+  if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')
   const nodeId = activeNodeId.value
-  if (nodeId === 'feature-checklist-gen') return '功能清单产物'
-  if (nodeId === 'testcase-gen') return '测试用例产物'
-  return '节点产物'
+  if (nodeId === 'feature-checklist-gen') return t('pipelineRun.artifactTitleChecklist')
+  if (nodeId === 'testcase-gen') return t('pipelineRun.artifactTitleTestcase')
+  return t('pipelineRun.artifactTitleDefault')
 })
-const artifactEmptyText = computed(() => isTestDesignScenario.value ? '当前节点暂无功能清单或测试用例产物。' : '当前节点暂无 KMP 分析、迁移、验证或构建产物。')
+const artifactEmptyText = computed(() => isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp'))
 
 watch(directExecutionReady, (ready) => {
   if (ready) {
@@ -355,7 +366,7 @@ async function loadActiveSkill() {
       await ensureSkillCategories()
       const category = findSkillCategory(activeSkillName.value)
       if (!category) {
-        skillError.value = `未找到 Skill：${activeSkillName.value}`
+        skillError.value = t('pipelineRun.skillNotFound', { name: activeSkillName.value })
         return
       }
       activeSkillCategory.value = category
@@ -375,14 +386,14 @@ async function loadActiveSkill() {
     }
 
     if (!preferredFile) {
-      skillError.value = `${activeResourceKind.value === 'subagent' ? 'SubAgent' : 'Skill'} ${activeResourceName.value} 没有可查看文件`
+      skillError.value = t('pipelineRun.skillNoFiles', { kind: activeResourceKind.value === 'subagent' ? 'SubAgent' : 'Skill', name: activeResourceName.value })
       return
     }
 
     expandParentDirs(preferredFile.path)
     await openSkillFile(preferredFile.path)
   } catch (e: any) {
-    skillError.value = e?.response?.data?.detail || e?.message || 'Skill 内容加载失败'
+    skillError.value = e?.response?.data?.detail || e?.message || t('pipelineRun.skillLoadFailed')
   } finally {
     skillLoading.value = false
   }
@@ -422,7 +433,7 @@ async function openSkillFile(filePath: string) {
       : await readSkillFile(activeSkillCategory.value, activeSkillName.value, filePath)
     activeSkillContent.value = contentRes.data.content || ''
   } catch (e: any) {
-    skillError.value = e?.response?.data?.detail || e?.message || '文件读取失败'
+    skillError.value = e?.response?.data?.detail || e?.message || t('pipelineRun.fileReadFailed')
     activeSkillContent.value = ''
   } finally {
     skillLoading.value = false
@@ -445,12 +456,12 @@ const selectedArtifact = computed(() => {
 
 const platformOrder: TaskArtifact['platform'][] = ['android', 'harmony', 'ios', 'common']
 
-const platformLabels: Record<TaskArtifact['platform'], string> = {
+const platformLabels = computed<Record<TaskArtifact['platform'], string>>(() => ({
   android: 'Android',
   harmony: 'HarmonyOS',
   ios: 'iOS',
-  common: '分析/报告',
-}
+  common: t('pipelineRun.artifactTitleDefault'),
+}))
 
 function artifactPriority(artifact: TaskArtifact) {
   const name = artifact.name.toLowerCase()
@@ -478,7 +489,7 @@ const groupedArtifacts = computed(() => {
       return {
         key,
         platform,
-        label: platformLabels[platform],
+        label: platformLabels.value[platform],
         artifacts,
         visibleArtifacts: expanded ? artifacts : artifacts.slice(0, ARTIFACT_PREVIEW_LIMIT),
         hiddenCount: Math.max(0, artifacts.length - ARTIFACT_PREVIEW_LIMIT),
@@ -539,7 +550,7 @@ function isArtifactPreviewable(artifact: TaskArtifact) {
 }
 
 function artifactOriginLabel(artifact: TaskArtifact) {
-  return artifact.is_current ? '本次' : '历史'
+  return artifact.is_current ? t('pipelineRun.artifactOriginCurrent') : t('pipelineRun.artifactOriginHistory')
 }
 
 function artifactTypeLabel(artifact: TaskArtifact) {
@@ -645,7 +656,7 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
       artifactPreviewContent.value = text
     }
   } catch (e: any) {
-    artifactPreviewError.value = e?.message || '预览失败'
+    artifactPreviewError.value = e?.message || t('pipelineRun.previewFailed')
   } finally {
     artifactPreviewLoading.value = false
   }
@@ -744,10 +755,10 @@ async function handleResumeFromFailed() {
   resumingFromFailed.value = true
   try {
     await resumeTaskFromFailed(task.value.id)
-    ElMessage.success('已从失败节点继续执行')
+    ElMessage.success(t('pipelineRun.resumedFromFailed'))
     await refreshTask()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '继续执行失败')
+    ElMessage.error(e?.response?.data?.detail || t('pipelineRun.resumeFailed'))
     console.error(e)
   } finally {
     resumingFromFailed.value = false
@@ -800,7 +811,7 @@ const statusBadgeStyle = computed(() => {
   <div class="pipeline-run-page flex flex-col h-full min-h-0" v-if="task">
     <header class="bg-white border-b border-[var(--border-subtle)] px-6 py-3 flex items-center justify-between">
       <div class="flex items-center gap-3">
-        <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ task.scenario_name }}</h3>
+        <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ scenarioNameByObj(task) }}</h3>
         <span :style="{ backgroundColor: statusBadgeStyle.bg, color: statusBadgeStyle.text }"
           class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium">{{ statusLabel }}</span>
         <span class="text-[11px] text-[var(--text-muted)] font-mono">{{ task.id }}</span>
@@ -812,8 +823,8 @@ const statusBadgeStyle = computed(() => {
       <div class="flex items-center gap-2">
         <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
         <template v-if="hasScenarioTestControls">
-          <el-button size="small" @click="showChecklistDialog = true">功能清单</el-button>
-          <el-button size="small" @click="showIntentsDialog = true">测试用例</el-button>
+          <el-button size="small" @click="showChecklistDialog = true">{{ t('pipelineRun.featureChecklist') }}</el-button>
+          <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
           <el-button
             v-if="hasTestExecutionNode"
             size="small"
@@ -831,7 +842,7 @@ const statusBadgeStyle = computed(() => {
           :loading="resumingFromFailed"
           @click="handleResumeFromFailed"
         >
-          从失败节点继续
+          {{ t('pipelineRun.fromFailedResume') }}
         </el-button>
         <el-button v-if="liveStatus === 'running' || liveStatus === 'created'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
       </div>
@@ -910,7 +921,7 @@ const statusBadgeStyle = computed(() => {
                 : 'text-white/40 border-transparent hover:text-white/70'"
               @click="activeBottomTab = 'log'"
             >
-              日志输出
+              {{ t('pipelineRun.logOutput') }}
             </button>
             <button
               class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
@@ -928,7 +939,7 @@ const statusBadgeStyle = computed(() => {
                 : 'text-white/40 border-transparent hover:text-white/70'"
               @click="openArtifactTab"
             >
-              生成产物
+              {{ t('pipelineRun.artifacts') }}
             </button>
           </div>
           <!-- Log controls (only visible on log tab) -->
@@ -957,7 +968,7 @@ const statusBadgeStyle = computed(() => {
         <div v-show="activeBottomTab === 'skill'" class="skill-panel flex-1 overflow-hidden bg-white flex flex-col">
           <div class="skill-panel-header">
             <div>
-              <div class="skill-panel-title">{{ activePipelineNode?.name || '未选择节点' }}</div>
+              <div class="skill-panel-title">{{ activePipelineNode ? nodeName(activePipelineNode) : t('pipelineRun.selectNodeHint') }}</div>
               <div class="skill-panel-subtitle">
                 <span v-if="activeNodeId" class="font-mono">{{ activeNodeId }}</span>
                 <span v-if="activeSkillName" class="skill-chip">Skill: {{ activeSkillName }}</span>
@@ -972,15 +983,15 @@ const statusBadgeStyle = computed(() => {
               :loading="skillLoading"
               @click="loadActiveSkill"
             >
-              刷新
+              {{ t('pipelineRun.refresh') }}
             </el-button>
           </div>
           <div class="skill-panel-body">
-            <div v-if="!activeNodeId" class="skill-empty">请选择一个节点查看 Skill 和 Agent 信息。</div>
-            <div v-else-if="skillLoading" class="skill-empty">加载中...</div>
+            <div v-if="!activeNodeId" class="skill-empty">{{ t('pipelineRun.noNodeSelected') }}</div>
+            <div v-else-if="skillLoading" class="skill-empty">{{ t('pipelineRun.loadingHint') }}</div>
             <div v-else-if="skillError" class="skill-empty is-error">{{ skillError }}</div>
             <div v-else-if="!activeResourceName" class="skill-empty">
-              <div>当前节点没有绑定 Skill 或 SubAgent。</div>
+              <div>{{ t('pipelineRun.noSkillBound') }}</div>
               <div v-if="activeAgentItems.length" class="skill-agent-list">
                 <span v-for="agent in activeAgentItems" :key="agent.label" class="skill-chip is-agent">
                   {{ agent.label }}: {{ agent.value }}
@@ -989,7 +1000,7 @@ const statusBadgeStyle = computed(() => {
             </div>
             <div v-else class="skill-browser">
               <aside class="skill-tree-pane">
-                <div class="skill-tree-title">{{ activeResourceKind === 'subagent' ? 'SubAgent 目录' : 'Skill 目录' }}</div>
+                <div class="skill-tree-title">{{ activeResourceKind === 'subagent' ? t('pipelineRun.subAgentDirTitle') : t('pipelineRun.skillDirTitle') }}</div>
                 <div class="skill-tree">
                   <button
                     v-for="row in visibleSkillTreeRows"
@@ -1013,7 +1024,7 @@ const statusBadgeStyle = computed(() => {
               </aside>
               <section class="skill-preview-pane">
                 <div class="skill-preview-toolbar">
-                  <span class="skill-preview-file" :title="activeSkillFile">{{ activeSkillFile || '选择文件' }}</span>
+                  <span class="skill-preview-file" :title="activeSkillFile">{{ activeSkillFile || t('pipelineRun.selectFileHint') }}</span>
                   <span class="skill-preview-size">{{ skillFiles.length }} files</span>
                 </div>
                 <article
@@ -1029,7 +1040,7 @@ const statusBadgeStyle = computed(() => {
                   v-else-if="activeSkillFile"
                   class="skill-text-body"
                 >{{ activeSkillContent }}</pre>
-                <div v-else class="skill-empty">选择左侧文件查看内容。</div>
+                <div v-else class="skill-empty">{{ t('pipelineRun.selectFileHint') }}</div>
               </section>
             </div>
           </div>
@@ -1049,7 +1060,7 @@ const statusBadgeStyle = computed(() => {
                   <div class="artifact-file-title">{{ artifactFileTitle }}</div>
                   <div v-if="activeNodeId" class="artifact-file-node">{{ activeNodeId }}</div>
                 </div>
-                <el-button size="small" text :loading="artifactsLoading" @click="refreshArtifacts">刷新</el-button>
+                <el-button size="small" text :loading="artifactsLoading" @click="refreshArtifacts">{{ t('pipelineRun.refresh') }}</el-button>
               </div>
               <div v-if="groupedArtifacts.length" class="artifact-tree">
                 <div v-for="group in groupedArtifacts" :key="group.platform" class="artifact-tree-group">
@@ -1074,7 +1085,7 @@ const statusBadgeStyle = computed(() => {
                       <span class="artifact-file-name" :title="artifact.name">{{ artifact.name }}</span>
                       <span class="artifact-file-path" :title="artifact.path">{{ artifact.label }} · {{ artifact.path }}</span>
                     </span>
-                    <span class="artifact-file-size">{{ artifact.is_directory ? '目录' : formatSize(artifact.size) }}</span>
+                    <span class="artifact-file-size">{{ artifact.is_directory ? t('pipelineRun.artifactDirLabel') : formatSize(artifact.size) }}</span>
                   </button>
                   <button
                     v-if="group.hiddenCount"
@@ -1082,7 +1093,7 @@ const statusBadgeStyle = computed(() => {
                     class="artifact-more"
                     @click="toggleArtifactGroup(group.key)"
                   >
-                    {{ group.expanded ? '收起' : `显示其余 ${group.hiddenCount} 个文件` }}
+                    {{ group.expanded ? t('pipelineRun.artifactCollapse') : t('pipelineRun.artifactShowMore', { count: group.hiddenCount }) }}
                   </button>
                 </div>
               </div>
@@ -1094,7 +1105,7 @@ const statusBadgeStyle = computed(() => {
               class="artifact-pane-resizer"
               role="separator"
               aria-orientation="vertical"
-              title="拖拽调整文件列表宽度"
+              :title="t('pipelineRun.artifactResizeHint')"
               @mousedown="startArtifactPaneResize"
             ></div>
             <section class="artifact-preview-pane">
@@ -1103,7 +1114,7 @@ const statusBadgeStyle = computed(() => {
                   <div class="artifact-preview-name" :title="selectedArtifact.path">{{ selectedArtifact.name }}</div>
                   <div class="artifact-preview-sub">
                     <span>{{ artifactTypeLabel(selectedArtifact) }}</span>
-                    <span>{{ selectedArtifact.is_directory ? '目录' : formatSize(selectedArtifact.size) }}</span>
+                    <span>{{ selectedArtifact.is_directory ? t('pipelineRun.artifactDirLabel') : formatSize(selectedArtifact.size) }}</span>
                     <span>{{ artifactOriginLabel(selectedArtifact) }}</span>
                   </div>
                 </div>
@@ -1114,21 +1125,21 @@ const statusBadgeStyle = computed(() => {
                     :href="artifactUrl(selectedArtifact.path)"
                     :download="selectedArtifact.name"
                   >
-                    下载
+                    {{ t('pipelineRun.artifactDownload') }}
                   </a>
                   <a
                     class="artifact-open-btn"
                     :href="artifactUrl(selectedArtifact.path)"
                     target="_blank"
                   >
-                    新窗口
+                    {{ t('pipelineRun.artifactOpenNew') }}
                   </a>
                 </div>
               </div>
               <div v-if="!selectedArtifact" class="artifact-preview-placeholder">
-                选择左侧文件查看内容。
+                {{ t('pipelineRun.artifactSelectFileHint') }}
               </div>
-              <div v-else-if="artifactPreviewLoading" class="artifact-preview-placeholder">加载中...</div>
+              <div v-else-if="artifactPreviewLoading" class="artifact-preview-placeholder">{{ t('pipelineRun.loadingHint') }}</div>
               <div v-else-if="artifactPreviewError" class="artifact-preview-placeholder is-error">{{ artifactPreviewError }}</div>
               <iframe
                 v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'frame'"
@@ -1159,8 +1170,8 @@ const statusBadgeStyle = computed(() => {
                 class="artifact-inline-text"
               >{{ artifactPreviewContent }}</pre>
               <div v-else class="artifact-preview-placeholder">
-                <div class="artifact-binary-title">该文件类型不支持内嵌预览</div>
-                <div class="artifact-binary-desc">请使用右上角“下载”保存文件，或“新窗口”交给浏览器处理。</div>
+                <div class="artifact-binary-title">{{ t('pipelineRun.artifactBinaryTitle') }}</div>
+                <div class="artifact-binary-desc">{{ t('pipelineRun.artifactBinaryDesc') }}</div>
               </div>
             </section>
           </div>
@@ -1202,7 +1213,7 @@ const statusBadgeStyle = computed(() => {
       </div>
     </section>
   </div>
-  <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">Loading...</div>
+  <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">{{ t('pipelineRun.loading') }}</div>
 
   <FeatureChecklistDialog
     v-model="showChecklistDialog"

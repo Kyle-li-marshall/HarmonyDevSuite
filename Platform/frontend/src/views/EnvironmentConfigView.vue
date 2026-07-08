@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { getEnvironmentConfig, updateEnvironmentConfig } from '../api'
 import type { EnvironmentConfig, ModelRuntimeConfig } from '../types'
 
+const { t } = useI18n()
 const loading = ref(false)
 const saving = ref(false)
 
@@ -94,7 +96,7 @@ async function loadConfig() {
     const res = await getEnvironmentConfig()
     assignConfig(res.data)
   } catch (e: any) {
-    ElMessage.error(e.response?.data?.detail || '加载配置失败')
+    ElMessage.error(e.response?.data?.detail || t('envConfig.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -105,16 +107,16 @@ async function saveConfig() {
   try {
     const res = await updateEnvironmentConfig(JSON.parse(JSON.stringify(form)))
     assignConfig(res.data)
-    ElMessage.success('配置已保存')
+    ElMessage.success(t('envConfig.saveSuccess'))
   } catch (e: any) {
-    ElMessage.error(e.response?.data?.detail || '保存配置失败')
+    ElMessage.error(e.response?.data?.detail || t('envConfig.saveFailed'))
   } finally {
     saving.value = false
   }
 }
 
 function apiKeyPlaceholder(model: ModelRuntimeConfig) {
-  return model.api_key_configured ? '留空保存将保持原值' : '未配置'
+  return model.api_key_configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
 }
 
 onMounted(loadConfig)
@@ -124,12 +126,12 @@ onMounted(loadConfig)
   <div class="p-6 max-w-[1180px] mx-auto animate-fade-in">
     <div class="mb-5 flex items-center justify-between">
       <div>
-        <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">环境配置</h2>
-        <p class="text-[13px] text-[var(--text-secondary)] mt-1">集中管理本地工具路径、AutoTest 模型和真机测试运行参数</p>
+        <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('envConfig.title') }}</h2>
+        <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('envConfig.description') }}</p>
       </div>
       <div class="flex items-center gap-2">
-        <el-button @click="loadConfig" :loading="loading">刷新</el-button>
-        <el-button type="primary" @click="saveConfig" :loading="saving">保存</el-button>
+        <el-button @click="loadConfig" :loading="loading">{{ t('envConfig.refresh') }}</el-button>
+        <el-button type="primary" @click="saveConfig" :loading="saving">{{ t('envConfig.save') }}</el-button>
       </div>
     </div>
 
@@ -138,18 +140,18 @@ onMounted(loadConfig)
     <div v-else class="space-y-4">
       <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
         <div class="px-5 py-4 border-b border-[var(--border-subtle)]">
-          <h3 class="text-[15px] font-semibold">平台工具</h3>
+          <h3 class="text-[15px] font-semibold">{{ t('envConfig.platformTools') }}</h3>
           <p v-if="form.paths?.runtime" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ form.paths.runtime }}</p>
         </div>
         <div class="p-5 grid grid-cols-1 gap-4">
           <el-form label-position="top">
-            <el-form-item label="HDC 路径">
-              <el-input v-model="form.platform.tools.hdc_path" placeholder="/Applications/DevEco-Studio.app/.../hdc" />
+            <el-form-item :label="t('envConfig.hdcPath')">
+              <el-input v-model="form.platform.tools.hdc_path" :placeholder="t('envConfig.hdcPathPlaceholder')" />
             </el-form-item>
-            <el-form-item label="真机投屏 JAR">
-              <el-input v-model="form.platform.tools.hos_scrcpy_jar" placeholder="hosScrcpy jar path" />
+            <el-form-item :label="t('envConfig.scrcpyJar')">
+              <el-input v-model="form.platform.tools.hos_scrcpy_jar" :placeholder="t('envConfig.scrcpyJarPlaceholder')" />
             </el-form-item>
-            <el-form-item label="Hypium MCP 启动等待时间（秒）">
+            <el-form-item :label="t('envConfig.hypiumTimeout')">
               <el-input-number v-model="form.platform.autotest.hypium_mcp_startup_timeout_seconds" :min="5" :max="180" :step="5" />
             </el-form-item>
           </el-form>
@@ -159,15 +161,15 @@ onMounted(loadConfig)
       <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
         <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
-            <h3 class="text-[15px] font-semibold">UI视觉对齐多模态模型</h3>
-            <p class="text-[12px] text-[var(--text-muted)] mt-1">仅用于截图语义检查和视觉问题选择，不影响普通转码文本模型</p>
+            <h3 class="text-[15px] font-semibold">{{ t('envConfig.uiVisualModel') }}</h3>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.uiVisualModelDesc') }}</p>
           </div>
-          <el-switch v-model="form.platform.ui_visual_alignment!.multimodal_model.enabled" active-text="启用" inactive-text="关闭" />
+          <el-switch v-model="form.platform.ui_visual_alignment!.multimodal_model.enabled" :active-text="t('envConfig.enable')" :inactive-text="t('envConfig.disable')" />
         </div>
         <div class="p-5">
           <el-form label-position="top">
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              <el-form-item label="模型名">
+              <el-form-item :label="t('envConfig.modelName')">
                 <el-input v-model="form.platform.ui_visual_alignment!.multimodal_model.name" placeholder="qwen-vl-max / gpt-4.1 / glm-4v-plus" />
               </el-form-item>
               <el-form-item label="Provider">
@@ -198,7 +200,7 @@ onMounted(loadConfig)
       <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
         <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
-            <h3 class="text-[15px] font-semibold">AutoTest 模型</h3>
+            <h3 class="text-[15px] font-semibold">{{ t('envConfig.autotestModel') }}</h3>
             <p v-if="form.paths?.autotest" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ form.paths.autotest }}</p>
           </div>
           <el-radio-group v-model="form.autotest.agent_mode" size="small">
@@ -209,9 +211,9 @@ onMounted(loadConfig)
 
         <div class="p-5 grid grid-cols-1 xl:grid-cols-3 gap-4">
           <div class="model-panel">
-            <div class="model-title">统一模型</div>
+            <div class="model-title">{{ t('envConfig.unifiedModel') }}</div>
             <el-form label-position="top">
-              <el-form-item label="模型名"><el-input v-model="form.autotest.unified_model.name" placeholder="glm-5.2" /></el-form-item>
+              <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.unified_model.name" placeholder="glm-5.2" /></el-form-item>
               <el-form-item label="Base URL"><el-input v-model="form.autotest.unified_model.base_url" /></el-form-item>
               <el-form-item label="API Key"><el-input v-model="form.autotest.unified_model.api_key" type="password" show-password :placeholder="apiKeyPlaceholder(form.autotest.unified_model)" /></el-form-item>
               <el-form-item label="Provider"><el-input v-model="form.autotest.unified_model.provider" /></el-form-item>
@@ -219,9 +221,9 @@ onMounted(loadConfig)
           </div>
 
           <div class="model-panel">
-            <div class="model-title">规划模型</div>
+            <div class="model-title">{{ t('envConfig.decisionModel') }}</div>
             <el-form label-position="top">
-              <el-form-item label="模型名"><el-input v-model="form.autotest.decision_model.name" placeholder="glm-5.2" /></el-form-item>
+              <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.decision_model.name" placeholder="glm-5.2" /></el-form-item>
               <el-form-item label="Base URL"><el-input v-model="form.autotest.decision_model.base_url" /></el-form-item>
               <el-form-item label="API Key"><el-input v-model="form.autotest.decision_model.api_key" type="password" show-password :placeholder="apiKeyPlaceholder(form.autotest.decision_model)" /></el-form-item>
               <el-form-item label="Provider"><el-input v-model="form.autotest.decision_model.provider" /></el-form-item>
@@ -229,13 +231,13 @@ onMounted(loadConfig)
           </div>
 
           <div class="model-panel">
-            <div class="model-title">执行模型</div>
+            <div class="model-title">{{ t('envConfig.executeModel') }}</div>
             <el-form label-position="top">
-              <el-form-item label="模型名"><el-input v-model="form.autotest.execute_model.name" placeholder="gui-plus-2026-02-26" /></el-form-item>
+              <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.execute_model.name" placeholder="gui-plus-2026-02-26" /></el-form-item>
               <el-form-item label="Base URL"><el-input v-model="form.autotest.execute_model.base_url" /></el-form-item>
               <el-form-item label="API Key"><el-input v-model="form.autotest.execute_model.api_key" type="password" show-password :placeholder="apiKeyPlaceholder(form.autotest.execute_model)" /></el-form-item>
               <el-form-item label="Provider"><el-input v-model="form.autotest.execute_model.provider" /></el-form-item>
-              <el-form-item label="最大步数"><el-input-number v-model="form.autotest.execute_model.max_steps" :min="1" :max="50" /></el-form-item>
+              <el-form-item :label="t('envConfig.maxSteps')"><el-input-number v-model="form.autotest.execute_model.max_steps" :min="1" :max="50" /></el-form-item>
             </el-form>
           </div>
         </div>

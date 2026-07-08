@@ -65,21 +65,41 @@ const statCards = computed(() => [
   { label: t('dashboard.failed'), value: stats.value.failed, color: 'var(--accent-red)' },
 ])
 
-const groupLabels: Record<string, string> = {
-  'full-migration': '全量迁移',
-  'incremental-migration': '增量迁移',
-  'incremental-feature': '增量功能生成',
-  'd2c': 'D2C',
-  'evaluation': '评测场景',
-  'e2e-test': 'E2E测试',
-  'dfx': 'DFX智能定位&修复',
-  'custom': '自主编排',
+const groupLabels = computed<Record<string, string>>(() => ({
+  'full-migration': t('groupLabels.full-migration'),
+  'incremental-migration': t('groupLabels.incremental-migration'),
+  'incremental-feature': t('groupLabels.incremental-feature'),
+  'd2c': t('groupLabels.d2c'),
+  'evaluation': t('groupLabels.evaluation'),
+  'e2e-test': t('groupLabels.e2e-test'),
+  'dfx': t('groupLabels.dfx'),
+  'custom': t('groupLabels.custom'),
+}))
+
+const agentLabels = computed<Record<string, string>>(() => ({
+  'opencode': t('agentLabels.opencode'),
+  'jiuwenswarm': t('agentLabels.jiuwenswarm'),
+  'deveco-coder': t('agentLabels.deveco-coder'),
+}))
+
+function scenarioName(s: any): string {
+  if (!s?.id) return s?.name || ''
+  return t(`scenarioData.${s.id}.name`, s.name || '')
 }
 
-const agentLabels: Record<string, string> = {
-  'opencode': 'OpenCode',
-  'jiuwenswarm': 'JiuwenSwarm',
-  'deveco-coder': 'DevEco Code',
+function scenarioDesc(s: any): string {
+  if (!s?.id) return s?.description || ''
+  return t(`scenarioData.${s.id}.description`, s.description || '')
+}
+
+function nodeName(node: any): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
+
+function taskScenarioName(task: TaskSummary): string {
+  if (task.scenario_id) return t(`scenarioData.${task.scenario_id}.name`, task.scenario_name || '')
+  return task.scenario_name || task.id
 }
 </script>
 
@@ -125,14 +145,14 @@ const agentLabels: Record<string, string> = {
                 {{ s.icon }}
               </div>
               <div class="min-w-0 flex-1">
-                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ s.name }}</h4>
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(s) }}</h4>
                 <div class="flex items-center gap-1">
                   <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
                   <div class="flex gap-0.5 ml-auto">
                     <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
                       class="w-1.5 h-1.5 rounded-full"
                       :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
-                      :title="node.name + (node.is_loop ? ' (loop)' : '')" />
+                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
                     <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
                   </div>
                 </div>
@@ -140,10 +160,10 @@ const agentLabels: Record<string, string> = {
             </div>
             <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
               <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
-                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ s.description }}</p>
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(s) }}</p>
                 <div class="flex flex-wrap gap-1 mb-1">
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">输入: {{ s.inputs.join(', ') || '-' }}</span>
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0fff4] text-[var(--accent-green)]">输出: {{ s.outputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ s.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ s.outputs.join(', ') || '-' }}</span>
                 </div>
                 <div class="flex flex-wrap gap-0.5 mt-1">
                   <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
@@ -175,7 +195,7 @@ const agentLabels: Record<string, string> = {
           >
             <span :class="['w-2 h-2 rounded-full shrink-0', task.status === 'running' ? 'bg-[var(--accent-cyan)] animate-pulse' : task.status === 'completed' ? 'bg-[var(--accent-green)]' : task.status === 'failed' ? 'bg-[var(--accent-red)]' : 'bg-[#c9cdd4]']" />
             <div class="flex-1 min-w-0 ml-3">
-              <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ task.scenario_name || task.id }}</span>
+              <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ taskScenarioName(task) }}</span>
             </div>
             <div class="flex items-center gap-2">
               <div class="w-16 h-1 bg-[#f2f3f5] rounded-full overflow-hidden">

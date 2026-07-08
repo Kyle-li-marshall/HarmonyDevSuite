@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   Check,
   CloseBold,
@@ -14,6 +15,25 @@ import {
   VideoPlay,
 } from '@element-plus/icons-vue'
 import type { PipelineNode, NodeStatus } from '../types'
+
+const { t } = useI18n()
+
+function nodeName(node: PipelineNode | null | undefined): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
+
+function statusText(status: NodeStatus): string {
+  const map: Record<string, string> = {
+    completed: t('pipeline.completed'),
+    in_progress: t('pipeline.running'),
+    failed: t('pipeline.failed'),
+    skipped: t('pipeline.cancelled'),
+    pending: t('pipeline.created'),
+    created: t('pipeline.created'),
+  }
+  return map[status] || status
+}
 
 const props = defineProps<{
   nodes: PipelineNode[]
@@ -142,16 +162,12 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
                 <component :is="item.icon" />
               </el-icon>
             </span>
-            <span class="node-title">{{ item.node.name }}</span>
+            <span class="node-title">{{ nodeName(item.node) }}</span>
             <span class="node-status">
               <el-icon class="node-status-icon" :class="{ 'animate-spin': item.status === 'in_progress' }">
                 <component :is="getStatusIcon(item.status)" />
               </el-icon>
-              <span v-if="item.status === 'completed'">已完成</span>
-              <span v-else-if="item.status === 'in_progress'">进行中...</span>
-              <span v-else-if="item.status === 'failed'">执行失败</span>
-              <span v-else-if="item.status === 'skipped'">已跳过</span>
-              <span v-else>待执行</span>
+              <span>{{ statusText(item.status as NodeStatus) }}</span>
               <span v-if="item.duration">{{ formatDuration(item.duration) }}</span>
               <span v-if="loopRounds[item.node.id]">R{{ loopRounds[item.node.id].round }}/{{ loopRounds[item.node.id].max_rounds }}</span>
             </span>
@@ -165,7 +181,7 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
                   borderColor: nodeStyle(getStatus(sn)).border,
                   color: nodeStyle(getStatus(sn)).color,
                 }"
-                :title="sn.name"
+                :title="nodeName(sn)"
               >
                 <el-icon>
                   <component :is="getStatusIcon(getStatus(sn))" />
@@ -183,7 +199,7 @@ const hasTestLoop = computed(() => props.nodes.some(node => node.id === 'diff-an
       </div>
 
       <div v-if="hasTestLoop" class="loop-feedback loop-feedback-test">
-        <span class="test-loop-title">测试反馈循环（Agent Loop）</span>
+        <span class="test-loop-title">{{ t('pipeline.testFeedbackLoop') }}</span>
       </div>
     </div>
   </div>

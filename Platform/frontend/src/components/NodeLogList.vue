@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import type { PipelineNode, NodeStatus } from '../types'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   nodes: PipelineNode[]
@@ -12,6 +15,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', nodeId: string): void
 }>()
+
+function nodeName(node: PipelineNode | null | undefined): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
 
 function getStatus(node: PipelineNode): NodeStatus {
   if (props.nodeStatuses[node.id]) return props.nodeStatuses[node.id] as NodeStatus
@@ -51,7 +59,7 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
 
 <template>
   <div class="overflow-auto h-full">
-    <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">Node Logs</div>
+    <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">{{ t('pipeline.nodeList') }}</div>
     <div v-for="node in nodes" :key="node.id" class="px-3">
       <div v-if="!node.is_loop"
         @click="emit('select', node.id)"
@@ -61,7 +69,7 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
         ]"
       >
         <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
-        <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">{{ node.name }}</span>
+        <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">{{ nodeName(node) }}</span>
         <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
         <span v-if="hasStdout(node.id)" class="text-[11px] text-[var(--accent-blue)]">▶</span>
       </div>
@@ -73,7 +81,7 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
           ]"
         >
           <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
-          <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">↻ {{ node.name }}</span>
+          <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">↻ {{ nodeName(node) }}</span>
           <span v-if="loopRounds[node.id]" class="text-[11px] text-[var(--accent-purple)] font-medium">
             R{{ loopRounds[node.id].round }}/{{ loopRounds[node.id].max_rounds }}
           </span>
@@ -87,7 +95,7 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
             ]"
           >
             <span :style="{ backgroundColor: dotColor(getStatus(sn)) }" class="w-2 h-2 rounded-full shrink-0"></span>
-            <span class="text-[11px] text-[var(--text-secondary)] flex-1">{{ sn.name }}</span>
+            <span class="text-[11px] text-[var(--text-secondary)] flex-1">{{ nodeName(sn) }}</span>
             <span v-if="hasStdout(getSubNodeKey(node.id, sn))" class="text-[11px] text-[var(--accent-blue)]">▶</span>
           </div>
         </div>

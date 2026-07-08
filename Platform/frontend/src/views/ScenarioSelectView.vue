@@ -62,21 +62,41 @@ const isAgentReady = computed(() => {
   return status?.ready ?? false
 })
 
-const groupLabels: Record<string, string> = {
-  'full-migration': '全量迁移',
-  'incremental-migration': '增量迁移',
-  'incremental-feature': '增量功能生成',
-  'd2c': 'D2C',
-  'evaluation': '评测场景',
-  'e2e-test': 'E2E测试',
-  'dfx': 'DFX智能定位&修复',
-  'custom': '自主编排',
+const groupLabels = computed<Record<string, string>>(() => ({
+  'full-migration': t('groupLabels.full-migration'),
+  'incremental-migration': t('groupLabels.incremental-migration'),
+  'incremental-feature': t('groupLabels.incremental-feature'),
+  'd2c': t('groupLabels.d2c'),
+  'evaluation': t('groupLabels.evaluation'),
+  'e2e-test': t('groupLabels.e2e-test'),
+  'dfx': t('groupLabels.dfx'),
+  'custom': t('groupLabels.custom'),
+}))
+
+const agentLabels = computed<Record<string, string>>(() => ({
+  'opencode': t('agentLabels.opencode'),
+  'jiuwenswarm': t('agentLabels.jiuwenswarm'),
+  'deveco-coder': t('agentLabels.deveco-coder'),
+}))
+
+function scenarioName(s: any): string {
+  if (!s?.id) return s?.name || ''
+  return t(`scenarioData.${s.id}.name`, s.name || '')
 }
 
-const agentLabels: Record<string, string> = {
-  'opencode': '⚡ OpenCode',
-  'jiuwenswarm': '🐝 JiuwenSwarm',
-  'deveco-coder': '🔧 DevEco Code',
+function scenarioDesc(s: any): string {
+  if (!s?.id) return s?.description || ''
+  return t(`scenarioData.${s.id}.description`, s.description || '')
+}
+
+function nodeName(node: any): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
+
+function nodeDesc(node: any): string {
+  if (!node?.id) return node?.description || ''
+  return t(`nodeData.${node.id}.description`, node.description || '')
 }
 
 const form = ref({
@@ -666,6 +686,7 @@ async function submitTask() {
       <section v-for="g in groups" :key="g.group" class="mb-8 mt-8">
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
+
           <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>
         </div>
         <div class="grid grid-cols-4 gap-3">
@@ -677,14 +698,14 @@ async function submitTask() {
             <div class="p-3 flex items-center gap-3">
               <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">{{ s.icon }}</div>
               <div class="min-w-0 flex-1">
-                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ s.name }}</h4>
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(s) }}</h4>
                 <div class="flex items-center gap-1">
                   <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
                   <div class="flex gap-0.5 ml-auto">
                     <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
                       class="w-1.5 h-1.5 rounded-full"
                       :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
-                      :title="node.name + (node.is_loop ? ' (loop)' : '')" />
+                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
                     <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
                   </div>
                 </div>
@@ -692,13 +713,14 @@ async function submitTask() {
             </div>
             <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
               <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
-                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ s.description }}</p>
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(s) }}</p>
                 <div class="flex flex-wrap gap-1 mb-1">
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">输入: {{ s.inputs.join(', ') || '-' }}</span>
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0fff4] text-[var(--accent-green)]">输出: {{ s.outputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ s.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ s.outputs.join(', ') || '-' }}</span>
                 </div>
                 <div class="flex flex-wrap gap-0.5 mt-1">
                   <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
+
                 </div>
               </div>
             </div>
@@ -707,10 +729,10 @@ async function submitTask() {
       </section>
     </div>
 
-    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
       <template #header>
         <div class="flex items-center justify-between w-full pr-2">
-          <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: selectedScenario?.name || '' }) }}</span>
+          <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: scenarioName(selectedScenario) }) }}</span>
           <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
             <svg
               v-if="!drawerFullscreen"
@@ -751,33 +773,33 @@ async function submitTask() {
       </template>
       <el-form label-width="180px">
         <template v-if="isBenchmarkScenario">
-          <el-form-item label="Benchmark Case" required>
-            <el-select v-model="form.benchmark_id" class="w-full" placeholder="选择benchmark case">
+          <el-form-item :label="t('scenarios.benchmarkCase')" required>
+            <el-select v-model="form.benchmark_id" class="w-full" :placeholder="t('scenarios.benchmarkPlaceholder')">
               <el-option v-for="item in benchmarkCases" :key="item.id" :label="item.name" :value="item.id" />
             </el-select>
           </el-form-item>
           <div class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
-            <div class="text-[12px] font-medium text-[var(--text-primary)] mb-1">自动工作区</div>
+            <div class="text-[12px] font-medium text-[var(--text-primary)] mb-1">{{ t('scenarios.autoWorkspace') }}</div>
             <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
               {{ benchmarkWorkspaceRoot }}/{{ form.benchmark_id }}/&lt;task-id&gt;
             </div>
             <div class="text-[11px] text-[var(--text-muted)] mt-1">
-              任务启动后会自动 clone Android 源仓并解压 BiFrostEco KMP 模板，不需要手动选择 Android 路径和 KMP 路径。
+              {{ t('scenarios.autoWorkspaceDesc') }}
             </div>
           </div>
         </template>
         <template v-else>
-          <el-form-item :label="isUiVisualAlignScenario ? 'Android参考截图路径' : t('scenarios.androidPath')" required>
-            <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/android-reference.png 或 /path/to/screenshots' : '/path/to/android'" />
+          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPath') : t('scenarios.androidPath')" required>
+            <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPlaceholder') : t('scenarios.androidPathPlaceholder')" />
           </el-form-item>
-          <el-form-item v-if="isUiVisualAlignScenario" label="Android源工程路径">
-            <el-input v-model="form.android_source_project_path" placeholder="/path/to/android-source-project (optional)" />
+          <el-form-item v-if="isUiVisualAlignScenario" :label="t('scenarios.androidSourcePath')">
+            <el-input v-model="form.android_source_project_path" :placeholder="t('scenarios.androidSourcePlaceholder')" />
           </el-form-item>
-          <el-form-item :label="isUiVisualAlignScenario ? 'KMP工程路径' : t('scenarios.targetPath')" required>
-            <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? '/path/to/kmp-project' : '/path/to/harmonyos'" />
+          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
+            <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.kmpProjectPlaceholder') : t('scenarios.targetPathPlaceholder')" />
           </el-form-item>
           <el-form-item :label="t('scenarios.outputPath')">
-            <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />
+            <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />
           </el-form-item>
         </template>
         <el-form-item :label="t('scenarios.agentType')">
@@ -805,8 +827,8 @@ async function submitTask() {
       <div v-if="showFeatureTreePicker" class="mt-4">
         <div class="flex items-center justify-between gap-2 mb-2">
           <div class="flex items-center gap-2">
-            <span class="text-[13px] font-medium text-[var(--text-primary)]">选择迁移页面/功能</span>
-            <span class="text-[11px] text-[var(--text-muted)]">已选 {{ selectedFeatureNodes.length }} 项 / 展开 {{ selectedLeafFeatures.length }} 个功能</span>
+            <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectMigrationPages') }}</span>
+            <span class="text-[11px] text-[var(--text-muted)]">{{ t('scenarios.selectedCount', { selected: selectedFeatureNodes.length, leaves: selectedLeafFeatures.length }) }}</span>
           </div>
           <div class="flex items-center gap-2">
             <input
@@ -816,30 +838,30 @@ async function submitTask() {
               class="hidden"
               @change="onFeatureTreeFileChange"
             >
-            <el-button size="small" :loading="generatingFeatureTree" @click="autoGenerateFeatureTree">自动生成</el-button>
-            <el-button size="small" @click="triggerFeatureTreeImport">导入文件</el-button>
+            <el-button size="small" :loading="generatingFeatureTree" @click="autoGenerateFeatureTree">{{ t('scenarios.autoGenerate') }}</el-button>
+            <el-button size="small" @click="triggerFeatureTreeImport">{{ t('scenarios.importFile') }}</el-button>
           </div>
         </div>
         <div class="border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
           <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb]">
             <div class="flex items-center gap-2">
-              <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || '功能树' }}</span>
-              <el-tag v-if="featureTreeModifiedTime" size="small" type="info" class="text-[10px]">生成时间: {{ formatModifiedTime(featureTreeModifiedTime) }}</el-tag>
+              <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || t('scenarios.featureTree') }}</span>
+              <el-tag v-if="featureTreeModifiedTime" size="small" type="info" class="text-[10px]">{{ t('scenarios.generatedAt', { time: formatModifiedTime(featureTreeModifiedTime) }) }}</el-tag>
             </div>
           </div>
           <div v-if="generatingFeatureTree" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
             <div class="flex flex-col items-center gap-2">
               <div class="w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin"></div>
-              <span>功能树生成任务正在执行中，请稍候...</span>
+              <span>{{ t('scenarios.featureTreeRunning') }}</span>
             </div>
           </div>
           <template v-else>
           <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
-            当前选择会展开 {{ selectedLeafFeatures.length }} 个功能点，已经接近大范围迁移；建议取消过宽父节点，只选择具体页面或功能组。
+            {{ t('scenarios.scopeTooBroad', { count: selectedLeafFeatures.length }) }}
           </div>
-          <div v-if="featureTreeLoading" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">正在加载功能树...</div>
+          <div v-if="featureTreeLoading" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">{{ t('scenarios.loadingFeatureTree') }}</div>
           <div v-else-if="featureTreeError && !featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-red-500">{{ featureTreeError }}</div>
-          <div v-else-if="!featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">请填写 Android 项目自动识别或者点击"自动生成"，或"导入文件"</div>
+          <div v-else-if="!featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">{{ t('scenarios.fillAndroidHint') }}</div>
           <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
             <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
               <el-tree
@@ -856,23 +878,23 @@ async function submitTask() {
                 <template #default="{ data }">
                   <div class="flex items-center gap-2 min-w-0 pr-2">
                     <span class="text-[12px] text-[var(--text-primary)] truncate flex-1 min-w-0">{{ data.label }}</span>
-                    <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">叶子</el-tag>
+                    <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">{{ t('scenarios.leafTag') }}</el-tag>
                     <span v-if="data.sourceFile" class="text-[10px] text-[var(--text-muted)] truncate shrink-0 max-w-[180px]" :title="data.sourceFile">{{ data.sourceFile }}</span>
                   </div>
                 </template>
               </el-tree>
             </div>
             <div class="min-h-0 overflow-y-auto p-3 bg-[#fbfcfd]">
-              <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">选择摘要</div>
+              <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">{{ t('scenarios.selectSummary') }}</div>
               <div v-if="selectedFeatureNodes.length === 0" class="text-[12px] text-[var(--text-muted)] leading-relaxed">
-                从左侧选择一个页面、功能组或具体功能点。
+                {{ t('scenarios.selectFromLeft') }}
               </div>
               <div v-else class="space-y-3">
                 <div class="text-[11px] text-[var(--text-muted)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
-                  选中中间层级时，其父级路径会作为页面/导航/容器上下文纳入；其下所有叶子功能会展开进入迁移范围。
+                  {{ t('scenarios.midLevelHint') }}
                 </div>
                 <div>
-                  <div class="text-[11px] text-[var(--text-muted)] mb-1">选中路径</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">{{ t('scenarios.selectedPaths') }}</div>
                   <div class="space-y-1">
                     <div v-for="node in selectedFeatureNodes" :key="node.id" class="text-[11px] text-[var(--text-secondary)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
                       {{ node.path.join(' > ') }}
@@ -880,7 +902,7 @@ async function submitTask() {
                   </div>
                 </div>
                 <div>
-                  <div class="text-[11px] text-[var(--text-muted)] mb-1">源文件 {{ selectedSourceFiles.length }}</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">{{ t('scenarios.sourceFiles') }} {{ selectedSourceFiles.length }}</div>
                   <div class="space-y-1 max-h-[130px] overflow-auto">
                     <div v-for="file in selectedSourceFiles" :key="file" class="text-[10px] text-[var(--text-secondary)] font-mono truncate bg-white border border-[var(--border-subtle)] rounded px-2 py-1" :title="file">
                       {{ file }}
@@ -903,10 +925,10 @@ async function submitTask() {
         </div>
         <el-table ref="nodeTableRef" :data="selectedScenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
           <el-table-column type="selection" width="40" :selectable="() => true" />
-          <el-table-column type="index" label="序号" width="55" align="center" />
-          <el-table-column prop="name" label="节点名称" min-width="120" show-overflow-tooltip>
+          <el-table-column type="index" :label="t('scenarios.nodeIndex')" width="55" align="center" />
+          <el-table-column prop="name" :label="t('scenarios.nodeName')" min-width="120" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ row.name }}</span>
+              <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
             </template>
           </el-table-column>
           <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
@@ -914,23 +936,23 @@ async function submitTask() {
               <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip>
+          <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="text-[11px] text-[var(--text-muted)]">{{ row.description }}</span>
+              <span class="text-[11px] text-[var(--text-muted)]">{{ nodeDesc(row) }}</span>
               <template v-if="row.sub_nodes?.length">
                 <div v-for="sn in row.sub_nodes" :key="sn.id" class="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                  └ {{ sn.name }}
+                  └ {{ nodeName(sn) }}
                   <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
                 </div>
               </template>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column :label="t('scenarios.operation')" width="100" fixed="right">
             <template #default="{ row }">
               <span
                 :class="['text-[11px] whitespace-nowrap', canOpenPrompt(row) ? 'text-[var(--accent-blue)] hover:underline cursor-pointer' : 'text-[var(--text-muted)] cursor-not-allowed opacity-50']"
                 @click.stop="canOpenPrompt(row) && openPromptDialog(row.id)">
-                提示词详情
+                {{ t('scenarios.promptDetail') }}
               </span>
             </template>
           </el-table-column>
@@ -962,7 +984,7 @@ async function submitTask() {
       </div>
 
     <!-- 提示词详情弹窗 -->
-    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || '提示词详情'" width="720px" :close-on-click-modal="true" append-to-body>
+    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || t('scenarios.promptDetail')" width="720px" :close-on-click-modal="true" append-to-body>
       <div v-if="currentPromptItem" class="flex items-center gap-2 mb-2">
         <el-tag v-if="currentPromptItem.skill" size="small" type="info" class="text-[10px]">{{ currentPromptItem.skill }}</el-tag>
         <el-tag v-if="currentPromptItem.subagent_type" size="small" type="warning" class="text-[10px]">{{ currentPromptItem.subagent_type }}</el-tag>
@@ -971,7 +993,7 @@ async function submitTask() {
       <pre v-if="currentPromptItem" class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[500px] overflow-y-auto">{{ currentPromptItem.prompt }}</pre>
       <div v-else class="px-4 py-12 text-center text-[12px] text-[var(--text-muted)]">
         <div class="inline-block w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-2 align-middle" />
-        <span>提示词生成中...</span>
+        <span>{{ t('scenarios.promptGenerating') }}</span>
       </div>
     </el-dialog>
 

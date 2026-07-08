@@ -50,10 +50,25 @@ const visible = computed({
   set: (v) => emit('update:modelValue', v),
 })
 
-const agentLabels: Record<string, string> = {
-  'opencode': '⚡ OpenCode',
-  'jiuwenswarm': '🐝 JiuwenSwarm',
-  'deveco-coder': '🔧 DevEco Code',
+const agentLabels = computed<Record<string, string>>(() => ({
+  'opencode': t('agentLabels.opencode'),
+  'jiuwenswarm': t('agentLabels.jiuwenswarm'),
+  'deveco-coder': t('agentLabels.deveco-coder'),
+}))
+
+function scenarioName(s: any): string {
+  if (!s?.id) return s?.name || ''
+  return t(`scenarioData.${s.id}.name`, s.name || '')
+}
+
+function nodeName(node: any): string {
+  if (!node?.id) return node?.name || ''
+  return t(`nodeData.${node.id}.name`, node.name || '')
+}
+
+function nodeDesc(node: any): string {
+  if (!node?.id) return node?.description || ''
+  return t(`nodeData.${node.id}.description`, node.description || '')
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -181,11 +196,11 @@ function canOpenPrompt(row: any): boolean {
 async function submit() {
   if (!props.scenario) return
   if (!androidPath.value) {
-    ElMessage.warning('请填写 Android 项目路径')
+    ElMessage.warning(t('scenarios.androidPathRequired'))
     return
   }
   if (selectedNodeIds.value.size === 0) {
-    ElMessage.warning('请至少选择一个执行节点')
+    ElMessage.warning(t('scenarios.selectNodeRequired'))
     return
   }
   creating.value = true
@@ -202,11 +217,11 @@ async function submit() {
       selected_nodes,
     })
     visible.value = false
-    ElMessage.success('任务已创建')
+    ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
     startTask(res.data.id).catch(e => console.error('Failed to start task:', e))
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '创建失败')
+    ElMessage.error(e?.response?.data?.detail || t('scenarios.createFailed'))
   } finally {
     creating.value = false
   }
@@ -214,21 +229,21 @@ async function submit() {
 </script>
 
 <template>
-  <el-drawer v-model="visible" :title="`${scenario?.name || ''}`" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="test-design-drawer">
+  <el-drawer v-model="visible" :title="scenarioName(scenario)" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="test-design-drawer">
     <template #header>
       <div class="flex items-center justify-between w-full pr-2">
-        <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ scenario?.name || '' }}</span>
+        <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ scenarioName(scenario) }}</span>
         <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
           <svg v-if="!drawerFullscreen" viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M928 64H672c-19.2 0-32 12.8-32 32s12.8 32 32 32h176L553.6 412.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L892.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32zM176 892.8L412.8 656c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176L336 656z"/></svg>
           <svg v-else viewBox="0 0 1024 1024" width="14" height="14" fill="currentColor"><path d="M672 64h176c19.2 0 32 12.8 32 32v176l-236.8 236.8c-12.8 12.8-12.8 32 0 44.8s32 12.8 44.8 0L924.8 176v176c0 19.2 12.8 32 32 32s32-12.8 32-32V96c0-19.2-12.8-32-32-32H672c-19.2 0-32 12.8-32 32s12.8 32 32 32zM176 937.6L412.8 700.8c12.8-12.8 32-12.8 44.8 0s12.8 32 0 44.8L220.8 937.6H396.8c19.2 0 32 12.8 32 32s-12.8 32-32 32H96c-19.2 0-32-12.8-32-32V624c0-19.2 12.8-32 32-32s32 12.8 32 32v176z"/></svg>
         </el-button>
       </div>
     </template>
-    <el-form label-width="150px">
-      <el-form-item label="Android 项目路径" required>
-        <el-input v-model="androidPath" placeholder="/path/to/android" />
+    <el-form label-width="180px">
+      <el-form-item :label="t('scenarios.androidPath')" required>
+        <el-input v-model="androidPath" :placeholder="t('scenarios.androidPathPlaceholder')" />
       </el-form-item>
-      <el-form-item label="编码代理">
+      <el-form-item :label="t('scenarios.codingAgent')">
         <div class="flex gap-2">
           <div v-for="agent in (scenario?.supported_agents || ['opencode'])" :key="agent"
             :class="['flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-all', selectedAgent === agent ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]']"
@@ -243,15 +258,15 @@ async function submit() {
     <!-- 执行节点表格 -->
     <div v-if="scenario?.pipeline.nodes?.length" class="mt-4">
       <div class="flex items-center gap-2 mb-2">
-        <span class="text-[13px] font-medium text-[var(--text-primary)]">执行节点</span>
+        <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.executionNodes') }}</span>
         <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ scenario?.pipeline.nodes.length }}</span>
       </div>
       <el-table ref="nodeTableRef" :data="scenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
         <el-table-column type="selection" width="40" :selectable="() => true" />
-        <el-table-column type="index" label="序号" width="55" align="center" />
-        <el-table-column prop="name" label="节点名称" min-width="120" show-overflow-tooltip>
+        <el-table-column type="index" :label="t('scenarios.nodeIndex')" width="55" align="center" />
+        <el-table-column prop="name" :label="t('scenarios.nodeName')" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ row.name }}</span>
+            <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
@@ -259,17 +274,17 @@ async function submit() {
             <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip>
+        <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="text-[11px] text-[var(--text-muted)]">{{ row.description }}</span>
+            <span class="text-[11px] text-[var(--text-muted)]">{{ nodeDesc(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column :label="t('scenarios.operation')" width="100" fixed="right">
           <template #default="{ row }">
             <span
               :class="['text-[11px] whitespace-nowrap', canOpenPrompt(row) ? 'text-[var(--accent-blue)] hover:underline cursor-pointer' : 'text-[var(--text-muted)] cursor-not-allowed opacity-50']"
               @click.stop="canOpenPrompt(row) && openPromptDialog(row.id)">
-              提示词详情
+              {{ t('scenarios.promptDetail') }}
             </span>
           </template>
         </el-table-column>
@@ -301,7 +316,7 @@ async function submit() {
       </div>
     </div>
     <!-- 提示词详情弹窗 -->
-    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || '提示词详情'" width="720px" :close-on-click-modal="true" class="prompt-detail-dialog" append-to-body>
+    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || t('scenarios.promptDetail')" width="720px" :close-on-click-modal="true" class="prompt-detail-dialog" append-to-body>
       <div v-if="currentPromptItem" class="flex items-center gap-2 mb-2">
         <el-tag v-if="currentPromptItem.skill" size="small" type="info" class="text-[10px]">{{ currentPromptItem.skill }}</el-tag>
         <el-tag v-if="currentPromptItem.subagent_type" size="small" type="warning" class="text-[10px]">{{ currentPromptItem.subagent_type }}</el-tag>
@@ -310,13 +325,13 @@ async function submit() {
       <pre v-if="currentPromptItem" class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[500px] overflow-y-auto">{{ currentPromptItem.prompt }}</pre>
       <div v-else class="px-4 py-12 text-center text-[12px] text-[var(--text-muted)]">
         <div class="inline-block w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-2 align-middle" />
-        <span>提示词生成中...</span>
+        <span>{{ t('scenarios.promptGenerating') }}</span>
       </div>
     </el-dialog>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="creating" @click="submit">创建并启动</el-button>
+      <el-button @click="visible = false">{{ t('scenarios.cancel') }}</el-button>
+      <el-button type="primary" :loading="creating" @click="submit">{{ t('scenarios.createAndStart') }}</el-button>
     </template>
   </el-drawer>
 </template>

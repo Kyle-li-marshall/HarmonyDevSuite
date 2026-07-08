@@ -770,6 +770,9 @@ class PipelineService:
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
 
+            # ── Post-agent translation: ensure English artifacts exist ──
+            await self._ensure_english_artifacts(task_id, task, flat_nodes)
+
             await self._enforce_benchmark_artifact_gate(task_id, task, nodes_to_execute)
 
             if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
@@ -1113,6 +1116,99 @@ class PipelineService:
                     parts.append(f"density={density}")
             lines.append("- " + "; ".join(parts))
         return lines
+
+    async def _ensure_english_artifacts(self, task_id: str, task: TaskExecution, nodes: List[PipelineNode]):
+        """After agent finishes, ensure feature_tree_en.json and test_intents_en.json exist.
+        If missing, run translation scripts directly from backend."""
+        output_path = task.assets_output_path or ""
+        if not output_path:
+            return
+
+        suite_root = str(Path(__file__).resolve().parent.parent.parent.parent)
+        skills_dir = os.path.join(suite_root, "Skills", "android-analysis")
+        source_analysis_dir = os.path.join(output_path, "source_analysis")
+        testcase_design_dir = os.path.join(output_path, "testcase_design")
+
+        # Find the feature-checklist-gen node for stdout logging
+        fc_node = next((n for n in nodes if n.skill == "feature-checklist-gen"), None)
+        tc_node = next((n for n in nodes if n.skill == "testcase-gen"), None)
+
+        # --- 1. Translate feature_tree.json → feature_tree_en.json ---
+        ft_json = os.path.join(source_analysis_dir, "feature_tree.json")
+        ft_en = os.path.join(source_analysis_dir, "feature_tree_en.json")
+        if os.path.isfile(ft_json) and not os.path.isfile(ft_en):
+            script = os.path.join(skills_dir, "feature-checklist-gen", "scripts", "translate_tree.py")
+            if os.path.isfile(script):
+                log_node_id = fc_node.id if fc_node else nodes[0].id if nodes else "default"
+                log_line = "[Post-agent] Translating feature_tree.json → feature_tree_en.json ..."
+                self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(log_line)
+                if fc_node:
+                    fc_node.stdout_lines.append(log_line)
+                    await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": log_line})
+                env = {**os.environ, "SUITE_ROOT": suite_root}
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable, script, ft_json, source_analysis_dir,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                stdout, _ = await proc.communicate()
+                output_str = stdout.decode("utf-8", errors="replace") if stdout else ""
+                for line in output_str.strip().splitlines():
+                    self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(line)
+                    if fc_node:
+                        fc_node.stdout_lines.append(line)
+                    await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": line})
+                if os.path.isfile(ft_en):
+                    done_line = "[Post-agent] ✓ feature_tree_en.json generated"
+                else:
+                    done_line = f"[Post-agent] ✗ feature_tree_en.json generation failed: {output_str[:200]}"
+                self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(done_line)
+                if fc_node:
+                    fc_node.stdout_lines.append(done_line)
+                await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": done_line})
+
+        # --- 2. Translate test_intents.json → test_intents_en.json ---
+        # test_intents.json may be in source_analysis/ or testcase_design/
+        ti_json = None
+        ti_out_dir = None
+        for d in [source_analysis_dir, testcase_design_dir]:
+            p = os.path.join(d, "test_intents.json")
+            if os.path.isfile(p):
+                ti_json = p
+                ti_out_dir = d
+                break
+        if ti_json:
+            ti_en = os.path.join(ti_out_dir, "test_intents_en.json")
+            if not os.path.isfile(ti_en):
+                script = os.path.join(skills_dir, "testcase-gen", "scripts", "translate_intents.py")
+                if os.path.isfile(script):
+                    log_node_id = tc_node.id if tc_node else (fc_node.id if fc_node else nodes[0].id if nodes else "default")
+                    log_line = "[Post-agent] Translating test_intents.json → test_intents_en.json ..."
+                    self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(log_line)
+                    if tc_node:
+                        tc_node.stdout_lines.append(log_line)
+                    await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": log_line})
+                    env = {**os.environ, "SUITE_ROOT": suite_root}
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable, script, ti_json, ti_out_dir,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                        env=env,
+                    )
+                    stdout, _ = await proc.communicate()
+                    output_str = stdout.decode("utf-8", errors="replace") if stdout else ""
+                    for line in output_str.strip().splitlines():
+                        self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(line)
+                        if tc_node:
+                            tc_node.stdout_lines.append(line)
+                        await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": line})
+                    if os.path.isfile(ti_en):
+                        done_line = "[Post-agent] ✓ test_intents_en.json generated"
+                    else:
+                        done_line = f"[Post-agent] ✗ test_intents_en.json generation failed: {output_str[:200]}"
+                    self._stdout_buffers.get(task_id, {}).get(log_node_id, []).append(done_line)
+                    if tc_node:
+                        tc_node.stdout_lines.append(done_line)
+                    await self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": log_node_id, "line": done_line})
 
     async def _enforce_benchmark_artifact_gate(self, task_id: str, task: TaskExecution, nodes_to_execute: List[PipelineNode]):
         if task.scenario_id != "full-migration-android-to-kmp-benchmark":
@@ -1510,7 +1606,7 @@ class PipelineService:
             if t.started_at and t.ended_at:
                 dur = (t.ended_at - t.started_at).total_seconds()
             result.append(TaskSummary(
-                id=t.id, scenario_name=t.scenario_name, status=t.status,
+                id=t.id, scenario_id=t.scenario_id, scenario_name=t.scenario_name, status=t.status,
                 created_at=t.created_at, duration_seconds=dur,
                 completed_nodes=completed, total_nodes=total,
             ))

@@ -38,6 +38,11 @@ function statusLabel(s: TaskStatus): string {
   return map[s] || s
 }
 
+function scenarioName(task: TaskSummary): string {
+  if (task.scenario_id) return t(`scenarioData.${task.scenario_id}.name`, task.scenario_name || '')
+  return task.scenario_name || task.id
+}
+
 function statusDotClass(s: TaskStatus): string {
   return {
     running: 'bg-[var(--accent-cyan)] animate-pulse',
@@ -77,7 +82,7 @@ const filterOptions = ['all', 'completed', 'running', 'failed'] as const
               ? 'bg-[var(--accent-blue)] text-white shadow-sm'
               : 'bg-white text-[var(--text-secondary)] border border-[var(--border-card)] hover:border-[var(--text-muted)]',
           ]">
-          {{ st === 'all' ? 'All' : statusLabel(st as TaskStatus) }}
+          {{ st === 'all' ? t('historyFilter.all') : statusLabel(st as TaskStatus) }}
         </button>
       </div>
     </div>
@@ -89,7 +94,7 @@ const filterOptions = ['all', 'completed', 'running', 'failed'] as const
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
             <span :class="['w-2.5 h-2.5 rounded-full', statusDotClass(task.status)]" />
-            <span class="text-[14px] font-medium text-[var(--text-primary)]">{{ task.scenario_name || task.id }}</span>
+            <span class="text-[14px] font-medium text-[var(--text-primary)]">{{ scenarioName(task) }}</span>
             <span :class="['px-2 py-0.5 rounded-[4px] text-[11px] font-medium', statusBadgeClass(task.status)]">{{ statusLabel(task.status) }}</span>
           </div>
           <div class="flex items-center gap-5 text-[12px] text-[var(--text-muted)]">

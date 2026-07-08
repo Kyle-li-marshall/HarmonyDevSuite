@@ -120,6 +120,7 @@ class StdoutLine(BaseModel):
 
 class TaskSummary(BaseModel):
     id: str
+    scenario_id: Optional[str] = None
     scenario_name: Optional[str] = None
     status: TaskStatus
     created_at: datetime
