@@ -23,28 +23,35 @@ function buildLoopPath(
   const srcY = srcPos.y
   const tgtX = tgtPos.x
   const tgtY = tgtPos.y
+  const r = 8 // border radius for corners
 
-  // Horizontal distance between source and target
-  const dx = tgtX - srcX
-  const isTop = route === 'top'
-
-  if (isTop) {
-    // Small arc above: curve up gently
-    const arcHeight = 80
-    const cp1x = srcX + dx * 0.15
-    const cp1y = srcY - arcHeight
-    const cp2x = tgtX - dx * 0.15
-    const cp2y = tgtY - arcHeight
-    return `M ${srcX},${srcY} C ${cp1x},${cp1y} ${cp2x},${cp2y} ${tgtX},${tgtY}`
+  if (route === 'top') {
+    // 折线：从源顶部出，向上，水平，再向下到目标顶部
+    const offset = 40
+    const midY = Math.min(srcY, tgtY) - offset
+    // path: M src → up → left/right → down → tgt
+    const path = [
+      `M ${srcX},${srcY}`,
+      `L ${srcX},${midY + r}`,
+      `Q ${srcX},${midY} ${srcX + (srcX < tgtX ? r : -r)},${midY}`,
+      `L ${tgtX - (srcX < tgtX ? r : -r)},${midY}`,
+      `Q ${tgtX},${midY} ${tgtX},${midY + r}`,
+      `L ${tgtX},${tgtY}`,
+    ].join(' ')
+    return path
   } else {
-    // Large arc below: pull both control points far left so the curve
-    // sweeps wide to the left, bypassing test-design in the middle
-    const bypassDepth = 200
-    const cp1x = srcX - 120         // moderate left bypass
-    const cp1y = srcY + bypassDepth
-    const cp2x = tgtX - 120         // moderate left at return side
-    const cp2y = tgtY + bypassDepth
-    return `M ${srcX},${srcY} C ${cp1x},${cp1y} ${cp2x},${cp2y} ${tgtX},${tgtY}`
+    // 折线：从源底部出，向下，向左，再向上到目标底部（绕过中间节点）
+    const offset = 50
+    const midY = Math.max(srcY, tgtY) + offset
+    const path = [
+      `M ${srcX},${srcY}`,
+      `L ${srcX},${midY - r}`,
+      `Q ${srcX},${midY} ${srcX - r},${midY}`,
+      `L ${tgtX + r},${midY}`,
+      `Q ${tgtX},${midY} ${tgtX},${midY - r}`,
+      `L ${tgtX},${tgtY}`,
+    ].join(' ')
+    return path
   }
 }
 

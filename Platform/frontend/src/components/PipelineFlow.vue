@@ -120,7 +120,34 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
     for (const n of props.nodes) {
       for (const dep of (n.depends_on || [])) {
         if (nodeMap.has(dep)) {
-          edgeList.push(makeEdge(dep, n.id))
+          // test-design → test-execution: use smoothstep (折线) since they're on different rows
+          if (dep === 'test-design' && n.id === 'test-execution') {
+            edgeList.push({
+              id: `e-${dep}-${n.id}`,
+              source: dep,
+              target: n.id,
+              type: 'smoothstep',
+              sourceHandle: 'right',
+              targetHandle: 'top',
+              markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
+              style: { stroke: '#6f7f95', strokeWidth: 2 },
+              pathOptions: { borderRadius: 8 },
+            } as Edge)
+          } else if (dep === 'diff-analyze' && n.id === 'test-design') {
+            edgeList.push({
+              id: `e-${dep}-${n.id}`,
+              source: dep,
+              target: n.id,
+              type: 'smoothstep',
+              sourceHandle: 'top',
+              targetHandle: 'left',
+              markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
+              style: { stroke: '#6f7f95', strokeWidth: 2 },
+              pathOptions: { borderRadius: 8 },
+            } as Edge)
+          } else {
+            edgeList.push(makeEdge(dep, n.id))
+          }
         }
       }
     }
@@ -170,9 +197,36 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   return { nodes: flowNodes, edges: edgeList }
 }
 
-/* ── Dagre auto-layout ── */
+/* ── Manual layout: main row + test-design below ── */
+
+// Nodes on the main horizontal row (in order)
+const mainRowOrder = [
+  'scope-bind',
+  'diff-analyze',
+  'incremental-migrate',
+  'validate',
+  'test-execution',
+  'report',
+]
+
+function applyManualLayout(nodes: Node[]): Node[] {
+  const gapX = 220   // horizontal gap between nodes
+  const mainY = 0    // main row Y
+  const branchY = -180 // test-design row Y (above)
+
+  return nodes.map(node => {
+    const mainIdx = mainRowOrder.indexOf(node.id)
+    if (mainIdx !== -1) {
+      // Main row: place left to right
+      return { ...node, position: { x: mainIdx * gapX, y: mainY } }
+    }
+    // Branch nodes (test-design etc.): place below incremental-migrate
+    return { ...node, position: { x: 2 * gapX, y: branchY } }
+  })
+}
 
 function applyDagreLayout(nodes: Node[], edges: Edge[]): Node[] {
+  // Fallback: dagre for non-incremental scenarios without depends_on
   const g = new dagre.graphlib.Graph()
   g.setDefaultEdgeLabel(() => ({}))
   g.setGraph({
@@ -186,7 +240,6 @@ function applyDagreLayout(nodes: Node[], edges: Edge[]): Node[] {
   for (const node of nodes) {
     g.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT })
   }
-  // Only use forward edges for layout — loop-back edges would confuse LR ranking
   for (const edge of edges) {
     if (!edge.id.startsWith('loop-')) {
       g.setEdge(edge.source, edge.target)
@@ -215,7 +268,9 @@ const flowEdges = ref<Edge[]>([])
 
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
-  flowNodes.value = applyDagreLayout(nodes, edges)
+  // Use manual layout for DAG with depends_on, dagre fallback for simple serial
+  const hasDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
+  flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 }
 
@@ -252,7 +307,8 @@ function onNodeClick(params: { node: Node }) {
       :pan-on-drag="true"
       :zoom-on-scroll="true"
       :zoom-on-double-click="false"
-      fit-view
+      :fit-view="true"
+      :fit-view-options="{ padding: 0.3, maxZoom: 1, minZoom: 0.5 }"
       @node-click="onNodeClick"
     >
       <Background :gap="12" :size="1" pattern-color="#e0e0e0" />

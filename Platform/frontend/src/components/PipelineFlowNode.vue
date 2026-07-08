@@ -104,7 +104,7 @@ function getStatus(node: PipelineNode): NodeStatus {
     @click="emit('click')"
   >
     <!-- Target handle (left side, incoming) -->
-    <Handle type="target" :position="Position.Left" class="pf-handle pf-handle-left" />
+    <Handle id="left" type="target" :position="Position.Left" class="pf-handle pf-handle-left" />
 
     <!-- Top handle (for loop-back edges) -->
     <Handle id="top" type="target" :position="Position.Top" class="pf-handle pf-handle-top" />
@@ -140,7 +140,7 @@ function getStatus(node: PipelineNode): NodeStatus {
     </span>
 
     <!-- Source handle (right side, outgoing) -->
-    <Handle type="source" :position="Position.Right" class="pf-handle pf-handle-right" />
+    <Handle id="right" type="source" :position="Position.Right" class="pf-handle pf-handle-right" />
 
     <!-- Top source handle (for loop-back edges outgoing from top) -->
     <Handle id="top" type="source" :position="Position.Top" class="pf-handle pf-handle-top" />
@@ -204,7 +204,7 @@ function getStatus(node: PipelineNode): NodeStatus {
 
 .pf-node:hover,
 .pf-node.pf-active {
-  transform: translateY(-3px);
+  transform: translateY(0);
   border-color: var(--node-color);
   box-shadow: 0 14px 30px rgba(30, 50, 90, 0.12);
 }
