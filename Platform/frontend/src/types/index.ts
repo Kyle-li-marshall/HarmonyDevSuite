@@ -92,6 +92,7 @@ export interface WsMessage {
   type: string
   task_id: string
   node_id?: string
+  node_ids?: string[]
   status?: string
   line?: string
   round?: number
@@ -114,6 +115,7 @@ export interface WsNodeInit {
   name: string
   status: NodeStatus
   is_loop: boolean
+  max_rounds?: number
   current_round: number
   sub_nodes: { id: string; name: string; status: NodeStatus }[]
 }

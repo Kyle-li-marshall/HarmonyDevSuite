@@ -29,6 +29,7 @@ const props = defineProps<{
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
+  migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
   fullscreen?: boolean
 }>()
@@ -53,6 +54,10 @@ function getStatus(node: PipelineNode): NodeStatus {
 function getDuration(node: PipelineNode): number | null {
   if (props.nodeDurations[node.id] != null) return props.nodeDurations[node.id]
   return node.duration_seconds
+}
+
+function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
+  return props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
 }
 
 const iconMap: Record<string, any> = {
@@ -189,7 +194,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
         icon: markRaw(iconMap[n.id] || DataAnalysis),
         accent,
         isActive: props.activeNodeId === n.id,
-        loopRounds: props.loopRounds[n.id] || null,
+        loopRounds: getNodeRound(n.id) || null,
       },
       width: NODE_WIDTH,
       height: NODE_HEIGHT,
@@ -292,7 +297,7 @@ function refreshGraph() {
 }
 
 watch(
-  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.loopRounds, props.activeNodeId],
+  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.loopRounds, props.migrateValidateRounds, props.activeNodeId],
   refreshGraph,
   { deep: true, immediate: true },
 )

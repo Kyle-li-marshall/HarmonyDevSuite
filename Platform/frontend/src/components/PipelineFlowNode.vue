@@ -79,6 +79,8 @@ function nodeName(node: PipelineNode | null | undefined): string {
 }
 
 function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
+  const lr = props.data.loopRounds
+  if (lr) return `${parentId}_round${lr.round}_${subNode.id}`
   return `${parentId}_${subNode.id}`
 }
 

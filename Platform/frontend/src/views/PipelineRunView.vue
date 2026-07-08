@@ -43,7 +43,7 @@ function nodeName(node: any): string {
   return t(`nodeData.${node.id}.name`)
 }
 
-const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
@@ -976,6 +976,7 @@ watch(stdoutLines, () => {
             :node-statuses="nodeStatuses"
             :node-durations="nodeDurations"
             :loop-rounds="loopRounds"
+            :migrate-validate-rounds="migrateValidateRounds"
             :active-node-id="activeNodeId"
             @node-click="selectNode"
           />

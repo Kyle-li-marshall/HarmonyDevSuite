@@ -9,6 +9,7 @@ const props = defineProps<{
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
+  migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
 }>()
 
@@ -56,6 +57,10 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
   if (lr) return `${parentId}_round${lr.round}_${subNode.id}`
   return subNode.id
 }
+
+function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
+  return props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
+}
 </script>
 
 <template>
@@ -71,6 +76,9 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
       >
         <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
         <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">{{ nodeName(node) }}</span>
+        <span v-if="getNodeRound(node.id)" class="text-[11px] text-[var(--accent-purple)] font-medium">
+          R{{ getNodeRound(node.id)?.round }}/{{ getNodeRound(node.id)?.max_rounds }}
+        </span>
         <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
         <span v-if="hasStdout(node.id)" class="text-[11px] text-[var(--accent-blue)]">▶</span>
       </div>
@@ -83,8 +91,8 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
         >
           <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
           <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">↻ {{ nodeName(node) }}</span>
-          <span v-if="loopRounds[node.id]" class="text-[11px] text-[var(--accent-purple)] font-medium">
-            R{{ loopRounds[node.id].round }}/{{ loopRounds[node.id].max_rounds }}
+          <span v-if="getNodeRound(node.id)" class="text-[11px] text-[var(--accent-purple)] font-medium">
+            R{{ getNodeRound(node.id)?.round }}/{{ getNodeRound(node.id)?.max_rounds }}
           </span>
           <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
         </div>
