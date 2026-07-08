@@ -100,6 +100,8 @@ TESTCASE_GEN_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/source_analysis/intent-manifest.md", "Intent manifest"),
 )
 KMP_FINAL_REPORT_DELIVERABLES = (
+    (".a2c/kmp-migration/final_report.md", "Final report"),
+    (".a2c/kmp-migration/final_report.json", "Final report"),
     (".a2c/kmp-migration/final-report.md", "Final report"),
     (".a2c/kmp-migration/reports/final-report.md", "Final report"),
 )
@@ -215,14 +217,33 @@ def _collect_explicit_files(
     files_to_collect: tuple[tuple[str, str], ...],
     task_started_at: Optional[float],
     task_id: Optional[str] = None,
+    task_output_root: Optional[Path] = None,
 ) -> List[dict]:
     items = []
     for rel_path, label in files_to_collect:
         resolved_rel_path = rel_path.format(task_id=task_id) if task_id else rel_path
-        path = target_root / resolved_rel_path
-        if path.is_file() and path.suffix.lower() in ARTIFACT_SUFFIXES and _is_inside(path, target_root):
-            items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+        for path in _explicit_artifact_candidates(target_root, task_output_root, resolved_rel_path, task_id):
+            if path.is_file() and path.suffix.lower() in ARTIFACT_SUFFIXES and _is_inside(path, target_root):
+                items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+                break
     return items
+
+
+def _explicit_artifact_candidates(
+    target_root: Path,
+    task_output_root: Optional[Path],
+    rel_path: str,
+    task_id: Optional[str],
+) -> List[Path]:
+    candidates: List[Path] = []
+    if task_output_root and rel_path.startswith(".a2c/kmp-migration/"):
+        candidates.append(task_output_root / rel_path)
+    if task_output_root and task_id:
+        task_prefix = f"test_pipeline_outputs/{task_id}/"
+        if rel_path.startswith(task_prefix):
+            candidates.append(task_output_root / rel_path[len(task_prefix):])
+    candidates.append(target_root / rel_path)
+    return candidates
 
 
 def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task_started_at: Optional[float]) -> List[dict]:
@@ -268,12 +289,17 @@ def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: Opt
     return items
 
 
-def _artifact_node_dirs(target_root: Path) -> Dict[str, List[tuple[Path, str]]]:
+def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = None) -> Dict[str, List[tuple[Path, str]]]:
+    private_visual_dir = (
+        task_output_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
+        if task_output_root
+        else None
+    )
+    shared_visual_dir = target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
     visual_alignment_dirs = [
-        (
-            target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner",
-            "UI visual alignment artifact",
-        )
+        (private_visual_dir, "UI visual alignment artifact")
+        if private_visual_dir and private_visual_dir.exists()
+        else (shared_visual_dir, "UI visual alignment artifact")
     ]
     return {
         "ui-visual-align": visual_alignment_dirs,
@@ -299,31 +325,32 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
     target_root = Path(task.target_project_path).expanduser().resolve()
     result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
-    dirs_by_node = _artifact_node_dirs(target_root)
+    task_output_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    dirs_by_node = _artifact_node_dirs(target_root, task_output_root)
 
     for node in task.pipeline.nodes:
         if node.id == "scope-bind":
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"diff-analyze", "analyze", "phase1-analyze"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_ANALYZE_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_ANALYZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"incremental-migrate", "migrate", "phase2-migrate"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"validate", "phase3-validate"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id, task_output_root))
             result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at))
         if node.id in {"benchmark-artifact-normalize"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "feature-checklist-gen":
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "testcase-gen":
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"report", "phase4-report"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"benchmark-score", "score"}:
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at))
-            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id, task_output_root))
         for root, label in dirs_by_node.get(node.id, []):
             result[node.id].extend(_collect_files(root, target_root, node.id, label, task_started_at))
 
@@ -527,10 +554,19 @@ async def resume_task_from_failed(task_id: str, ps: PipelineService = Depends(ge
 
 
 @router.post("/{task_id}/cancel")
-async def cancel_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+async def cancel_task(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+    tes: TestExecutionService = Depends(get_test_execution_service),
+):
     try:
+        test_execution_cancelled = await tes.cancel_execution(task_id)
         await ps.cancel_task(task_id)
-        return {"status": "cancelled", "task_id": task_id}
+        return {
+            "status": "cancelled",
+            "task_id": task_id,
+            "test_execution_cancelled": test_execution_cancelled,
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
