@@ -1225,6 +1225,8 @@ class AgentRunner:
             n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"}
             for n in flat_nodes
         )
+        has_kmp_migrator = any(n.skill == "android-to-kmp-migrator-team" or n.id == "incremental-migrate" for n in flat_nodes)
+        has_kmp_validator = any(n.skill == "kmp-test-validator-team" or n.id in {"validate", "phase3-validate"} for n in flat_nodes)
         use_kmp_orchestrator = is_kmp_migration
         if use_kmp_orchestrator and "kmp-migration-orchestrator" not in skill_names:
             skill_names.insert(0, "kmp-migration-orchestrator")
@@ -1502,6 +1504,33 @@ class AgentRunner:
             prompt_parts.append("Do not accept a generic Material3 app shell (ModalNavigationDrawer, simple TopAppBar, static menu items, no player holder/bottom sheet) as faithful when the source shell is custom. Mark it partial and remediate.")
             prompt_parts.append("A selected feature or slice is not completed merely because placeholder UI compiles. If its data/logic/player/persistence path is still Stub/empty/default, mark that feature/slice blocked or partial and explain the missing implementation.")
             prompt_parts.append("Validation must compare reports against the actual target tree. If reports claim implemented files/features that are absent, or the target mostly contains StubRepository/emptyList/default data, write project_status: partial and do not claim completion.")
+            prompt_parts.append("")
+
+        if has_kmp_validator:
+            prompt_parts.append("VALIDATION GAP REPORT CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Every validate run MUST write a machine-readable validation gap report under the migrate/validate loop round directory:")
+            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/validation_gap_report.json")
+            prompt_parts.append("Also write the full validation evidence report at:")
+            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/validation_report.json")
+            prompt_parts.append("The validation_gap_report.json verdict MUST be exactly one of: PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED.")
+            prompt_parts.append("Use PASSED only when prd.md, design.md, verification.md, migration-plan.md, ui_tree.json, ui_parity_matrix.json, resource_parity_matrix.json, logic_behavior_contract.json, logic_fill_status.json, resource_fill_status.json, and the actual target tree all agree.")
+            prompt_parts.append("Use NEEDS_MIGRATION_FIX when UI parity, logic behavior, resources, target files, or placeholder-data checks are partial/missing/different but can be repaired by the migration agent.")
+            prompt_parts.append("Use BLOCKED for missing source evidence or missing environment prerequisites. Use FAILED for non-repairable validation/build failures.")
+            prompt_parts.append("Each blockingIssues item MUST include id, type, severity, contractRef, sourceRef, targetRef, evidence, expected, actual, suggestedFixScope, and rerunRequired when known.")
+            prompt_parts.append("")
+
+        if has_kmp_migrator:
+            prompt_parts.append("MIGRATION FIX MODE:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Before editing in any incremental-migrate run, check for the newest migrate/validate loop fix request:")
+            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/migration_fix_request.json")
+            prompt_parts.append("If migration_fix_request.json exists, this run is fix mode. Read it before editing and address only its blockingIssues.")
+            prompt_parts.append("Do not expand scope beyond scope_binding.json, suggestedFixScope, selected target files, or direct dependencies already recorded with source evidence.")
+            prompt_parts.append("Do not regenerate unrelated screens or sibling feature leaves. Do not replace source-backed behavior with new mocks, placeholders, or invented data.")
+            prompt_parts.append("After fix mode, write:")
+            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/migration_fix_report.json")
+            prompt_parts.append("migration_fix_report.json MUST include fixedIssues, unresolvedIssues, changedFiles, evidence, and newRisks.")
             prompt_parts.append("")
 
         prompt_parts.append("EXECUTION PIPELINE (follow this order):")

@@ -104,6 +104,37 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
             self.assertFalse((shared_preflight / "feature_scope_selection.json").exists())
             self.assertFalse((shared_preflight / "scope_binding.json").exists())
 
+    def test_validate_prompt_requires_gap_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target" / "test_pipeline_outputs" / "task-a"
+            prompt = AgentRunner().build_e2e_prompt(
+                [PipelineNode(id="validate", name="代码验证", skill="kmp-test-validator-team")],
+                str(root / "android"),
+                str(root / "target"),
+                str(output_root),
+            )
+
+        self.assertIn("VALIDATION GAP REPORT CONTRACT", prompt)
+        self.assertIn("validation_gap_report.json", prompt)
+        self.assertIn("PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED", prompt)
+
+    def test_migrate_prompt_includes_fix_mode_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target" / "test_pipeline_outputs" / "task-a"
+            prompt = AgentRunner().build_e2e_prompt(
+                [PipelineNode(id="incremental-migrate", name="增量迁移实现", skill="android-to-kmp-migrator-team")],
+                str(root / "android"),
+                str(root / "target"),
+                str(output_root),
+            )
+
+        self.assertIn("MIGRATION FIX MODE", prompt)
+        self.assertIn("migration_fix_request.json", prompt)
+        self.assertIn("migration_fix_report.json", prompt)
+        self.assertIn("Do not expand scope beyond", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
