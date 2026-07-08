@@ -22,7 +22,7 @@ import TestIntentsDialog from '../components/TestIntentsDialog.vue'
 import TestExecutionDialog from '../components/TestExecutionDialog.vue'
 import TestReportDialog from '../components/TestReportDialog.vue'
 import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -39,8 +39,9 @@ function scenarioNameByObj(s: any): string {
 }
 
 function nodeName(node: any): string {
-  if (!node?.id) return node?.name || ''
-  return t(`nodeData.${node.id}.name`, node.name || '')
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
 }
 
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
@@ -48,6 +49,14 @@ const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, connected, taskSta
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
+const viewDropdownOpen = ref(false)
+const unreadLogCount = ref(0)
+const unreadArtifactCount = ref(0)
+const sidebarCollapsed = ref(false)
+const sidebarWidth = ref(340)
+const SIDEBAR_MIN = 240
+const SIDEBAR_MAX = 520
+const isResizingSidebar = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
   if (liveStatus.value !== 'failed') return false
@@ -131,7 +140,7 @@ const showChecklistDialog = ref(false)
 const showIntentsDialog = ref(false)
 const showExecutionDialog = ref(false)
 const showReportDialog = ref(false)
-const screencastExpanded = ref(true)
+const screencastExpanded = ref(false)
 const nodeListExpanded = ref(true)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
@@ -191,9 +200,11 @@ watch(currentRunningNodeId, (id) => {
 watch(liveStatus, (newStatus) => {
   if (newStatus === 'completed' || newStatus === 'failed' || newStatus === 'cancelled') {
     refreshTask()
-    // Auto-switch to artifact tab on completion
-    activeBottomTab.value = 'artifact'
     refreshArtifacts()
+    // Don't auto-switch tabs — show badge instead so user's current context isn't interrupted
+    if (activeBottomTab.value !== 'artifact') {
+      unreadArtifactCount.value++
+    }
   }
 })
 
@@ -683,6 +694,14 @@ function refreshTask() {
 }
 
 onMounted(async () => {
+  // Close view dropdown on outside click
+  window.addEventListener('click', (e: MouseEvent) => {
+    const target = e.target as HTMLElement
+    if (!target?.closest('.view-dropdown-wrapper')) {
+      viewDropdownOpen.value = false
+    }
+  })
+
   const id = route.params.taskId as string
   try {
     const res = await getTask(id)
@@ -733,6 +752,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disconnect()
   stopArtifactPaneResize()
+  stopSidebarResize()
   if (refreshTimer) {
     clearInterval(refreshTimer)
     refreshTimer = null
@@ -741,6 +761,13 @@ onUnmounted(() => {
 
 async function handleCancel() {
   if (!task.value) return
+  try {
+    await ElMessageBox.confirm(t('common.confirmCancelMsg'), t('common.confirmCancelTitle'), {
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+      type: 'warning',
+    })
+  } catch { return }
   try {
     await cancelTask(task.value.id)
     ElMessage.success(t('pipeline.taskCancelled'))
@@ -769,6 +796,13 @@ const killingProcess = ref(false)
 
 async function handleKillProcess() {
   if (!task.value || killingProcess.value) return
+  try {
+    await ElMessageBox.confirm(t('common.confirmKillMsg'), t('common.confirmKillTitle'), {
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+      type: 'warning',
+    })
+  } catch { return }
   killingProcess.value = true
   try {
     const res = await killTaskProcess(task.value.id)
@@ -805,36 +839,83 @@ const statusBadgeStyle = computed(() => {
   }
   return colors[s || 'created'] || colors.created
 })
+
+// --- Sidebar helpers ---
+function handleSidebarResizeMove(event: MouseEvent) {
+  if (!isResizingSidebar.value) return
+  const delta = -event.movementX
+  sidebarWidth.value = Math.min(Math.max(sidebarWidth.value + delta, SIDEBAR_MIN), SIDEBAR_MAX)
+}
+
+function stopSidebarResize() {
+  if (!isResizingSidebar.value) return
+  isResizingSidebar.value = false
+  window.removeEventListener('mousemove', handleSidebarResizeMove)
+  window.removeEventListener('mouseup', stopSidebarResize)
+}
+
+function startSidebarResize(event: MouseEvent) {
+  event.preventDefault()
+  isResizingSidebar.value = true
+  window.addEventListener('mousemove', handleSidebarResizeMove)
+  window.addEventListener('mouseup', stopSidebarResize)
+}
+
+// Reset unread log badge when switching to log tab
+watch(activeBottomTab, (tab) => {
+  if (tab === 'log') unreadLogCount.value = 0
+  if (tab === 'artifact') unreadArtifactCount.value = 0
+})
+
+// Track new log lines when not on log tab
+watch(stdoutLines, () => {
+  if (activeBottomTab.value !== 'log') {
+    unreadLogCount.value++
+  }
+}, { deep: true })
 </script>
 
 <template>
   <div class="pipeline-run-page flex flex-col h-full min-h-0" v-if="task">
-    <header class="bg-white border-b border-[var(--border-subtle)] px-6 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ scenarioNameByObj(task) }}</h3>
+    <header class="page-header" :class="{ 'is-running': connected && liveStatus === 'running' }">
+      <div class="header-left flex items-center gap-3">
+        <h3 class="text-[15px] font-semibold text-[var(--text-primary)] truncate">{{ scenarioNameByObj(task) }}</h3>
         <span :style="{ backgroundColor: statusBadgeStyle.bg, color: statusBadgeStyle.text }"
-          class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium">{{ statusLabel }}</span>
-        <span class="text-[11px] text-[var(--text-muted)] font-mono">{{ task.id }}</span>
-        <span v-if="connected && liveStatus === 'running'" class="text-[11px] text-[var(--accent-green)] flex items-center gap-1">
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]"></span>{{ t('common.live') }}
+          class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium flex-shrink-0">{{ statusLabel }}</span>
+        <span class="text-[11px] text-[var(--text-muted)] font-mono hidden lg:inline">{{ task.id }}</span>
+        <span v-if="connected && liveStatus === 'running'" class="live-badge flex-shrink-0">
+          <span class="live-dot"></span>{{ t('common.live') }}
         </span>
-        <span v-else class="text-[11px] text-[var(--text-muted)]">{{ t('common.offline') }}</span>
+        <span v-else-if="!connected && liveStatus === 'running'" class="text-[11px] text-[var(--accent-orange)] flex-shrink-0">
+          {{ t('common.reconnecting') }}
+        </span>
+        <span v-else class="text-[11px] text-[var(--text-muted)] flex-shrink-0">{{ t('common.offline') }}</span>
       </div>
-      <div class="flex items-center gap-2">
-        <el-button size="small" @click="refreshTask">{{ t('common.refresh') }}</el-button>
-        <template v-if="hasScenarioTestControls">
-          <el-button size="small" @click="showChecklistDialog = true">{{ t('pipelineRun.featureChecklist') }}</el-button>
-          <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
-          <el-button
-            v-if="hasTestExecutionNode"
-            size="small"
-            type="primary"
-            @click="showExecutionDialog = true"
-          >
-            {{ t('testExecution.title') }}
+      <div class="header-right flex items-center gap-2">
+        <el-button size="small" text @click="refreshTask" :title="t('common.refresh')">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </el-button>
+        <!-- View dropdown: low-frequency viewing actions -->
+        <div v-if="hasScenarioTestControls" class="view-dropdown-wrapper relative">
+          <el-button size="small" @click="viewDropdownOpen = !viewDropdownOpen">
+            {{ t('common.view') }}
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" class="ml-1"><path d="M2.5 4l2.5 2.5L7.5 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </el-button>
-          <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
-        </template>
+          <div v-if="viewDropdownOpen" class="view-dropdown-menu" @click.stop>
+            <button class="view-dropdown-item" @click="showChecklistDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.featureChecklist') }}</button>
+            <button class="view-dropdown-item" @click="showIntentsDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.testCases') }}</button>
+            <button class="view-dropdown-item" @click="showReportDialog = true; viewDropdownOpen = false">{{ t('testReport.title') }}</button>
+          </div>
+        </div>
+        <!-- Primary state-driven actions -->
+        <el-button
+          v-if="hasScenarioTestControls && hasTestExecutionNode"
+          size="small"
+          type="primary"
+          @click="showExecutionDialog = true"
+        >
+          {{ t('testExecution.title') }}
+        </el-button>
         <el-button
           v-if="canResumeFromFailed"
           size="small"
@@ -847,6 +928,12 @@ const statusBadgeStyle = computed(() => {
         <el-button v-if="liveStatus === 'running' || liveStatus === 'created'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
       </div>
     </header>
+
+    <!-- Disconnect warning bar -->
+    <div v-if="!connected && liveStatus === 'running'" class="disconnect-warn-bar">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1L1 12h12L7 1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M7 5v3M7 10v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      {{ t('pipelineRun.disconnectWarn') }}
+    </div>
 
     <section class="bg-white border-b border-[var(--border-subtle)] px-6 py-4">
       <PipelineFlow
@@ -915,40 +1002,44 @@ const statusBadgeStyle = computed(() => {
         <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
           <div class="flex">
             <button
-              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
               :class="activeBottomTab === 'log'
                 ? 'text-[#00d2ff] border-[#00d2ff]'
                 : 'text-white/40 border-transparent hover:text-white/70'"
               @click="activeBottomTab = 'log'"
             >
               {{ t('pipelineRun.logOutput') }}
+              <span v-if="unreadLogCount > 0 && activeBottomTab !== 'log'" class="tab-badge">{{ unreadLogCount > 99 ? '99+' : unreadLogCount }}</span>
             </button>
             <button
-              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
               :class="activeBottomTab === 'skill'
                 ? 'text-[#00d2ff] border-[#00d2ff]'
                 : 'text-white/40 border-transparent hover:text-white/70'"
               @click="activeBottomTab = 'skill'"
             >
-              Skills
+              {{ t('pipelineRun.skills') }}
             </button>
             <button
-              class="px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
+              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
               :class="activeBottomTab === 'artifact'
                 ? 'text-[#00d2ff] border-[#00d2ff]'
                 : 'text-white/40 border-transparent hover:text-white/70'"
               @click="openArtifactTab"
             >
               {{ t('pipelineRun.artifacts') }}
+              <span v-if="unreadArtifactCount > 0 && activeBottomTab !== 'artifact'" class="tab-badge tab-badge-new">●</span>
             </button>
           </div>
-          <!-- Log controls (only visible on log tab) -->
-          <div v-if="activeBottomTab === 'log'" class="flex items-center gap-3 pr-4">
-            <span v-if="activeNodeId" class="font-mono text-[#00d2ff] text-[12px]">{{ activeNodeId }}</span>
-            <span v-else class="text-white/30 text-[12px]">{{ t('pipeline.selectNode') }}</span>
-            <label class="flex items-center gap-1.5 cursor-pointer text-white/60 hover:text-white/80 transition-colors">
-              <input type="checkbox" v-model="autoScroll" class="accent-[#4f6ef]" /> {{ t('pipeline.autoScroll') }}
-            </label>
+          <div class="flex items-center gap-3 pr-4">
+            <!-- Log controls (only visible on log tab) -->
+            <template v-if="activeBottomTab === 'log'">
+              <span v-if="activeNodeId" class="font-mono text-[#00d2ff] text-[12px]">{{ activeNodeId }}</span>
+              <span v-else class="text-white/30 text-[12px]">{{ t('pipeline.selectNode') }}</span>
+              <label class="flex items-center gap-1.5 cursor-pointer text-white/60 hover:text-white/80 transition-colors">
+                <input type="checkbox" v-model="autoScroll" class="accent-[#4f6ef]" /> {{ t('pipeline.autoScroll') }}
+              </label>
+            </template>
           </div>
         </div>
 
@@ -982,9 +1073,7 @@ const statusBadgeStyle = computed(() => {
               :disabled="!activeResourceName"
               :loading="skillLoading"
               @click="loadActiveSkill"
-            >
-              {{ t('pipelineRun.refresh') }}
-            </el-button>
+            >{{ t('pipelineRun.refresh') }}</el-button>
           </div>
           <div class="skill-panel-body">
             <div v-if="!activeNodeId" class="skill-empty">{{ t('pipelineRun.noNodeSelected') }}</div>
@@ -1097,9 +1186,7 @@ const statusBadgeStyle = computed(() => {
                   </button>
                 </div>
               </div>
-              <div v-else class="artifact-empty">
-                {{ artifactEmptyText }}
-              </div>
+              <div v-else class="artifact-empty">{{ artifactEmptyText }}</div>
             </aside>
             <div
               class="artifact-pane-resizer"
@@ -1124,21 +1211,15 @@ const statusBadgeStyle = computed(() => {
                     class="artifact-download-btn"
                     :href="artifactUrl(selectedArtifact.path)"
                     :download="selectedArtifact.name"
-                  >
-                    {{ t('pipelineRun.artifactDownload') }}
-                  </a>
+                  >{{ t('pipelineRun.artifactDownload') }}</a>
                   <a
                     class="artifact-open-btn"
                     :href="artifactUrl(selectedArtifact.path)"
                     target="_blank"
-                  >
-                    {{ t('pipelineRun.artifactOpenNew') }}
-                  </a>
+                  >{{ t('pipelineRun.artifactOpenNew') }}</a>
                 </div>
               </div>
-              <div v-if="!selectedArtifact" class="artifact-preview-placeholder">
-                {{ t('pipelineRun.artifactSelectFileHint') }}
-              </div>
+              <div v-if="!selectedArtifact" class="artifact-preview-placeholder">{{ t('pipelineRun.artifactSelectFileHint') }}</div>
               <div v-else-if="artifactPreviewLoading" class="artifact-preview-placeholder">{{ t('pipelineRun.loadingHint') }}</div>
               <div v-else-if="artifactPreviewError" class="artifact-preview-placeholder is-error">{{ artifactPreviewError }}</div>
               <iframe
@@ -1150,11 +1231,7 @@ const statusBadgeStyle = computed(() => {
                 v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'image'"
                 class="artifact-image-stage"
               >
-                <img
-                  class="artifact-inline-image"
-                  :src="artifactPreviewUrl"
-                  :alt="selectedArtifact.name"
-                />
+                <img class="artifact-inline-image" :src="artifactPreviewUrl" :alt="selectedArtifact.name" />
               </div>
               <article
                 v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'markdown'"
@@ -1177,10 +1254,12 @@ const statusBadgeStyle = computed(() => {
           </div>
         </div>
       </div>
+
+      <!-- Right sidebar: collapsible + resizable -->
       <div
-        v-if="hasScenarioTestControls"
-        class="sidebar-container border-l border-[var(--border-subtle)] bg-white flex flex-col flex-shrink-0 overflow-hidden"
-        style="width: 340px"
+        v-if="hasScenarioTestControls && !sidebarCollapsed"
+        class="sidebar-container border-l border-[var(--border-subtle)] bg-white flex flex-col flex-shrink-0 overflow-hidden relative"
+        :style="{ width: sidebarWidth + 'px' }"
       >
         <DeviceScreencastPanel
           v-model:expanded="screencastExpanded"
@@ -1210,10 +1289,60 @@ const statusBadgeStyle = computed(() => {
             class="flex-1 min-h-0"
           />
         </div>
+        <!-- Sidebar resize handle -->
+        <div
+          class="sidebar-resizer"
+          @mousedown="startSidebarResize"
+        ></div>
       </div>
+      <!-- Collapsed sidebar rail -->
+      <div
+        v-if="hasScenarioTestControls && sidebarCollapsed"
+        class="sidebar-collapsed-rail border-l border-[var(--border-subtle)] flex flex-col items-center py-2 gap-3 flex-shrink-0"
+        @click="sidebarCollapsed = false"
+      >
+        <button class="sidebar-rail-btn" :title="t('pipelineRun.sidebarExpand')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5 3l5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <span class="sidebar-rail-icon">📋</span>
+      </div>
+      <!-- Collapse button (visible when sidebar is expanded) -->
+      <button
+        v-if="hasScenarioTestControls && !sidebarCollapsed"
+        class="sidebar-collapse-btn"
+        :title="t('pipelineRun.sidebarCollapse')"
+        @click="sidebarCollapsed = true"
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M9 3L4 7l5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </section>
   </div>
-  <div v-else class="flex items-center justify-center h-full text-[var(--text-muted)]">{{ t('pipelineRun.loading') }}</div>
+
+  <!-- Skeleton loading state -->
+  <div v-else class="skeleton-page flex flex-col h-full">
+    <div class="skeleton-header"></div>
+    <div class="skeleton-flow">
+      <div class="skeleton-node"></div>
+      <div class="skeleton-arrow"></div>
+      <div class="skeleton-node"></div>
+      <div class="skeleton-arrow"></div>
+      <div class="skeleton-node"></div>
+      <div class="skeleton-arrow"></div>
+      <div class="skeleton-node"></div>
+    </div>
+    <div class="skeleton-tabs">
+      <div class="skeleton-tab"></div>
+      <div class="skeleton-tab"></div>
+      <div class="skeleton-tab"></div>
+    </div>
+    <div class="skeleton-terminal">
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line"></div>
+    </div>
+  </div>
 
   <FeatureChecklistDialog
     v-model="showChecklistDialog"
@@ -1242,6 +1371,295 @@ const statusBadgeStyle = computed(() => {
 
 .pipeline-workspace {
   min-height: 360px;
+  position: relative;
+}
+
+/* ===== Header ===== */
+.page-header {
+  background: #fff;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 24px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.page-header.is-running::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    var(--accent-cyan) 25%,
+    var(--accent-green) 50%,
+    var(--accent-cyan) 75%,
+    transparent 100%);
+  background-size: 200% 100%;
+  animation: header-flow 3s linear infinite;
+}
+
+@keyframes header-flow {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* ===== LIVE badge ===== */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(52, 199, 89, 0.12);
+  color: var(--accent-green);
+  font-size: 11px;
+  font-weight: 600;
+  position: relative;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  animation: live-pulse 2s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0.5); }
+  70% { box-shadow: 0 0 0 7px rgba(52, 199, 89, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0); }
+}
+
+/* ===== Disconnect warning bar ===== */
+.disconnect-warn-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 24px;
+  background: rgba(249, 115, 22, 0.08);
+  border-bottom: 1px solid rgba(249, 115, 22, 0.2);
+  color: #b45309;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* ===== View dropdown ===== */
+.view-dropdown-wrapper {
+  position: relative;
+}
+
+.view-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  background: #fff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  z-index: 100;
+  min-width: 160px;
+  padding: 4px 0;
+}
+
+.view-dropdown-item {
+  display: block;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.view-dropdown-item:hover {
+  background: rgba(79, 110, 247, 0.06);
+}
+
+/* ===== Tab badges ===== */
+.tab-btn {
+  position: relative;
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 6px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.85);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab-badge-new {
+  background: var(--accent-green);
+  min-width: auto;
+  padding: 0;
+  font-size: 8px;
+}
+
+/* ===== Sidebar collapse/resizer ===== */
+.sidebar-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  z-index: 10;
+}
+
+.sidebar-resizer:hover {
+  background: var(--accent-blue);
+}
+
+.sidebar-collapsed-rail {
+  width: 32px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.sidebar-rail-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.sidebar-rail-btn:hover {
+  background: rgba(79, 110, 247, 0.08);
+  color: var(--accent-blue);
+}
+
+.sidebar-rail-icon {
+  font-size: 16px;
+}
+
+.sidebar-collapse-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: -12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 40px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+
+.sidebar-collapse-btn:hover {
+  color: var(--accent-blue);
+  border-color: var(--accent-blue);
+}
+
+/* ===== Skeleton loading ===== */
+.skeleton-page {
+  padding: 0;
+}
+
+.skeleton-header {
+  height: 48px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.skeleton-flow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.skeleton-node {
+  width: 120px;
+  height: 56px;
+  border-radius: 10px;
+  background: #e2e8f0;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.skeleton-arrow {
+  width: 24px;
+  height: 2px;
+  background: #e2e8f0;
+}
+
+.skeleton-tabs {
+  display: flex;
+  gap: 0;
+  background: #1e1e2e;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.skeleton-tab {
+  width: 100px;
+  height: 36px;
+  background: rgba(255, 255, 255, 0.03);
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.skeleton-tab:nth-child(2) { animation-delay: 0.2s; }
+.skeleton-tab:nth-child(3) { animation-delay: 0.4s; }
+
+.skeleton-terminal {
+  flex: 1;
+  padding: 16px;
+  background: #1e1e2e;
+}
+
+.skeleton-line {
+  height: 12px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.skeleton-line:nth-child(1) { width: 80%; animation-delay: 0s; }
+.skeleton-line:nth-child(2) { width: 65%; animation-delay: 0.1s; }
+.skeleton-line:nth-child(3) { width: 90%; animation-delay: 0.2s; }
+.skeleton-line:nth-child(4) { width: 70%; animation-delay: 0.3s; }
+.skeleton-line:nth-child(5) { width: 55%; animation-delay: 0.4s; }
+
+@keyframes skeleton-shimmer {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
 }
 
 .skill-panel-header {

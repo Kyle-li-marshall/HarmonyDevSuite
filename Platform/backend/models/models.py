@@ -39,6 +39,9 @@ class PipelineNode(BaseModel):
     is_loop: bool = False
     max_rounds: int = 1
     sub_nodes: List[PipelineNode] = Field(default_factory=list)
+    depends_on: List[str] = Field(default_factory=list)  # Node IDs this node depends on; empty = serial (backward compatible)
+    loop_back_to: Optional[str] = None  # Node ID to loop back to (for retry/fix loops)
+    loop_label: Optional[str] = None  # Display label for the loop-back edge
     status: NodeStatus = NodeStatus.PENDING
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None

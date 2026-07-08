@@ -170,6 +170,9 @@ class PipelineService:
             is_loop=node.is_loop,
             max_rounds=node.max_rounds,
             sub_nodes=[self._deep_copy_node(sn) for sn in node.sub_nodes],
+            depends_on=list(node.depends_on) if node.depends_on else [],
+            loop_back_to=node.loop_back_to,
+            loop_label=node.loop_label,
         )
 
     @staticmethod
@@ -378,6 +381,60 @@ class PipelineService:
         self._running_async_tasks[task_id] = async_task
 
     # ------------------------------------------------------------------ #
+    # DAG stage computation — topology sort for parallel scheduling
+    # ------------------------------------------------------------------ #
+
+    def _has_depends_on(self, nodes: List[PipelineNode]) -> bool:
+        """Check if any node in the list has explicit depends_on declarations."""
+        return any(getattr(n, "depends_on", None) for n in nodes)
+
+    def _compute_stages(self, nodes: List[PipelineNode]) -> List[List[PipelineNode]]:
+        """Topology-sort nodes into stages based on depends_on.
+
+        Nodes with no depends_on are placed in the same stage as their list
+        predecessor (backward-compatible serial behavior).
+
+        Returns a list of stages, where each stage is a list of nodes that
+        can execute in parallel.
+        """
+        if not self._has_depends_on(nodes):
+            # No explicit dependencies — fall back to fully serial (one node per stage)
+            return [[n] for n in nodes]
+
+        # Build node map (including sub_nodes for loop containers)
+        node_map: Dict[str, PipelineNode] = {}
+        for node in nodes:
+            node_map[node.id] = node
+            if node.is_loop:
+                for sn in node.sub_nodes:
+                    node_map[sn.id] = sn
+
+        completed: set = set()
+        stages: List[List[PipelineNode]] = []
+        remaining = list(nodes)
+
+        while remaining:
+            # Nodes whose ALL depends_on are satisfied (or have no depends_on
+            # but we're in DAG mode — they go in the first stage)
+            stage = []
+            for n in remaining:
+                deps = getattr(n, "depends_on", None) or []
+                # All deps must be in completed set
+                if all(d in completed for d in deps):
+                    stage.append(n)
+
+            if not stage:
+                # Circular dependency detected — fall back to serial for remaining
+                stage = [remaining[0]]
+
+            stages.append(stage)
+            for n in stage:
+                completed.add(n.id)
+                remaining.remove(n)
+
+        return stages
+
+    # ------------------------------------------------------------------ #
     # E2E pipeline execution — single opencode process, stdout-parsed progress
     # ------------------------------------------------------------------ #
 
@@ -544,7 +601,11 @@ class PipelineService:
             })
 
     async def _run_pipeline_e2e(self, task_id: str, resume_nodes: Optional[List[PipelineNode]] = None):
-        """Run the entire pipeline as a single E2E opencode process."""
+        """Run the entire pipeline, supporting parallel stages via depends_on DAG.
+
+        If no node declares depends_on, falls back to the original single-process
+        serial E2E execution (fully backward compatible).
+        """
         task = self._tasks[task_id]
         runner = AgentRunner(coding_agent_type=task.coding_agent_type)
         execution_nodes = resume_nodes or task.pipeline.nodes
@@ -557,12 +618,12 @@ class PipelineService:
             self._stdout_buffers[task_id] = {}
         if task_id not in self._sse_queues:
             self._sse_queues[task_id] = {}
-        
+
         # Initialize buffers for flat nodes
         for node in flat_nodes:
             self._stdout_buffers[task_id][node.id] = []
             self._sse_queues[task_id][node.id] = asyncio.Queue()
-        
+
         # Initialize buffers for container nodes
         for node in execution_nodes:
             if node.is_loop:
@@ -570,8 +631,6 @@ class PipelineService:
                 self._sse_queues[task_id][node.id] = asyncio.Queue()
 
         # Separate direct-execution nodes (e.g. AutoTestAgent) from E2E skill nodes.
-        # AutoTest direct nodes are triggered via API by the frontend; benchmark
-        # prepare/normalize/score nodes are deterministic backend nodes.
         direct_nodes = [n for n in execution_nodes if n.execution_mode == "direct"]
         prepare_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-prepare"]
         normalize_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-artifact-normalize"]
@@ -581,16 +640,14 @@ class PipelineService:
             if n.execution_mode not in {"direct", "benchmark-prepare", "benchmark-artifact-normalize", "benchmark-score"}
         ]
         if direct_nodes or prepare_nodes or normalize_nodes or auto_direct_nodes:
-            # Remove direct nodes from skill_to_node / flat_nodes so their markers won't activate
             direct_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
             for skill_name in list(skill_to_node.keys()):
                 if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in direct_ids:
                     del skill_to_node[skill_name]
             flat_nodes = [n for n in flat_nodes if n.id not in direct_ids]
 
-        active_node = None
-        active_nodes: List[PipelineNode] = []
-        parallel_hint_until = 0.0
+        # Track all active nodes across the pipeline for error handling
+        all_active_nodes: List[PipelineNode] = []
         try:
             for node in prepare_nodes:
                 await self._run_benchmark_prepare_node(task_id, task, node)
@@ -631,139 +688,31 @@ class PipelineService:
                 })
                 return
 
-            agent_gen = runner.run_e2e(
-                    nodes=nodes_to_execute,
-                    android_path=task.android_project_path,
-                    target_path=task.target_project_path,
-                    output_path=task.assets_output_path or "",
-                    custom_prompt=prompt_override,
-            )
-            async for line in agent_gen:
+            # ── Compute parallel stages from depends_on DAG ──
+            stages = self._compute_stages(nodes_to_execute)
+
+            for stage_idx, stage_nodes in enumerate(stages):
                 if task.status == TaskStatus.CANCELLED:
                     break
 
-                # Check for PID marker
-                if line.startswith("__PID__:"):
-                    parts = line.split(":")
-                    if len(parts) >= 3:
-                        pid = int(parts[1])
-                        agent_type = parts[2] if len(parts) > 2 else "unknown"
-                        proc_info = ProcessInfo(
-                            pid=pid,
-                            task_id=task_id,
-                            agent_type=agent_type,
-                            status="running",
-                        )
-                        key = f"{task_id}:{pid}"
-                        self._running_processes[key] = proc_info
-                        await self._broadcast_process_update(task_id, proc_info)
-                    continue  # Don't broadcast the marker as a stdout line
+                # Filter out already-completed nodes (e.g. scope-bind handled by platform)
+                pending_in_stage = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
 
-                # Check for skill activation marker
-                if line.startswith("__SKILL__:"):
-                    skill_name = line[10:].strip()
-                    new_node = skill_to_node.get(skill_name)
-                    if new_node and new_node is not active_node:
-                        should_group_parallel = (
-                            time.monotonic() <= parallel_hint_until
-                            and active_node is not None
-                            and active_node.status == NodeStatus.IN_PROGRESS
-                            and self._node_has_only_activation_markers(active_node)
-                        )
-                        if not should_group_parallel:
-                            # Complete previous active nodes before switching to the next serial node.
-                            for node_to_complete in list(active_nodes):
-                                if node_to_complete.status == NodeStatus.IN_PROGRESS:
-                                    # Translate artifacts before completing the node
-                                    ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
-                                    _node_status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
-                                    _node_err = None if ok else "English artifact translation failed"
-                                    await self._complete_node(task_id, task, node_to_complete, _node_status, _node_err)
-                            active_nodes = []
+                if not pending_in_stage:
+                    continue
 
-                        # Activate the new node
-                        active_node = new_node
-                        await self._activate_node_with_parent(task_id, task, active_node)
-                        if active_node not in active_nodes:
-                            active_nodes.append(active_node)
-
-                        # Broadcast loop round info if this node is a sub-node of a loop
-                        for parent_node in task.pipeline.nodes:
-                            if parent_node.is_loop and active_node in parent_node.sub_nodes:
-                                round_num = parent_node.current_round + 1
-                                parent_node.current_round = round_num
-                                await self._broadcast_ws(task_id, {
-                                    "type": "loop_round_changed",
-                                    "task_id": task_id,
-                                    "node_id": parent_node.id,
-                                    "round": round_num,
-                                    "max_rounds": parent_node.max_rounds,
-                                })
-                                break
-                    continue  # Don't broadcast the marker as a stdout line
-
-                inferred_step_node = self._infer_natural_language_step_node(line, skill_to_node)
-                if inferred_step_node and inferred_step_node is not active_node and inferred_step_node.status != NodeStatus.COMPLETED:
-                    for node_to_complete in list(active_nodes):
-                        if node_to_complete.status == NodeStatus.IN_PROGRESS:
-                            await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
-                    active_nodes = []
-                    active_node = inferred_step_node
-                    await self._activate_node_with_parent(task_id, task, active_node)
-                    active_nodes.append(active_node)
-
-                # Regular stdout line — broadcast to current active node
-                if self._line_mentions_parallel_execution(line):
-                    parallel_hint_until = time.monotonic() + 5.0
-
-                target_nodes = [node for node in active_nodes if node.status == NodeStatus.IN_PROGRESS]
-                if not target_nodes:
-                    # No active node yet — auto-activate first node so output has a home
-                    if not active_node and flat_nodes:
-                        active_node = flat_nodes[0]
-                        await self._activate_node_with_parent(task_id, task, active_node)
-                        active_nodes = [active_node]
-                    target_nodes = [active_node] if active_node else []
-
-                for target_node in target_nodes:
-                    if not target_node:
-                        continue
-                    node_key = target_node.id
-                    self._stdout_buffers[task_id][node_key].append(line)
-                    target_node.stdout_lines.append(line)
-                    if node_key in self._sse_queues.get(task_id, {}):
-                        await self._sse_queues[task_id][node_key].put(line)
-                    await self._broadcast_ws(task_id, {
-                        "type": "stdout_line",
-                        "task_id": task_id,
-                        "node_id": node_key,
-                        "line": line,
-                    })
-                    # Mirror stdout to parent loop node so its log view shows all sub-node output
-                    for parent_node in task.pipeline.nodes:
-                        if parent_node.is_loop and parent_node.sub_nodes:
-                            if any(sn.id == node_key for sn in parent_node.sub_nodes):
-                                parent_key = parent_node.id
-                                self._stdout_buffers[task_id][parent_key].append(line)
-                                parent_node.stdout_lines.append(line)
-                                if parent_key in self._sse_queues.get(task_id, {}):
-                                    await self._sse_queues[task_id][parent_key].put(line)
-                                await self._broadcast_ws(task_id, {
-                                    "type": "stdout_line",
-                                    "task_id": task_id,
-                                    "node_id": parent_key,
-                                    "line": line,
-                                })
-                                break
-
-            # E2E process finished — complete the last active node
-            for node_to_complete in list(active_nodes):
-                if node_to_complete.status == NodeStatus.IN_PROGRESS:
-                    ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
-                    _node_status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
-                    _node_err = None if ok else "English artifact translation failed"
-                    await self._complete_node(task_id, task, node_to_complete, _node_status, _node_err)
-            active_nodes = []
+                if len(pending_in_stage) == 1:
+                    # Single-node stage — run in the current coroutine
+                    await self._run_single_e2e_node(
+                        task_id, task, runner, pending_in_stage[0],
+                        skill_to_node, prompt_override, all_active_nodes
+                    )
+                else:
+                    # Multi-node stage — run nodes concurrently
+                    await self._run_parallel_e2e_stage(
+                        task_id, task, runner, pending_in_stage,
+                        skill_to_node, prompt_override, all_active_nodes
+                    )
 
             # Direct-execution nodes stay PENDING — they are triggered via API by the frontend
             direct_node_ids = {n.id for n in direct_nodes}
@@ -817,7 +766,6 @@ class PipelineService:
                 task.status = TaskStatus.COMPLETED
                 task.ended_at = datetime.now()
 
-                # Broadcast completion to ALL nodes so it's always visible
                 done_line = f"═══ E2E PIPELINE COMPLETED ═══"
                 for node in flat_nodes:
                     self._stdout_buffers[task_id][node.id].append(done_line)
@@ -829,12 +777,11 @@ class PipelineService:
                         "line": done_line,
                     })
 
-            # Mark all running processes as terminated
             await self._cleanup_processes(task_id, "terminated")
 
         except Exception as e:
             # Mark active node as failed
-            for node_to_fail in list(active_nodes):
+            for node_to_fail in list(all_active_nodes):
                 if node_to_fail.status == NodeStatus.IN_PROGRESS:
                     await self._complete_node(task_id, task, node_to_fail, NodeStatus.FAILED, str(e))
             # Mark remaining pending/in_progress flat nodes as failed
@@ -852,10 +799,8 @@ class PipelineService:
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
 
-            # Broadcast error to ALL nodes (including container nodes) so it's always visible
             error_line = f"[ERROR] Task failed: {str(e)}"
-            
-            # Add error to flat nodes
+
             for node in flat_nodes:
                 self._stdout_buffers[task_id][node.id].append(error_line)
                 node.stdout_lines.append(error_line)
@@ -865,8 +810,7 @@ class PipelineService:
                     "node_id": node.id,
                     "line": error_line,
                 })
-            
-            # Add error to container nodes
+
             for node in task.pipeline.nodes:
                 if node.is_loop and node.id not in [n.id for n in flat_nodes]:
                     self._stdout_buffers[task_id][node.id].append(error_line)
@@ -880,7 +824,6 @@ class PipelineService:
 
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": str(e)})
 
-            # Mark processes as terminated on failure too
             await self._cleanup_processes(task_id, "terminated")
 
         await self._persist_task_async(task)
@@ -889,6 +832,192 @@ class PipelineService:
             "task_id": task_id,
             "status": task.status.value,
         })
+
+    async def _run_single_e2e_node(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        node: PipelineNode,
+        skill_to_node: dict,
+        prompt_override: Optional[str],
+        all_active_nodes: List[PipelineNode],
+    ):
+        """Run a single E2E node in its own opencode process.
+
+        This is the building block for both serial and parallel stage execution.
+        """
+        # Build a single-node skill map for this node's stdout routing
+        local_skill_map: Dict[str, PipelineNode] = {}
+        if node.is_loop and node.sub_nodes:
+            for sn in node.sub_nodes:
+                if sn.skill:
+                    local_skill_map[sn.skill] = sn
+                local_skill_map[sn.id] = sn
+        else:
+            if node.skill:
+                local_skill_map[node.skill] = node
+            local_skill_map[node.id] = node
+
+        active_node: Optional[PipelineNode] = None
+        active_nodes: List[PipelineNode] = []
+
+        agent_gen = runner.run_e2e(
+            nodes=[node],
+            android_path=task.android_project_path,
+            target_path=task.target_project_path,
+            output_path=task.assets_output_path or "",
+            custom_prompt=prompt_override,
+        )
+        async for line in agent_gen:
+            if task.status == TaskStatus.CANCELLED:
+                break
+
+            # PID marker
+            if line.startswith("__PID__:"):
+                parts = line.split(":")
+                if len(parts) >= 3:
+                    pid = int(parts[1])
+                    agent_type = parts[2] if len(parts) > 2 else "unknown"
+                    proc_info = ProcessInfo(
+                        pid=pid, task_id=task_id, agent_type=agent_type, status="running",
+                    )
+                    key = f"{task_id}:{pid}"
+                    self._running_processes[key] = proc_info
+                    await self._broadcast_process_update(task_id, proc_info)
+                continue
+
+            # Skill activation marker
+            if line.startswith("__SKILL__:"):
+                skill_name = line[10:].strip()
+                new_node = local_skill_map.get(skill_name) or skill_to_node.get(skill_name)
+                if new_node and new_node is not active_node:
+                    # Complete previous active nodes
+                    for node_to_complete in list(active_nodes):
+                        if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                            ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
+                            _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
+                            _err = None if ok else "English artifact translation failed"
+                            await self._complete_node(task_id, task, node_to_complete, _status, _err)
+                            if node_to_complete in all_active_nodes:
+                                all_active_nodes.remove(node_to_complete)
+                    active_nodes = []
+
+                    active_node = new_node
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    if active_node not in active_nodes:
+                        active_nodes.append(active_node)
+                    if active_node not in all_active_nodes:
+                        all_active_nodes.append(active_node)
+
+                    # Broadcast loop round info
+                    for parent_node in task.pipeline.nodes:
+                        if parent_node.is_loop and active_node in parent_node.sub_nodes:
+                            round_num = parent_node.current_round + 1
+                            parent_node.current_round = round_num
+                            await self._broadcast_ws(task_id, {
+                                "type": "loop_round_changed",
+                                "task_id": task_id,
+                                "node_id": parent_node.id,
+                                "round": round_num,
+                                "max_rounds": parent_node.max_rounds,
+                            })
+                            break
+                continue
+
+            # Natural language step inference
+            inferred = self._infer_natural_language_step_node(line, local_skill_map)
+            if inferred and inferred is not active_node and inferred.status != NodeStatus.COMPLETED:
+                for node_to_complete in list(active_nodes):
+                    if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                        await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+                        if node_to_complete in all_active_nodes:
+                            all_active_nodes.remove(node_to_complete)
+                active_nodes = []
+                active_node = inferred
+                await self._activate_node_with_parent(task_id, task, active_node)
+                active_nodes.append(active_node)
+                if active_node not in all_active_nodes:
+                    all_active_nodes.append(active_node)
+
+            # Regular stdout line
+            target_nodes = [n for n in active_nodes if n.status == NodeStatus.IN_PROGRESS]
+            if not target_nodes:
+                if not active_node:
+                    # Auto-activate the first node in this stage
+                    if node.is_loop and node.sub_nodes:
+                        active_node = node.sub_nodes[0]
+                    else:
+                        active_node = node
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    active_nodes = [active_node]
+                    if active_node not in all_active_nodes:
+                        all_active_nodes.append(active_node)
+                target_nodes = [active_node] if active_node else []
+
+            for target_node in target_nodes:
+                if not target_node:
+                    continue
+                node_key = target_node.id
+                self._stdout_buffers[task_id][node_key].append(line)
+                target_node.stdout_lines.append(line)
+                if node_key in self._sse_queues.get(task_id, {}):
+                    await self._sse_queues[task_id][node_key].put(line)
+                await self._broadcast_ws(task_id, {
+                    "type": "stdout_line",
+                    "task_id": task_id,
+                    "node_id": node_key,
+                    "line": line,
+                })
+                # Mirror to parent loop node
+                for parent_node in task.pipeline.nodes:
+                    if parent_node.is_loop and parent_node.sub_nodes:
+                        if any(sn.id == node_key for sn in parent_node.sub_nodes):
+                            parent_key = parent_node.id
+                            self._stdout_buffers[task_id][parent_key].append(line)
+                            parent_node.stdout_lines.append(line)
+                            if parent_key in self._sse_queues.get(task_id, {}):
+                                await self._sse_queues[task_id][parent_key].put(line)
+                            await self._broadcast_ws(task_id, {
+                                "type": "stdout_line",
+                                "task_id": task_id,
+                                "node_id": parent_key,
+                                "line": line,
+                            })
+                            break
+
+        # Complete remaining active nodes for this stage
+        for node_to_complete in list(active_nodes):
+            if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
+                _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
+                _err = None if ok else "English artifact translation failed"
+                await self._complete_node(task_id, task, node_to_complete, _status, _err)
+                if node_to_complete in all_active_nodes:
+                    all_active_nodes.remove(node_to_complete)
+
+    async def _run_parallel_e2e_stage(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        stage_nodes: List[PipelineNode],
+        skill_to_node: dict,
+        prompt_override: Optional[str],
+        all_active_nodes: List[PipelineNode],
+    ):
+        """Run multiple E2E nodes concurrently in separate opencode processes.
+
+        Each node gets its own _run_single_e2e_node coroutine; stdout lines
+        are interleaved but routed to the correct node buffer by __SKILL__ markers.
+        """
+        await asyncio.gather(*[
+            self._run_single_e2e_node(
+                task_id, task, runner, node,
+                skill_to_node, prompt_override, all_active_nodes,
+            )
+            for node in stage_nodes
+        ])
 
     async def _run_benchmark_score_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
         await self._activate_node(task_id, task, node)

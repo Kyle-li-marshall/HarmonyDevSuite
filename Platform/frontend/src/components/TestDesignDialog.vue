@@ -62,13 +62,15 @@ function scenarioName(s: any): string {
 }
 
 function nodeName(node: any): string {
-  if (!node?.id) return node?.name || ''
-  return t(`nodeData.${node.id}.name`, node.name || '')
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
 }
 
 function nodeDesc(node: any): string {
-  if (!node?.id) return node?.description || ''
-  return t(`nodeData.${node.id}.description`, node.description || '')
+  if (node?.description) return node.description
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.description`)
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null

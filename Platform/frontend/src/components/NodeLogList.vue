@@ -17,8 +17,9 @@ const emit = defineEmits<{
 }>()
 
 function nodeName(node: PipelineNode | null | undefined): string {
-  if (!node?.id) return node?.name || ''
-  return t(`nodeData.${node.id}.name`, node.name || '')
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
 }
 
 function getStatus(node: PipelineNode): NodeStatus {

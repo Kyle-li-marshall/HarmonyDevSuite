@@ -45,6 +45,9 @@ export interface PipelineNode {
   is_loop: boolean
   max_rounds: number
   sub_nodes: PipelineNode[]
+  depends_on: string[]
+  loop_back_to: string | null
+  loop_label: string | null
   status: NodeStatus
   started_at: string | null
   ended_at: string | null
