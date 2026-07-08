@@ -9,7 +9,7 @@ import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } f
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const groups = ref<ScenarioGroup[]>([])
@@ -278,7 +278,7 @@ function applyFeatureTreeData(data: any, sourcePath: string, modifiedTime?: stri
   const roots = Array.isArray(data?.tree) ? data.tree : Array.isArray(data) ? data : []
   const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
   if (!nodes.length) {
-    throw new Error('功能树中没有可用的节点')
+    throw new Error(t('scenarios.emptyNodes'))
   }
   featureTreeSourcePath.value = sourcePath
   featureTreeAppName.value = String(data?.app_name || '')
@@ -301,7 +301,7 @@ async function loadFeatureTree(force = false) {
     const androidPath = form.value.android_project_path?.trim()
     if (androidPath) {
       try {
-        const res = await getFeatureTreeFromProject(androidPath)
+        const res = await getFeatureTreeFromProject(androidPath, locale.value)
         applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
         return
       } catch (e: any) {
@@ -314,12 +314,12 @@ async function loadFeatureTree(force = false) {
         featureTreeModifiedTime.value = null
         featureTreeSourcePath.value = ''
         featureTreeAppName.value = ''
-        featureTreeError.value = '未找到功能树文件，可点击"自动生成"按钮创建'
+        featureTreeError.value = t('scenarios.notFoundHint')
         return
       }
     }
     // Fallback: runtime-configured source
-    const res = await getFeatureTreeSource()
+    const res = await getFeatureTreeSource(locale.value)
     applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
   } catch (e: any) {
     // Suppress the "not configured" / "not found" errors — just leave the panel empty
@@ -327,12 +327,19 @@ async function loadFeatureTree(force = false) {
     if (e.response?.status === 404 || detail.includes('not configured') || detail.includes('not found')) {
       featureTreeError.value = ''
     } else {
-      featureTreeError.value = detail || '加载功能树失败'
+      featureTreeError.value = detail || t('scenarios.loadFailed')
     }
   } finally {
     featureTreeLoading.value = false
   }
 }
+
+// Watch locale: reload feature tree when language switches (EN/ZH feature_tree.json)
+watch(locale, () => {
+  if (showFeatureTreePicker.value && form.value.android_project_path?.trim()) {
+    loadFeatureTree(true)
+  }
+})
 
 // Watch android_project_path: reload feature tree when the path changes (for incremental-android-to-kmp scenario)
 watch(() => form.value.android_project_path, (newPath) => {
@@ -362,9 +369,9 @@ async function onFeatureTreeFileChange(event: Event) {
     const text = await file.text()
     const data = JSON.parse(text)
     applyFeatureTreeData(data, `imported:${file.name}`, null)
-    ElMessage.success(`已导入 ${file.name}`)
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
   } catch (e: any) {
-    featureTreeError.value = e?.message || '导入功能树失败'
+    featureTreeError.value = e?.message || t('scenarios.importFailed')
     ElMessage.error(featureTreeError.value)
   }
 }
@@ -457,17 +464,17 @@ function stopFeatureTreePolling() {
 
 async function loadFeatureTreeFromTask(taskId: string) {
   try {
-    const res = await getTaskArtifact(taskId, 'feature_tree')
+    const res = await getTaskArtifact(taskId, 'feature_tree', locale.value)
     applyFeatureTreeData(res.data.data || {}, res.data.file_path, null)
-    ElMessage.success('功能树已自动加载')
+    ElMessage.success(t('scenarios.autoLoaded'))
   } catch (e: any) {
     // Fallback: search the latest feature_tree.json under the android project path
     try {
       await loadFeatureTree(true)
       if (featureTreeNodes.value.length) {
-        ElMessage.success('功能树已自动加载')
+        ElMessage.success(t('scenarios.autoLoaded'))
       } else {
-        ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')
+        ElMessage.warning(t('scenarios.notGeneratedYet'))
       }
     } catch {
       ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')

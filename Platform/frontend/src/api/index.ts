@@ -34,12 +34,12 @@ export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
 export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pageSize: number) =>
   api.get(`/tasks/${taskId}/stdout/${nodeId}`, { params: { page, page_size: pageSize } })
-export const getTaskArtifact = (taskId: string, artifactType: string) =>
-  api.get(`/tasks/${taskId}/artifacts/${artifactType}`)
-export const getFeatureTreeSource = () =>
-  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-source')
-export const getFeatureTreeFromProject = (androidPath: string) =>
-  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-from-project', { params: { android_path: androidPath } })
+export const getTaskArtifact = (taskId: string, artifactType: string, lang?: string) =>
+  api.get(`/tasks/${taskId}/artifacts/${artifactType}`, { params: lang ? { lang } : {} })
+export const getFeatureTreeSource = (lang?: string) =>
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-source', { params: lang ? { lang } : {} })
+export const getFeatureTreeFromProject = (androidPath: string, lang?: string) =>
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-from-project', { params: { android_path: androidPath, ...(lang ? { lang } : {}) } })
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)

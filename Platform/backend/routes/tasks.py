@@ -336,14 +336,26 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
 
 
 @router.get("/feature-tree-source")
-async def get_feature_tree_source():
-    """Return the configured feature tree used by the KMP incremental scope picker."""
+async def get_feature_tree_source(
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+):
+    """Return the configured feature tree used by the KMP incremental scope picker.
+
+    When lang='en', tries feature_tree_en.json in the same directory first; falls back to feature_tree.json.
+    """
     source_path = str((get_platform_config().get("feature_tree") or {}).get("source_path") or "").strip()
     if not source_path:
         raise HTTPException(status_code=404, detail="Feature tree source path is not configured")
     feature_tree_source_path = Path(source_path)
     if not feature_tree_source_path.is_file():
         raise HTTPException(status_code=404, detail=f"Feature tree not found: {feature_tree_source_path}")
+
+    # When English is requested, try feature_tree_en.json in the same directory first
+    if lang == "en":
+        en_path = feature_tree_source_path.parent / "feature_tree_en.json"
+        if en_path.is_file():
+            feature_tree_source_path = en_path
+
     try:
         data = json.loads(feature_tree_source_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
@@ -367,10 +379,14 @@ def _get_file_modified_time(path: Path) -> str | None:
 
 
 @router.get("/feature-tree-from-project")
-async def get_feature_tree_from_project(android_path: str = Query(..., description="Absolute path to the Android project")):
-    """Search the latest feature_tree.json under <android_path>/test_pipeline_outputs.
+async def get_feature_tree_from_project(
+    android_path: str = Query(..., description="Absolute path to the Android project"),
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+):
+    """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
 
-    Recursively finds all feature_tree.json files, picks the most recently modified one,
+    When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
+    Recursively finds all matching files, picks the most recently modified one,
     and returns its parsed content along with source path and modification time.
     """
     import glob
@@ -386,16 +402,24 @@ async def get_feature_tree_from_project(android_path: str = Query(..., descripti
     if not search_root.is_dir():
         raise HTTPException(status_code=404, detail=f"test_pipeline_outputs directory not found under: {android_path}")
 
-    pattern = str(search_root / "**" / "feature_tree.json")
-    matches = glob.glob(pattern, recursive=True)
-    # Filter out irrelevant directories
-    matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
-    if not matches:
+    # Determine preferred filename based on lang, with fallback
+    if lang == "en":
+        preferred_names = ["feature_tree_en.json", "feature_tree.json"]
+    else:
+        preferred_names = ["feature_tree.json"]
+
+    latest_path = None
+    for fname in preferred_names:
+        pattern = str(search_root / "**" / fname)
+        matches = glob.glob(pattern, recursive=True)
+        matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
+        if matches:
+            latest_path = Path(max(matches, key=lambda f: os.path.getmtime(f)))
+            break
+
+    if not latest_path:
         raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
 
-    # Pick the most recently modified file
-    latest = max(matches, key=lambda f: os.path.getmtime(f))
-    latest_path = Path(latest)
     try:
         data = json.loads(latest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
@@ -608,13 +632,21 @@ async def kill_process(task_id: str, ps: PipelineService = Depends(get_pipeline_
 
 
 @router.get("/{task_id}/artifacts/{artifact_type}")
-async def get_task_artifact(task_id: str, artifact_type: str, ps: PipelineService = Depends(get_pipeline_service)):
+async def get_task_artifact(
+    task_id: str,
+    artifact_type: str,
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     """Fetch generated artifacts (feature_tree or test_intents) for a task.
 
     Searches multiple candidate paths and also does a recursive search
     under the target project to find the file, so artifacts generated
     by any scenario (standalone or embedded in a larger pipeline) are
     always bound to the task.
+
+    When lang='en' and artifact_type='feature_tree', tries feature_tree_en.json first;
+    falls back to feature_tree.json.
     """
     import json
     import os
@@ -629,10 +661,14 @@ async def get_task_artifact(task_id: str, artifact_type: str, ps: PipelineServic
         raise HTTPException(status_code=404, detail="Target project path not found")
 
     # Candidate file names for each artifact type
-    artifact_filenames = {
-        "feature_tree": ["feature_tree.json"],
-        "test_intents": ["test_intents.json"],
-    }
+    # When lang='en', prefer the English variant of feature_tree; fallback to Chinese
+    if artifact_type == "feature_tree" and lang == "en":
+        artifact_filenames = {"feature_tree": ["feature_tree_en.json", "feature_tree.json"]}
+    else:
+        artifact_filenames = {
+            "feature_tree": ["feature_tree.json"],
+            "test_intents": ["test_intents.json"],
+        }
     filenames = artifact_filenames.get(artifact_type)
     if not filenames:
         raise HTTPException(status_code=404, detail=f"Unknown artifact type: {artifact_type}")
