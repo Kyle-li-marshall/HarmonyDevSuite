@@ -305,11 +305,24 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         if private_visual_dir and private_visual_dir.exists()
         else (shared_visual_dir, "UI visual alignment artifact")
     ]
+    private_loop_dir = (
+        task_output_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
+        if task_output_root
+        else None
+    )
+    shared_loop_dir = target_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
+    migrate_validate_loop_dirs = [
+        (private_loop_dir, "Migrate/validate loop artifact")
+        if private_loop_dir and private_loop_dir.exists()
+        else (shared_loop_dir, "Migrate/validate loop artifact")
+    ]
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs,
         "phase2-migrate": visual_alignment_dirs,
-        "incremental-migrate": visual_alignment_dirs,
+        "incremental-migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
+        "validate": migrate_validate_loop_dirs,
+        "phase3-validate": migrate_validate_loop_dirs,
     }
 
 

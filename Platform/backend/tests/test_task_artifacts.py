@@ -89,6 +89,62 @@ class TaskArtifactTests(unittest.TestCase):
         self.assertIn("test_pipeline_outputs/task-a/.a2c/kmp-migration/reports/validation-report.md", artifact_paths)
         self.assertNotIn(".a2c/kmp-migration/reports/validation-report.md", artifact_paths)
 
+    def test_migrate_validate_loop_artifacts_are_exposed_on_existing_nodes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            loop_root = (
+                target_root
+                / "test_pipeline_outputs"
+                / "task-a"
+                / ".a2c"
+                / "kmp-migration"
+                / "loops"
+                / "migrate-validate"
+            )
+            round_1 = loop_root / "round-1"
+            round_2 = loop_root / "round-2"
+            round_1.mkdir(parents=True)
+            round_2.mkdir(parents=True)
+            (round_1 / "validation_gap_report.json").write_text('{"verdict":"NEEDS_MIGRATION_FIX"}', encoding="utf-8")
+            (round_1 / "validation_report.json").write_text('{"status":"partial"}', encoding="utf-8")
+            (round_2 / "migration_fix_request.json").write_text('{"round":2}', encoding="utf-8")
+            (round_2 / "migration_fix_report.json").write_text('{"fixedIssues":[]}', encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-a",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(id="incremental-migrate", name="增量迁移实现", description=""),
+                        PipelineNode(id="validate", name="代码验证", description=""),
+                    ]
+                ),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(target_root / "test_pipeline_outputs" / "task-a"),
+                started_at=datetime.now(),
+            )
+
+            artifacts = _build_task_artifacts(task)["artifacts"]
+
+        migrate_paths = {artifact["path"] for artifact in artifacts["incremental-migrate"]}
+        validate_paths = {artifact["path"] for artifact in artifacts["validate"]}
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_request.json",
+            migrate_paths,
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_report.json",
+            migrate_paths,
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-1/validation_gap_report.json",
+            validate_paths,
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-1/validation_report.json",
+            validate_paths,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
