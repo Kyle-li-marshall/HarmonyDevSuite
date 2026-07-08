@@ -60,6 +60,12 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'task_failed') {
         taskStatus.value = 'failed'
+        // Clear stale in_progress node statuses on failure too
+        for (const id of Object.keys(nodeStatuses.value)) {
+          if (nodeStatuses.value[id] === 'in_progress') {
+            nodeStatuses.value[id] = 'failed'
+          }
+        }
       }
       if (msg.type === 'node_status_changed' && msg.node_id && msg.status) {
         nodeStatuses.value[msg.node_id] = msg.status
@@ -76,6 +82,13 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'task_cancelled') {
         taskStatus.value = 'cancelled'
+        // Clear any stale in_progress node statuses so the UI matches the backend
+        // (backend marks in_progress/pending nodes as failed on cancel)
+        for (const id of Object.keys(nodeStatuses.value)) {
+          if (nodeStatuses.value[id] === 'in_progress' || nodeStatuses.value[id] === 'pending') {
+            nodeStatuses.value[id] = 'failed'
+          }
+        }
       }
       if (msg.type === 'process_update' && msg.pid) {
         const procInfo: ProcessInfo = {
