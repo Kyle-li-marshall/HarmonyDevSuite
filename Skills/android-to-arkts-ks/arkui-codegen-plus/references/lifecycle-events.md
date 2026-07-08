@@ -52,14 +52,16 @@ struct Page {
 
 受状态机约束，避免旧版aboutToAppear/aboutToDisappear误触发问题。
 
-| 装饰器 | 说明 | 对应V1 |
-|--------|------|--------|
-| @ComponentInit | 组件即将构造完毕，注册监听/修改变量 | 无 |
-| @ComponentAppear | build前，组件即将出现 | aboutToAppear |
-| @ComponentBuilt | 首次build完成后 | onDidBuild |
-| @ComponentDisappear | 销毁前 | aboutToDisappear |
-| @ComponentReuse | @Reusable组件从缓存复用时 | aboutToReuse |
-| @ComponentRecycle | @Reusable组件回收时 | aboutToRecycle |
+| 装饰器 | 起始API | 说明 | 对应V1 |
+|--------|---------|------|--------|
+| @ComponentInit | 23 | 组件即将构造完毕，注册监听/修改变量 | 无 |
+| @ComponentAppear | 23 | build前，组件即将出现 | aboutToAppear |
+| @ComponentBuilt | 23 | 首次build完成后 | onDidBuild |
+| @ComponentDisappear | 23 | 销毁前 | aboutToDisappear |
+| @ComponentReuse | 23 | @Reusable组件从缓存复用时 | aboutToReuse |
+| @ComponentRecycle | 23 | @Reusable组件回收时 | aboutToRecycle |
+| @ComponentActive | 26 | 组件从非激活→激活状态 | 无 |
+| @ComponentInactive | 26 | 组件从激活→非激活状态 | 无 |
 
 ```typescript
 import { ComponentInit, ComponentAppear, ComponentBuilt, ComponentDisappear } from '@kit.ArkUI';
@@ -76,6 +78,26 @@ struct MyComponent {
 **创建流程：@ComponentInit → @ComponentAppear → build → @ComponentBuilt**
 
 **关键区别：@ComponentDisappear不会误调用@ComponentAppear（旧版aboutToDisappear可能误调用aboutToAppear）。**
+
+### @ComponentActive / @ComponentInactive（API 26+）
+
+监听组件激活/非激活状态变化，**不受状态机约束**，独立于状态机工作。激活/非激活不等于可见性。
+
+- **@ComponentActive**：组件从非激活→激活（应用切回前台、页面重新显示、Tab切换到此页、LazyForEach/Repeat项进入可视区等）
+- **@ComponentInactive**：组件从激活→非激活（应用退后台、页面隐藏、Tab切走、LazyForEach/Repeat项离开可视区等）
+- 组件创建后默认为激活状态，不会触发@ComponentActive
+- 支持场景：组件回收复用、Router页面、Tabs、LazyForEach、Repeat、Swiper、Navigation、BuilderNode、Scroll+ForEach（ForEach全量构建，子组件初始均为激活，滚动不触发）
+- 常配合 `@Component({ freezeWhenInactive: true })` 实现非激活组件冻结，减少刷新开销
+
+```typescript
+import { ComponentActive, ComponentInactive } from '@kit.ArkUI';
+
+@Component({ freezeWhenInactive: true })
+struct FreezeChild {
+  @ComponentActive myActive() { /* 进入激活，恢复刷新 */ }
+  @ComponentInactive myInactive() { /* 进入非激活，暂停耗时操作 */ }
+}
+```
 
 ### @Reusable组件复用生命周期
 
