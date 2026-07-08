@@ -11,7 +11,6 @@ Pipeline 层，负责路由和调度。意图生成按以下步骤执行：
 - **第二步**：逐 L1 域派发 `feature-intent-generator`，生成 JSON 格式意图——自动完成
 - **第三步**：合并 JSON + 全局检查——自动完成
 - **第四步**：自动执行验证——自动完成
-- **第五步**：翻译英文产物——test_intents.json → test_intents_en.json
 
 所有产物保存在 `<输出目录>/source_analysis/` 目录中。
 
@@ -240,42 +239,6 @@ fi
 脚本自动完成：读取所有 `<domain>_verified_intents.json` → 按域匹配替换 test_intents.json 中对应 intents → 重新计算 statistics → 写回。
 
 验证完成后，流程结束。
-
-### 第五步. 翻译英文产物
-
-⛔ **必须执行**：第四步验证完成后，必须继续执行本阶段。不可跳过。
-
-查找 test_intents.json 的实际位置（可能在 `<输出目录>/source_analysis/` 或 `<输出目录>/testcase_design/`），调用翻译脚本将所有自然语言字段（steps、feature_path、domain、description、reason）翻译为英文，输出 `test_intents_en.json` 到同目录。
-
-```bash
-ENTRY="Skills/android-analysis/testcase-gen/scripts/translate_intents"
-# 查找 test_intents.json 的实际位置
-INTENTS_FILE=""
-for d in "<输出目录>/source_analysis" "<输出目录>/testcase_design"; do
-    if [ -f "$d/test_intents.json" ]; then
-        INTENTS_FILE="$d/test_intents.json"
-        break
-    fi
-done
-if [ -z "$INTENTS_FILE" ]; then
-    echo "WARNING - test_intents.json not found, skipping translation"
-else
-    OUT_DIR=$(dirname "$INTENTS_FILE")
-    if [ -f "${ENTRY}.exe" ]; then
-        "${ENTRY}.exe" "$INTENTS_FILE" "$OUT_DIR"
-    elif [ -x "${ENTRY}" ]; then
-        "${ENTRY}" "$INTENTS_FILE" "$OUT_DIR"
-    else
-        "${_PY}" "${ENTRY}.py" "$INTENTS_FILE" "$OUT_DIR"
-    fi
-fi
-```
-
-脚本自动完成：读取 test_intents.json → 收集所有自然语言字段 → 分批调用 LLM API 翻译 → 输出 test_intents_en.json（同目录）。
-
-**⚠️ 第五步完成性检查**：
-- `test_intents_en.json` 存在且非空
-- 任一检查失败 → 输出警告，但不阻塞流程结束
 
 ---
 

@@ -770,9 +770,6 @@ class PipelineService:
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
 
-            # ── Post-agent translation: ensure English artifacts exist ──
-            await self._ensure_english_artifacts(task_id, task, flat_nodes)
-
             await self._enforce_benchmark_artifact_gate(task_id, task, nodes_to_execute)
 
             if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
@@ -872,6 +869,12 @@ class PipelineService:
 
             # Mark processes as terminated on failure too
             await self._cleanup_processes(task_id, "terminated")
+
+        # ── Post-agent translation: ensure English artifacts exist (always runs) ──
+        try:
+            await self._ensure_english_artifacts(task_id, task, flat_nodes)
+        except Exception as trans_err:
+            print(f"[WARNING] Post-agent translation failed for {task_id}: {trans_err}")
 
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {
@@ -1136,7 +1139,25 @@ class PipelineService:
         # --- 1. Translate feature_tree.json → feature_tree_en.json ---
         ft_json = os.path.join(source_analysis_dir, "feature_tree.json")
         ft_en = os.path.join(source_analysis_dir, "feature_tree_en.json")
-        if os.path.isfile(ft_json) and not os.path.isfile(ft_en):
+        need_ft_translation = True
+        # Check if feature_tree_en.json already exists AND is actually translated
+        if os.path.isfile(ft_en) and os.path.isfile(ft_json):
+            try:
+                with open(ft_en, "r", encoding="utf-8") as f:
+                    en_data = json.load(f)
+                with open(ft_json, "r", encoding="utf-8") as f:
+                    zh_data = json.load(f)
+                # Compare first tree node name -- if identical, it's an untranslated placeholder
+                zh_tree = zh_data.get("tree", [])
+                en_tree = en_data.get("tree", [])
+                if zh_tree and en_tree and zh_tree[0].get("name") != en_tree[0].get("name"):
+                    need_ft_translation = False  # Already translated
+            except Exception:
+                pass
+        if os.path.isfile(ft_json) and need_ft_translation:
+            # Remove placeholder if exists
+            if os.path.isfile(ft_en):
+                os.remove(ft_en)
             script = os.path.join(skills_dir, "feature-checklist-gen", "scripts", "translate_tree.py")
             if os.path.isfile(script):
                 log_node_id = fc_node.id if fc_node else nodes[0].id if nodes else "default"
@@ -1179,7 +1200,25 @@ class PipelineService:
                 break
         if ti_json:
             ti_en = os.path.join(ti_out_dir, "test_intents_en.json")
-            if not os.path.isfile(ti_en):
+            need_ti_translation = True
+            # Check if test_intents_en.json already exists AND is actually translated
+            if os.path.isfile(ti_en):
+                try:
+                    with open(ti_en, "r", encoding="utf-8") as f:
+                        en_data = json.load(f)
+                    with open(ti_json, "r", encoding="utf-8") as f:
+                        zh_data = json.load(f)
+                    # Compare first intent steps -- if identical, it's an untranslated placeholder
+                    zh_indep = zh_data.get("independent_intents", [])
+                    en_indep = en_data.get("independent_intents", [])
+                    if zh_indep and en_indep and zh_indep[0].get("steps") != en_indep[0].get("steps"):
+                        need_ti_translation = False  # Already translated
+                except Exception:
+                    pass
+            if need_ti_translation:
+                # Remove placeholder if exists
+                if os.path.isfile(ti_en):
+                    os.remove(ti_en)
                 script = os.path.join(skills_dir, "testcase-gen", "scripts", "translate_intents.py")
                 if os.path.isfile(script):
                     log_node_id = tc_node.id if tc_node else (fc_node.id if fc_node else nodes[0].id if nodes else "default")

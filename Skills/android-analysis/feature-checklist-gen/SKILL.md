@@ -12,7 +12,6 @@ Pipeline 层，负责从 Android 源码逆向生成功能清单。按以下阶�
 - **阶段 0d**：Phase 4——按域并行深度提取 L5-L6 功能点
 - **阶段 0e**：Phase 5——机械装配 + 层级验证
 - **阶段 0f**：转换功能清单——feature_tree.json → feature_checklist.md + Excel
-- **阶段 0g**：翻译英文产物——feature_tree.json → feature_tree_en.json
 
 所有产物保存在 `<输出目录>/source_analysis/` 目录中。
 
@@ -391,37 +390,13 @@ fi
 - `feature_checklist.xlsx` 存在
 - 任一检查失败 → 终止，输出错误信息
 
-### 0g. 翻译英文产物
-
-⛔ **必须执行**：0f 完成性检查通过后，必须继续执行本阶段。
-
-读取 `<输出目录>/source_analysis/feature_tree.json`，调用翻译脚本将所有功能名称翻译为英文，输出 `<输出目录>/source_analysis/feature_tree_en.json`。
-
-```bash
-ENTRY="Skills/android-analysis/feature-checklist-gen/scripts/translate_tree"
-if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
-elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
-else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
-fi
-```
-
-脚本自动完成：读取 feature_tree.json → 收集所有 name 字段 → 分批调用 LLM API 翻译 → 输出 feature_tree_en.json（同目录）。
-
-**⚠️ 0g 完成性检查**（必须通过才算功能清单生成完成）：
-- `feature_tree_en.json` 存在且非空
-- 任一检查失败 → 输出警告，但不阻塞流程结束
-
 ---
 
 ## 输出产物
 
 | 文件 | 说明 |
 |------|------|
-| `<输出目录>/source_analysis/feature_tree.json` | 完整功能树（JSON，中文） |
-| `<输出目录>/source_analysis/feature_tree_en.json` | 完整功能树（JSON，英文） |
+| `<输出目录>/source_analysis/feature_tree.json` | 完整功能树（JSON） |
 | `<输出目录>/source_analysis/feature_checklist.md` | Markdown 功能清单 |
 | `<输出目录>/source_analysis/<app_name>_feature_checklist.xlsx` | Excel 功能清单 |
 | `<输出目录>/source_analysis/functional_registry.json` | 功能注册表（中间产物） |
