@@ -8,11 +8,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
 from services.agent_status_service import AgentStatusService
 from services.environment_config_service import get_config_paths, get_platform_config
+
+
+@dataclass(frozen=True)
+class AgentWorkspace:
+    execution_dir: str
+    android_path: str
+    target_path: str
 
 
 class AgentRunner:
@@ -1142,6 +1150,46 @@ class AgentRunner:
         return str(common)
 
     @staticmethod
+    def _prepare_agent_workspace(android_path: str, target_path: str, output_path: str) -> AgentWorkspace:
+        """Create a task-private execution workspace with source/target aliases.
+
+        Running agents from the broad common parent (for example `/Users/bytedance`)
+        lets them read both projects, but it also makes accidental global scans
+        expensive and can trigger non-interactive permission asks. A task workspace
+        keeps `--dir` narrow while still exposing both projects through symlinks.
+        """
+        if not output_path:
+            execution_dir = AgentRunner._agent_execution_dir(android_path, target_path)
+            return AgentWorkspace(execution_dir=execution_dir, android_path=android_path, target_path=target_path)
+
+        workspace_root = Path(output_path).expanduser() / "agent_workspace"
+        workspace_root.mkdir(parents=True, exist_ok=True)
+
+        aliases = {
+            "android_source": Path(android_path).expanduser(),
+            "target_project": Path(target_path).expanduser(),
+        }
+        for alias_name, real_path in aliases.items():
+            alias_path = workspace_root / alias_name
+            if alias_path.is_symlink() or alias_path.exists():
+                try:
+                    if alias_path.resolve() == real_path.resolve():
+                        continue
+                except Exception:
+                    pass
+                if alias_path.is_dir() and not alias_path.is_symlink():
+                    shutil.rmtree(alias_path)
+                else:
+                    alias_path.unlink()
+            os.symlink(real_path, alias_path, target_is_directory=True)
+
+        return AgentWorkspace(
+            execution_dir=str(workspace_root),
+            android_path=str(workspace_root / "android_source"),
+            target_path=str(workspace_root / "target_project"),
+        )
+
+    @staticmethod
     def _flatten_nodes(nodes: list) -> list:
         flat_nodes = []
         for node in nodes:
@@ -1296,6 +1344,18 @@ class AgentRunner:
         if output_path:
             prompt_parts.append(f"Output directory: {output_path}")
         prompt_parts.append("")
+
+        if execution_dir and Path(execution_dir).name == "agent_workspace":
+            prompt_parts.append("TASK WORKSPACE BOUNDARY:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append(f"Current execution directory: {execution_dir}")
+            prompt_parts.append("Use these workspace-relative project aliases instead of discovering paths:")
+            prompt_parts.append("- Android source alias: ./android_source")
+            prompt_parts.append("- Target project alias: ./target_project")
+            prompt_parts.append("Do not run glob/find/search from `/`, `/Users`, or `/Users/bytedance`.")
+            prompt_parts.append("Do not run broad patterns like `**/scope_binding.json`; use the explicit task paths in this prompt.")
+            prompt_parts.append("Do not ask for external-directory permission; this task is non-interactive.")
+            prompt_parts.append("")
 
         if skill_names:
             prompt_parts.append("PROJECT-LOCAL SKILL RESOLUTION:")
@@ -2081,6 +2141,57 @@ class AgentRunner:
 
         return '\n'.join(fixed_lines)
 
+    @staticmethod
+    def _replace_project_path_preserving_output(
+        prompt: str,
+        old_path: str,
+        new_path: str,
+        output_path: str,
+    ) -> str:
+        if not old_path or not new_path or old_path == new_path:
+            return prompt
+
+        sentinel = "__SUITE_TASK_OUTPUT_ROOT__"
+        protected = prompt
+        if output_path:
+            protected = protected.replace(output_path, sentinel)
+        protected = protected.replace(old_path, new_path)
+        if output_path:
+            protected = protected.replace(sentinel, output_path)
+        return protected
+
+    @classmethod
+    def _apply_workspace_aliases_to_prompt(
+        cls,
+        prompt: str,
+        android_path: str,
+        effective_android_path: str,
+        target_path: str,
+        workspace: AgentWorkspace,
+        output_path: str,
+    ) -> str:
+        fixed = prompt
+        fixed = cls._replace_project_path_preserving_output(
+            fixed,
+            target_path,
+            workspace.target_path,
+            output_path,
+        )
+        fixed = cls._replace_project_path_preserving_output(
+            fixed,
+            effective_android_path,
+            workspace.android_path,
+            output_path,
+        )
+        if android_path != effective_android_path:
+            fixed = cls._replace_project_path_preserving_output(
+                fixed,
+                android_path,
+                workspace.android_path,
+                output_path,
+            )
+        return fixed
+
     async def run_e2e(self, nodes: list, android_path: str, target_path: str, output_path: str, custom_prompt: Optional[str] = None):
         """Run full E2E pipeline as a single opencode process."""
         available, agent_path = self._agent_available()
@@ -2123,15 +2234,27 @@ class AgentRunner:
                 reference_mirror_message = f"reference screenshot mirror failed, using original path: {type(e).__name__}: {e}"
                 effective_android_path = android_path
 
-        execution_dir = target_path if is_ui_visual_align and effective_android_path != android_path else self._agent_execution_dir(effective_android_path, target_path)
+        if is_ui_visual_align and effective_android_path != android_path:
+            agent_workspace = AgentWorkspace(
+                execution_dir=target_path,
+                android_path=effective_android_path,
+                target_path=target_path,
+            )
+        else:
+            agent_workspace = self._prepare_agent_workspace(effective_android_path, target_path, output_path)
+        execution_dir = agent_workspace.execution_dir
         yield f"[{ts()}] ═══ E2E PIPELINE START ═══"
         yield f"[{ts()}] Agent: {self.coding_agent_type.value}"
         yield f"[{ts()}] Agent path: {agent_path}"
         yield f"[{ts()}] Agent execution dir: {execution_dir}"
         yield f"[{ts()}] Android: {effective_android_path}"
+        if agent_workspace.android_path != effective_android_path:
+            yield f"[{ts()}] Android workspace alias: {agent_workspace.android_path}"
         if reference_mirror_message:
             yield f"[{ts()}] {reference_mirror_message}"
         yield f"[{ts()}] Target: {target_path}"
+        if agent_workspace.target_path != target_path:
+            yield f"[{ts()}] Target workspace alias: {agent_workspace.target_path}"
         yield f"[{ts()}] Output: {output_path}"
 
         # Clean up old artifacts in the target project that could confuse the LLM
@@ -2225,8 +2348,8 @@ class AgentRunner:
         prompt = await asyncio.to_thread(
             self.build_e2e_prompt,
             agent_nodes,
-            effective_android_path,
-            target_path,
+            agent_workspace.android_path,
+            agent_workspace.target_path,
             output_path,
             execution_dir,
         )
@@ -2235,8 +2358,14 @@ class AgentRunner:
         if custom_prompt and custom_prompt.strip() != prompt.strip():
             yield f"[{ts()}] User-edited prompt detected, applying it to the runtime prompt"
             prompt = self._apply_custom_prompt(prompt, custom_prompt, output_path)
-            if effective_android_path != android_path:
-                prompt = prompt.replace(android_path, effective_android_path)
+            prompt = self._apply_workspace_aliases_to_prompt(
+                prompt,
+                android_path,
+                effective_android_path,
+                target_path,
+                agent_workspace,
+                output_path,
+            )
 
         yield ""
 

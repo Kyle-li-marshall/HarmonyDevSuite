@@ -135,6 +135,80 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
         self.assertIn("migration_fix_report.json", prompt)
         self.assertIn("Do not expand scope beyond", prompt)
 
+    def test_agent_workspace_is_task_private_with_project_aliases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android_root = root / "NewPipe"
+            target_root = root / "newpipe-kmp"
+            output_root = target_root / "test_pipeline_outputs" / "task-a"
+            android_root.mkdir()
+            target_root.mkdir()
+
+            workspace = AgentRunner()._prepare_agent_workspace(
+                str(android_root),
+                str(target_root),
+                str(output_root),
+            )
+
+            workspace_root = output_root / "agent_workspace"
+            self.assertEqual(str(workspace_root), workspace.execution_dir)
+            self.assertEqual(str(workspace_root / "android_source"), workspace.android_path)
+            self.assertEqual(str(workspace_root / "target_project"), workspace.target_path)
+            self.assertEqual(android_root.resolve(), (workspace_root / "android_source").resolve())
+            self.assertEqual(target_root.resolve(), (workspace_root / "target_project").resolve())
+
+    def test_kmp_prompt_forbids_global_scans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target" / "test_pipeline_outputs" / "task-a"
+            workspace_root = output_root / "agent_workspace"
+            prompt = AgentRunner().build_e2e_prompt(
+                [PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")],
+                str(workspace_root / "android_source"),
+                str(workspace_root / "target_project"),
+                str(output_root),
+                str(workspace_root),
+            )
+
+        self.assertIn("TASK WORKSPACE BOUNDARY", prompt)
+        self.assertIn("Do not run glob/find/search from `/`, `/Users`, or `/Users/bytedance`", prompt)
+        self.assertIn("./android_source", prompt)
+        self.assertIn("./target_project", prompt)
+
+    def test_workspace_alias_replacement_preserves_task_output_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android_root = root / "NewPipe"
+            target_root = root / "newpipe-kmp"
+            output_root = target_root / "test_pipeline_outputs" / "task-a"
+            workspace_root = output_root / "agent_workspace"
+            workspace = AgentRunner()._prepare_agent_workspace(
+                str(android_root),
+                str(target_root),
+                str(output_root),
+            )
+            prompt = (
+                f"Android source project: {android_root}\n"
+                f"Target project: {target_root}\n"
+                f"Output directory: {output_root}\n"
+                f"Canonical KMP artifact root: {output_root}/.a2c/kmp-migration\n"
+            )
+
+            fixed = AgentRunner._apply_workspace_aliases_to_prompt(
+                prompt,
+                str(android_root),
+                str(android_root),
+                str(target_root),
+                workspace,
+                str(output_root),
+            )
+
+        self.assertIn(f"Android source project: {workspace_root}/android_source", fixed)
+        self.assertIn(f"Target project: {workspace_root}/target_project", fixed)
+        self.assertIn(f"Output directory: {output_root}", fixed)
+        self.assertIn(f"Canonical KMP artifact root: {output_root}/.a2c/kmp-migration", fixed)
+        self.assertNotIn(f"{workspace_root}/target_project/test_pipeline_outputs", fixed)
+
 
 if __name__ == "__main__":
     unittest.main()
