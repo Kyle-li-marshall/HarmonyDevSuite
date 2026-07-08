@@ -36,8 +36,35 @@ onMounted(() => {
 onActivated(() => { loadData() })
 onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
+// Disabled scenario ids — keep in sync with ScenarioSelectView.vue
+const disabledScenarioIds = new Set([
+  'full-migration-android-to-arkts',
+  'kmp-ui-visual-align-debug',
+  'eval-functional-completeness',
+  'eval-ui-fidelity',
+  'eval-quality',
+  'incremental-android-to-arkts',
+  'incremental-feature-kmp',
+  'incremental-feature-arkts',
+  'd2c-figma-to-composeui',
+  'd2c-figma-to-arkui',
+  'e2e-test-execution',
+  'android-to-kmp-e2e',
+  'dfx-crash',
+  'dfx-freeze',
+  'dfx-oom',
+  'mixed',
+])
+
+function isScenarioDisabled(s: any): boolean {
+  return disabledScenarioIds.has(s.id)
+}
+
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
-function goToScenario(id: string) { router.push({ name: 'scenarios', query: { select: id } }) }
+function goToScenario(s: any) {
+  if (isScenarioDisabled(s)) return
+  router.push({ name: 'scenarios', query: { select: s.id } })
+}
 
 function formatDuration(seconds: number | null): string {
   if (!seconds) return '-'
@@ -137,8 +164,8 @@ function taskScenarioName(task: TaskSummary): string {
         <div class="grid grid-cols-4 gap-3">
           <div
             v-for="s in g.scenarios" :key="s.id"
-            @click="goToScenario(s.id)"
-            class="group relative rounded-lg cursor-pointer transition-all duration-200 border bg-white border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)] overflow-visible"
+            @click="goToScenario(s)"
+            :class="['group relative rounded-lg transition-all duration-200 border bg-white overflow-visible', isScenarioDisabled(s) ? 'opacity-40 cursor-not-allowed border-[var(--border-card)]' : 'cursor-pointer border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)]']"
           >
             <div class="p-3 flex items-center gap-3">
               <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">

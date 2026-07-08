@@ -609,6 +609,7 @@ class PipelineService:
                     "task_id": task_id,
                     "status": task.status.value,
                 })
+                await self._ensure_english_artifacts(task_id, task, flat_nodes)
                 return
 
             if not nodes_to_execute and direct_nodes:
@@ -624,6 +625,7 @@ class PipelineService:
                     "task_id": task_id,
                     "status": task.status.value,
                 })
+                await self._ensure_english_artifacts(task_id, task, flat_nodes)
                 return
 
             async for line in runner.run_e2e(
@@ -774,6 +776,7 @@ class PipelineService:
 
             if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
                 await self._cleanup_processes(task_id, "terminated")
+                await self._ensure_english_artifacts(task_id, task, flat_nodes)
                 return
 
             for node in normalize_nodes:
@@ -798,6 +801,7 @@ class PipelineService:
                     "task_id": task_id,
                     "status": task.status.value,
                 })
+                await self._ensure_english_artifacts(task_id, task, flat_nodes)
                 return
 
             if task.status == TaskStatus.RUNNING:

@@ -601,7 +601,32 @@ onMounted(async () => {
   finally { loading.value = false }
 })
 
+// Disabled scenario ids — these cards are not clickable
+const disabledScenarioIds = new Set([
+  'full-migration-android-to-arkts',
+  'kmp-ui-visual-align-debug',
+  'eval-functional-completeness',
+  'eval-ui-fidelity',
+  'eval-quality',
+  'incremental-android-to-arkts',
+  'incremental-feature-kmp',
+  'incremental-feature-arkts',
+  'd2c-figma-to-composeui',
+  'd2c-figma-to-arkui',
+  'e2e-test-execution',
+  'android-to-kmp-e2e',
+  'dfx-crash',
+  'dfx-freeze',
+  'dfx-oom',
+  'mixed',
+])
+
+function isScenarioDisabled(s: any): boolean {
+  return disabledScenarioIds.has(s.id)
+}
+
 function selectScenario(s: any) {
+  if (isScenarioDisabled(s)) return
   selectedScenario.value = s
   if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
   if (s.id === 'e2e-test-design') {
@@ -693,7 +718,7 @@ async function submitTask() {
           <div
             v-for="s in g.scenarios" :key="s.id"
             @click="selectScenario(s)"
-            :class="['group relative rounded-lg cursor-pointer transition-all duration-200 border bg-white overflow-visible', selectedScenario?.id === s.id ? 'border-[var(--accent-blue)] shadow-[0_0_0_1px_var(--accent-blue)]' : 'border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)]']"
+            :class="['group relative rounded-lg transition-all duration-200 border bg-white overflow-visible', isScenarioDisabled(s) ? 'opacity-40 cursor-not-allowed border-[var(--border-card)]' : selectedScenario?.id === s.id ? 'border-[var(--accent-blue)] shadow-[0_0_0_1px_var(--accent-blue)] cursor-pointer' : 'border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)] cursor-pointer']"
           >
             <div class="p-3 flex items-center gap-3">
               <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">{{ s.icon }}</div>
