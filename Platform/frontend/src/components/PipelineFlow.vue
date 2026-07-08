@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, markRaw } from 'vue'
+import { ref, watch, markRaw, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VueFlow, type Node, type Edge, MarkerType, Position } from '@vue-flow/core'
+import { VueFlow, useVueFlow, type Node, type Edge, MarkerType, Position } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
@@ -22,6 +22,7 @@ import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
 const { t } = useI18n()
+const { fitView, getViewport, setViewport } = useVueFlow()
 
 const props = defineProps<{
   nodes: PipelineNode[]
@@ -29,6 +30,7 @@ const props = defineProps<{
   nodeDurations: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
+  fullscreen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -272,6 +274,20 @@ function refreshGraph() {
   const hasDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
   flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
+
+  // In fullscreen mode, zoom out after fit-view settles
+  if (props.fullscreen) {
+    nextTick(() => {
+      setTimeout(() => {
+        fitView()
+        // Further zoom out so the graph appears smaller initially
+        nextTick(() => {
+          const vp = getViewport()
+          setViewport({ x: vp.x, y: vp.y, zoom: 0.6 })
+        })
+      }, 50)
+    })
+  }
 }
 
 watch(
@@ -292,10 +308,17 @@ const edgeTypes: Record<string, any> = {
 function onNodeClick(params: { node: Node }) {
   emit('node-click', params.node.id)
 }
+
+/* ── Fit-view options: smaller initial zoom in fullscreen ── */
+const fitViewOptions = computed(() =>
+  props.fullscreen
+    ? { padding: 0.5, maxZoom: 0.7, minZoom: 0.2 }
+    : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
+)
 </script>
 
 <template>
-  <div class="pipeline-flow-shell">
+  <div class="pipeline-flow-shell" :class="{ 'is-fullscreen': fullscreen }">
     <VueFlow
       :nodes="flowNodes"
       :edges="flowEdges"
@@ -308,7 +331,7 @@ function onNodeClick(params: { node: Node }) {
       :zoom-on-scroll="true"
       :zoom-on-double-click="false"
       :fit-view="true"
-      :fit-view-options="{ padding: 0.3, maxZoom: 1, minZoom: 0.5 }"
+      :fit-view-options="fitViewOptions"
       @node-click="onNodeClick"
     >
       <Background :gap="12" :size="1" pattern-color="#e0e0e0" />
@@ -322,6 +345,12 @@ function onNodeClick(params: { node: Node }) {
   width: 100%;
   height: 300px;
   min-height: 200px;
+}
+
+.pipeline-flow-shell.is-fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 400px;
 }
 
 .pipeline-flow-shell :deep(.vue-flow) {

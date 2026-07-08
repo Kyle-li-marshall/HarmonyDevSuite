@@ -1,15 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { ElSelect, ElOption, ElTag, ElEmpty } from 'element-plus'
 import { getDevices, createScreencastWsUrl, type DeviceInfo } from '../api'
-
-const props = defineProps<{ expanded: boolean }>()
-const emit = defineEmits<{ (e: 'update:expanded', val: boolean): void }>()
-
-const expandedRef = computed({
-  get: () => props.expanded,
-  set: (v) => emit('update:expanded', v)
-})
 
 const devices = ref<DeviceInfo[]>([])
 const loading = ref(false)
@@ -181,17 +173,14 @@ function displayModel(model: string | undefined, fallback: string): string {
   return model
 }
 
-watch(expandedRef, (val) => {
-  if (val) {
-    if (devices.value.length === 0 && !loading.value) {
-      fetchDevices()
-    } else if (selectedDevice.value && !wsConnected.value) {
-      nextTick(() => connectWs(selectedDevice.value!))
-    }
-  } else {
-    disconnectWs()
+watch(selectedDevice, (sn) => {
+  if (sn && !wsConnected.value) {
+    nextTick(() => connectWs(sn))
   }
-}, { immediate: true })
+})
+
+// Fetch devices on mount
+fetchDevices()
 
 onBeforeUnmount(() => {
   disconnectWs()
@@ -199,16 +188,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="screencast-panel" :class="{ collapsed: !expandedRef }">
-    <div class="panel-header" @click="expandedRef = !expandedRef">
+  <div class="screencast-panel">
+    <div class="panel-header">
       <span class="panel-title">
         <span class="panel-icon">📱</span>
         远程真机投屏
       </span>
-      <span class="expand-icon">{{ expandedRef ? '▾' : '▸' }}</span>
     </div>
-
-    <div v-if="expandedRef" class="panel-body">
+    <div class="panel-body">
       <div v-if="loading" class="panel-loading">
         <span class="text-xs text-gray-500">正在检测设备...</span>
       </div>
@@ -269,35 +256,21 @@ onBeforeUnmount(() => {
 <style scoped>
 .screencast-panel {
   background: var(--bg-card, #fff);
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-}
-
-.screencast-panel.collapsed {
-  flex: 0 0 auto;
-}
-
-.screencast-panel:not(.collapsed) {
-  min-height: 0;
+  flex: 1;
 }
 
 .panel-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 8px 12px;
-  cursor: pointer;
   user-select: none;
-  transition: background 0.15s;
   background: var(--bg-page, #f9fafb);
   border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-}
-
-.panel-header:hover {
-  background: rgba(79, 110, 255, 0.04);
+  flex-shrink: 0;
 }
 
 .panel-title {
@@ -311,11 +284,6 @@ onBeforeUnmount(() => {
 
 .panel-icon {
   font-size: 14px;
-}
-
-.expand-icon {
-  font-size: 11px;
-  color: var(--text-muted, #9ca3af);
 }
 
 .panel-body {
