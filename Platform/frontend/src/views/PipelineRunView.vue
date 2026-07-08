@@ -934,11 +934,12 @@ watch(stdoutLines, () => {
     </div>
 
     <!-- Mini progress strip — click to toggle floating DAG panel -->
-    <section class="bg-white border-b border-[var(--border-subtle)] px-6 py-2.5 flex items-center gap-3 cursor-pointer hover:bg-[var(--bg-hover, #f8f9fa)] transition-colors" @click="flowPanelOpen = !flowPanelOpen">
+    <section class="bg-white border-b border-[var(--border-subtle)] px-4 py-1.5 flex items-center gap-3 cursor-pointer hover:bg-[var(--bg-hover, #f8f9fa)] transition-colors" @click="flowPanelOpen = !flowPanelOpen">
       <div class="flex items-center gap-2 flex-1 min-w-0 overflow-x-auto">
         <template v-for="(n, idx) in task.pipeline.nodes" :key="n.id">
           <div
-            class="flex items-center gap-1.5 flex-shrink-0"
+            class="mini-node-chip flex items-center gap-1.5 flex-shrink-0"
+            :class="{ 'is-active': activeNodeId === n.id }"
             @click.stop="selectNode(n.id)"
           >
             <span
@@ -951,9 +952,8 @@ watch(stdoutLines, () => {
               }"
               :title="nodeName(n)"
             ></span>
-            <span class="text-[11px] text-[var(--text-secondary)] whitespace-nowrap hidden md:inline">{{ nodeName(n) }}</span>
+            <span class="mini-node-label text-[11px] text-[var(--text-secondary)] whitespace-nowrap hidden md:inline">{{ nodeName(n) }}</span>
           </div>
-          <svg v-if="idx < task.pipeline.nodes.length - 1" width="16" height="4" class="flex-shrink-0 text-[var(--text-muted)]" viewBox="0 0 16 4" fill="none"><path d="M0 2h14" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/></svg>
         </template>
       </div>
       <button class="flex-shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors" :title="flowPanelOpen ? t('pipelineRun.flowCollapse') : t('pipelineRun.flowExpand')">
@@ -1470,6 +1470,25 @@ watch(stdoutLines, () => {
 }
 
 /* ===== Mini progress strip ===== */
+.mini-node-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle, #e5e7eb);
+  border-radius: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.mini-node-chip:hover {
+  border-color: var(--border-strong, #d1d5db);
+  background: var(--bg-hover, #f8f9fa);
+}
+.mini-node-chip.is-active {
+  border-color: rgba(44, 123, 229, 0.5);
+  background: rgba(44, 123, 229, 0.08);
+  box-shadow: 0 0 0 1px rgba(44, 123, 229, 0.3);
+}
+.mini-node-chip.is-active .mini-node-label {
+  color: var(--text-primary, #111827);
+  font-weight: 500;
+}
 .mini-node-dot {
   width: 10px;
   height: 10px;
