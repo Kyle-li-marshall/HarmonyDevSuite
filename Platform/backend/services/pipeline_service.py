@@ -33,6 +33,11 @@ class PipelineService:
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
+    @staticmethod
+    def _task_kmp_artifact_root(task: TaskExecution) -> Path:
+        base = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path).expanduser()
+        return base / ".a2c" / "kmp-migration"
+
     def create_task(self, request: TaskRequest, scenario_service) -> TaskExecution:
         scenario = scenario_service.get_scenario(request.scenario_id)
         if not scenario:
@@ -926,7 +931,7 @@ class PipelineService:
                 await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] {line}")
             await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Workspace ready: {workspace['run_dir']}")
             self._refresh_benchmark_custom_prompt(task, workspace)
-            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Canonical artifact root: {task.target_project_path}/.a2c/kmp-migration")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Canonical artifact root: {self._task_kmp_artifact_root(task)}")
             await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
             await self._persist_task_async(task)
         except Exception as e:
@@ -942,8 +947,9 @@ class PipelineService:
         prompt = task.custom_prompt
         run_dir = Path(str(workspace.get("run_dir") or "")).expanduser()
         benchmark_dir = run_dir.parent if run_dir.name != "_pending" else run_dir.parent
+        canonical = str(self._task_kmp_artifact_root(task))
         replacements = [
-            (str(benchmark_dir / "_pending" / "target" / ".a2c" / "kmp-migration"), f"{task.target_project_path}/.a2c/kmp-migration"),
+            (str(benchmark_dir / "_pending" / "target" / ".a2c" / "kmp-migration"), canonical),
             (str(benchmark_dir / "_pending" / "source"), str(workspace.get("source_dir") or task.android_project_path)),
             (str(benchmark_dir / "_pending" / "target"), str(workspace.get("target_dir") or task.target_project_path)),
         ]
@@ -957,7 +963,7 @@ class PipelineService:
 
         prompt = re.sub(
             r"(?m)^  ★ Canonical KMP orchestration artifacts MUST be written under: .*$",
-            f"  ★ Canonical KMP orchestration artifacts MUST be written under: {task.target_project_path}/.a2c/kmp-migration",
+            f"  ★ Canonical KMP orchestration artifacts MUST be written under: {canonical}",
             prompt,
         )
         task.custom_prompt = prompt
@@ -967,7 +973,7 @@ class PipelineService:
         if task.scenario_id != "full-migration-android-to-kmp-benchmark":
             return prompt
 
-        canonical = f"{task.target_project_path}/.a2c/kmp-migration"
+        canonical = str(self._task_kmp_artifact_root(task))
         output_path = task.assets_output_path or ""
         visual_references = self._benchmark_visual_reference_lines(task)
         foundation_library_path = (
@@ -997,7 +1003,7 @@ class PipelineService:
             f"Use the fixed foundation API knowledge base for selected foundation-library APIs: {foundation_api_knowledge_path}",
             "Do not infer APIs from library names and do not probe Maven during normal benchmark migration.",
             "When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.",
-            "Before Phase 2 implementation, produce dependency artifacts under `.a2c/kmp-migration/nodes/phase2/`:",
+            f"Before Phase 2 implementation, produce dependency artifacts under `{canonical}/nodes/phase2/`:",
             "  - dependency_resolution.json",
             "  - dependency_resolution_report.md",
             "The dependency report MUST include `Source Dependency Inventory`, `Foundation Library Replacement Plan`, and `Foundation API Knowledge` sections.",
@@ -1011,17 +1017,17 @@ class PipelineService:
             "-" * 40,
             "Do not collapse analysis, PRD, UI tree, and parity contracts into a single Markdown file.",
             "Before marking the analyze/Phase 1 step complete, write these canonical files:",
-            "  - `.a2c/kmp-migration/spec/prd.md`",
-            "  - `.a2c/kmp-migration/spec/design.md`",
-            "  - `.a2c/kmp-migration/spec/verification.md`",
-            "  - `.a2c/kmp-migration/spec/migration-plan.md`",
-            "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.json`",
-            "  - `.a2c/kmp-migration/nodes/phase1/ui_tree.schema.json`",
-            "  - `.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json`",
-            "  - `.a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json`",
-            "  - `.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json`",
-            "  - `.a2c/kmp-migration/nodes/phase1/source_analysis_report.md`",
-            "  - `.a2c/kmp-migration/nodes/phase1-analysis/report.md`",
+            f"  - `{canonical}/spec/prd.md`",
+            f"  - `{canonical}/spec/design.md`",
+            f"  - `{canonical}/spec/verification.md`",
+            f"  - `{canonical}/spec/migration-plan.md`",
+            f"  - `{canonical}/nodes/phase1/ui_tree.json`",
+            f"  - `{canonical}/nodes/phase1/ui_tree.schema.json`",
+            f"  - `{canonical}/nodes/phase1/ui_parity_matrix.json`",
+            f"  - `{canonical}/nodes/phase1/resource_parity_matrix.json`",
+            f"  - `{canonical}/nodes/phase1/logic_behavior_contract.json`",
+            f"  - `{canonical}/nodes/phase1/source_analysis_report.md`",
+            f"  - `{canonical}/nodes/phase1-analysis/report.md`",
             "If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.",
             "For UI nodes that render images, icons, backgrounds, styles, colors, text appearances, or dimens, `ui_tree.json` must include lightweight `resource_refs`; if a value is assigned in code, include `runtime_binding` with the source method/field.",
             "`resource_parity_matrix.json` must map each in-scope Android resource reference to a source file/path, usage site, target resource path, required/optional status, and migration decision. Include drawable/mipmap/color/style/dimen/font/string resources used by first-viewport UI.",
@@ -1032,7 +1038,7 @@ class PipelineService:
             "-" * 40,
             "For UI-bearing benchmark scopes, Phase 2 must not stop at screenshot alignment.",
             "After visual alignment and before Phase 3 validation, fill the remaining in-scope logic while preserving the aligned UI state contract.",
-            "Write these canonical files under `.a2c/kmp-migration/nodes/phase2/`:",
+            f"Write these canonical files under `{canonical}/nodes/phase2/`:",
             "  - logic_fill_status.json",
             "  - resource_fill_status.json",
             "  - post_visual_logic_fill_report.md",
@@ -1043,26 +1049,27 @@ class PipelineService:
             "",
         ]
         if visual_references:
-            guard.extend(self._benchmark_visual_alignment_instruction_lines(task))
+            guard.extend(self._benchmark_visual_alignment_instruction_lines(task, canonical))
             guard.extend([
                 "BENCHMARK VISUAL REFERENCES:",
                 "-" * 40,
                 "Use these Android reference screenshots for UI visual alignment when the migrated scope includes matching screens/states.",
                 "When visual references are present, do not skip visual alignment because the text model cannot read PNGs.",
-                "Generate KMP screenshots and run the project-local kmp-ui-visual-aligner-node workflow/scripts to produce PNG/JSON evidence under `.a2c/kmp-migration/nodes/ui-visual-aligner/`.",
+                f"Generate KMP screenshots and run the project-local kmp-ui-visual-aligner-node workflow/scripts to produce PNG/JSON evidence under `{canonical}/nodes/ui-visual-aligner/`.",
                 "If screenshot capture or scoring cannot run, mark visual_alignment_status as BLOCKED with the exact missing prerequisite; do not claim COMPLETE with no PNG evidence.",
                 *visual_references,
                 "",
             ])
         return prompt + "\n" + "\n".join(guard)
 
-    def _benchmark_visual_alignment_instruction_lines(self, task: TaskExecution) -> List[str]:
+    def _benchmark_visual_alignment_instruction_lines(self, task: TaskExecution, artifact_root: Optional[str] = None) -> List[str]:
         platform_config = get_platform_config()
         multimodal_model = (
             (platform_config.get("ui_visual_alignment") or {}).get("multimodal_model") or {}
         )
         skill_root = Path(task.target_project_path).expanduser() / ".opencode" / "skills" / "kmp-ui-visual-aligner-node"
         script_path = skill_root / "scripts" / "semantic_visual_inspect.py"
+        artifact_root = artifact_root or str(self._task_kmp_artifact_root(task))
         return [
             "BENCHMARK UI VISUAL ALIGNER CONFIG:",
             "-" * 40,
@@ -1075,8 +1082,8 @@ class PipelineService:
             f"- Multimodal model: {multimodal_model.get('name') or ''}",
             f"- Multimodal base URL: {multimodal_model.get('base_url') or ''}",
             "- API key is stored in the runtime config file; do not print it in logs or reports.",
-            "- Before visual repair, inspect the Android source project and write `.a2c/kmp-migration/nodes/ui-visual-aligner/android-ui-source-contract.json` with source-backed layout/resource/state evidence.",
-            "- Before screenshot-only issue selection, read `.a2c/kmp-migration/nodes/phase1/ui_tree.json`, `.a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json`, and `.a2c/kmp-migration/nodes/phase2/resource_fill_status.json` when present.",
+            f"- Before visual repair, inspect the Android source project and write `{artifact_root}/nodes/ui-visual-aligner/android-ui-source-contract.json` with source-backed layout/resource/state evidence.",
+            f"- Before screenshot-only issue selection, read `{artifact_root}/nodes/phase1/ui_tree.json`, `{artifact_root}/nodes/phase1/resource_parity_matrix.json`, and `{artifact_root}/nodes/phase2/resource_fill_status.json` when present.",
             "- Use Android XML/layout includes, drawable/style/color/dimens resources, Activity/Fragment setup, adapters, and initial state/data paths to decide what to fix; do not rely on screenshot-only guessing when source evidence exists.",
             "- Expected semantic inspector command shape:",
             f"  <python> {script_path} \\",
@@ -1260,7 +1267,7 @@ class PipelineService:
             return
 
         target_root = Path(task.target_project_path).expanduser()
-        artifact_root = target_root / ".a2c" / "kmp-migration"
+        artifact_root = self._task_kmp_artifact_root(task)
         required_groups = {
             "phase1_prd": [
                 artifact_root / "spec" / "prd.md",

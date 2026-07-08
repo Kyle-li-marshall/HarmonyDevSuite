@@ -63,6 +63,29 @@ class AgentRunner:
             return None
         return Path(source_path)
 
+    @staticmethod
+    def _kmp_artifact_root_path(target_path: str, output_path: Optional[str] = None) -> Path:
+        base = Path(output_path).expanduser() if output_path else Path(target_path).expanduser()
+        return base / ".a2c" / "kmp-migration"
+
+    @staticmethod
+    def _legacy_kmp_artifact_root_path(target_path: str) -> Path:
+        return Path(target_path).expanduser() / ".a2c" / "kmp-migration"
+
+    @staticmethod
+    def _unique_paths(paths: List[Optional[Path]]) -> List[Path]:
+        seen: set[str] = set()
+        unique: List[Path] = []
+        for path in paths:
+            if path is None:
+                continue
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(path)
+        return unique
+
     def _build_agent_cmd(self, extra_args: List[str]) -> List[str]:
         """Build the command args for running the coding agent."""
         if self.coding_agent_type == CodingAgentType.JIUWENSWARM:
@@ -1207,6 +1230,9 @@ class AgentRunner:
             for n in flat_nodes
         )
         is_ui_visual_align = any(n.skill == "kmp-ui-visual-aligner-node" for n in flat_nodes)
+        kmp_artifact_root = str(self._kmp_artifact_root_path(target_path, output_path))
+        legacy_kmp_artifact_root = str(self._legacy_kmp_artifact_root_path(target_path))
+        has_task_private_a2c = bool(output_path)
 
         prompt_parts = []
         prompt_parts.append("=" * 60)
@@ -1231,7 +1257,8 @@ class AgentRunner:
             prompt_parts.append("- When an Android source project is available, write `android-ui-source-contract.json` from source XML/resources/adapters/state setup before editing KMP UI.")
             prompt_parts.append("- Treat `target_path` as the KMP project root.")
             prompt_parts.append("- Run the `kmp-ui-visual-aligner-node` skill as a standalone node.")
-            prompt_parts.append("- Generate node artifacts under the KMP project at `.a2c/kmp-migration/nodes/ui-visual-aligner/`.")
+            prompt_parts.append("- Generate node artifacts under the task canonical artifact directory:")
+            prompt_parts.append(f"  {kmp_artifact_root}/nodes/ui-visual-aligner/")
             prompt_parts.append("- Also mirror the final report or a short pointer under the task output directory for Suite visibility when useful.")
             prompt_parts.append("")
             prompt_parts.append("Multimodal model config for semantic screenshot inspection:")
@@ -1285,7 +1312,6 @@ class AgentRunner:
             prompt_parts.append("")
 
         if use_kmp_orchestrator:
-            kmp_artifact_root = f"{target_path}/.a2c/kmp-migration"
             foundation_library_path = (
                 f"{target_path}/.opencode/skills/android-to-kmp-migrator-team/"
                 "references/harmonyos-kmp-foundation-libraries.md"
@@ -1313,7 +1339,9 @@ class AgentRunner:
             prompt_parts.append("")
             prompt_parts.append("Canonical KMP artifact root:")
             prompt_parts.append(f"  {kmp_artifact_root}")
-            prompt_parts.append("The task output directory may be used as a platform mirror, but KMP orchestration artifacts and gate evidence must be written under the canonical root.")
+            prompt_parts.append("This task-private root is authoritative for KMP orchestration artifacts, gate evidence, and Suite history.")
+            if has_task_private_a2c:
+                prompt_parts.append(f"Do not write this task's KMP artifacts to the legacy target-shared root: {legacy_kmp_artifact_root}")
             prompt_parts.append("")
 
             prompt_parts.append("KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT:")
@@ -1399,9 +1427,9 @@ class AgentRunner:
             prompt_parts.append(f"  {output_path}/source_analysis/feature_scope_selection.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("Also write the same resolved selection contract to the orchestrator pre-flight artifact path:")
-                prompt_parts.append(f"  {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                prompt_parts.append(f"  {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
                 prompt_parts.append("Copy or reference the hardcoded feature tree at:")
-                prompt_parts.append(f"  {target_path}/.a2c/kmp-migration/nodes/preflight/feature_tree.json")
+                prompt_parts.append(f"  {kmp_artifact_root}/nodes/preflight/feature_tree.json")
             prompt_parts.append("The JSON MUST include: featureTreePath, selectedPath, selectionMode, expandedFeatures,")
             prompt_parts.append("sourceFiles, featureCount, and notes. Downstream KMP analysis, migration, validation,")
             prompt_parts.append("and test generation MUST use this file as the in-scope boundary.")
@@ -1410,7 +1438,7 @@ class AgentRunner:
         if is_ui_visual_align:
             prompt_parts.append("UI VISUAL ALIGNMENT OUTPUTS:")
             prompt_parts.append("-" * 40)
-            prompt_parts.append(f"Canonical node artifact directory: {target_path}/.a2c/kmp-migration/nodes/ui-visual-aligner")
+            prompt_parts.append(f"Canonical node artifact directory: {kmp_artifact_root}/nodes/ui-visual-aligner")
             prompt_parts.append("Required files:")
             prompt_parts.append("  - input-contract.json")
             prompt_parts.append("  - preview-plan.md")
@@ -1423,7 +1451,7 @@ class AgentRunner:
             prompt_parts.append("")
 
         if use_kmp_orchestrator:
-            scope_binding_path = f"{target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json"
+            scope_binding_path = f"{kmp_artifact_root}/nodes/preflight/scope_binding.json"
             prompt_parts.append("STRICT SCOPED INCREMENTAL EXECUTION:")
             prompt_parts.append("-" * 40)
             prompt_parts.append("This is an incremental page/feature migration, not a full-project migration.")
@@ -1512,11 +1540,13 @@ class AgentRunner:
         prompt_parts.append("-" * 40)
         prompt_parts.append(f"  ★ Your output directory: {output_path}")
         if use_kmp_orchestrator:
-            prompt_parts.append(f"  ★ Canonical KMP orchestration artifacts MUST be written under: {target_path}/.a2c/kmp-migration")
-            prompt_parts.append("  ★ The task output directory is only for platform-visible mirrors and legacy task artifacts.")
+            prompt_parts.append(f"  ★ Canonical KMP orchestration artifacts MUST be written under: {kmp_artifact_root}")
+            prompt_parts.append("  ★ The task output directory is the authoritative Suite-visible artifact root for this run.")
+            if has_task_private_a2c:
+                prompt_parts.append(f"  ★ Do NOT write this task's KMP artifacts under the legacy target-shared root: {legacy_kmp_artifact_root}")
             prompt_parts.append("  ★ Do NOT write to stale shared locations (e.g. ./source_analysis/, ./test_pipeline_outputs/ outside this task, ./testcase_design/, ./test_report/).")
         elif is_ui_visual_align:
-            prompt_parts.append(f"  ★ Canonical UI visual alignment artifacts MUST be written under: {target_path}/.a2c/kmp-migration/nodes/ui-visual-aligner")
+            prompt_parts.append(f"  ★ Canonical UI visual alignment artifacts MUST be written under: {kmp_artifact_root}/nodes/ui-visual-aligner")
             prompt_parts.append(f"  ★ Task output directory for Suite-visible mirrors: {output_path}")
             prompt_parts.append("  ★ Do NOT use stale screenshots or stale score reports from previous runs.")
         else:
@@ -1531,13 +1561,13 @@ class AgentRunner:
                 prompt_parts.append(f"      - input: existing feature_tree.json")
                 prompt_parts.append(f"      - output: {output_path}/source_analysis/feature_scope_selection.json")
                 if use_kmp_orchestrator:
-                    prompt_parts.append(f"      - canonical: {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                    prompt_parts.append(f"      - canonical: {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
             elif node.id == "scope-bind":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
-                prompt_parts.append(f"      - input: {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                prompt_parts.append(f"      - input: {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
                 prompt_parts.append(f"      - output: {output_path}/source_analysis/scope_binding.json")
                 if use_kmp_orchestrator:
-                    prompt_parts.append(f"      - canonical: {target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json")
+                    prompt_parts.append(f"      - canonical: {kmp_artifact_root}/nodes/preflight/scope_binding.json")
             elif node.skill == "android-source-analysis":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
             elif node.skill == "testcase-gen":
@@ -1561,7 +1591,7 @@ class AgentRunner:
             prompt_parts.append(f"     {output_path}/source_analysis/feature_scope_selection.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("     and:")
-                prompt_parts.append(f"     {target_path}/.a2c/kmp-migration/nodes/preflight/feature_scope_selection.json")
+                prompt_parts.append(f"     {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
             prompt_parts.append("     This file is the authoritative scope contract for all later KMP incremental migration steps.")
             prompt_parts.append("")
             output_item_no += 1
@@ -1570,7 +1600,7 @@ class AgentRunner:
             prompt_parts.append(f"     {output_path}/source_analysis/scope_binding.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("     and:")
-                prompt_parts.append(f"     {target_path}/.a2c/kmp-migration/nodes/preflight/scope_binding.json")
+                prompt_parts.append(f"     {kmp_artifact_root}/nodes/preflight/scope_binding.json")
             prompt_parts.append("     Later KMP analysis, migration, and validation MUST treat this as the hard scoped execution boundary.")
             prompt_parts.append("")
             output_item_no += 1
@@ -1590,6 +1620,8 @@ class AgentRunner:
         prompt_parts.append("    - ./source_analysis/")
         prompt_parts.append("    - ./testcase_design/")
         prompt_parts.append("    - ./test_report/")
+        if has_task_private_a2c:
+            prompt_parts.append(f"    - {legacy_kmp_artifact_root}/")
         prompt_parts.append("  These may contain outputs from PREVIOUS runs and are NOT yours.")
         prompt_parts.append(f"  Your outputs go to: {output_path}")
         prompt_parts.append("  If files already exist in your output directory, OVERWRITE them with fresh data.")
@@ -1709,10 +1741,11 @@ class AgentRunner:
 
         source_tree = self._feature_tree_source_path()
         task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
-        preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
-        legacy_scope_dir = Path(target_path) / ".a2c" / "kmp-migration" / "source_analysis"
+        artifact_root = self._kmp_artifact_root_path(target_path, output_path)
+        preflight_dir = artifact_root / "nodes" / "preflight"
+        kmp_scope_dir = artifact_root / "source_analysis"
         preflight_dir.mkdir(parents=True, exist_ok=True)
-        legacy_scope_dir.mkdir(parents=True, exist_ok=True)
+        kmp_scope_dir.mkdir(parents=True, exist_ok=True)
         if task_scope_dir:
             task_scope_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1727,13 +1760,11 @@ class AgentRunner:
 
         selection_text = json.dumps(selection, ensure_ascii=False, indent=2)
         written = []
-        for path in [
+        for path in self._unique_paths([
             task_scope_dir / "feature_scope_selection.json" if task_scope_dir else None,
             preflight_dir / "feature_scope_selection.json",
-            legacy_scope_dir / "feature_scope_selection.json",
-        ]:
-            if path is None:
-                continue
+            kmp_scope_dir / "feature_scope_selection.json",
+        ]):
             path.write_text(selection_text + "\n", encoding="utf-8")
             written.append(str(path))
 
@@ -1909,9 +1940,15 @@ class AgentRunner:
         return binding
 
     def _materialize_scope_binding(self, android_path: str, target_path: str, output_path: str) -> Optional[dict]:
-        preflight_dir = Path(target_path) / ".a2c" / "kmp-migration" / "nodes" / "preflight"
-        selection_path = preflight_dir / "feature_scope_selection.json"
-        if not selection_path.is_file():
+        artifact_root = self._kmp_artifact_root_path(target_path, output_path)
+        preflight_dir = artifact_root / "nodes" / "preflight"
+        legacy_preflight_dir = self._legacy_kmp_artifact_root_path(target_path) / "nodes" / "preflight"
+        selection_candidates = self._unique_paths([
+            preflight_dir / "feature_scope_selection.json",
+            legacy_preflight_dir / "feature_scope_selection.json",
+        ])
+        selection_path = next((path for path in selection_candidates if path.is_file()), None)
+        if not selection_path:
             return None
 
         selection = json.loads(selection_path.read_text(encoding="utf-8"))
@@ -1921,20 +1958,18 @@ class AgentRunner:
         binding = self._build_scope_binding(android_path, selection)
         binding_text = json.dumps(binding, ensure_ascii=False, indent=2)
         task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
-        legacy_scope_dir = Path(target_path) / ".a2c" / "kmp-migration" / "source_analysis"
+        kmp_scope_dir = artifact_root / "source_analysis"
         preflight_dir.mkdir(parents=True, exist_ok=True)
-        legacy_scope_dir.mkdir(parents=True, exist_ok=True)
+        kmp_scope_dir.mkdir(parents=True, exist_ok=True)
         if task_scope_dir:
             task_scope_dir.mkdir(parents=True, exist_ok=True)
 
         written = []
-        for path in [
+        for path in self._unique_paths([
             task_scope_dir / "scope_binding.json" if task_scope_dir else None,
             preflight_dir / "scope_binding.json",
-            legacy_scope_dir / "scope_binding.json",
-        ]:
-            if path is None:
-                continue
+            kmp_scope_dir / "scope_binding.json",
+        ]):
             path.write_text(binding_text + "\n", encoding="utf-8")
             written.append(str(path))
 

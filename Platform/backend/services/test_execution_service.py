@@ -3,6 +3,7 @@ from typing import Optional, List, Dict, Any
 import asyncio
 import json
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,98 @@ class TestExecutionService:
 
     def __init__(self):
         pass
+
+    @staticmethod
+    def _subprocess_session_kwargs() -> dict:
+        if sys.platform == "win32":
+            return {}
+        return {"start_new_session": True}
+
+    @staticmethod
+    def _descendant_pids(pid: int) -> List[int]:
+        try:
+            result = subprocess.run(
+                ["ps", "-axo", "pid=,ppid="],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+        except Exception:
+            return []
+        if result.returncode != 0:
+            return []
+
+        children_by_parent: Dict[int, List[int]] = {}
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) != 2:
+                continue
+            try:
+                child_pid = int(parts[0])
+                parent_pid = int(parts[1])
+            except ValueError:
+                continue
+            children_by_parent.setdefault(parent_pid, []).append(child_pid)
+
+        descendants: List[int] = []
+        stack = list(children_by_parent.get(pid, []))
+        while stack:
+            child = stack.pop()
+            descendants.append(child)
+            stack.extend(children_by_parent.get(child, []))
+        return descendants
+
+    async def _terminate_process_tree(self, proc, timeout_seconds: float = 3.0):
+        if not proc or proc.returncode is not None:
+            return
+
+        if sys.platform == "win32":
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/F", "/T", "/PID", str(proc.pid),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await killer.wait()
+            return
+
+        try:
+            target_pgid = os.getpgid(proc.pid)
+            backend_pgid = os.getpgrp()
+        except (ProcessLookupError, PermissionError, OSError):
+            target_pgid = None
+            backend_pgid = None
+
+        if target_pgid and target_pgid != backend_pgid:
+            try:
+                os.killpg(target_pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=timeout_seconds)
+                return
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(target_pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            return
+
+        pids = list(reversed(self._descendant_pids(proc.pid))) + [proc.pid]
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout_seconds)
+            return
+        except asyncio.TimeoutError:
+            pass
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
 
     def get_intents(self, task_id: str, android_path: str) -> dict:
         intents_path = self._find_intents_file(task_id, android_path)
@@ -126,6 +219,7 @@ class TestExecutionService:
             "started_at": datetime.now().isoformat(),
             "ended_at": None,
             "process": None,
+            "cancel_requested": False,
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
             "device_sn": device_sn,
@@ -229,6 +323,7 @@ class TestExecutionService:
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=str(AUTOTEST_DIR),
                 env=env,
+                **self._subprocess_session_kwargs(),
             )
             exec_record["process"] = proc
             exec_record["pid"] = proc.pid
@@ -266,6 +361,16 @@ class TestExecutionService:
                 except Exception:
                     pass
 
+            if exec_record.get("cancel_requested") or exec_record.get("status") == "cancelled":
+                exec_record["status"] = "cancelled"
+                exec_record["ended_at"] = exec_record.get("ended_at") or datetime.now().isoformat()
+                exec_record["return_code"] = returncode
+                if pipeline_service:
+                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
+                return
+
             self._refresh_progress_from_results(exec_record, reports_dir)
 
             exec_record["status"] = "completed" if returncode == 0 else "failed"
@@ -293,14 +398,7 @@ class TestExecutionService:
             exec_record["ended_at"] = datetime.now().isoformat()
             if proc:
                 try:
-                    if sys.platform == "win32":
-                        await asyncio.create_subprocess_exec(
-                            "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                            stdout=asyncio.subprocess.DEVNULL,
-                            stderr=asyncio.subprocess.DEVNULL,
-                        )
-                    else:
-                        proc.terminate()
+                    await self._terminate_process_tree(proc)
                 except Exception:
                     pass
             if pipeline_service:
@@ -343,14 +441,8 @@ class TestExecutionService:
             return False
         proc = exec_record.get("process")
         if proc and proc.returncode is None:
-            if sys.platform == "win32":
-                await asyncio.create_subprocess_exec(
-                    "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-            else:
-                proc.terminate()
+            exec_record["cancel_requested"] = True
+            await self._terminate_process_tree(proc)
         exec_record["status"] = "cancelled"
         exec_record["ended_at"] = datetime.now().isoformat()
         return True

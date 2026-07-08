@@ -158,10 +158,49 @@ class BenchmarkScoreService:
             "output_dir": task.assets_output_path,
         }
 
-    def _exists_any(self, root: Path, rel_paths: List[str]) -> tuple[bool, Optional[str]]:
+    def _task_kmp_artifact_root(self, task: TaskExecution, target_root: Path) -> Path:
+        if task.assets_output_path:
+            return Path(task.assets_output_path).expanduser().resolve() / ".a2c" / "kmp-migration"
+        return target_root / ".a2c" / "kmp-migration"
+
+    @staticmethod
+    def _display_path(path: Path, target_root: Path) -> str:
+        try:
+            return path.relative_to(target_root).as_posix()
+        except ValueError:
+            return str(path)
+
+    @staticmethod
+    def _path_from_display(display_path: str, target_root: Path) -> Path:
+        path = Path(display_path)
+        return path if path.is_absolute() else target_root / path
+
+    def _exists_task_artifact_any(
+        self,
+        task: TaskExecution,
+        target_root: Path,
+        rel_paths: List[str],
+    ) -> tuple[bool, Optional[str]]:
+        private_root = self._task_kmp_artifact_root(task, target_root)
+        legacy_root = target_root / ".a2c" / "kmp-migration"
         for rel_path in rel_paths:
-            if (root / rel_path).exists():
-                return True, rel_path
+            candidates: List[Path] = []
+            if rel_path.startswith(".a2c/kmp-migration/"):
+                suffix = rel_path.removeprefix(".a2c/kmp-migration/")
+                candidates.append(private_root / suffix)
+            candidates.append(target_root / rel_path)
+
+            seen: set[str] = set()
+            for path in candidates:
+                key = str(path)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if path.exists():
+                    return True, self._display_path(path, target_root)
+
+        if private_root == legacy_root:
+            return False, None
         return False, None
 
     def _collect_build_outputs(self, target_root: Path) -> List[str]:
@@ -1211,7 +1250,7 @@ class BenchmarkScoreService:
         reference_root = self._ensure_reference_root_for_scoring(task, benchmark)
         android_root = self._benchmark_source_root(android_root, benchmark)
 
-        a2c_root = target_root / ".a2c" / "kmp-migration"
+        a2c_root = self._task_kmp_artifact_root(task, target_root)
         reports_dir = a2c_root / "reports"
         evaluation_dir = a2c_root / "evaluation"
         phase3_dir = a2c_root / "nodes" / "phase3"
@@ -1248,11 +1287,11 @@ class BenchmarkScoreService:
             target_root=target_root,
             benchmark=benchmark,
             static_evidence={
-                "source_to_target_mapping_path": source_mapping_path.relative_to(target_root).as_posix(),
-                "ui_code_parity_path": ui_code_parity_path.relative_to(target_root).as_posix(),
-                "functional_code_parity_path": functional_code_parity_path.relative_to(target_root).as_posix(),
-                "reference_structure_alignment_path": reference_alignment_path.relative_to(target_root).as_posix(),
-                "feature_capability_path": feature_capability_path.relative_to(target_root).as_posix(),
+                "source_to_target_mapping_path": self._display_path(source_mapping_path, target_root),
+                "ui_code_parity_path": self._display_path(ui_code_parity_path, target_root),
+                "functional_code_parity_path": self._display_path(functional_code_parity_path, target_root),
+                "reference_structure_alignment_path": self._display_path(reference_alignment_path, target_root),
+                "feature_capability_path": self._display_path(feature_capability_path, target_root),
                 "feature_capability_summary": feature_capability.get("summary"),
                 "ui_code_parity_summary": ui_code_parity.get("summary"),
                 "reference_structure_alignment_summary": reference_alignment.get("summary"),
@@ -1262,7 +1301,7 @@ class BenchmarkScoreService:
         schema_path = Path(__file__).resolve().parent.parent / "benchmarks" / "kmp-migration-bench" / "templates" / "evaluation-report.schema.json"
         ai_review_prompt_path.write_text(
             self._build_ai_review_prompt(
-                evidence_pack_path.relative_to(target_root),
+                Path(self._display_path(evidence_pack_path, target_root)),
                 schema_path if schema_path.is_file() else None,
             ),
             encoding="utf-8",
@@ -1280,13 +1319,13 @@ class BenchmarkScoreService:
             f"- 生成节点: `benchmark-artifact-normalize`",
             f"- Android 源工程: `{android_root}`",
             f"- KMP 目标工程: `{target_root}`",
-            f"- 源码到目标映射: `.a2c/kmp-migration/source_to_target_mapping.json`",
-            f"- UI 代码还原矩阵: `.a2c/kmp-migration/evaluation/ui_code_parity_matrix.json`",
-            f"- 功能代码还原矩阵: `.a2c/kmp-migration/evaluation/functional_code_parity_matrix.json`",
-            f"- KMP 参考仓对齐矩阵: `.a2c/kmp-migration/evaluation/reference_alignment_matrix.json`",
-            f"- PRD 功能点能力矩阵: `.a2c/kmp-migration/evaluation/feature_capability_matrix.json`",
-            f"- AI 评审证据包: `.a2c/kmp-migration/evaluation/evidence-pack.json`",
-            f"- AI 评审提示: `.a2c/kmp-migration/reports/ai-review-prompt.md`",
+            f"- 源码到目标映射: `{self._display_path(source_mapping_path, target_root)}`",
+            f"- UI 代码还原矩阵: `{self._display_path(ui_code_parity_path, target_root)}`",
+            f"- 功能代码还原矩阵: `{self._display_path(functional_code_parity_path, target_root)}`",
+            f"- KMP 参考仓对齐矩阵: `{self._display_path(reference_alignment_path, target_root)}`",
+            f"- PRD 功能点能力矩阵: `{self._display_path(feature_capability_path, target_root)}`",
+            f"- AI 评审证据包: `{self._display_path(evidence_pack_path, target_root)}`",
+            f"- AI 评审提示: `{self._display_path(ai_review_prompt_path, target_root)}`",
             f"- 目标 Kotlin 文件数: `{len(target_files)}`",
             f"- Android 产物数: `{len(build_outputs_by_target.get('android') or [])}`",
             f"- HarmonyOS 产物数: `{len(build_outputs_by_target.get('harmonyos') or [])}`",
@@ -1317,7 +1356,7 @@ class BenchmarkScoreService:
             "- 评测模式: `code_only`",
             f"- 功能得分: `{functional_code_parity['summary']['score']}`",
             f"- 状态: `{self._zh_status(functional_code_parity['summary']['status'])}`",
-            f"- 矩阵文件: `{functional_code_parity_path.relative_to(target_root).as_posix()}`",
+            f"- 矩阵文件: `{self._display_path(functional_code_parity_path, target_root)}`",
             "",
             "## 已知差异",
             "",
@@ -1331,7 +1370,7 @@ class BenchmarkScoreService:
             "",
             "- 审计模式: `INLINE_FALLBACK`",
             "- 截图差异: `暂未评测`",
-            f"- UI 代码还原矩阵: `{ui_code_parity_path.relative_to(target_root).as_posix()}`",
+            f"- UI 代码还原矩阵: `{self._display_path(ui_code_parity_path, target_root)}`",
             f"- 匹配项: `{ui_code_parity['summary']['matched']}/{ui_code_parity['summary']['items']}`",
             f"- 已知差异数: `{ui_code_parity['summary']['known_differences']}`",
             f"- 结论: `{'部分还原 (FIDELITY_PARTIAL)' if ui_code_parity['summary']['status'] == 'partial' else '通过 (FIDELITY_PASS)'}`",
@@ -1340,16 +1379,16 @@ class BenchmarkScoreService:
         fidelity_path.write_text(fidelity_report, encoding="utf-8")
 
         logs = [
-            f"Migration report: {migration_report_path.relative_to(target_root).as_posix()}",
-            f"Source mapping: {source_mapping_path.relative_to(target_root).as_posix()}",
-            f"UI code parity: {ui_code_parity_path.relative_to(target_root).as_posix()}",
-            f"Functional code parity: {functional_code_parity_path.relative_to(target_root).as_posix()}",
-            f"Reference alignment: {reference_alignment_path.relative_to(target_root).as_posix()}",
-            f"Feature capability: {feature_capability_path.relative_to(target_root).as_posix()}",
-            f"Evidence pack: {evidence_pack_path.relative_to(target_root).as_posix()}",
-            f"AI review prompt: {ai_review_prompt_path.relative_to(target_root).as_posix()}",
-            f"Functional parity report: {functional_report_path.relative_to(target_root).as_posix()}",
-            f"Fidelity auditor report: {fidelity_path.relative_to(target_root).as_posix()}",
+            f"Migration report: {self._display_path(migration_report_path, target_root)}",
+            f"Source mapping: {self._display_path(source_mapping_path, target_root)}",
+            f"UI code parity: {self._display_path(ui_code_parity_path, target_root)}",
+            f"Functional code parity: {self._display_path(functional_code_parity_path, target_root)}",
+            f"Reference alignment: {self._display_path(reference_alignment_path, target_root)}",
+            f"Feature capability: {self._display_path(feature_capability_path, target_root)}",
+            f"Evidence pack: {self._display_path(evidence_pack_path, target_root)}",
+            f"AI review prompt: {self._display_path(ai_review_prompt_path, target_root)}",
+            f"Functional parity report: {self._display_path(functional_report_path, target_root)}",
+            f"Fidelity auditor report: {self._display_path(fidelity_path, target_root)}",
             f"Source mappings: {source_mapping['summary']['mapped']} mapped, {source_mapping['summary']['missing']} missing",
             f"UI code parity: {ui_code_parity['summary']['status']}",
             f"Functional score: {functional_code_parity['summary']['score']} ({functional_code_parity['summary']['status']})",
@@ -1369,32 +1408,52 @@ class BenchmarkScoreService:
                     required.add(str(target))
         return sorted(required)
 
-    def _find_evidence_file(self, target_root: Path, names: set[str]) -> Optional[str]:
-        if not target_root.exists():
-            return None
+    def _find_evidence_file(
+        self,
+        target_root: Path,
+        names: set[str],
+        preferred_roots: Optional[List[Path]] = None,
+    ) -> Optional[str]:
         ignored = {".git", ".gradle", ".idea", ".kotlin", "node_modules", "oh_modules"}
-        for path in sorted(target_root.rglob("*")):
-            if any(part.lower() in ignored for part in path.parts):
-                continue
-            if path.is_file() and path.name in names:
-                return path.relative_to(target_root).as_posix()
+        roots = [root for root in (preferred_roots or []) if root.exists()]
+        if target_root.exists():
+            roots.append(target_root)
+        seen: set[str] = set()
+        for root in roots:
+            for path in sorted(root.rglob("*")):
+                key = str(path)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if any(part.lower() in ignored for part in path.parts):
+                    continue
+                if path.is_file() and path.name in names:
+                    return self._display_path(path, target_root)
         return None
 
-    def _has_ui_evidence(self, target_root: Path) -> tuple[bool, List[str]]:
+    def _has_ui_evidence(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[bool, List[str]]:
         evidence = []
         matrix = self._find_evidence_file(target_root, {
             "ui_parity_matrix.json",
             "ui_code_parity_matrix.json",
             "fidelity-auditor.md",
-        })
+        }, preferred_roots)
         if matrix:
             evidence.append(matrix)
+        roots = [root for root in (preferred_roots or []) if root.exists()]
         if target_root.exists():
-            for path in sorted(target_root.rglob("*")):
+            roots.append(target_root)
+        seen: set[str] = set()
+        for root in roots:
+            for path in sorted(root.rglob("*")):
+                key = str(path)
+                if key in seen:
+                    continue
+                seen.add(key)
                 if len(evidence) >= 20:
                     break
                 if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                    rel = path.relative_to(target_root).as_posix()
+                    rel = self._display_path(path, target_root)
                     rel_lower = rel.lower()
                     if "/build/" in f"/{rel_lower}" or "/res/mipmap" in f"/{rel_lower}":
                         continue
@@ -1402,11 +1461,11 @@ class BenchmarkScoreService:
                         evidence.append(rel)
         return bool(evidence), evidence
 
-    def _ui_code_parity_status(self, target_root: Path) -> tuple[Optional[str], int, Optional[str]]:
-        rel = self._find_evidence_file(target_root, {"ui_code_parity_matrix.json"})
+    def _ui_code_parity_status(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[Optional[str], int, Optional[str]]:
+        rel = self._find_evidence_file(target_root, {"ui_code_parity_matrix.json"}, preferred_roots)
         if not rel:
             return None, 0, None
-        path = target_root / rel
+        path = self._path_from_display(rel, target_root)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -1416,11 +1475,11 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return status, len(known_differences), rel
 
-    def _functional_code_parity(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
-        rel = self._find_evidence_file(target_root, {"functional_code_parity_matrix.json"})
+    def _functional_code_parity(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
+        rel = self._find_evidence_file(target_root, {"functional_code_parity_matrix.json"}, preferred_roots)
         if not rel:
             return None, None, 0, None
-        path = target_root / rel
+        path = self._path_from_display(rel, target_root)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -1435,11 +1494,11 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
-    def _reference_alignment(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
-        rel = self._find_evidence_file(target_root, {"reference_alignment_matrix.json"})
+    def _reference_alignment(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
+        rel = self._find_evidence_file(target_root, {"reference_alignment_matrix.json"}, preferred_roots)
         if not rel:
             return None, None, 0, None
-        path = target_root / rel
+        path = self._path_from_display(rel, target_root)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -1454,11 +1513,11 @@ class BenchmarkScoreService:
         status = str(summary.get("status") or "").strip() or None
         return score, status, len(known_differences), rel
 
-    def _feature_capability(self, target_root: Path) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
-        rel = self._find_evidence_file(target_root, {"feature_capability_matrix.json"})
+    def _feature_capability(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[Optional[int], Optional[str], int, Optional[str]]:
+        rel = self._find_evidence_file(target_root, {"feature_capability_matrix.json"}, preferred_roots)
         if not rel:
             return None, None, 0, None
-        path = target_root / rel
+        path = self._path_from_display(rel, target_root)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -1480,7 +1539,7 @@ class BenchmarkScoreService:
         hard_gates = set(benchmark.get("hard_gates") or [])
         return ui_weight > 0 or "visual_evidence_for_ui_states" in hard_gates
 
-    def _has_functional_evidence(self, target_root: Path) -> tuple[bool, Optional[str]]:
+    def _has_functional_evidence(self, target_root: Path, preferred_roots: Optional[List[Path]] = None) -> tuple[bool, Optional[str]]:
         evidence = self._find_evidence_file(target_root, {
             "functional_code_parity_matrix.json",
             "feature_capability_matrix.json",
@@ -1490,7 +1549,7 @@ class BenchmarkScoreService:
             "target_build_matrix.json",
             "test-results.json",
             "summary.json",
-        })
+        }, preferred_roots)
         if evidence:
             return True, evidence
         if target_root.exists():
@@ -1602,13 +1661,15 @@ class BenchmarkScoreService:
 
         benchmark, benchmark_path = self._resolve_benchmark(suite_path, benchmark_id)
         target_root = Path(task.target_project_path).expanduser().resolve()
+        artifact_root = self._task_kmp_artifact_root(task, target_root)
+        preferred_artifact_roots = [artifact_root] if artifact_root.exists() else []
 
-        migration_report_found, migration_report_path = self._exists_any(target_root, [
+        migration_report_found, migration_report_path = self._exists_task_artifact_any(task, target_root, [
             ".a2c/kmp-migration/reports/migration-report.md",
             ".a2c/kmp-migration/migration-report.md",
             "migration_report.md",
         ])
-        source_mapping_found, source_mapping_path = self._exists_any(target_root, [
+        source_mapping_found, source_mapping_path = self._exists_task_artifact_any(task, target_root, [
             ".a2c/kmp-migration/source_to_target_mapping.json",
             ".a2c/kmp-migration/reports/source_to_target_mapping.json",
             "source_to_target_mapping.json",
@@ -1621,17 +1682,17 @@ class BenchmarkScoreService:
             target for target in required_targets
             if target in {"android", "ios", "harmonyos", "ohosArm64", "ohosX64"} and not build_outputs_by_target.get(target)
         ]
-        ui_evidence_found, ui_evidence_paths = self._has_ui_evidence(target_root)
-        ui_code_parity_status, ui_code_parity_known_differences, ui_code_parity_path = self._ui_code_parity_status(target_root)
-        functional_score, functional_code_parity_status, functional_code_parity_known_differences, functional_code_parity_path = self._functional_code_parity(target_root)
-        reference_alignment_score, reference_alignment_status, reference_alignment_known_differences, reference_alignment_path = self._reference_alignment(target_root)
-        feature_capability_score, feature_capability_status, feature_capability_known_differences, feature_capability_path = self._feature_capability(target_root)
+        ui_evidence_found, ui_evidence_paths = self._has_ui_evidence(target_root, preferred_artifact_roots)
+        ui_code_parity_status, ui_code_parity_known_differences, ui_code_parity_path = self._ui_code_parity_status(target_root, preferred_artifact_roots)
+        functional_score, functional_code_parity_status, functional_code_parity_known_differences, functional_code_parity_path = self._functional_code_parity(target_root, preferred_artifact_roots)
+        reference_alignment_score, reference_alignment_status, reference_alignment_known_differences, reference_alignment_path = self._reference_alignment(target_root, preferred_artifact_roots)
+        feature_capability_score, feature_capability_status, feature_capability_known_differences, feature_capability_path = self._feature_capability(target_root, preferred_artifact_roots)
         effective_functional_score = feature_capability_score if feature_capability_score is not None else functional_score
         effective_functional_status = feature_capability_status or functional_code_parity_status
-        functional_report_path = self._find_evidence_file(target_root, {"functional-parity-report.md"})
-        evidence_pack_path = self._find_evidence_file(target_root, {"evidence-pack.json"})
-        ai_review_prompt_path = self._find_evidence_file(target_root, {"ai-review-prompt.md"})
-        functional_evidence_found, functional_evidence_path = self._has_functional_evidence(target_root)
+        functional_report_path = self._find_evidence_file(target_root, {"functional-parity-report.md"}, preferred_artifact_roots)
+        evidence_pack_path = self._find_evidence_file(target_root, {"evidence-pack.json"}, preferred_artifact_roots)
+        ai_review_prompt_path = self._find_evidence_file(target_root, {"ai-review-prompt.md"}, preferred_artifact_roots)
+        functional_evidence_found, functional_evidence_path = self._has_functional_evidence(target_root, preferred_artifact_roots)
 
         checks = {
             "target_project_exists": target_root.exists(),
