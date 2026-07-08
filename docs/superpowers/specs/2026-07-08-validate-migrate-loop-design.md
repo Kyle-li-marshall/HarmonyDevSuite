@@ -1,7 +1,7 @@
 # Validate to Migrate Loop Design
 
 Date: 2026-07-08
-Status: design approved for approach B, pending implementation plan
+Status: design approved for approach B with separate migrate and validate nodes, pending implementation plan
 
 ## Context
 
@@ -26,23 +26,21 @@ We need a platform-visible loop where validation findings can drive another targ
 
 ## Recommended Architecture
 
-Wrap `incremental-migrate` and `validate` in a real platform loop node:
+Keep `incremental-migrate` and `validate` as separate pipeline nodes. Do not merge them into a new `code-validation-loop` container node, and do not rename the visible nodes. The platform loop is an edge-level rerun rule between the existing nodes:
 
 ```text
 scope-bind
   -> diff-analyze
-  -> code-validation-loop
-       round 1:
-         incremental-migrate
-         validate
-       round 2..N:
-         incremental-migrate in fix mode
-         validate
+  -> incremental-migrate
+  -> validate
+       if validation_gap_report.verdict == NEEDS_MIGRATION_FIX:
+         rerun incremental-migrate in fix mode
+         rerun validate
   -> test-design
   -> test-execution
 ```
 
-The loop should be controlled by backend state, not by frontend decoration. The frontend renders loop rounds from backend events and persisted task data.
+The loop should be controlled by backend state, not by frontend decoration. The frontend renders round badges and round history on the existing `incremental-migrate` and `validate` nodes.
 
 Default maximum rounds: 3.
 
@@ -51,7 +49,7 @@ Default maximum rounds: 3.
 Each loop round writes artifacts under the task-private KMP root:
 
 ```text
-<artifact_root>/nodes/code-validation-loop/round-<n>/
+<artifact_root>/loops/migrate-validate/round-<n>/
   migration_fix_request.json
   migration_fix_report.json
   validation_gap_report.json
@@ -125,20 +123,20 @@ Algorithm:
 
 ```text
 for round in 1..max_rounds:
-  run incremental-migrate
-  run validate
+  run incremental-migrate node
+  run validate node
   read validation_gap_report.json
 
   if verdict == PASSED:
-    complete loop and continue pipeline
+    continue pipeline after validate
 
   if verdict == NEEDS_MIGRATION_FIX and round < max_rounds:
     create migration_fix_request.json from blockingIssues
-    rerun incremental-migrate in fix mode
+    rerun incremental-migrate node in fix mode
     continue
 
   if verdict == NEEDS_MIGRATION_FIX and round == max_rounds:
-    fail or partial-complete the loop with remediation_exhausted
+    fail or partial-complete validate with remediation_exhausted
 
   if verdict in BLOCKED or FAILED:
     stop and surface report
@@ -187,15 +185,15 @@ Fix mode constraints:
 
 ## Frontend Behavior
 
-The scenario flow should show `code-validation-loop` as a real loop container. Inside it, users should see per-round status:
+The scenario flow should continue to show separate `incremental-migrate` and `validate` nodes. Each node should show the current round and expose round history:
 
 ```text
-R1: migrate -> validate -> 5 blocking issues
-R2: migrate fix -> validate -> 2 blocking issues
-R3: migrate fix -> validate -> passed
+incremental-migrate R1 -> validate R1: 5 blocking issues
+incremental-migrate R2 fix -> validate R2: 2 blocking issues
+incremental-migrate R3 fix -> validate R3: passed
 ```
 
-Clicking a round should reveal:
+Clicking either node should reveal the shared round history:
 
 - validation gap summary
 - fixed and unresolved issue counts
@@ -218,18 +216,18 @@ If the loop exhausts max rounds, show the final unresolved issue list instead of
 
 Backend tests:
 
-- Loop continues when validate writes `NEEDS_MIGRATION_FIX`.
-- Loop exits when validate writes `PASSED`.
-- Loop fails cleanly when max rounds are exhausted.
+- Backend reruns `incremental-migrate` when validate writes `NEEDS_MIGRATION_FIX`.
+- Backend continues past `validate` when validate writes `PASSED`.
+- Validate fails cleanly when max rounds are exhausted.
 - Missing or malformed gap report fails validate.
 - Deterministic checks override false `PASSED`.
 - Fix request includes only blocking issues and preserves scope paths.
 
 Frontend tests:
 
-- Loop rounds render from backend state.
+- Round badges render on the existing `incremental-migrate` and `validate` nodes.
 - Round details show gap and fix artifacts.
-- Exhausted loop shows unresolved blockers.
+- Exhausted validation loop shows unresolved blockers.
 
 Integration tests:
 
@@ -240,7 +238,7 @@ Integration tests:
 ## Rollout Plan
 
 1. Add schema helpers and backend report parsing.
-2. Add real `code-validation-loop` support to the incremental KMP scenario.
+2. Add backend edge-loop support for `incremental-migrate -> validate` without changing visible node IDs.
 3. Add validate prompt requirements for `validation_gap_report.json`.
 4. Add migrate fix-mode prompt wiring.
 5. Add frontend round display and artifact links.
