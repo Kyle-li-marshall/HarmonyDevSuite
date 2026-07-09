@@ -13,7 +13,10 @@ from collections import deque
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import jpype
-import av
+try:
+    import av
+except ModuleNotFoundError:
+    av = None
 from PIL import Image
 
 import io
@@ -386,6 +389,8 @@ class SdkScreencastSession:
         self._decode_error_count = 0
 
     def _init_decoder(self):
+        if av is None:
+            raise RuntimeError("PyAV is not installed; SDK H.264 screencast is unavailable")
         self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
         self._codec_ctx.open()
 

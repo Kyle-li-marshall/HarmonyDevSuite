@@ -8,6 +8,8 @@ import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTree
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
+import { normalizeFeatureTree } from '../utils/featureTree'
+import type { FeatureTreeNode } from '../utils/featureTree'
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -44,18 +46,6 @@ const generatingFeatureTree = ref(false)
 const generatedTaskId = ref<string | null>(null)
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 const featureTreePollStartTime = ref<number>(0)
-
-interface FeatureTreeNode {
-  id: string
-  label: string
-  path: string[]
-  level: number
-  rawIdentifier?: string
-  sourceFile?: string
-  sourceFiles?: string[]
-  sourceSection?: string
-  children?: FeatureTreeNode[]
-}
 
 const isAgentReady = computed(() => {
   const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
@@ -242,30 +232,6 @@ function buildPreviewRequest() {
   }
 }
 
-function normalizeFeatureNode(raw: any, parentPath: string[], indexPath: string): FeatureTreeNode {
-  const label = String(raw?.name || raw?.title || raw?.raw_identifier || `未命名节点${indexPath}`)
-  const path = [...parentPath, label]
-  const childrenRaw = Array.isArray(raw?.children) ? raw.children : []
-  const id = `${indexPath}:${path.join('/')}`
-  const sourceFiles = Array.isArray(raw?.source_files)
-    ? raw.source_files.filter((x: any) => typeof x === 'string')
-    : undefined
-  const node: FeatureTreeNode = {
-    id,
-    label,
-    path,
-    level: Number(raw?.level || path.length),
-    rawIdentifier: typeof raw?.raw_identifier === 'string' ? raw.raw_identifier : undefined,
-    sourceFile: typeof raw?.source_file === 'string' ? raw.source_file : undefined,
-    sourceFiles,
-    sourceSection: typeof raw?.source_section === 'string' ? raw.source_section : undefined,
-  }
-  if (childrenRaw.length) {
-    node.children = childrenRaw.map((child: any, i: number) => normalizeFeatureNode(child, path, `${indexPath}.${i}`))
-  }
-  return node
-}
-
 function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
   const map = new Map<string, FeatureTreeNode>()
   const visit = (node: FeatureTreeNode) => {
@@ -277,8 +243,7 @@ function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
 }
 
 function applyFeatureTreeData(data: any, sourcePath: string, modifiedTime?: string | null) {
-  const roots = Array.isArray(data?.tree) ? data.tree : Array.isArray(data) ? data : []
-  const nodes: FeatureTreeNode[] = roots.map((node: any, i: number) => normalizeFeatureNode(node, [], String(i)))
+  const nodes = normalizeFeatureTree(data)
   if (!nodes.length) {
     throw new Error(t('scenarios.emptyNodes'))
   }
@@ -936,7 +901,6 @@ async function submitTask() {
                 :props="featureTreeProps"
                 node-key="id"
                 show-checkbox
-                check-strictly
                 :default-expanded-keys="defaultExpandedFeatureKeys"
                 :expand-on-click-node="false"
                 @check="onFeatureCheck"

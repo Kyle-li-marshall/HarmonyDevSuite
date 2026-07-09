@@ -242,6 +242,7 @@ def _explicit_artifact_candidates(
     candidates: List[Path] = []
     if task_output_root and rel_path.startswith(".a2c/kmp-migration/"):
         candidates.append(task_output_root / rel_path)
+        return candidates
     if task_output_root and task_id:
         task_prefix = f"test_pipeline_outputs/{task_id}/"
         if rel_path.startswith(task_prefix):
@@ -267,7 +268,12 @@ def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task
     return items
 
 
-def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: Optional[float]) -> List[dict]:
+def _collect_build_outputs(
+    target_root: Path,
+    node_id: str,
+    task_started_at: Optional[float],
+    include_existing: bool = True,
+) -> List[dict]:
     items = []
     for path in sorted(target_root.rglob("*")):
         if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
@@ -288,6 +294,9 @@ def _collect_build_outputs(target_root: Path, node_id: str, task_started_at: Opt
             and suffix in DIR_ARTIFACT_SUFFIXES
             and ("/build/bin/" in f"/{rel_text}" or "/build/xcode-frameworks/" in f"/{rel_text}")
         )
+        is_current = task_started_at is None or path.stat().st_mtime >= task_started_at - 1
+        if not include_existing and not is_current:
+            continue
         if (is_build_file or is_build_dir) and _is_inside(path, target_root):
             items.append(_artifact_payload(path, target_root, node_id, _build_output_label(path, target_root), task_started_at))
     return items
@@ -300,22 +309,14 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         else None
     )
     shared_visual_dir = target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
-    visual_alignment_dirs = [
-        (private_visual_dir, "UI visual alignment artifact")
-        if private_visual_dir and private_visual_dir.exists()
-        else (shared_visual_dir, "UI visual alignment artifact")
-    ]
+    visual_alignment_dirs = [(private_visual_dir, "UI visual alignment artifact")] if private_visual_dir else [(shared_visual_dir, "UI visual alignment artifact")]
     private_loop_dir = (
         task_output_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
         if task_output_root
         else None
     )
     shared_loop_dir = target_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
-    migrate_validate_loop_dirs = [
-        (private_loop_dir, "Migrate/validate loop artifact")
-        if private_loop_dir and private_loop_dir.exists()
-        else (shared_loop_dir, "Migrate/validate loop artifact")
-    ]
+    migrate_validate_loop_dirs = [(private_loop_dir, "Migrate/validate loop artifact")] if private_loop_dir else [(shared_loop_dir, "Migrate/validate loop artifact")]
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs,
@@ -354,7 +355,7 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"validate", "phase3-validate"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id, task_output_root))
-            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at))
+            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
         if node.id in {"benchmark-artifact-normalize"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:

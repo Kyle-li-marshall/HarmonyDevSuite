@@ -474,7 +474,7 @@ function artifactPriority(artifact: TaskArtifact) {
   const text = `${name} ${path} ${label}`
 
   if (artifact.type === 'apk' || artifact.type === 'aab' || artifact.type === 'hap' || artifact.type === 'har' || artifact.type === 'ipa' || artifact.type === 'framework') return 0
-  if (text.includes('final-report') || text.includes('validation-report') || text.includes('migration-report')) return 1
+  if (text.includes('final-report') || text.includes('validation-report') || text.includes('validation_gap_report') || text.includes('migration-report')) return 1
   if (text.includes('scope_binding') || text.includes('feature_scope_selection') || text.includes('feature_tree')) return 2
   if (text.includes('prd') || text.includes('plan') || text.includes('design') || text.includes('verification')) return 3
   if (text.includes('ui_tree') || text.includes('ui_parity') || text.includes('logic_behavior')) return 4
@@ -2234,6 +2234,7 @@ watch(stdoutLines, () => {
   grid-template-columns: minmax(260px, var(--artifact-sidebar-width, 360px)) 8px minmax(0, 1fr);
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 .artifact-browser.is-resizing {
@@ -2243,6 +2244,8 @@ watch(stdoutLines, () => {
 
 .artifact-file-pane {
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: #f8fafc;
   display: flex;
   flex-direction: column;
@@ -2294,6 +2297,7 @@ watch(stdoutLines, () => {
 }
 
 .artifact-tree {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 10px;
@@ -2417,6 +2421,7 @@ watch(stdoutLines, () => {
 .artifact-preview-pane {
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: white;

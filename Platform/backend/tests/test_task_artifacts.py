@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -143,6 +143,74 @@ class TaskArtifactTests(unittest.TestCase):
         self.assertIn(
             "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-1/validation_report.json",
             validate_paths,
+        )
+
+    def test_task_private_artifacts_do_not_fallback_to_shared_loop_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            shared_loop_report = (
+                target_root
+                / ".a2c"
+                / "kmp-migration"
+                / "loops"
+                / "migrate-validate"
+                / "round-1"
+                / "validation_gap_report.json"
+            )
+            private_root = target_root / "test_pipeline_outputs" / "task-a"
+            shared_loop_report.parent.mkdir(parents=True)
+            private_root.mkdir(parents=True)
+            shared_loop_report.write_text('{"verdict":"STALE"}', encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-a",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(id="validate", name="代码验证", description=""),
+                    ]
+                ),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(private_root),
+                started_at=datetime.now(),
+            )
+
+            artifacts = _build_task_artifacts(task)["artifacts"]["validate"]
+
+        artifact_paths = {artifact["path"] for artifact in artifacts}
+        self.assertNotIn(
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/validation_gap_report.json",
+            artifact_paths,
+        )
+
+    def test_task_private_artifacts_exclude_build_outputs_from_before_task_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            stale_hap = target_root / "harmonyApp" / "build" / "default" / "outputs" / "default" / "entry-default-signed.hap"
+            private_root = target_root / "test_pipeline_outputs" / "task-a"
+            stale_hap.parent.mkdir(parents=True)
+            private_root.mkdir(parents=True)
+            stale_hap.write_text("stale hap", encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-a",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(id="validate", name="代码验证", description=""),
+                    ]
+                ),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(private_root),
+                started_at=datetime.now() + timedelta(minutes=5),
+            )
+
+            artifacts = _build_task_artifacts(task)["artifacts"]["validate"]
+
+        artifact_paths = {artifact["path"] for artifact in artifacts}
+        self.assertNotIn(
+            "harmonyApp/build/default/outputs/default/entry-default-signed.hap",
+            artifact_paths,
         )
 
 

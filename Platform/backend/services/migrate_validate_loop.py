@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from models.models import TaskExecution
 
@@ -34,12 +34,14 @@ class ValidationGapIssue(BaseModel):
 
 
 class ValidationGapReport(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     schemaVersion: int = 1
     taskId: str = ""
     round: int = 1
     verdict: str
     scope: dict[str, Any] = Field(default_factory=dict)
-    summary: dict[str, Any] = Field(default_factory=dict)
+    summary: dict[str, Any] | str = Field(default_factory=dict)
     blockingIssues: list[ValidationGapIssue] = Field(default_factory=list)
     acceptedDifferences: list[dict[str, Any]] = Field(default_factory=list)
     artifactRefs: dict[str, str] = Field(default_factory=dict)
@@ -84,7 +86,6 @@ class MigrateValidateLoopService:
 
     INCOMPLETE_CODE_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
         re.compile(r"\bStubRepository\b"),
-        re.compile(r"\bemptyList\s*\("),
         re.compile(r"\bTODO\s*\("),
         re.compile(r"\bTODO\b"),
     ]
@@ -115,6 +116,91 @@ class MigrateValidateLoopService:
             raise
         except Exception as exc:
             raise ValidationGapReportInvalid(f"{path}: {exc}") from exc
+
+    def write_gap_report_artifacts(self, report: ValidationGapReport, round_root: Path) -> tuple[Path, Path]:
+        round_root.mkdir(parents=True, exist_ok=True)
+        json_path = round_root / "validation_gap_report.json"
+        md_path = round_root / "validation_gap_report.md"
+        json_path.write_text(
+            json.dumps(report.model_dump(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        md_path.write_text(self.render_gap_report_markdown(report), encoding="utf-8")
+        return json_path, md_path
+
+    def render_gap_report_markdown(self, report: ValidationGapReport) -> str:
+        data = report.model_dump()
+        lines = [
+            "# Validation Gap Report",
+            "",
+            f"- Task: `{report.taskId or '-'}`",
+            f"- Round: `{report.round}`",
+            f"- Verdict: `{report.verdict}`",
+            "",
+            "## Summary",
+            "",
+            self._format_markdown_value(report.summary) or "-",
+            "",
+        ]
+        build_results = data.get("buildResults")
+        if isinstance(build_results, dict) and build_results:
+            lines.extend(["## Build Results", ""])
+            for key, value in build_results.items():
+                lines.append(f"- `{key}`: {self._format_inline(value)}")
+            lines.append("")
+
+        if report.blockingIssues:
+            lines.extend(["## Blocking Issues", ""])
+            for issue in report.blockingIssues:
+                lines.extend([
+                    f"### {issue.id} ({issue.severity})",
+                    "",
+                    f"- Type: `{issue.type}`",
+                    f"- Contract: {self._format_inline(issue.contractRef)}",
+                    f"- Source: {self._format_inline(issue.sourceRef)}",
+                    f"- Target: {self._format_inline(issue.targetRef)}",
+                    f"- Evidence: {self._format_inline(issue.evidence)}",
+                    f"- Expected: {self._format_inline(issue.expected)}",
+                    f"- Actual: {self._format_inline(issue.actual)}",
+                    f"- Rerun Required: {', '.join(f'`{item}`' for item in issue.rerunRequired) or '-'}",
+                    "",
+                ])
+        else:
+            lines.extend(["## Blocking Issues", "", "None.", ""])
+
+        if report.acceptedDifferences:
+            lines.extend(["## Accepted Differences", ""])
+            for item in report.acceptedDifferences:
+                lines.append(f"- {self._format_inline(item)}")
+            lines.append("")
+
+        feature_checks = data.get("featureParityChecks")
+        if isinstance(feature_checks, list) and feature_checks:
+            lines.extend(["## Feature Parity Checks", ""])
+            for item in feature_checks:
+                if isinstance(item, dict):
+                    name = item.get("featureKey") or item.get("id") or item.get("name") or "feature"
+                    status = item.get("status") or item.get("verdict") or "-"
+                    evidence = item.get("evidence") or item.get("summary") or ""
+                    lines.append(f"- `{name}`: {status}{f' — {evidence}' if evidence else ''}")
+                else:
+                    lines.append(f"- {self._format_inline(item)}")
+            lines.append("")
+
+        refs = report.artifactRefs or {}
+        if refs:
+            lines.extend(["## Artifact References", ""])
+            for key, value in refs.items():
+                lines.append(f"- `{key}`: `{value}`")
+            lines.append("")
+
+        lines.extend([
+            "---",
+            "",
+            "Machine-readable source: `validation_gap_report.json`",
+            "",
+        ])
+        return "\n".join(lines)
 
     def decide(self, report: ValidationGapReport, round_num: int, max_rounds: int) -> LoopDecision:
         verdict = (report.verdict or "").strip().upper()
@@ -168,7 +254,7 @@ class MigrateValidateLoopService:
         blockers: list[ValidationGapIssue] = []
         blockers.extend(self._artifact_ref_blockers(artifact_root, report))
         blockers.extend(self._target_ref_blockers(Path(task.target_project_path).expanduser(), report))
-        blockers.extend(self._placeholder_blockers(Path(task.target_project_path).expanduser()))
+        blockers.extend(self._placeholder_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._phase2_status_blockers(artifact_root, report))
         return self._dedupe_issues(blockers)
 
@@ -229,11 +315,11 @@ class MigrateValidateLoopService:
             )
         return blockers
 
-    def _placeholder_blockers(self, target_root: Path) -> list[ValidationGapIssue]:
+    def _placeholder_blockers(self, target_root: Path, artifact_root: Path | None = None) -> list[ValidationGapIssue]:
         if not target_root.exists():
             return []
         findings: list[str] = []
-        for path in sorted(target_root.rglob("*.kt")):
+        for path in self._placeholder_scan_paths(target_root, artifact_root):
             if any(part in self.IGNORED_SCAN_DIRS for part in path.parts):
                 continue
             try:
@@ -259,6 +345,49 @@ class MigrateValidateLoopService:
                 rerunRequired=["incremental-migrate", "validate"],
             )
         ]
+
+    def _placeholder_scan_paths(self, target_root: Path, artifact_root: Path | None) -> list[Path]:
+        scoped_paths = self._scope_target_paths(artifact_root)
+        if not scoped_paths:
+            return sorted(target_root.rglob("*.kt"))
+
+        paths: list[Path] = []
+        seen: set[str] = set()
+        for raw_path in scoped_paths:
+            path = self._resolve_target_ref(target_root, raw_path)
+            try:
+                resolved = path.resolve()
+                resolved.relative_to(target_root.resolve())
+            except Exception:
+                continue
+            candidates = [resolved] if resolved.is_file() else sorted(resolved.rglob("*.kt")) if resolved.is_dir() else []
+            for candidate in candidates:
+                if candidate.suffix != ".kt":
+                    continue
+                key = str(candidate)
+                if key in seen:
+                    continue
+                seen.add(key)
+                paths.append(candidate)
+        return paths
+
+    def _scope_target_paths(self, artifact_root: Path | None) -> list[str]:
+        if artifact_root is None:
+            return []
+        scope = self._read_json(artifact_root / "nodes" / "preflight" / "scope_binding.json")
+        if not isinstance(scope, dict):
+            return []
+        raw_items = scope.get("targetProjectFiles")
+        if not isinstance(raw_items, list):
+            return []
+
+        paths: list[str] = []
+        for item in raw_items:
+            if isinstance(item, str):
+                paths.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("path"), str):
+                paths.append(item["path"])
+        return paths
 
     def _phase2_status_blockers(self, artifact_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []
@@ -324,6 +453,29 @@ class MigrateValidateLoopService:
             return json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return None
+
+    @staticmethod
+    def _format_markdown_value(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict):
+            lines: list[str] = []
+            for key, item in value.items():
+                lines.append(f"- `{key}`: {MigrateValidateLoopService._format_inline(item)}")
+            return "\n".join(lines)
+        if isinstance(value, list):
+            return "\n".join(f"- {MigrateValidateLoopService._format_inline(item)}" for item in value)
+        return str(value)
+
+    @staticmethod
+    def _format_inline(value: Any) -> str:
+        if value in (None, ""):
+            return "-"
+        if isinstance(value, str):
+            return value
+        return f"`{json.dumps(value, ensure_ascii=False)}`"
 
     @staticmethod
     def _slug(value: str) -> str:

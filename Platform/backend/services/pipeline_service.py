@@ -821,11 +821,7 @@ class PipelineService:
                 return False
 
             report = loop_service.with_deterministic_blockers(task, artifact_root, report)
-            round_root.mkdir(parents=True, exist_ok=True)
-            (round_root / "validation_gap_report.json").write_text(
-                json.dumps(report.model_dump(), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            loop_service.write_gap_report_artifacts(report, round_root)
             decision = loop_service.decide(report, round_num, max_rounds)
             await self.write_node_stdout(
                 task_id,
