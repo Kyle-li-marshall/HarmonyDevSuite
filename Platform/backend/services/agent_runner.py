@@ -869,7 +869,7 @@ class AgentRunner:
         stdout_done = False
         last_activity = asyncio.get_event_loop().time()
         last_real_output = asyncio.get_event_loop().time()  # Only real stdout events reset this
-        MAX_INACTIVITY_SECONDS = 1200
+        MAX_INACTIVITY_SECONDS = 1800
 
         while True:
             item = await queue.get()
@@ -1593,6 +1593,7 @@ class AgentRunner:
             prompt_parts.append(f"  {output_item_no}. feature_tree.json MUST be saved at:")
             prompt_parts.append(f"     {output_path}/source_analysis/feature_tree.json")
             prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/source_analysis'")
+            prompt_parts.append(f"  {output_item_no}. All feature (feature_tree.json) MUST be written in Chinese (中文).")
             prompt_parts.append("")
             output_item_no += 1
         if has_feature_scope:

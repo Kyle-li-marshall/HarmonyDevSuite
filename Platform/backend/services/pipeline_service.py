@@ -1338,19 +1338,27 @@ class PipelineService:
             self._running_processes[proc_key] = proc_info
             await self._broadcast_process_update(task_id, proc_info)
             try:
-                stdout, _ = await proc.communicate()
+                while True:
+                    try:
+                        line_bytes = await asyncio.wait_for(proc.stdout.readline(), timeout=120)
+                    except asyncio.TimeoutError:
+                        _log(f"[Translation] Still running, no output for 120s...")
+                        continue
+                    if not line_bytes:
+                        break
+                    line_text = line_bytes.decode("utf-8", errors="replace").rstrip()
+                    if line_text:
+                        _log(f"  {line_text}")
+                await proc.wait()
             finally:
                 proc_info.status = "terminated"
                 await self._broadcast_process_update(task_id, proc_info)
                 self._running_processes.pop(proc_key, None)
-            output_str = stdout.decode("utf-8", errors="replace") if stdout else ""
-            for line in output_str.strip().splitlines():
-                _log(f"  {line}")
             if os.path.isfile(en_file):
                 _log(f"[Translation] OK {os.path.basename(en_file)} generated")
                 return True
             else:
-                _log(f"[Translation] FAIL {os.path.basename(en_file)} not generated: {output_str[:200]}")
+                _log(f"[Translation] FAIL {os.path.basename(en_file)} not generated")
                 return False
 
         if node.skill == "feature-checklist-gen":

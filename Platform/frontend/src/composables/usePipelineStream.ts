@@ -91,21 +91,25 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         }
       }
       if (msg.type === 'process_update' && msg.pid) {
-        const procInfo: ProcessInfo = {
-          pid: msg.pid,
-          task_id: msg.task_id,
-          agent_type: msg.agent_type || 'unknown',
-          status: (msg.status as ProcessInfo['status']) || 'running',
-          started_at: msg.started_at || new Date().toISOString(),
-        }
-        // Update existing process or add new one.
-        // Use splice / new-array assignment so Vue's reactivity fires on
-        // index changes (direct index assignment does not trigger updates).
-        const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
-        if (idx >= 0) {
-          processes.value.splice(idx, 1, procInfo)
+        const status = (msg.status as ProcessInfo['status']) || 'running'
+        // Terminal states: remove from list so it disappears immediately,
+        // matching the backend (which del's the entry after broadcasting).
+        if (status === 'terminated' || status === 'killed') {
+          processes.value = processes.value.filter(p => p.pid !== msg.pid)
         } else {
-          processes.value = [...processes.value, procInfo]
+          const procInfo: ProcessInfo = {
+            pid: msg.pid,
+            task_id: msg.task_id,
+            agent_type: msg.agent_type || 'unknown',
+            status,
+            started_at: msg.started_at || new Date().toISOString(),
+          }
+          const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
+          if (idx >= 0) {
+            processes.value.splice(idx, 1, procInfo)
+          } else {
+            processes.value = [...processes.value, procInfo]
+          }
         }
       }
       if (msg.type === 'direct_execution_ready' && msg.direct_nodes) {
