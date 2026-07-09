@@ -98,12 +98,14 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
           status: (msg.status as ProcessInfo['status']) || 'running',
           started_at: msg.started_at || new Date().toISOString(),
         }
-        // Update existing process or add new one
+        // Update existing process or add new one.
+        // Use splice / new-array assignment so Vue's reactivity fires on
+        // index changes (direct index assignment does not trigger updates).
         const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
         if (idx >= 0) {
-          processes.value[idx] = procInfo
+          processes.value.splice(idx, 1, procInfo)
         } else {
-          processes.value.push(procInfo)
+          processes.value = [...processes.value, procInfo]
         }
       }
       if (msg.type === 'direct_execution_ready' && msg.direct_nodes) {

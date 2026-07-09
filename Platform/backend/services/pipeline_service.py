@@ -863,13 +863,6 @@ class PipelineService:
             selection_block = runner._feature_selection_block(prompt_override or "")
             effective_prompt_override = selection_block if selection_block else None
 
-        agent_gen = runner.run_e2e(
-            nodes=[node],
-            android_path=task.android_project_path,
-            target_path=task.target_project_path,
-            output_path=task.assets_output_path or "",
-            custom_prompt=effective_prompt_override,
-        )
         local_skill_map: Dict[str, PipelineNode] = {}
         if node.is_loop and node.sub_nodes:
             for sn in node.sub_nodes:
@@ -893,7 +886,7 @@ class PipelineService:
             android_path=task.android_project_path,
             target_path=task.target_project_path,
             output_path=task.assets_output_path or "",
-            custom_prompt=prompt_override,
+            custom_prompt=effective_prompt_override,
         )
         async for line in agent_gen:
             if task.status == TaskStatus.CANCELLED:

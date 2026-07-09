@@ -869,7 +869,7 @@ class AgentRunner:
         stdout_done = False
         last_activity = asyncio.get_event_loop().time()
         last_real_output = asyncio.get_event_loop().time()  # Only real stdout events reset this
-        MAX_INACTIVITY_SECONDS = 6000
+        MAX_INACTIVITY_SECONDS = 1200
 
         while True:
             item = await queue.get()
