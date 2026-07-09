@@ -420,12 +420,20 @@ class SdkScreencastSession:
 
             config = HosRemoteConfig(self.device_sn)
             config.setScale(self._scale)
+            config.setFrameRate(60)
             hdc_path = _find_hdc_path()
             if hdc_path:
                 config.setHdcPath(hdc_path)
                 logger.info(f"SDK using hdc at: {hdc_path}")
             else:
                 logger.warning("hdc path not found, SDK may fail to connect device")
+
+            try:
+                _run_hdc(["hdc", "-t", self.device_sn, "fport", "tcp:5000", "tcp:5000"], timeout=5)
+                logger.info(f"fport tcp:5000 -> tcp:5000 established for {self.device_sn}")
+            except Exception as e:
+                logger.warning(f"fport setup failed (may already exist): {e}")
+
             self._device = HosRemoteDevice(config)
 
             session_ref = self
@@ -533,6 +541,10 @@ class SdkScreencastSession:
                 self._device.stopCaptureScreen()
             except Exception:
                 pass
+        try:
+            _run_hdc(["hdc", "-t", self.device_sn, "fport", "rm", "tcp:5000", "tcp:5000"], timeout=5)
+        except Exception:
+            pass
         logger.info(f"SDK screencast stopped for {self.device_sn}")
 
     def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
