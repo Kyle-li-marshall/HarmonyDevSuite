@@ -282,7 +282,6 @@ export interface EnvironmentConfig {
   platform: {
     tools: {
       hdc_path: string
-      hos_scrcpy_jar: string
     }
     autotest: {
       hypium_mcp_startup_timeout_seconds: number

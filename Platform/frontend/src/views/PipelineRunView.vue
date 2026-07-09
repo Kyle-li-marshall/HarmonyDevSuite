@@ -50,7 +50,6 @@ const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const viewDropdownOpen = ref(false)
 const unreadLogCount = ref(0)
-const unreadArtifactCount = ref(0)
 const sidebarCollapsed = ref(false)
 const sidebarWidth = ref(340)
 const SIDEBAR_MIN = 240
@@ -199,10 +198,6 @@ watch(liveStatus, (newStatus) => {
   if (newStatus === 'completed' || newStatus === 'failed' || newStatus === 'cancelled') {
     refreshTask()
     refreshArtifacts()
-    // Don't auto-switch tabs — show badge instead so user's current context isn't interrupted
-    if (activeBottomTab.value !== 'artifact') {
-      unreadArtifactCount.value++
-    }
   }
 })
 
@@ -862,7 +857,6 @@ function startSidebarResize(event: MouseEvent) {
 // Reset unread log badge when switching to log tab
 watch(activeBottomTab, (tab) => {
   if (tab === 'log') unreadLogCount.value = 0
-  if (tab === 'artifact') unreadArtifactCount.value = 0
 })
 
 // Track new log lines when not on log tab
@@ -1071,7 +1065,6 @@ watch(stdoutLines, () => {
               @click="openArtifactTab"
             >
               {{ t('pipelineRun.artifacts') }}
-              <span v-if="unreadArtifactCount > 0 && activeBottomTab !== 'artifact'" class="tab-badge tab-badge-new">●</span>
             </button>
           </div>
           <div class="flex items-center gap-3 pr-4">
@@ -1629,13 +1622,6 @@ watch(stdoutLines, () => {
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
-}
-
-.tab-badge-new {
-  background: var(--accent-green);
-  min-width: auto;
-  padding: 0;
-  font-size: 8px;
 }
 
 /* ===== Sidebar collapse/resizer ===== */

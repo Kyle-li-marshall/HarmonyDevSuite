@@ -788,6 +788,12 @@ class PipelineService:
             for node in flat_nodes:
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            # Mark direct/prepare/normalize/score nodes as failed too — they
+            # were removed from flat_nodes (line ~647) so the loop above
+            # skips them, leaving them stuck in PENDING forever.
+            for node in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes:
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             # Mark parent loop/container nodes as failed too
             for node in task.pipeline.nodes:
                 if node.is_loop and node.status not in (NodeStatus.COMPLETED, NodeStatus.FAILED):
@@ -801,8 +807,11 @@ class PipelineService:
 
             error_line = f"[ERROR] Task failed: {str(e)}"
 
-            for node in flat_nodes:
-                self._stdout_buffers[task_id][node.id].append(error_line)
+            # Push the error line only to the node(s) that were active when
+            # the exception was raised — not every node in the pipeline.
+            for node in all_active_nodes:
+                if task_id in self._stdout_buffers and node.id in self._stdout_buffers[task_id]:
+                    self._stdout_buffers[task_id][node.id].append(error_line)
                 node.stdout_lines.append(error_line)
                 await self._broadcast_ws(task_id, {
                     "type": "stdout_line",
@@ -811,20 +820,12 @@ class PipelineService:
                     "line": error_line,
                 })
 
-            for node in task.pipeline.nodes:
-                if node.is_loop and node.id not in [n.id for n in flat_nodes]:
-                    self._stdout_buffers[task_id][node.id].append(error_line)
-                    node.stdout_lines.append(error_line)
-                    await self._broadcast_ws(task_id, {
-                        "type": "stdout_line",
-                        "task_id": task_id,
-                        "node_id": node.id,
-                        "line": error_line,
-                    })
-
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": str(e)})
 
-            await self._cleanup_processes(task_id, "terminated")
+            # Kill any surviving OS processes — _cleanup_processes only updates
+            # in-memory tracking state without sending kill signals, so agent
+            # subprocesses keep running after the task is marked FAILED.
+            await self._kill_all_processes(task_id)
 
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {
@@ -861,6 +862,10 @@ class PipelineService:
 
         active_node: Optional[PipelineNode] = None
         active_nodes: List[PipelineNode] = []
+        # Track PIDs spawned by THIS node so we can deregister them when the
+        # agent process exits, preventing stale "running" entries from
+        # lingering across subsequent pipeline stages.
+        local_pids: List[int] = []
 
         agent_gen = runner.run_e2e(
             nodes=[node],
@@ -884,6 +889,7 @@ class PipelineService:
                     )
                     key = f"{task_id}:{pid}"
                     self._running_processes[key] = proc_info
+                    local_pids.append(pid)
                     await self._broadcast_process_update(task_id, proc_info)
                 continue
 
@@ -985,6 +991,18 @@ class PipelineService:
                                 "line": line,
                             })
                             break
+
+        # Deregister processes spawned by this node now that the agent has
+        # exited. Without this, stale "running" entries persist in
+        # _running_processes until the entire pipeline finishes, causing the
+        # process list UI to show ghost processes from prior stages.
+        for pid in local_pids:
+            key = f"{task_id}:{pid}"
+            proc_info = self._running_processes.get(key)
+            if proc_info and proc_info.status == "running":
+                proc_info.status = "terminated"
+                await self._broadcast_process_update(task_id, proc_info)
+                del self._running_processes[key]
 
         # Complete remaining active nodes for this stage
         for node_to_complete in list(active_nodes):

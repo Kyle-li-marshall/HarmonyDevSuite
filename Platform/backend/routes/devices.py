@@ -41,15 +41,18 @@ TEMP_DIR = tempfile.gettempdir()
 
 WIN_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def _get_hos_scrcpy_jar() -> str:
     env_path = os.environ.get("HOS_SCRCPY_JAR")
-    if env_path:
+    if env_path and os.path.isfile(env_path):
         return env_path
-    return str(get_platform_config().get("tools", {}).get("hos_scrcpy_jar", ""))
+    return os.path.join(BACKEND_DIR, "libs", "hosScrcpy-1.0.15-beta.jar")
 
 
 def _get_hos_scrcpy_libs_dir() -> str:
-    return os.path.dirname(_get_hos_scrcpy_jar())
+    return os.path.join(BACKEND_DIR, "libs")
 
 
 def _find_hdc_path() -> str:
@@ -389,38 +392,34 @@ class SdkScreencastSession:
             return None
 
     def _frames_to_jpeg(self, frames) -> Optional[bytes]:
-        last_jpeg = None
-        for frame in frames:
-            try:
-                img = frame.to_image()
-                buf = io.BytesIO()
-                img.save(buf, format='JPEG', quality=80)
-                last_jpeg = buf.getvalue()
-            except Exception:
-                pass
-        return last_jpeg
+        if not frames:
+            return None
+        frame = frames[-1]
+        try:
+            img = frame.to_image()
+            buf = io.BytesIO()
+            img.save(buf, format='JPEG', quality=60)
+            return buf.getvalue()
+        except Exception:
+            return None
 
     def _decode_h264_to_jpeg(self, data: bytes) -> Optional[bytes]:
         with self._decoder_lock:
             if self._codec_ctx is None:
                 return None
 
-            result = self._try_decode(data)
-            if result is not None and len(result) > 0:
-                self._buffer.clear()
-                return self._frames_to_jpeg(result)
-            elif result is not None:
-                return None
-
             self._buffer.extend(data)
 
-            if len(self._buffer) >= 4096:
+            if len(self._buffer) >= 8192:
                 result = self._try_decode(bytes(self._buffer))
                 if result is not None and len(result) > 0:
                     self._buffer.clear()
                     return self._frames_to_jpeg(result)
+                elif result is None:
+                    self._buffer.clear()
+                    return None
 
-            if len(self._buffer) > 512 * 1024:
+            if len(self._buffer) > 1024 * 1024:
                 self._buffer.clear()
 
             return None
@@ -588,7 +587,7 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
     try:
         while True:
             try:
-                await asyncio.wait_for(websocket.receive_text(), timeout=0.001)
+                await asyncio.wait_for(websocket.receive_text(), timeout=0.05)
             except asyncio.TimeoutError:
                 pass
 
@@ -613,9 +612,13 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
             if frame is not None and seq > last_sent_seq:
                 last_sent_seq = seq
                 try:
-                    await websocket.send_bytes(frame)
+                    await asyncio.wait_for(websocket.send_bytes(frame), timeout=2.0)
+                except asyncio.TimeoutError:
+                    logger.warning(f"WebSocket send timeout for {device_sn}, client may be slow")
                 except Exception:
                     break
+            else:
+                await asyncio.sleep(0.005)
 
     except WebSocketDisconnect:
         pass

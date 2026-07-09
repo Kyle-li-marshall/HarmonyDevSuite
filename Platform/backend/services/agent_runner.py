@@ -27,6 +27,11 @@ class AgentRunner:
 
     def __init__(self, coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE):
         self.coding_agent_type = coding_agent_type
+        # Guard _setup_target_skills against parallel stage races — two nodes
+        # in the same stage both call run_e2e which calls _setup_target_skills
+        # on the same target_path, causing WinError 145 rmtree/symlink races.
+        self._skills_lock = asyncio.Lock()
+        self._skills_setup_done: set[str] = set()
 
     def _ts(self) -> str:
         return datetime.now().strftime('%H:%M:%S')
@@ -1101,7 +1106,7 @@ class AgentRunner:
                     if link_path.is_symlink():
                         link_path.unlink()
                     elif link_path.is_dir():
-                        shutil.rmtree(link_path)
+                        shutil.rmtree(link_path, ignore_errors=True)
                 try:
                     os.symlink(str(skill_path.resolve()), str(link_path))
                 except Exception:
@@ -2162,10 +2167,19 @@ class AgentRunner:
                 agent_nodes = [node for node in agent_nodes if node.id != "scope-bind"]
                 yield f"[{ts()}] Skipping LLM execution for scope-bind; next agent phase starts at diff/analyze"
 
-        # Setup skills in target project — run in thread to avoid blocking event loop
-        yield f"[{ts()}] Setting up skills in target and execution directories..."
-        skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir])
-        yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.deveco + execution-dir .opencode/.deveco skills)"
+        # Setup skills in target project — guarded against parallel stage
+        # races: two nodes in the same stage call run_e2e concurrently, both
+        # would call _setup_target_skills on the same target_path, causing
+        # rmtree/symlink WinError 145 races.
+        skills_key = f"{target_path}::{execution_dir}"
+        async with self._skills_lock:
+            if skills_key not in self._skills_setup_done:
+                yield f"[{ts()}] Setting up skills in target and execution directories..."
+                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir])
+                self._skills_setup_done.add(skills_key)
+                yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.deveco + execution-dir .opencode/.deveco skills)"
+            else:
+                yield f"[{ts()}] Skills already set up for this target — skipping (parallel-safe)"
 
         # Always build E2E prompt with the correct output_path from the task
         # The output_path is set at task creation time and must match assets_output_path

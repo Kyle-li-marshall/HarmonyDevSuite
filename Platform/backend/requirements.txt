@@ -4,3 +4,6 @@ pyyaml>=6.0
 pydantic>=2.6.0
 websockets>=12.0
 aiofiles>=23.0
+jpype1>=1.5.0
+av>=12.0.0
+Pillow>=10.0.0

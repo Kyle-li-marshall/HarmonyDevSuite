@@ -194,8 +194,6 @@ export default {
     platformTools: 'Platform Tools',
     hdcPath: 'HDC Path',
     hdcPathPlaceholder: '/Applications/DevEco-Studio.app/.../hdc',
-    scrcpyJar: 'Scrcpy JAR',
-    scrcpyJarPlaceholder: 'hosScrcpy jar path',
     hypiumTimeout: 'Hypium MCP Startup Timeout (seconds)',
     uiVisualModel: 'UI Visual Alignment Multimodal Model',
     uiVisualModelDesc: 'Only used for screenshot semantic check and visual issue selection; does not affect normal transcoding text model',

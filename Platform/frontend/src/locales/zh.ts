@@ -194,8 +194,6 @@ export default {
     platformTools: '平台工具',
     hdcPath: 'HDC 路径',
     hdcPathPlaceholder: '/Applications/DevEco-Studio.app/.../hdc',
-    scrcpyJar: '真机投屏 JAR',
-    scrcpyJarPlaceholder: 'hosScrcpy jar path',
     hypiumTimeout: 'Hypium MCP 启动等待时间（秒）',
     uiVisualModel: 'UI视觉对齐多模态模型',
     uiVisualModelDesc: '仅用于截图语义检查和视觉问题选择，不影响普通转码文本模型',

@@ -21,6 +21,10 @@ let currentBitmap: ImageBitmap | null = null
 let fpsFrameCount = 0
 let fpsStartTime = 0
 
+let pendingBlob: Blob | null = null
+let rendering = false
+let rafId: number | null = null
+
 async function fetchDevices() {
   loading.value = true
   try {
@@ -55,6 +59,56 @@ function drawBitmapToLayer(bitmap: ImageBitmap, layer: 'A' | 'B') {
   }
 }
 
+async function renderFrame() {
+  const blob = pendingBlob
+  pendingBlob = null
+  if (!blob) {
+    rendering = false
+    return
+  }
+
+  try {
+    if (currentBitmap) {
+      currentBitmap.close()
+      currentBitmap = null
+    }
+    const bitmap = await createImageBitmap(blob)
+    currentBitmap = bitmap
+
+    const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
+    drawBitmapToLayer(bitmap, nextLayer)
+    activeLayer.value = nextLayer
+    if (!hasFrame.value) hasFrame.value = true
+    updateFps()
+  } catch {
+    try {
+      const url = URL.createObjectURL(blob)
+      const img = new Image()
+      img.onload = () => {
+        const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
+        const canvas = nextLayer === 'A' ? canvasARef.value : canvasBRef.value
+        if (canvas) {
+          canvas.width = img.naturalWidth
+          canvas.height = img.naturalHeight
+          const ctx = canvas.getContext('2d')
+          ctx?.drawImage(img, 0, 0)
+          activeLayer.value = nextLayer
+          if (!hasFrame.value) hasFrame.value = true
+          updateFps()
+        }
+        URL.revokeObjectURL(url)
+      }
+      img.src = url
+    } catch { }
+  }
+
+  if (pendingBlob) {
+    rafId = requestAnimationFrame(renderFrame)
+  } else {
+    rendering = false
+  }
+}
+
 function updateFps() {
   fpsFrameCount++
   const now = performance.now()
@@ -76,6 +130,8 @@ function connectWs(deviceSn: string) {
   fpsFrameCount = 0
   fpsStartTime = 0
   displayFps.value = 0
+  pendingBlob = null
+  rendering = false
 
   const url = createScreencastWsUrl(deviceSn)
   ws = new WebSocket(url)
@@ -85,43 +141,12 @@ function connectWs(deviceSn: string) {
     wsConnected.value = true
   }
 
-  ws.onmessage = async (event) => {
+  ws.onmessage = (event) => {
     if (event.data instanceof Blob) {
-      try {
-        if (currentBitmap) {
-          currentBitmap.close()
-          currentBitmap = null
-        }
-        const bitmap = await createImageBitmap(event.data)
-        currentBitmap = bitmap
-
-        const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
-        drawBitmapToLayer(bitmap, nextLayer)
-        activeLayer.value = nextLayer
-        hasFrame.value = true
-        wsError.value = ''
-        updateFps()
-      } catch {
-        try {
-          const url = URL.createObjectURL(event.data)
-          const img = new Image()
-          img.onload = () => {
-            const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
-            const canvas = nextLayer === 'A' ? canvasARef.value : canvasBRef.value
-            if (canvas) {
-              canvas.width = img.naturalWidth
-              canvas.height = img.naturalHeight
-              const ctx = canvas.getContext('2d')
-              ctx?.drawImage(img, 0, 0)
-              activeLayer.value = nextLayer
-              hasFrame.value = true
-              updateFps()
-            }
-            URL.revokeObjectURL(url)
-          }
-          img.src = url
-          wsError.value = ''
-        } catch { }
+      pendingBlob = event.data
+      if (!rendering) {
+        rendering = true
+        rafId = requestAnimationFrame(renderFrame)
       }
     } else if (typeof event.data === 'string') {
       try {
@@ -152,6 +177,12 @@ function disconnectWs() {
     ws = null
   }
   wsConnected.value = false
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+  rendering = false
+  pendingBlob = null
   if (currentBitmap) {
     currentBitmap.close()
     currentBitmap = null
