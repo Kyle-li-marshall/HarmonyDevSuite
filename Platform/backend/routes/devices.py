@@ -11,23 +11,9 @@ import threading
 import time
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-try:
-    import jpype
-    HAS_JPYPE = True
-except ImportError:
-    HAS_JPYPE = False
-
-try:
-    import av
-    HAS_AV = True
-except ImportError:
-    HAS_AV = False
-
-try:
-    from PIL import Image
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
+import jpype
+import av
+from PIL import Image
 
 import io
 
@@ -80,8 +66,6 @@ def _find_hdc_path() -> str:
 
 
 def _ensure_jvm():
-    if not HAS_JPYPE:
-        return False
     if jpype.isJVMStarted():
         return True
     hos_scrcpy_jar = _get_hos_scrcpy_jar()
@@ -356,7 +340,7 @@ class ScreencastSession:
 
 
 class SdkScreencastSession:
-    def __init__(self, device_sn: str, scale: int = 2):
+    def __init__(self, device_sn: str, scale: int = 1):
         self.device_sn = device_sn
         self._scale = scale
         self._latest_frame: Optional[bytes] = None
@@ -426,9 +410,6 @@ class SdkScreencastSession:
 
     def start(self) -> bool:
         if not _ensure_jvm():
-            return False
-        if not HAS_AV or not HAS_PIL:
-            logger.warning("PyAV or Pillow not available, cannot decode H.264 stream")
             return False
         try:
             self._init_decoder()
@@ -562,14 +543,6 @@ class SdkScreencastSession:
 @router.websocket("/{device_sn}/screencast")
 async def screencast_ws(websocket: WebSocket, device_sn: str):
     await websocket.accept()
-
-    if not (HAS_JPYPE and os.path.isfile(_get_hos_scrcpy_jar()) and HAS_AV and HAS_PIL):
-        try:
-            await websocket.send_json({"type": "fatal_error", "message": "SDK 视频流模式不可用，请检查 jpype1/av/Pillow 依赖及 hosScrcpy JAR"})
-        except Exception:
-            pass
-        await websocket.close()
-        return
 
     session = SdkScreencastSession(device_sn)
     if not session.start():
