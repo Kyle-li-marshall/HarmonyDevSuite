@@ -398,7 +398,7 @@ class SdkScreencastSession:
         try:
             img = frame.to_image()
             buf = io.BytesIO()
-            img.save(buf, format='JPEG', quality=60)
+            img.save(buf, format='JPEG', quality=80)
             return buf.getvalue()
         except Exception:
             return None
@@ -563,24 +563,22 @@ class SdkScreencastSession:
 async def screencast_ws(websocket: WebSocket, device_sn: str):
     await websocket.accept()
 
-    session = None
+    if not (HAS_JPYPE and os.path.isfile(_get_hos_scrcpy_jar()) and HAS_AV and HAS_PIL):
+        try:
+            await websocket.send_json({"type": "fatal_error", "message": "SDK 视频流模式不可用，请检查 jpype1/av/Pillow 依赖及 hosScrcpy JAR"})
+        except Exception:
+            pass
+        await websocket.close()
+        return
 
-    if HAS_JPYPE and os.path.isfile(_get_hos_scrcpy_jar()) and HAS_AV and HAS_PIL:
-        sdk_session = SdkScreencastSession(device_sn)
-        if sdk_session.start():
-            session = sdk_session
-
-    if session is None:
-        method_name = await _detect_screenshot_method(device_sn)
-        if not method_name:
-            try:
-                await websocket.send_json({"type": "fatal_error", "message": "无法检测到可用的截图方法"})
-            except Exception:
-                pass
-            await websocket.close()
-            return
-        session = ScreencastSession(device_sn, method_name)
-        session.start()
+    session = SdkScreencastSession(device_sn)
+    if not session.start():
+        try:
+            await websocket.send_json({"type": "fatal_error", "message": "SDK 视频流启动失败"})
+        except Exception:
+            pass
+        await websocket.close()
+        return
 
     last_sent_seq = -1
 
@@ -594,15 +592,6 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
             frame, seq, fatal_error, fps = session.get_frame()
 
             if fatal_error:
-                if isinstance(session, SdkScreencastSession):
-                    session.stop()
-                    logger.info(f"SDK screencast failed for {device_sn}, falling back to hdc screenshots")
-                    method_name = await _detect_screenshot_method(device_sn)
-                    if method_name:
-                        session = ScreencastSession(device_sn, method_name)
-                        session.start()
-                        last_sent_seq = -1
-                        continue
                 try:
                     await websocket.send_json({"type": "fatal_error", "message": fatal_error})
                 except Exception:
