@@ -53,6 +53,7 @@ async def main():
     parser.add_argument("--json-output", action="store_true", help="Enable json output")
     parser.add_argument("--report-dir", default=None, help="Directory to save execution reports")
     parser.add_argument("--task-name", default=None, help="Test case name")
+    parser.add_argument("--app-package", default=None, help="Target HarmonyOS bundle name")
     parser.add_argument("--config", default=None, help="Config file absolute path")
     parser.add_argument("--mode", default=None, help="Agent mode: 'layered' or 'single' (overrides config)")
     args = parser.parse_args()

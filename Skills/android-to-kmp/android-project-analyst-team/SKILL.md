@@ -45,6 +45,18 @@ A 7-role analysis team for comprehensive Legacy Android project understanding. P
 
 **Value over single-agent**: Single-agent serial execution cannot utilize parallel speedup and tends to blur phase boundaries, skipping verification steps. This team enforces quality gates at each phase transition and produces comprehensive, cross-verified analysis.
 
+## Incremental Feature Tree Input
+
+If `source_analysis/feature_scope_selection.json` is present, use it as the authoritative analysis scope. The selected subtree may contain multiple levels and multiple feature dimensions; any node without `children` is a leaf feature. Analysts must map selected leaves to concrete source evidence using `raw_identifier`, `source_file`/`source_files`, `source_section`, routes, screens, layouts, ViewModels, repositories, resources, and tests.
+
+The final SPEC must include:
+
+- Selected tree path and selection mode.
+- Expanded leaf feature list.
+- Source file inventory for selected leaves.
+- In-scope, out-of-scope, and required-supporting dependencies.
+- UI/page entry points and the data/state/resource contracts needed by the selected scope.
+
 ## Workflow
 
 0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.

@@ -3,7 +3,7 @@
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
-HarmonyAINativeSUITE \| Quick Start \| Download \| 我要提问
+内源首页 \| HarmonyAINativeSUITE \| Quick Start \| Download \| 我要提问
 
 ### 🗞️ News
 
@@ -69,8 +69,8 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 │  Port: 21002                                  │
 ├─────────────────────────────────────────────┤
 │              Agent Layer                      │
-│  opencode / claude / jiuwenswarm             │
-│  + Skills (.claude/commands + .opencode/)    │
+│  opencode / claude / deveco-coder / jiuwenswarm │
+│  + Skills (.claude/skills + .deveco/skills + .opencode/) │
 ├─────────────────────────────────────────────┤
 │           Target Projects                     │
 │  Android Source / HarmonyOS / KMP             │
@@ -175,6 +175,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | --- | --- | --- |
 | OpenClaw | `~/.openclaw` 或 `openclaw` CLI | `~/.openclaw/skills` |
 | Claude Code | `~/.claude` 或 `claude` CLI | `~/.claude/skills` |
+| DevEco Code | `~/.config/deveco` 或 `deveco` CLI | `~/.config/deveco/skills` |
 | OpenCode | `~/.config/opencode` 或 `opencode` CLI | `~/.config/opencode/skills` |
 | Codex | `~/.codex` 或 `codex` CLI | `~/.codex/skills` |
 | Cursor | `~/.cursor` 或 `cursor` CLI | `~/.cursor/skills` |
@@ -184,7 +185,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 ## 更多参考
 ---
 
-安装完成后，JiuwenSwarm、OpenCode、Claude Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
+安装完成后，JiuwenSwarm、OpenCode、Claude Code、DevEco Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
 
 用户可以先阅读下面两个端到端指南，它们会从工具安装、API Key 配置、A2K skills 安装开始，一步步发起 Android → KMP 迁移：
 

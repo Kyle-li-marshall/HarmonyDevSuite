@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -29,12 +29,17 @@ export const createCustomTask = (data: {
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
+export const resumeTaskFromFailed = (id: string) => api.post(`/tasks/${id}/resume-from-failed`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)
 export const getStdout = (taskId: string, nodeId: string) => api.get(`/tasks/${taskId}/stdout/${nodeId}`)
 export const getStdoutPaged = (taskId: string, nodeId: string, page: number, pageSize: number) =>
   api.get(`/tasks/${taskId}/stdout/${nodeId}`, { params: { page, page_size: pageSize } })
-export const getTaskArtifact = (taskId: string, artifactType: string) =>
-  api.get(`/tasks/${taskId}/artifacts/${artifactType}`)
+export const getTaskArtifact = (taskId: string, artifactType: string, lang?: string) =>
+  api.get(`/tasks/${taskId}/artifacts/${artifactType}`, { params: lang ? { lang } : {} })
+export const getFeatureTreeSource = (lang?: string) =>
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-source', { params: lang ? { lang } : {} })
+export const getFeatureTreeFromProject = (androidPath: string, lang?: string) =>
+  api.get<{ source_path: string; data: any; modified_time: string | null }>('/tasks/feature-tree-from-project', { params: { android_path: androidPath, ...(lang ? { lang } : {}) } })
 export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)
@@ -53,6 +58,10 @@ export function createStdoutSSEUrl(taskId: string, nodeId: string) {
 
 export const getTaskProcesses = (taskId: string) => api.get<{ processes: ProcessInfo[] }>(`/tasks/${taskId}/processes`)
 export const killTaskProcess = (taskId: string) => api.post<{ killed: number[]; count: number }>(`/tasks/${taskId}/kill-process`)
+export const getTaskArtifacts = (taskId: string) => api.get<TaskArtifactsResponse>(`/tasks/${taskId}/artifacts`)
+export function createArtifactUrl(taskId: string, path: string) {
+  return `/api/tasks/${taskId}/artifacts/file?path=${encodeURIComponent(path)}`
+}
 
 // Skill editor APIs
 export const getSkills = () => api.get<any>('/skills')
@@ -63,7 +72,57 @@ export const readSkillFile = (category: string, skillName: string, filePath: str
 export const writeSkillFile = (category: string, skillName: string, filePath: string, content: string) =>
   api.put<{ success: boolean; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`, { content })
 
+export const getSubAgentFiles = (subagentName: string) =>
+  api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/subagents/${subagentName}/files`)
+export const readSubAgentFile = (subagentName: string, filePath: string) =>
+  api.get<{ content: string; path: string; size: number }>(`/subagents/${subagentName}/files/${filePath}`)
+
 export const downloadSkill = (category: string, skillName: string) =>
   api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
+
+// Test execution APIs (driven by TestExecutionService / AutoTestAgent)
+export const getFeatureChecklist = (taskId: string) => api.get<string>(`/tasks/${taskId}/feature-checklist`, { responseType: 'text' })
+export const getTestIntents = (taskId: string) => api.get(`/tasks/${taskId}/test-intents`)
+export const getExecutionIntents = (taskId: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`)
+export interface TestExecutionModelOverride {
+  name: string
+  base_url: string
+  api_key?: string
+  provider?: string
+  temperature?: number
+  top_p?: number
+  frequency_penalty?: number
+}
+
+export const startTestExecution = (taskId: string, selectedIds?: string[], modelOverride?: TestExecutionModelOverride) =>
+  api.post<{ status: string; total_cases: number; stats: any }>(`/tasks/${taskId}/test-execution/start`, {
+    selected_ids: selectedIds,
+    model_override: modelOverride ? { unified_model: modelOverride } : undefined,
+  })
+export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
+export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
+export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)
+export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(`/tasks/${taskId}/test-execution/reports`)
+export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
+export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
+
+export interface DeviceInfo {
+  device_sn: string
+  name?: string
+  model: string
+  status: string
+  hdc_available?: boolean
+}
+
+export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: boolean; hdc_detail: string }>('/devices')
+
+export const getEnvironmentConfig = () => api.get<EnvironmentConfig>('/config')
+export const updateEnvironmentConfig = (data: EnvironmentConfig) => api.put<EnvironmentConfig>('/config', data)
+
+export function createScreencastWsUrl(deviceSn: string) {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${location.host}/api/devices/${deviceSn}/screencast`
+}
 
 export default api

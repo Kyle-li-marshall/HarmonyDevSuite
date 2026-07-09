@@ -7,6 +7,7 @@ const routes = [
   { path: '/orchestrate', name: 'orchestrate', component: () => import('../views/CustomOrchestrateView.vue') },
   { path: '/skills', name: 'skills', component: () => import('../views/SkillEditorView.vue') },
   { path: '/history', name: 'history', component: () => import('../views/HistoryView.vue') },
+  { path: '/config', name: 'config', component: () => import('../views/EnvironmentConfigView.vue') },
 ]
 
 export default createRouter({

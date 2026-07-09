@@ -36,8 +36,35 @@ onMounted(() => {
 onActivated(() => { loadData() })
 onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
+// Disabled scenario ids — keep in sync with ScenarioSelectView.vue
+const disabledScenarioIds = new Set([
+  'full-migration-android-to-arkts',
+  'kmp-ui-visual-align-debug',
+  'eval-functional-completeness',
+  'eval-ui-fidelity',
+  'eval-quality',
+  'incremental-android-to-arkts',
+  'incremental-feature-kmp',
+  'incremental-feature-arkts',
+  'd2c-figma-to-composeui',
+  'd2c-figma-to-arkui',
+  'e2e-test-execution',
+  'android-to-kmp-e2e',
+  'dfx-crash',
+  'dfx-freeze',
+  'dfx-oom',
+  'mixed',
+])
+
+function isScenarioDisabled(s: any): boolean {
+  return disabledScenarioIds.has(s.id)
+}
+
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
-function goToScenario(id: string) { router.push({ name: 'scenarios', query: { select: id } }) }
+function goToScenario(s: any) {
+  if (isScenarioDisabled(s)) return
+  router.push({ name: 'scenarios', query: { select: s.id } })
+}
 
 function formatDuration(seconds: number | null): string {
   if (!seconds) return '-'
@@ -65,21 +92,42 @@ const statCards = computed(() => [
   { label: t('dashboard.failed'), value: stats.value.failed, color: 'var(--accent-red)' },
 ])
 
-const groupLabels: Record<string, string> = {
-  'full-migration': '全量迁移',
-  'incremental-migration': '增量迁移',
-  'incremental-feature': '增量功能生成',
-  'd2c': 'D2C',
-  'evaluation': '评测场景',
-  'e2e-test': 'E2E测试',
-  'dfx': 'DFX智能定位&修复',
-  'custom': '自主编排',
+const groupLabels = computed<Record<string, string>>(() => ({
+  'full-migration': t('groupLabels.full-migration'),
+  'incremental-migration': t('groupLabels.incremental-migration'),
+  'incremental-feature': t('groupLabels.incremental-feature'),
+  'd2c': t('groupLabels.d2c'),
+  'evaluation': t('groupLabels.evaluation'),
+  'e2e-test': t('groupLabels.e2e-test'),
+  'dfx': t('groupLabels.dfx'),
+  'custom': t('groupLabels.custom'),
+}))
+
+const agentLabels = computed<Record<string, string>>(() => ({
+  'opencode': t('agentLabels.opencode'),
+  'jiuwenswarm': t('agentLabels.jiuwenswarm'),
+  'deveco-coder': t('agentLabels.deveco-coder'),
+}))
+
+function scenarioName(s: any): string {
+  if (!s?.id) return s?.name || ''
+  return t(`scenarioData.${s.id}.name`, s.name || '')
 }
 
-const agentLabels: Record<string, string> = {
-  'opencode': 'OpenCode',
-  'jiuwenswarm': 'JiuwenSwarm',
-  'deveco-coder': 'Deveco Coder',
+function scenarioDesc(s: any): string {
+  if (!s?.id) return s?.description || ''
+  return t(`scenarioData.${s.id}.description`, s.description || '')
+}
+
+function nodeName(node: any): string {
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
+}
+
+function taskScenarioName(task: TaskSummary): string {
+  if (task.scenario_id) return t(`scenarioData.${task.scenario_id}.name`, task.scenario_name || '')
+  return task.scenario_name || task.id
 }
 </script>
 
@@ -91,9 +139,42 @@ const agentLabels: Record<string, string> = {
       <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('dashboard.subtitle') }}</p>
     </div>
 
-    <div v-if="loading" class="text-center py-24 text-[var(--text-muted)]">
-      <div class="inline-block w-5 h-5 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-3" />
-      <p class="text-[13px]">{{ t('common.loading') }}</p>
+    <div v-if="loading" class="animate-pulse">
+      <!-- Skeleton stat cards -->
+      <div class="grid grid-cols-4 gap-5 mb-10">
+        <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] px-6 py-5">
+          <div class="h-3 w-20 rounded bg-[#e8eaed] mb-2"></div>
+          <div class="h-8 w-12 rounded bg-[#eef0f2]"></div>
+        </div>
+      </div>
+      <!-- Skeleton scenario groups -->
+      <div class="mb-8">
+        <div class="h-4 w-32 rounded bg-[#e8eaed] mb-4"></div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 8" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- Skeleton recent tasks -->
+      <div>
+        <div class="h-4 w-28 rounded bg-[#e8eaed] mb-4"></div>
+        <div class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
+          <div v-for="i in 5" :key="i" class="flex items-center px-5 py-3.5 border-b border-[var(--border-subtle)] last:border-0">
+            <div class="w-2 h-2 rounded-full bg-[#e8eaed]"></div>
+            <div class="flex-1 ml-3"><div class="h-3 w-40 rounded bg-[#e8eaed]"></div></div>
+            <div class="h-2 w-16 rounded bg-[#eef0f2]"></div>
+            <div class="h-2 w-10 rounded bg-[#eef0f2] ml-2"></div>
+            <div class="h-2 w-12 rounded bg-[#eef0f2] ml-5"></div>
+          </div>
+        </div>
+      </div>
     </div>
     <div v-else>
       <!-- Stat cards -->
@@ -117,22 +198,22 @@ const agentLabels: Record<string, string> = {
         <div class="grid grid-cols-4 gap-3">
           <div
             v-for="s in g.scenarios" :key="s.id"
-            @click="goToScenario(s.id)"
-            class="group relative rounded-lg cursor-pointer transition-all duration-200 border bg-white border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)] overflow-visible"
+            @click="goToScenario(s)"
+            :class="['group relative rounded-lg transition-all duration-200 border bg-white overflow-visible', isScenarioDisabled(s) ? 'opacity-40 cursor-not-allowed border-[var(--border-card)]' : 'cursor-pointer border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)]']"
           >
             <div class="p-3 flex items-center gap-3">
               <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">
                 {{ s.icon }}
               </div>
               <div class="min-w-0 flex-1">
-                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ s.name }}</h4>
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(s) }}</h4>
                 <div class="flex items-center gap-1">
                   <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
                   <div class="flex gap-0.5 ml-auto">
                     <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
                       class="w-1.5 h-1.5 rounded-full"
                       :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
-                      :title="node.name + (node.is_loop ? ' (loop)' : '')" />
+                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
                     <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
                   </div>
                 </div>
@@ -140,10 +221,10 @@ const agentLabels: Record<string, string> = {
             </div>
             <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
               <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
-                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ s.description }}</p>
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(s) }}</p>
                 <div class="flex flex-wrap gap-1 mb-1">
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">输入: {{ s.inputs.join(', ') || '-' }}</span>
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0fff4] text-[var(--accent-green)]">输出: {{ s.outputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ s.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ s.outputs.join(', ') || '-' }}</span>
                 </div>
                 <div class="flex flex-wrap gap-0.5 mt-1">
                   <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
@@ -175,7 +256,7 @@ const agentLabels: Record<string, string> = {
           >
             <span :class="['w-2 h-2 rounded-full shrink-0', task.status === 'running' ? 'bg-[var(--accent-cyan)] animate-pulse' : task.status === 'completed' ? 'bg-[var(--accent-green)]' : task.status === 'failed' ? 'bg-[var(--accent-red)]' : 'bg-[#c9cdd4]']" />
             <div class="flex-1 min-w-0 ml-3">
-              <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ task.scenario_name || task.id }}</span>
+              <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ taskScenarioName(task) }}</span>
             </div>
             <div class="flex items-center gap-2">
               <div class="w-16 h-1 bg-[#f2f3f5] rounded-full overflow-hidden">

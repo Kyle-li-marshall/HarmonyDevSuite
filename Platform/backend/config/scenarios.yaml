@@ -37,10 +37,77 @@ scenarios:
           name: "测试执行 & 验证"
           skill: kmp-test-validator-team
           description: "9角色验证管道"
+        - id: test-design
+          name: "测试用例生成"
+          skill: testcase-gen
+          description: "参考场景意图测试能力，从迁移范围与源码分析结果生成test_intents.json"
+        - id: test-execution
+          name: "自动化测试执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          execution_mode: direct
+          description: "复用场景意图测试执行能力，在设备上执行生成的测试意图并产出测试报告"
         - id: report
           name: "报告生成 & 自主修复"
           skill: null
           description: "生成迁移报告并修复遗留问题"
+
+  - id: full-migration-android-to-kmp-benchmark
+    name: "安卓转KMP Bench评测"
+    icon: "🧪"
+    color: "#5E35B1"
+    description: "选择benchmark case，自动准备Android源工程与KMP模板工程，按全量转换流程执行并评分"
+    category: "评测场景"
+    group: "evaluation"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["benchmark_case"]
+    outputs: ["kmp_project", "benchmark_report"]
+    pipeline:
+      nodes:
+        - id: benchmark-prepare
+          name: "Bench环境准备"
+          skill: null
+          execution_mode: benchmark-prepare
+          description: "读取benchmark契约，自动clone Android源仓并解压BiFrostEco KMP目标模板"
+        - id: analyze
+          name: "需求分析"
+          skill: android-project-analyst-team
+          description: "7角色并行分析Android项目"
+        - id: migrate
+          name: "方案设计 & 迁移实现"
+          skill: android-to-kmp-migrator-team
+          description: "按全量转换场景迁移到KMP目标工程，不直接调用单一orchestrator入口"
+        - id: validate
+          name: "测试执行 & 验证"
+          skill: kmp-test-validator-team
+          description: "执行KMP目标工程验证、构建和迁移结果审计"
+        - id: benchmark-artifact-normalize
+          name: "Bench证据归档"
+          skill: null
+          execution_mode: benchmark-artifact-normalize
+          description: "将迁移/验证结果归一化为.a2c/kmp-migration证据树，并生成代码级UI parity"
+        - id: benchmark-score
+          name: "Benchmark评分"
+          skill: null
+          execution_mode: benchmark-score
+          description: "读取benchmark契约、迁移产物和构建证据，生成evaluation-report.json与evaluation-summary.md"
+
+  - id: kmp-ui-visual-align-debug
+    name: "KMP UI视觉对齐调试"
+    icon: "🖼️"
+    color: "#1976D2"
+    description: "输入KMP工程、Android参考截图和可选Android源工程，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行源代码支撑的局部修复"
+    category: "评测场景"
+    group: "evaluation"
+    supported_agents: ["opencode", "deveco-coder"]
+    inputs: ["android_reference_screenshot", "android_project", "kmp_project"]
+    outputs: ["visual_alignment_report", "kmp_screenshots"]
+    pipeline:
+      nodes:
+        - id: ui-visual-align
+          name: "UI视觉对齐节点"
+          skill: kmp-ui-visual-aligner-node
+          description: "单节点执行：Preview/截图入口补齐 → KMP截图生成 → 视觉评分/问题选择 → 最小UI修复 → 重跑对齐"
 
   - id: full-migration-android-to-arkts
     name: "安卓转ArkTS"
@@ -119,22 +186,46 @@ scenarios:
     outputs: ["kmp_project"]
     pipeline:
       nodes:
+        - id: scope-bind
+          name: "功能范围选择与源码绑定"
+          skill: null
+          description: "展示/选择功能树页面，绑定源码入口、父级导航、Adapter/ViewModel/Repository/资源依赖，生成scope_binding.json作为后续增量迁移和测试生成的硬边界"
         - id: diff-analyze
           name: "差异分析"
           skill: android-project-analyst-team
-          description: "分析安卓与鸿蒙工程差异"
+          depends_on: [scope-bind]
+          description: "基于scope_binding.json限定范围分析安卓与鸿蒙工程差异"
         - id: incremental-migrate
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "增量迁移业务逻辑到KMP"
+          depends_on: [diff-analyze]
+          description: "按scope_binding.json限定范围先实现薄逻辑+UI可运行闭环，编译通过后进行可选截图对齐，再补齐完整业务逻辑并构建产物"
         - id: validate
-          name: "测试验证"
+          name: "代码验证"
           skill: kmp-test-validator-team
-          description: "验证增量迁移结果"
+          depends_on: [incremental-migrate]
+          loop_back_to: incremental-migrate
+          loop_label: "代码验证循环（Agent Loop）"
+          description: "代码层/单元测试验证增量迁移结果，验证失败时回到增量迁移实现修复"
+        - id: test-design
+          name: "测试用例生成"
+          skill: testcase-gen
+          depends_on: [diff-analyze]
+          description: "按scope_binding.json限定范围从Android源码生成test_intents.json(与incremental-migrate并行)"
+        - id: test-execution
+          name: "自动化测试执行"
+          skill: null
+          subagent_type: AutoTestAgent
+          execution_mode: direct
+          depends_on: [validate, test-design]
+          description: "在设备上执行测试用例，依赖test-design用例与迁移构建产物hap"
         - id: report
           name: "报告生成"
           skill: null
-          description: "生成增量迁移报告"
+          depends_on: [test-execution]
+          loop_back_to: incremental-migrate
+          loop_label: "测试反馈循环（Agent Loop）"
+          description: "汇总增量迁移报告与自动化测试报告(summary.json)，报告发现问题可回到增量迁移实现修复"
 
   - id: incremental-android-to-arkts
     name: "安卓增量转ArkTS"
@@ -385,28 +476,24 @@ scenarios:
   # ================================================================
   - id: e2e-test-design
     name: "测试设计"
-    icon: "🧩"
-    color: "#7B1FA2"
+    icon: "🔍"
+    color: "#1976D2"
     description: "输入PRD&安卓代码/鸿蒙代码，输出测试用例"
     category: "E2E测试"
     group: "e2e-test"
     supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
-    inputs: ["prd", "source_code"]
-    outputs: ["test_cases"]
+    inputs: ["android_project"]
+    outputs: ["feature_checklist", "test_intents"]
     pipeline:
       nodes:
-        - id: source-analysis
-          name: "源码分析"
-          skill: android-source-analysis
-          description: "分析源码推导功能树"
-        - id: testcase-design
-          name: "测试用例设计"
-          skill: app-testcase-design
-          description: "从功能清单生成测试用例"
-        - id: review
-          name: "用例审查"
-          skill: null
-          description: "审查测试用例完整性"
+        - id: feature-checklist-gen
+          name: "功能清单生成"
+          skill: feature-checklist-gen
+          description: "从Android源码逆向生成功能树，转换为功能清单feature_checklist.md和Excel"
+        - id: testcase-gen
+          name: "测试用例生成"
+          skill: testcase-gen
+          description: "基于功能清单生成测试意图test_intents.json，分流为independent/setup/dependent/blocked四组"
 
   - id: e2e-test-execution
     name: "测试执行"
@@ -551,7 +638,7 @@ scenarios:
               description: "从 Android 源码推导功能树骨架"
             - id: e2e-testcase-design
               name: "测试用例设计"
-              skill: app-testcase-design
+              skill: testcase-gen
               description: "从功能清单生成测试意图"
         - id: e2e-case-run
           name: "E2E用例执行"
@@ -590,6 +677,6 @@ scenarios:
         - android-to-kmp-migrator-team
         - kmp-test-validator-team
         - android-source-analysis
-        - app-testcase-design
+        - testcase-gen
       available_subagents:
         - AutoTestAgent

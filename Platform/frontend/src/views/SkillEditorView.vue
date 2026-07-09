@@ -28,6 +28,7 @@ interface Category {
 }
 
 const categories = ref<Record<string, Category>>({})
+const categoryLoading = ref(true)
 const activeCategory = ref<string>('')
 const activeSkill = ref<string>('')
 const files = ref<SkillFile[]>([])
@@ -41,7 +42,7 @@ const searchText = ref('')
 // Predefined categories (from scenarios) — these can't be deleted
 const predefinedCategories = [
   'android-source-analysis',
-  'app-testcase-design',
+  'testcase-gen',
 ]
 
 const categoryList = computed(() => Object.values(categories.value))
@@ -64,6 +65,7 @@ onMounted(async () => {
 })
 
 async function loadCategories() {
+  categoryLoading.value = true
   try {
     const res = await getSkills()
     categories.value = res.data.categories
@@ -73,6 +75,8 @@ async function loadCategories() {
     }
   } catch (e) {
     ElMessage.error(t('skills.loadFailed'))
+  } finally {
+    categoryLoading.value = false
   }
 }
 
@@ -186,6 +190,36 @@ function fileIcon(name: string): string {
     </div>
 
     <div class="editor-body">
+      <!-- Skeleton loading -->
+      <div v-if="categoryLoading" class="skeleton-container">
+        <div class="skill-list">
+          <div class="panel-header"><span>{{ t('skills.skills') }}</span></div>
+          <div class="search-box">
+            <div class="skeleton-bar" style="height: 24px; margin-bottom: 0;"></div>
+          </div>
+          <div v-for="i in 5" :key="i" class="skill-item skeleton-item">
+            <div class="skeleton-bar" style="width: 60%; height: 13px; margin-bottom: 6px;"></div>
+            <div class="skeleton-bar" style="width: 90%; height: 11px;"></div>
+          </div>
+        </div>
+        <div class="file-tree">
+          <div class="panel-header">{{ t('skills.files') }}</div>
+          <div v-for="i in 4" :key="i" class="file-item skeleton-item">
+            <div class="skeleton-bar" style="width: 16px; height: 16px; flex-shrink: 0;"></div>
+            <div class="skeleton-bar" style="flex: 1; height: 12px;"></div>
+          </div>
+        </div>
+        <div class="editor-pane">
+          <div class="skeleton-bar" style="height: 28px; margin: 6px 16px;"></div>
+          <div class="skeleton-code-area">
+            <div v-for="i in 8" :key="i" class="skeleton-code-line">
+              <div class="skeleton-bar" :style="{ width: `${30 + (i * 7) % 60}%`, height: '13px' }"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <template v-else>
       <!-- Left: Skill List -->
       <div class="skill-list">
         <div class="panel-header">
@@ -201,8 +235,9 @@ function fileIcon(name: string): string {
             :placeholder="t('skills.search') || '搜索技能...'"
             size="small"
             clearable
-            prefix-icon="🔍"
-          />
+          >
+            <template #prefix>🔍</template>
+          </el-input>
         </div>
         <div
           v-for="skill in filteredSkills"
@@ -262,6 +297,7 @@ function fileIcon(name: string): string {
           <span v-else>{{ t('skills.selectSkill') }}</span>
         </div>
       </div>
+      </template>
     </div>
   </div>
 </template>
@@ -311,6 +347,33 @@ function fileIcon(name: string): string {
 .cat-tab.active .badge { background: rgba(0, 102, 255, 0.1); color: var(--accent-blue, #0066ff); }
 
 .editor-body { flex: 1; display: flex; overflow: hidden; }
+
+.skeleton-container { flex: 1; display: flex; overflow: hidden; }
+
+.skeleton-bar {
+  background: linear-gradient(90deg, #eceef1 25%, #f4f5f7 37%, #eceef1 63%);
+  background-size: 400% 100%;
+  border-radius: 4px;
+  animation: skeleton-loading 1.4s ease infinite;
+}
+
+@keyframes skeleton-loading {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+.skeleton-item { pointer-events: none; }
+
+.skeleton-code-area {
+  flex: 1;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #1e1e2e;
+}
+
+.skeleton-code-line { width: 100%; }
 
 .skill-list {
   width: 260px;

@@ -1,11 +1,14 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 import time
 import uuid
+import yaml
 from datetime import datetime
 from pathlib import Path
 from models.models import (
@@ -13,20 +16,32 @@ from models.models import (
     Pipeline, PipelineNode, TaskSummary, StdoutLine, CodingAgentType, ProcessInfo,
 )
 from services.agent_runner import AgentRunner
+from services.benchmark_score_service import BenchmarkScoreService
+from services.environment_config_service import get_config_paths, get_platform_config
+from services.migrate_validate_loop import (
+    MigrateValidateLoopService,
+    ValidationGapReportInvalid,
+    ValidationGapReportMissing,
+)
 from services.stdout_capture import StdoutCapture
 
 
 class PipelineService:
-    _tasks: dict[str, TaskExecution] = {}
-    _running_async_tasks: dict[str, asyncio.Task] = {}
-    _running_processes: dict[str, ProcessInfo] = {}  # key: "{task_id}:{pid}"
-    _stdout_buffers: dict[str, dict[str, list[str]]] = {}
-    _ws_subscribers: dict[str, list] = {}
-    _sse_queues: dict[str, dict[str, asyncio.Queue]] = {}
+    _tasks: Dict[str, TaskExecution] = {}
+    _running_async_tasks: Dict[str, asyncio.Task] = {}
+    _running_processes: Dict[str, ProcessInfo] = {}  # key: "{task_id}:{pid}"
+    _stdout_buffers: Dict[str, Dict[str, List[str]]] = {}
+    _ws_subscribers: Dict[str, list] = {}
+    _sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
 
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _task_kmp_artifact_root(task: TaskExecution) -> Path:
+        base = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path).expanduser()
+        return base / ".a2c" / "kmp-migration"
 
     def create_task(self, request: TaskRequest, scenario_service) -> TaskExecution:
         scenario = scenario_service.get_scenario(request.scenario_id)
@@ -156,9 +171,126 @@ class PipelineService:
             skill=node.skill,
             subagent_type=node.subagent_type,
             description=node.description,
+            execution_mode=node.execution_mode,
             is_loop=node.is_loop,
             max_rounds=node.max_rounds,
             sub_nodes=[self._deep_copy_node(sn) for sn in node.sub_nodes],
+            depends_on=list(node.depends_on) if node.depends_on else [],
+            loop_back_to=node.loop_back_to,
+            loop_label=node.loop_label,
+        )
+
+    @staticmethod
+    def _line_mentions_parallel_execution(line: str) -> bool:
+        lowered = line.lower()
+        return "parallel" in lowered or "并行" in line or "同时" in line
+
+    @staticmethod
+    def _node_has_only_activation_markers(node: PipelineNode) -> bool:
+        meaningful_lines = [line.strip() for line in node.stdout_lines if line.strip()]
+        if not meaningful_lines:
+            return True
+        return all("[SKILL:" in line for line in meaningful_lines)
+
+    @staticmethod
+    def _natural_step_context_matches(step_num: int, line: str) -> bool:
+        context_by_step = {
+            1: ("scope-bind", "scope binding", "功能范围", "范围选择", "源码绑定"),
+            2: ("diff analysis", "scoped diff", "phase 1", "差异分析", "源码分析"),
+            3: ("incremental migration", "migration implementation", "migration is complete", "增量迁移", "迁移实现"),
+            4: ("scoped validation", "fast validation", "validation", "fidelity audit", "hap packaging", "代码验证"),
+            5: ("testcase", "test case", "test_intents", "测试用例"),
+            6: ("test execution", "自动化测试"),
+            7: ("report", "报告"),
+        }
+        return any(keyword in line for keyword in context_by_step.get(step_num, ()))
+
+    @classmethod
+    def _infer_natural_language_step_node(
+        cls,
+        line: str,
+        skill_to_node: Dict[str, PipelineNode],
+    ) -> Optional[PipelineNode]:
+        normalized = line.lower()
+        matches = list(re.finditer(r"(?:\bstep|步骤)\s*(\d+)", normalized))
+        if not matches:
+            return None
+
+        node_keys_by_step = {
+            1: ("scope-bind",),
+            2: ("android-project-analyst-team", "diff-analyze", "analyze", "phase1-analyze"),
+            3: ("android-to-kmp-migrator-team", "incremental-migrate", "migrate", "phase2-migrate"),
+            4: ("kmp-test-validator-team", "validate", "phase3-validate"),
+            5: ("testcase-gen", "test-design", "testcase-design", "generate-tests"),
+            6: ("test-execution",),
+            7: ("report", "phase4-report"),
+        }
+        for match in reversed(matches):
+            step_num = int(match.group(1))
+            if not cls._natural_step_context_matches(step_num, normalized):
+                continue
+            for key in node_keys_by_step.get(step_num, ()):
+                node = skill_to_node.get(key)
+                if node:
+                    return node
+        return None
+
+    @staticmethod
+    def _is_validate_node(node: PipelineNode) -> bool:
+        return node.id in {"validate", "phase3-validate"} or node.skill == "kmp-test-validator-team"
+
+    @classmethod
+    def _find_validate_node(cls, nodes: List[PipelineNode]) -> Optional[PipelineNode]:
+        for node in nodes:
+            if cls._is_validate_node(node):
+                return node
+            if node.is_loop:
+                found = cls._find_validate_node(node.sub_nodes)
+                if found:
+                    return found
+        return None
+
+    @staticmethod
+    def _has_current_harmony_hap(target_root: Path, task_started_at: Optional[float]) -> bool:
+        return bool(PipelineService._current_harmony_haps(target_root, task_started_at))
+
+    @staticmethod
+    def _current_harmony_haps(target_root: Path, task_started_at: Optional[float]) -> List[Path]:
+        harmony_root = target_root / "harmonyApp"
+        if not harmony_root.is_dir():
+            return []
+        min_mtime = (task_started_at or 0) - 1
+        haps: List[Path] = []
+        for path in harmony_root.rglob("*.hap"):
+            if not path.is_file():
+                continue
+            rel_parts = {part.lower() for part in path.relative_to(harmony_root).parts}
+            if "build" not in rel_parts or "outputs" not in rel_parts:
+                continue
+            if path.stat().st_mtime >= min_mtime:
+                haps.append(path)
+        return haps
+
+    @classmethod
+    def _harmony_hap_packaging_gate_failure(cls, task: TaskExecution) -> Optional[str]:
+        if not task.scenario_id or "kmp" not in task.scenario_id:
+            return None
+        if cls._find_validate_node(task.pipeline.nodes) is None:
+            return None
+
+        target_root = Path(task.target_project_path).expanduser()
+        if not (target_root / "harmonyApp").is_dir():
+            return None
+
+        task_started_at = task.started_at.timestamp() if task.started_at else task.created_at.timestamp()
+        if cls._has_current_harmony_hap(target_root, task_started_at):
+            return None
+
+        return (
+            "HarmonyOS HAP packaging gate failed: target contains harmonyApp but no current .hap "
+            "was generated after this task started. Incremental KMP validation must run the "
+            "HarmonyOS publish/HAP packaging path or fail as BLOCKED with the exact missing prerequisite; "
+            "SKIPPED_WITH_REASON is not accepted for this gate."
         )
 
     async def start_task(self, task_id: str):
@@ -173,6 +305,142 @@ class PipelineService:
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
         async_task = asyncio.create_task(self._run_pipeline_e2e(task_id))
         self._running_async_tasks[task_id] = async_task
+
+    def _reset_node_for_resume(self, task_id: str, node: PipelineNode):
+        node.status = NodeStatus.PENDING
+        node.started_at = None
+        node.ended_at = None
+        node.duration_seconds = None
+        node.error_message = None
+        node.current_round = 0
+        node.stdout_lines = []
+        self._stdout_buffers.setdefault(task_id, {})[node.id] = []
+        self._sse_queues.setdefault(task_id, {})[node.id] = asyncio.Queue()
+
+    def _top_level_resume_nodes(self, task: TaskExecution) -> List[PipelineNode]:
+        nodes = task.pipeline.nodes
+        failed_index = next((i for i, node in enumerate(nodes) if node.status == NodeStatus.FAILED), None)
+        if failed_index is None:
+            for i, node in enumerate(nodes):
+                if node.is_loop and any(sn.status == NodeStatus.FAILED for sn in node.sub_nodes):
+                    failed_index = i
+                    break
+        if failed_index is None:
+            failed_index = next(
+                (
+                    i
+                    for i, node in enumerate(nodes)
+                    if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS)
+                    or (node.is_loop and any(sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS) for sn in node.sub_nodes))
+                ),
+                None,
+            )
+        if failed_index is None:
+            return []
+        return nodes[failed_index:]
+
+    async def resume_from_failed(self, task_id: str):
+        task = self._tasks.get(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task.status == TaskStatus.RUNNING:
+            raise ValueError("Task is already running")
+        if task.status != TaskStatus.FAILED:
+            raise ValueError("Only failed tasks can resume from a failed node")
+
+        resume_nodes = self._top_level_resume_nodes(task)
+        if not resume_nodes:
+            raise ValueError("No failed node to resume from")
+
+        for node in resume_nodes:
+            self._reset_node_for_resume(task_id, node)
+            if node.is_loop:
+                for sub_node in node.sub_nodes:
+                    self._reset_node_for_resume(task_id, sub_node)
+
+        task.status = TaskStatus.RUNNING
+        task.ended_at = None
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {
+            "type": "task_started",
+            "task_id": task_id,
+            "resume_from_node_id": resume_nodes[0].id,
+        })
+        for node in resume_nodes:
+            await self._broadcast_ws(task_id, {
+                "type": "node_status_changed",
+                "task_id": task_id,
+                "node_id": node.id,
+                "status": node.status.value,
+            })
+            if node.is_loop:
+                for sub_node in node.sub_nodes:
+                    await self._broadcast_ws(task_id, {
+                        "type": "node_status_changed",
+                        "task_id": task_id,
+                        "node_id": sub_node.id,
+                        "status": sub_node.status.value,
+                    })
+
+        async_task = asyncio.create_task(self._run_pipeline_e2e(task_id, resume_nodes=resume_nodes))
+        self._running_async_tasks[task_id] = async_task
+
+    # ------------------------------------------------------------------ #
+    # DAG stage computation — topology sort for parallel scheduling
+    # ------------------------------------------------------------------ #
+
+    def _has_depends_on(self, nodes: List[PipelineNode]) -> bool:
+        """Check if any node in the list has explicit depends_on declarations."""
+        return any(getattr(n, "depends_on", None) for n in nodes)
+
+    def _compute_stages(self, nodes: List[PipelineNode]) -> List[List[PipelineNode]]:
+        """Topology-sort nodes into stages based on depends_on.
+
+        Nodes with no depends_on are placed in the same stage as their list
+        predecessor (backward-compatible serial behavior).
+
+        Returns a list of stages, where each stage is a list of nodes that
+        can execute in parallel.
+        """
+        if not self._has_depends_on(nodes):
+            # No explicit dependencies — fall back to fully serial (one node per stage)
+            return [[n] for n in nodes]
+
+        # Build node map (including sub_nodes for loop containers)
+        node_map: Dict[str, PipelineNode] = {}
+        for node in nodes:
+            node_map[node.id] = node
+            if node.is_loop:
+                for sn in node.sub_nodes:
+                    node_map[sn.id] = sn
+
+        completed: set = set()
+        stages: List[List[PipelineNode]] = []
+        remaining = list(nodes)
+
+        while remaining:
+            # Nodes whose ALL depends_on are satisfied (or have no depends_on
+            # but we're in DAG mode — they go in the first stage)
+            stage = []
+            for n in remaining:
+                deps = getattr(n, "depends_on", None) or []
+                # All deps must be in completed set
+                if all(d in completed for d in deps):
+                    stage.append(n)
+
+            if not stage:
+                # Circular dependency detected — fall back to serial for remaining
+                stage = [remaining[0]]
+
+            stages.append(stage)
+            for n in stage:
+                completed.add(n.id)
+                try:
+                    remaining.remove(n)
+                except ValueError:
+                    pass
+
+        return stages
 
     # ------------------------------------------------------------------ #
     # E2E pipeline execution — single opencode process, stdout-parsed progress
@@ -202,7 +470,7 @@ class PipelineService:
                 skill_to_node[node.id] = node
         return skill_to_node, flat_nodes
 
-    async def _complete_node(self, task_id: str, task: TaskExecution, node, status: NodeStatus, error: str | None = None):
+    async def _complete_node(self, task_id: str, task: TaskExecution, node, status: NodeStatus, error: Optional[str] = None):
         """Mark a node as completed/failed and broadcast the change."""
         node.status = status
         node.ended_at = datetime.now()
@@ -229,6 +497,8 @@ class PipelineService:
         if task_id not in self._stdout_buffers:
             self._stdout_buffers[task_id] = {}
         self._stdout_buffers[task_id][node.id] = []
+        if task_id not in self._sse_queues:
+            self._sse_queues[task_id] = {}
         self._sse_queues[task_id][node.id] = asyncio.Queue()
         await self._broadcast_ws(task_id, {
             "type": "node_status_changed",
@@ -250,133 +520,538 @@ class PipelineService:
                         await self._activate_node(task_id, task, parent)
                     break
 
-    async def _run_pipeline_e2e(self, task_id: str):
-        """Run the entire pipeline as a single E2E opencode process."""
+    # ------------------------------------------------------------------ #
+    # Public node control — used by TestExecutionService to drive direct nodes
+    # ------------------------------------------------------------------ #
+
+    def _find_node_by_id(self, task_id: str, node_id: str):
+        task = self._tasks.get(task_id)
+        if not task:
+            return None
+        for node in task.pipeline.nodes:
+            if node.id == node_id:
+                return node
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    if sn.id == node_id:
+                        return sn
+        return None
+
+    async def activate_node_by_id(self, task_id: str, node_id: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        if task.status != TaskStatus.RUNNING:
+            task.status = TaskStatus.RUNNING
+            task.ended_at = None
+            await self._broadcast_ws(task_id, {
+                "type": "task_started",
+                "task_id": task_id,
+                "resume_from_node_id": node_id,
+            })
+        await self._activate_node(task_id, task, node)
+
+    async def write_node_stdout(self, task_id: str, node_id: str, line: str):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        if task_id not in self._stdout_buffers:
+            self._stdout_buffers[task_id] = {}
+        if node_id not in self._stdout_buffers[task_id]:
+            self._stdout_buffers[task_id][node_id] = []
+        self._stdout_buffers[task_id][node_id].append(line)
+        node.stdout_lines.append(line)
+        if task_id in self._sse_queues and node_id in self._sse_queues[task_id]:
+            await self._sse_queues[task_id][node_id].put(line)
+        await self._broadcast_ws(task_id, {
+            "type": "stdout_line",
+            "task_id": task_id,
+            "node_id": node_id,
+            "line": line,
+        })
+
+    async def complete_node_by_id(self, task_id: str, node_id: str, status: str, error: Optional[str] = None):
+        node = self._find_node_by_id(task_id, node_id)
+        if not node:
+            return
+        task = self._tasks[task_id]
+        node_status = NodeStatus(status)
+        await self._complete_node(task_id, task, node, node_status, error)
+        # If all nodes are now terminal, finalize the task
+        all_done = True
+        for n in task.pipeline.nodes:
+            if n.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                all_done = False
+                break
+            if n.is_loop and n.sub_nodes:
+                for sn in n.sub_nodes:
+                    if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                        all_done = False
+                        break
+        if all_done and task.status == TaskStatus.RUNNING:
+            node_statuses = []
+            for n in task.pipeline.nodes:
+                if n.is_loop and n.sub_nodes:
+                    node_statuses.extend(sn.status for sn in n.sub_nodes)
+                else:
+                    node_statuses.append(n.status)
+            if any(s == NodeStatus.FAILED for s in node_statuses):
+                task.status = TaskStatus.FAILED
+            else:
+                task.status = TaskStatus.COMPLETED
+            task.ended_at = datetime.now()
+            self._persist_task(task)
+            await self._broadcast_ws(task_id, {
+                "type": "task_completed",
+                "task_id": task_id,
+                "status": task.status.value,
+            })
+
+    async def _run_agent_nodes_once(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        nodes_to_execute: List[PipelineNode],
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        custom_prompt: Optional[str],
+        skill_to_node: Optional[Dict[str, PipelineNode]] = None,
+        flat_nodes: Optional[List[PipelineNode]] = None,
+    ) -> None:
+        """Run a group of E2E nodes once and map agent markers back to nodes."""
+        if skill_to_node is None or flat_nodes is None:
+            skill_to_node, flat_nodes = self._build_skill_node_map(nodes_to_execute)
+
+        active_node = None
+        active_nodes: List[PipelineNode] = []
+        parallel_hint_until = 0.0
+
+        async for line in runner.run_e2e(
+            nodes=nodes_to_execute,
+            android_path=android_path,
+            target_path=target_path,
+            output_path=output_path,
+            custom_prompt=custom_prompt,
+        ):
+            if task.status == TaskStatus.CANCELLED:
+                break
+
+            if line.startswith("__PID__:"):
+                parts = line.split(":")
+                if len(parts) >= 3:
+                    pid = int(parts[1])
+                    agent_type = parts[2] if len(parts) > 2 else "unknown"
+                    proc_info = ProcessInfo(
+                        pid=pid,
+                        task_id=task_id,
+                        agent_type=agent_type,
+                        status="running",
+                    )
+                    key = f"{task_id}:{pid}"
+                    self._running_processes[key] = proc_info
+                    await self._broadcast_process_update(task_id, proc_info)
+                continue
+
+            if line.startswith("__SKILL__:"):
+                skill_name = line[10:].strip()
+                new_node = skill_to_node.get(skill_name)
+                if new_node and new_node is not active_node:
+                    should_group_parallel = (
+                        time.monotonic() <= parallel_hint_until
+                        and active_node is not None
+                        and active_node.status == NodeStatus.IN_PROGRESS
+                        and self._node_has_only_activation_markers(active_node)
+                    )
+                    if not should_group_parallel:
+                        for node_to_complete in list(active_nodes):
+                            if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                                await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+                        active_nodes = []
+
+                    active_node = new_node
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    if active_node not in active_nodes:
+                        active_nodes.append(active_node)
+
+                    for parent_node in task.pipeline.nodes:
+                        if parent_node.is_loop and active_node in parent_node.sub_nodes:
+                            round_num = parent_node.current_round + 1
+                            parent_node.current_round = round_num
+                            await self._broadcast_ws(task_id, {
+                                "type": "loop_round_changed",
+                                "task_id": task_id,
+                                "node_id": parent_node.id,
+                                "round": round_num,
+                                "max_rounds": parent_node.max_rounds,
+                            })
+                            break
+                continue
+
+            inferred_step_node = self._infer_natural_language_step_node(line, skill_to_node)
+            if inferred_step_node and inferred_step_node is not active_node and inferred_step_node.status != NodeStatus.COMPLETED:
+                for node_to_complete in list(active_nodes):
+                    if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                        await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+                active_nodes = []
+                active_node = inferred_step_node
+                await self._activate_node_with_parent(task_id, task, active_node)
+                active_nodes.append(active_node)
+
+            if self._line_mentions_parallel_execution(line):
+                parallel_hint_until = time.monotonic() + 5.0
+
+            target_nodes = [node for node in active_nodes if node.status == NodeStatus.IN_PROGRESS]
+            if not target_nodes:
+                if not active_node and flat_nodes:
+                    active_node = flat_nodes[0]
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    active_nodes = [active_node]
+                target_nodes = [active_node] if active_node else []
+
+            for target_node in target_nodes:
+                if not target_node:
+                    continue
+                node_key = target_node.id
+                self._stdout_buffers.setdefault(task_id, {}).setdefault(node_key, []).append(line)
+                target_node.stdout_lines.append(line)
+                if node_key in self._sse_queues.get(task_id, {}):
+                    await self._sse_queues[task_id][node_key].put(line)
+                await self._broadcast_ws(task_id, {
+                    "type": "stdout_line",
+                    "task_id": task_id,
+                    "node_id": node_key,
+                    "line": line,
+                })
+                for parent_node in task.pipeline.nodes:
+                    if parent_node.is_loop and parent_node.sub_nodes:
+                        if any(sn.id == node_key for sn in parent_node.sub_nodes):
+                            parent_key = parent_node.id
+                            self._stdout_buffers.setdefault(task_id, {}).setdefault(parent_key, []).append(line)
+                            parent_node.stdout_lines.append(line)
+                            if parent_key in self._sse_queues.get(task_id, {}):
+                                await self._sse_queues[task_id][parent_key].put(line)
+                            await self._broadcast_ws(task_id, {
+                                "type": "stdout_line",
+                                "task_id": task_id,
+                                "node_id": parent_key,
+                                "line": line,
+                            })
+                            break
+
+        for node_to_complete in list(active_nodes):
+            if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+
+    @classmethod
+    def _migrate_validate_edge_indices(cls, nodes: List[PipelineNode]) -> Optional[tuple[int, int]]:
+        migrate_index = next((i for i, node in enumerate(nodes) if node.id == "incremental-migrate"), None)
+        if migrate_index is None:
+            return None
+        validate_index = next(
+            (i for i, node in enumerate(nodes) if i > migrate_index and cls._is_validate_node(node)),
+            None,
+        )
+        if validate_index is None:
+            return None
+        return migrate_index, validate_index
+
+    async def _run_migrate_validate_edge_loop(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        migrate_node: PipelineNode,
+        validate_node: PipelineNode,
+        runner: AgentRunner,
+        max_rounds: int,
+        prompt_override: Optional[str],
+    ) -> bool:
+        loop_service = MigrateValidateLoopService()
+        artifact_root = self._task_kmp_artifact_root(task)
+        loop_nodes = [migrate_node, validate_node]
+
+        for round_num in range(1, max_rounds + 1):
+            for node in loop_nodes:
+                self._reset_node_for_resume(task_id, node)
+                node.current_round = round_num
+
+            await self._broadcast_ws(task_id, {
+                "type": "migrate_validate_round_changed",
+                "task_id": task_id,
+                "round": round_num,
+                "max_rounds": max_rounds,
+                "node_ids": [node.id for node in loop_nodes],
+            })
+            await self.write_node_stdout(
+                task_id,
+                validate_node.id,
+                f"[migrate-validate-loop] round {round_num}/{max_rounds}",
+            )
+
+            skill_to_node, flat_nodes = self._build_skill_node_map(loop_nodes)
+            await self._run_agent_nodes_once(
+                task_id,
+                task,
+                runner,
+                loop_nodes,
+                task.android_project_path,
+                task.target_project_path,
+                task.assets_output_path or "",
+                prompt_override,
+                skill_to_node,
+                flat_nodes,
+            )
+
+            if task.status == TaskStatus.CANCELLED:
+                return False
+
+            round_root = loop_service.round_root(artifact_root, round_num)
+            try:
+                report = loop_service.load_gap_report(round_root)
+            except (ValidationGapReportMissing, ValidationGapReportInvalid) as exc:
+                error = f"validation_gap_report_invalid: {exc}"
+                await self.write_node_stdout(task_id, validate_node.id, f"[migrate-validate-loop] {error}")
+                await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
+                task.status = TaskStatus.FAILED
+                task.ended_at = datetime.now()
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+                return False
+
+            report = loop_service.with_deterministic_blockers(task, artifact_root, report)
+            loop_service.write_gap_report_artifacts(report, round_root)
+            decision = loop_service.decide(report, round_num, max_rounds)
+            await self.write_node_stdout(
+                task_id,
+                validate_node.id,
+                f"[migrate-validate-loop] verdict={report.verdict} action={decision.action}",
+            )
+
+            if decision.action == "continue":
+                return True
+
+            if decision.action == "rerun_migrate":
+                next_round_root = loop_service.round_root(artifact_root, round_num + 1)
+                fix_request = loop_service.write_fix_request(report, next_round_root)
+                await self.write_node_stdout(
+                    task_id,
+                    migrate_node.id,
+                    f"[migrate-validate-loop] fix request: {fix_request}",
+                )
+                continue
+
+            error = decision.reason or f"validation loop stopped with action={decision.action}"
+            await self.write_node_stdout(task_id, validate_node.id, f"[migrate-validate-loop] {error}")
+            await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
+            task.status = TaskStatus.FAILED
+            task.ended_at = datetime.now()
+            await self._persist_task_async(task)
+            await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+            return False
+
+        error = "remediation_exhausted: validation loop exhausted without a passing report"
+        await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
+        task.status = TaskStatus.FAILED
+        task.ended_at = datetime.now()
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+        return False
+
+    async def _run_pipeline_e2e(self, task_id: str, resume_nodes: Optional[List[PipelineNode]] = None):
+        """Run the entire pipeline, supporting parallel stages via depends_on DAG.
+
+        If no node declares depends_on, falls back to the original single-process
+        serial E2E execution (fully backward compatible).
+        """
         task = self._tasks[task_id]
         runner = AgentRunner(coding_agent_type=task.coding_agent_type)
+        execution_nodes = resume_nodes or task.pipeline.nodes
 
         # Build skill→node mapping
-        skill_to_node, flat_nodes = self._build_skill_node_map(task.pipeline.nodes)
+        skill_to_node, flat_nodes = self._build_skill_node_map(execution_nodes)
 
         # Init buffers for all nodes upfront (including container nodes)
         if task_id not in self._stdout_buffers:
             self._stdout_buffers[task_id] = {}
         if task_id not in self._sse_queues:
             self._sse_queues[task_id] = {}
-        
+
         # Initialize buffers for flat nodes
         for node in flat_nodes:
             self._stdout_buffers[task_id][node.id] = []
             self._sse_queues[task_id][node.id] = asyncio.Queue()
-        
+
         # Initialize buffers for container nodes
-        for node in task.pipeline.nodes:
+        for node in execution_nodes:
             if node.is_loop:
                 self._stdout_buffers[task_id][node.id] = []
                 self._sse_queues[task_id][node.id] = asyncio.Queue()
 
-        active_node = None
+        # Separate direct-execution nodes (e.g. AutoTestAgent) from E2E skill nodes.
+        direct_nodes = [n for n in execution_nodes if n.execution_mode == "direct"]
+        prepare_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-prepare"]
+        normalize_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-artifact-normalize"]
+        auto_direct_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-score"]
+        nodes_to_execute = [
+            n for n in execution_nodes
+            if n.execution_mode not in {"direct", "benchmark-prepare", "benchmark-artifact-normalize", "benchmark-score"}
+        ]
+        if direct_nodes or prepare_nodes or normalize_nodes or auto_direct_nodes:
+            direct_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
+            for skill_name in list(skill_to_node.keys()):
+                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in direct_ids:
+                    del skill_to_node[skill_name]
+            flat_nodes = [n for n in flat_nodes if n.id not in direct_ids]
+
+        # Track all active nodes across the pipeline for error handling
+        all_active_nodes: List[PipelineNode] = []
         try:
-            async for line in runner.run_e2e(
-                nodes=task.pipeline.nodes,
-                android_path=task.android_project_path,
-                target_path=task.target_project_path,
-                output_path=task.assets_output_path or "",
-                custom_prompt=task.custom_prompt,
-            ):
-                if task.status == TaskStatus.CANCELLED:
-                    break
+            for node in prepare_nodes:
+                await self._run_benchmark_prepare_node(task_id, task, node)
 
-                # Check for PID marker
-                if line.startswith("__PID__:"):
-                    parts = line.split(":")
-                    if len(parts) >= 3:
-                        pid = int(parts[1])
-                        agent_type = parts[2] if len(parts) > 2 else "unknown"
-                        proc_info = ProcessInfo(
-                            pid=pid,
+            prompt_override = self._build_benchmark_prompt_override(task)
+
+            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes):
+                for node in normalize_nodes:
+                    await self._run_benchmark_artifact_normalize_node(task_id, task, node)
+                for node in auto_direct_nodes:
+                    await self._run_benchmark_score_node(task_id, task, node)
+
+            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes) and not direct_nodes:
+                if task.status == TaskStatus.RUNNING:
+                    task.status = TaskStatus.COMPLETED
+                    task.ended_at = datetime.now()
+                self._persist_task(task)
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
+
+            if not nodes_to_execute and direct_nodes:
+                # 自动触发 test-execution 节点（全量执行），其他 direct 节点仍交给前端
+                test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
+                if test_exec_node:
+                    from main import test_execution_service
+                    try:
+                        await test_execution_service.start_execution(
                             task_id=task_id,
-                            agent_type=agent_type,
-                            status="running",
+                            android_path=task.target_project_path,
+                            selected_ids=None,
+                            model_override=None,
+                            broadcast_ws=self._broadcast_ws,
+                            pipeline_service=self,
                         )
-                        key = f"{task_id}:{pid}"
-                        self._running_processes[key] = proc_info
-                        await self._broadcast_process_update(task_id, proc_info)
-                    continue  # Don't broadcast the marker as a stdout line
+                    except Exception as e:
+                        await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
+                        await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
 
-                # Check for skill activation marker
-                if line.startswith("__SKILL__:"):
-                    skill_name = line[10:].strip()
-                    new_node = skill_to_node.get(skill_name)
-                    if new_node and new_node is not active_node:
-                        # Complete the previous active node
-                        if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                            await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
-
-                        # Activate the new node
-                        active_node = new_node
-                        await self._activate_node_with_parent(task_id, task, active_node)
-
-                        # Broadcast loop round info if this node is a sub-node of a loop
-                        for parent_node in task.pipeline.nodes:
-                            if parent_node.is_loop and active_node in parent_node.sub_nodes:
-                                round_num = parent_node.current_round + 1
-                                parent_node.current_round = round_num
-                                await self._broadcast_ws(task_id, {
-                                    "type": "loop_round_changed",
-                                    "task_id": task_id,
-                                    "node_id": parent_node.id,
-                                    "round": round_num,
-                                    "max_rounds": parent_node.max_rounds,
-                                })
-                                break
-                    continue  # Don't broadcast the marker as a stdout line
-
-                # Regular stdout line — broadcast to current active node
-                if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                    node_key = active_node.id
-                else:
-                    # No active node yet — auto-activate first node so output has a home
-                    if not active_node and flat_nodes:
-                        active_node = flat_nodes[0]
-                        await self._activate_node_with_parent(task_id, task, active_node)
-                    node_key = active_node.id if active_node else None
-
-                if node_key:
-                    self._stdout_buffers[task_id][node_key].append(line)
-                    if active_node:
-                        active_node.stdout_lines.append(line)
-                    if node_key in self._sse_queues.get(task_id, {}):
-                        await self._sse_queues[task_id][node_key].put(line)
+                other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
+                if other_direct_nodes:
                     await self._broadcast_ws(task_id, {
-                        "type": "stdout_line",
+                        "type": "direct_execution_ready",
                         "task_id": task_id,
-                        "node_id": node_key,
-                        "line": line,
+                        "direct_nodes": [{"id": n.id, "name": n.name} for n in other_direct_nodes],
                     })
-                    # Mirror stdout to parent loop node so its log view shows all sub-node output
-                    for parent_node in task.pipeline.nodes:
-                        if parent_node.is_loop and parent_node.sub_nodes:
-                            if any(sn.id == node_key for sn in parent_node.sub_nodes):
-                                parent_key = parent_node.id
-                                self._stdout_buffers[task_id][parent_key].append(line)
-                                parent_node.stdout_lines.append(line)
-                                if parent_key in self._sse_queues.get(task_id, {}):
-                                    await self._sse_queues[task_id][parent_key].put(line)
-                                await self._broadcast_ws(task_id, {
-                                    "type": "stdout_line",
-                                    "task_id": task_id,
-                                    "node_id": parent_key,
-                                    "line": line,
-                                })
-                                break
+                self._persist_task(task)
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
 
-            # E2E process finished — complete the last active node
-            if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                await self._complete_node(task_id, task, active_node, NodeStatus.COMPLETED)
+            async def run_nodes_by_stage(stage_nodes_source: List[PipelineNode]) -> bool:
+                stages = self._compute_stages(stage_nodes_source)
+                for stage_nodes in stages:
+                    if task.status == TaskStatus.CANCELLED:
+                        return False
 
-            # Mark all remaining pending/in_progress nodes
+                    pending_in_stage = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                    if not pending_in_stage:
+                        continue
+
+                    if len(pending_in_stage) == 1:
+                        await self._run_single_e2e_node(
+                            task_id,
+                            task,
+                            runner,
+                            pending_in_stage[0],
+                            skill_to_node,
+                            prompt_override,
+                            all_active_nodes,
+                        )
+                    else:
+                        await self._run_parallel_e2e_stage(
+                            task_id,
+                            task,
+                            runner,
+                            pending_in_stage,
+                            skill_to_node,
+                            prompt_override,
+                            all_active_nodes,
+                        )
+
+                return task.status != TaskStatus.CANCELLED
+
+            edge_indices = (
+                self._migrate_validate_edge_indices(nodes_to_execute)
+                if task.scenario_id == "incremental-android-to-kmp"
+                else None
+            )
+            if edge_indices:
+                migrate_index, validate_index = edge_indices
+                pre_loop_nodes = nodes_to_execute[:migrate_index]
+                migrate_node = nodes_to_execute[migrate_index]
+                validate_node = nodes_to_execute[validate_index]
+                post_loop_nodes = nodes_to_execute[validate_index + 1:]
+
+                if pre_loop_nodes:
+                    pre_loop_completed = await run_nodes_by_stage(pre_loop_nodes)
+                    if not pre_loop_completed:
+                        await self._cleanup_processes(task_id, "terminated")
+                        return
+
+                if task.status == TaskStatus.CANCELLED:
+                    await self._cleanup_processes(task_id, "terminated")
+                    return
+
+                loop_passed = await self._run_migrate_validate_edge_loop(
+                    task_id,
+                    task,
+                    migrate_node,
+                    validate_node,
+                    runner,
+                    max_rounds=3,
+                    prompt_override=prompt_override,
+                )
+                if not loop_passed:
+                    await self._cleanup_processes(task_id, "terminated")
+                    return
+
+                if post_loop_nodes:
+                    post_loop_completed = await run_nodes_by_stage(post_loop_nodes)
+                    if not post_loop_completed:
+                        await self._cleanup_processes(task_id, "terminated")
+                        return
+            else:
+                nodes_completed = await run_nodes_by_stage(nodes_to_execute)
+                if not nodes_completed:
+                    await self._cleanup_processes(task_id, "terminated")
+                    return
+
+            # Direct-execution nodes stay PENDING — they are triggered via API by the frontend
+            direct_node_ids = {n.id for n in direct_nodes}
+
+            # Mark remaining non-direct nodes: IN_PROGRESS → COMPLETED, PENDING → COMPLETED
             for node in flat_nodes:
+                if node.id in direct_node_ids:
+                    continue
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
 
@@ -388,11 +1063,61 @@ class PipelineService:
                     if node.started_at and node.ended_at:
                         node.duration_seconds = (node.ended_at - node.started_at).total_seconds()
 
+            await self._enforce_benchmark_artifact_gate(task_id, task, nodes_to_execute)
+
+            if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
+                await self._cleanup_processes(task_id, "terminated")
+                return
+
+            for node in normalize_nodes:
+                await self._run_benchmark_artifact_normalize_node(task_id, task, node)
+
+            for node in auto_direct_nodes:
+                await self._run_benchmark_score_node(task_id, task, node)
+
+            # If there are direct nodes, pause pipeline and wait for frontend to trigger them.
+            # Exception: test-execution node is auto-triggered (full suite) so the pipeline
+            # runs to completion without manual interaction.
+            test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
+            other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
+
+            if test_exec_node:
+                # 自动触发首次全量测试用例执行（selected_ids=None 即跑全部）
+                from main import test_execution_service
+                try:
+                    await test_execution_service.start_execution(
+                        task_id=task_id,
+                        android_path=task.target_project_path,
+                        selected_ids=None,
+                        model_override=None,
+                        broadcast_ws=self._broadcast_ws,
+                        pipeline_service=self,
+                    )
+                except Exception as e:
+                    await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
+                    await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+
+            if other_direct_nodes:
+                direct_node_info = [{"id": n.id, "name": n.name} for n in other_direct_nodes]
+                await self._broadcast_ws(task_id, {
+                    "type": "direct_execution_ready",
+                    "task_id": task_id,
+                    "direct_nodes": direct_node_info,
+                })
+                self._persist_task(task)
+                await self._cleanup_processes(task_id, "terminated")
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": task.status.value,
+                })
+                return
+
             if task.status == TaskStatus.RUNNING:
                 task.status = TaskStatus.COMPLETED
                 task.ended_at = datetime.now()
 
-                # Broadcast completion to ALL nodes so it's always visible
                 done_line = f"═══ E2E PIPELINE COMPLETED ═══"
                 for node in flat_nodes:
                     self._stdout_buffers[task_id][node.id].append(done_line)
@@ -404,15 +1129,21 @@ class PipelineService:
                         "line": done_line,
                     })
 
-            # Mark all running processes as terminated
             await self._cleanup_processes(task_id, "terminated")
 
         except Exception as e:
             # Mark active node as failed
-            if active_node and active_node.status == NodeStatus.IN_PROGRESS:
-                await self._complete_node(task_id, task, active_node, NodeStatus.FAILED, str(e))
+            for node_to_fail in list(all_active_nodes):
+                if node_to_fail.status == NodeStatus.IN_PROGRESS:
+                    await self._complete_node(task_id, task, node_to_fail, NodeStatus.FAILED, str(e))
             # Mark remaining pending/in_progress flat nodes as failed
             for node in flat_nodes:
+                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            # Mark direct/prepare/normalize/score nodes as failed too — they
+            # were removed from flat_nodes (line ~647) so the loop above
+            # skips them, leaving them stuck in PENDING forever.
+            for node in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes:
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             # Mark parent loop/container nodes as failed too
@@ -426,12 +1157,13 @@ class PipelineService:
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
 
-            # Broadcast error to ALL nodes (including container nodes) so it's always visible
             error_line = f"[ERROR] Task failed: {str(e)}"
-            
-            # Add error to flat nodes
-            for node in flat_nodes:
-                self._stdout_buffers[task_id][node.id].append(error_line)
+
+            # Push the error line only to the node(s) that were active when
+            # the exception was raised — not every node in the pipeline.
+            for node in all_active_nodes:
+                if task_id in self._stdout_buffers and node.id in self._stdout_buffers[task_id]:
+                    self._stdout_buffers[task_id][node.id].append(error_line)
                 node.stdout_lines.append(error_line)
                 await self._broadcast_ws(task_id, {
                     "type": "stdout_line",
@@ -439,23 +1171,13 @@ class PipelineService:
                     "node_id": node.id,
                     "line": error_line,
                 })
-            
-            # Add error to container nodes
-            for node in task.pipeline.nodes:
-                if node.is_loop and node.id not in [n.id for n in flat_nodes]:
-                    self._stdout_buffers[task_id][node.id].append(error_line)
-                    node.stdout_lines.append(error_line)
-                    await self._broadcast_ws(task_id, {
-                        "type": "stdout_line",
-                        "task_id": task_id,
-                        "node_id": node.id,
-                        "line": error_line,
-                    })
 
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": str(e)})
 
-            # Mark processes as terminated on failure too
-            await self._cleanup_processes(task_id, "terminated")
+            # Kill any surviving OS processes — _cleanup_processes only updates
+            # in-memory tracking state without sending kill signals, so agent
+            # subprocesses keep running after the task is marked FAILED.
+            await self._kill_all_processes(task_id)
 
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {
@@ -463,6 +1185,806 @@ class PipelineService:
             "task_id": task_id,
             "status": task.status.value,
         })
+
+    async def _run_single_e2e_node(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        node: PipelineNode,
+        skill_to_node: dict,
+        prompt_override: Optional[str],
+        all_active_nodes: List[PipelineNode],
+    ):
+        """Run a single E2E node in its own opencode process.
+
+        This is the building block for both serial and parallel stage execution.
+        """
+        # For e2e-test-design, each node should only see its own EXECUTION
+        # PIPELINE steps. The full multi-step prompt_override causes later
+        # nodes (e.g. testcase-gen) to re-execute earlier steps (e.g.
+        # feature-checklist-gen), which deletes intermediate artifacts like
+        # feature_tree_en.json. Instead, let build_e2e_prompt([node]) generate
+        # a single-step prompt, and only carry over the user's feature
+        # selection block if present.
+        effective_prompt_override = prompt_override
+        if task.scenario_id == "e2e-test-design":
+            selection_block = runner._feature_selection_block(prompt_override or "")
+            effective_prompt_override = selection_block if selection_block else None
+
+        local_skill_map: Dict[str, PipelineNode] = {}
+        if node.is_loop and node.sub_nodes:
+            for sn in node.sub_nodes:
+                if sn.skill:
+                    local_skill_map[sn.skill] = sn
+                local_skill_map[sn.id] = sn
+        else:
+            if node.skill:
+                local_skill_map[node.skill] = node
+            local_skill_map[node.id] = node
+
+        active_node: Optional[PipelineNode] = None
+        active_nodes: List[PipelineNode] = []
+        # Track PIDs spawned by THIS node so we can deregister them when the
+        # agent process exits, preventing stale "running" entries from
+        # lingering across subsequent pipeline stages.
+        local_pids: List[int] = []
+
+        agent_gen = runner.run_e2e(
+            nodes=[node],
+            android_path=task.android_project_path,
+            target_path=task.target_project_path,
+            output_path=task.assets_output_path or "",
+            custom_prompt=effective_prompt_override,
+        )
+        async for line in agent_gen:
+            if task.status == TaskStatus.CANCELLED:
+                break
+
+            # PID marker
+            if line.startswith("__PID__:"):
+                parts = line.split(":")
+                if len(parts) >= 3:
+                    pid = int(parts[1])
+                    agent_type = parts[2] if len(parts) > 2 else "unknown"
+                    proc_info = ProcessInfo(
+                        pid=pid, task_id=task_id, agent_type=agent_type, status="running",
+                    )
+                    key = f"{task_id}:{pid}"
+                    self._running_processes[key] = proc_info
+                    local_pids.append(pid)
+                    await self._broadcast_process_update(task_id, proc_info)
+                continue
+
+            # Skill activation marker
+            if line.startswith("__SKILL__:"):
+                skill_name = line[10:].strip()
+                new_node = local_skill_map.get(skill_name) or skill_to_node.get(skill_name)
+                if new_node and new_node is not active_node:
+                    # Complete previous active nodes
+                    for node_to_complete in list(active_nodes):
+                        if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                            ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
+                            _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
+                            _err = None if ok else "English artifact translation failed"
+                            await self._complete_node(task_id, task, node_to_complete, _status, _err)
+                            try:
+                                all_active_nodes.remove(node_to_complete)
+                            except ValueError:
+                                pass
+                    active_nodes = []
+
+                    active_node = new_node
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    if active_node not in active_nodes:
+                        active_nodes.append(active_node)
+                    if active_node not in all_active_nodes:
+                        all_active_nodes.append(active_node)
+
+                    # Broadcast loop round info
+                    for parent_node in task.pipeline.nodes:
+                        if parent_node.is_loop and active_node in parent_node.sub_nodes:
+                            round_num = parent_node.current_round + 1
+                            parent_node.current_round = round_num
+                            await self._broadcast_ws(task_id, {
+                                "type": "loop_round_changed",
+                                "task_id": task_id,
+                                "node_id": parent_node.id,
+                                "round": round_num,
+                                "max_rounds": parent_node.max_rounds,
+                            })
+                            break
+                continue
+
+            # Natural language step inference
+            inferred = self._infer_natural_language_step_node(line, local_skill_map)
+            if inferred and inferred is not active_node and inferred.status != NodeStatus.COMPLETED:
+                for node_to_complete in list(active_nodes):
+                    if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                        await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+                        try:
+                            all_active_nodes.remove(node_to_complete)
+                        except ValueError:
+                            pass
+                active_nodes = []
+                active_node = inferred
+                await self._activate_node_with_parent(task_id, task, active_node)
+                active_nodes.append(active_node)
+                if active_node not in all_active_nodes:
+                    all_active_nodes.append(active_node)
+
+            # Regular stdout line
+            target_nodes = [n for n in active_nodes if n.status == NodeStatus.IN_PROGRESS]
+            if not target_nodes:
+                if not active_node:
+                    # Auto-activate the first node in this stage
+                    if node.is_loop and node.sub_nodes:
+                        active_node = node.sub_nodes[0]
+                    else:
+                        active_node = node
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    active_nodes = [active_node]
+                    if active_node not in all_active_nodes:
+                        all_active_nodes.append(active_node)
+                target_nodes = [active_node] if active_node else []
+
+            for target_node in target_nodes:
+                if not target_node:
+                    continue
+                node_key = target_node.id
+                self._stdout_buffers[task_id][node_key].append(line)
+                target_node.stdout_lines.append(line)
+                if node_key in self._sse_queues.get(task_id, {}):
+                    await self._sse_queues[task_id][node_key].put(line)
+                await self._broadcast_ws(task_id, {
+                    "type": "stdout_line",
+                    "task_id": task_id,
+                    "node_id": node_key,
+                    "line": line,
+                })
+                # Mirror to parent loop node
+                for parent_node in task.pipeline.nodes:
+                    if parent_node.is_loop and parent_node.sub_nodes:
+                        if any(sn.id == node_key for sn in parent_node.sub_nodes):
+                            parent_key = parent_node.id
+                            self._stdout_buffers[task_id][parent_key].append(line)
+                            parent_node.stdout_lines.append(line)
+                            if parent_key in self._sse_queues.get(task_id, {}):
+                                await self._sse_queues[task_id][parent_key].put(line)
+                            await self._broadcast_ws(task_id, {
+                                "type": "stdout_line",
+                                "task_id": task_id,
+                                "node_id": parent_key,
+                                "line": line,
+                            })
+                            break
+
+        # Deregister processes spawned by this node now that the agent has
+        # exited. Without this, stale "running" entries persist in
+        # _running_processes until the entire pipeline finishes, causing the
+        # process list UI to show ghost processes from prior stages.
+        for pid in local_pids:
+            key = f"{task_id}:{pid}"
+            proc_info = self._running_processes.get(key)
+            if proc_info and proc_info.status == "running":
+                proc_info.status = "terminated"
+                await self._broadcast_process_update(task_id, proc_info)
+                del self._running_processes[key]
+
+        # Complete remaining active nodes for this stage
+        for node_to_complete in list(active_nodes):
+            if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                ok = await self._translate_node_artifacts(task_id, task, node_to_complete)
+                _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
+                _err = None if ok else "English artifact translation failed"
+                await self._complete_node(task_id, task, node_to_complete, _status, _err)
+                try:
+                    all_active_nodes.remove(node_to_complete)
+                except ValueError:
+                    pass
+
+    async def _run_parallel_e2e_stage(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        stage_nodes: List[PipelineNode],
+        skill_to_node: dict,
+        prompt_override: Optional[str],
+        all_active_nodes: List[PipelineNode],
+    ):
+        """Run multiple E2E nodes concurrently in separate opencode processes.
+
+        Each node gets its own _run_single_e2e_node coroutine; stdout lines
+        are interleaved but routed to the correct node buffer by __SKILL__ markers.
+        """
+        await asyncio.gather(*[
+            self._run_single_e2e_node(
+                task_id, task, runner, node,
+                skill_to_node, prompt_override, all_active_nodes,
+            )
+            for node in stage_nodes
+        ])
+
+    async def _run_benchmark_score_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-score] Loading benchmark contract and migration artifacts")
+            report, output_dir = BenchmarkScoreService().score_task(task)
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Score: {report['score']} ({report['status']})")
+            if report.get("failures"):
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Failures: {', '.join(report['failures'])}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] Report directory: {output_dir}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-score] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_benchmark_artifact_normalize_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-artifact-normalize] Materializing canonical migration artifacts")
+            logs, output_dir = await asyncio.to_thread(BenchmarkScoreService().normalize_task_artifacts, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] Artifact root: {output_dir}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-artifact-normalize] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_benchmark_prepare_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            await self.write_node_stdout(task_id, node.id, "[benchmark-prepare] Preparing benchmark source and target workspaces")
+            logs, workspace = await asyncio.to_thread(BenchmarkScoreService().prepare_task_workspace, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Workspace ready: {workspace['run_dir']}")
+            self._refresh_benchmark_custom_prompt(task, workspace)
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] Canonical artifact root: {self._task_kmp_artifact_root(task)}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[benchmark-prepare] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    def _refresh_benchmark_custom_prompt(self, task: TaskExecution, workspace: dict):
+        """Replace pre-prepare placeholder paths with the persisted benchmark workspace paths."""
+        if not task.custom_prompt:
+            return
+
+        prompt = task.custom_prompt
+        run_dir = Path(str(workspace.get("run_dir") or "")).expanduser()
+        benchmark_dir = run_dir.parent if run_dir.name != "_pending" else run_dir.parent
+        canonical = str(self._task_kmp_artifact_root(task))
+        replacements = [
+            (str(benchmark_dir / "_pending" / "target" / ".a2c" / "kmp-migration"), canonical),
+            (str(benchmark_dir / "_pending" / "source"), str(workspace.get("source_dir") or task.android_project_path)),
+            (str(benchmark_dir / "_pending" / "target"), str(workspace.get("target_dir") or task.target_project_path)),
+        ]
+        for old, new in replacements:
+            prompt = prompt.replace(old, new)
+
+        output_path = str(workspace.get("output_dir") or task.assets_output_path or "")
+        if output_path:
+            prompt = re.sub(r"(?m)^  ★ Your output directory:\s*$", f"  ★ Your output directory: {output_path}", prompt)
+            prompt = re.sub(r"(?m)^  Your outputs go to:\s*$", f"  Your outputs go to: {output_path}", prompt)
+
+        prompt = re.sub(
+            r"(?m)^  ★ Canonical KMP orchestration artifacts MUST be written under: .*$",
+            f"  ★ Canonical KMP orchestration artifacts MUST be written under: {canonical}",
+            prompt,
+        )
+        task.custom_prompt = prompt
+
+    def _build_benchmark_prompt_override(self, task: TaskExecution) -> str:
+        prompt = task.custom_prompt or ""
+        if task.scenario_id != "full-migration-android-to-kmp-benchmark":
+            return prompt
+
+        canonical = str(self._task_kmp_artifact_root(task))
+        output_path = task.assets_output_path or ""
+        visual_references = self._benchmark_visual_reference_lines(task)
+        foundation_library_path = (
+            f"{task.target_project_path}/.opencode/skills/android-to-kmp-migrator-team/"
+            "references/harmonyos-kmp-foundation-libraries.md"
+        )
+        foundation_api_knowledge_path = (
+            f"{task.target_project_path}/.opencode/skills/android-to-kmp-migrator-team/"
+            "references/foundation-api-knowledge/index.json"
+        )
+        guard = [
+            "",
+            "BENCHMARK WORKSPACE PATH OVERRIDE:",
+            "-" * 40,
+            "The benchmark workspace has already been materialized. Ignore any stale `_pending` paths that may appear earlier in this prompt.",
+            f"Android source project: {task.android_project_path}",
+            f"Target project: {task.target_project_path}",
+            f"Output directory: {output_path}",
+            f"Canonical KMP artifact root: {canonical}",
+            f"All `.a2c/kmp-migration` artifacts MUST be written under: {canonical}",
+            "Do not read or inspect any paired KMP/CMP reference repository during migration, analysis, or validation.",
+            "Reference repositories are reserved for backend benchmark-artifact-normalize and benchmark-score evaluation only.",
+            "",
+            "BENCHMARK KMP FOUNDATION LIBRARY CONTRACT:",
+            "-" * 40,
+            f"Use the project-local HarmonyOS KMP foundation library reference for dependency decisions: {foundation_library_path}",
+            f"Use the fixed foundation API knowledge base for selected foundation-library APIs: {foundation_api_knowledge_path}",
+            "Do not infer APIs from library names and do not probe Maven during normal benchmark migration.",
+            "When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.",
+            f"Before Phase 2 implementation, produce dependency artifacts under `{canonical}/nodes/phase2/`:",
+            "  - dependency_resolution.json",
+            "  - dependency_resolution_report.md",
+            "The dependency report MUST include `Source Dependency Inventory`, `Foundation Library Replacement Plan`, and `Foundation API Knowledge` sections.",
+            "Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.",
+            "For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.",
+            "For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.",
+            "Do not silently downgrade in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior to final in-memory repositories, fake API clients, manual service locators, placeholders, or unverified stubs when the foundation reference lists a compatible production library.",
+            "Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.",
+            "",
+            "BENCHMARK PHASE 1 REQUIRED ARTIFACT CONTRACT:",
+            "-" * 40,
+            "Do not collapse analysis, PRD, UI tree, and parity contracts into a single Markdown file.",
+            "Before marking the analyze/Phase 1 step complete, write these canonical files:",
+            f"  - `{canonical}/spec/prd.md`",
+            f"  - `{canonical}/spec/design.md`",
+            f"  - `{canonical}/spec/verification.md`",
+            f"  - `{canonical}/spec/migration-plan.md`",
+            f"  - `{canonical}/nodes/phase1/ui_tree.json`",
+            f"  - `{canonical}/nodes/phase1/ui_tree.schema.json`",
+            f"  - `{canonical}/nodes/phase1/ui_parity_matrix.json`",
+            f"  - `{canonical}/nodes/phase1/resource_parity_matrix.json`",
+            f"  - `{canonical}/nodes/phase1/logic_behavior_contract.json`",
+            f"  - `{canonical}/nodes/phase1/source_analysis_report.md`",
+            f"  - `{canonical}/nodes/phase1-analysis/report.md`",
+            "If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.",
+            "For UI nodes that render images, icons, backgrounds, styles, colors, text appearances, or dimens, `ui_tree.json` must include lightweight `resource_refs`; if a value is assigned in code, include `runtime_binding` with the source method/field.",
+            "`resource_parity_matrix.json` must map each in-scope Android resource reference to a source file/path, usage site, target resource path, required/optional status, and migration decision. Include drawable/mipmap/color/style/dimen/font/string resources used by first-viewport UI.",
+            "If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.",
+            "Final migration/validation must consume these files by path; do not rely on prose-only `source_analysis_spec.md`.",
+            "",
+            "BENCHMARK POST-VISUAL LOGIC FILL CONTRACT:",
+            "-" * 40,
+            "For UI-bearing benchmark scopes, Phase 2 must not stop at screenshot alignment.",
+            "After visual alignment and before Phase 3 validation, fill the remaining in-scope logic while preserving the aligned UI state contract.",
+            f"Write these canonical files under `{canonical}/nodes/phase2/`:",
+            "  - logic_fill_status.json",
+            "  - resource_fill_status.json",
+            "  - post_visual_logic_fill_report.md",
+            "`logic_fill_status.json` must include status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.",
+            "`resource_fill_status.json` must include migrated_resources, substituted_resources, missing_resources, blockers, and visual_impact. Required first-viewport resources from `resource_parity_matrix.json` must be migrated or explicitly blocked with user-visible impact.",
+            "If a fixture/mock remains, explain whether it is outside benchmark scope or blocked by a concrete missing API/library; do not leave silent final fixtures.",
+            "Do not proceed from visual alignment directly to validation without these post-visual logic fill artifacts.",
+            "",
+        ]
+        if visual_references:
+            guard.extend(self._benchmark_visual_alignment_instruction_lines(task, canonical))
+            guard.extend([
+                "BENCHMARK VISUAL REFERENCES:",
+                "-" * 40,
+                "Use these Android reference screenshots for UI visual alignment when the migrated scope includes matching screens/states.",
+                "When visual references are present, do not skip visual alignment because the text model cannot read PNGs.",
+                f"Generate KMP screenshots and run the project-local kmp-ui-visual-aligner-node workflow/scripts to produce PNG/JSON evidence under `{canonical}/nodes/ui-visual-aligner/`.",
+                "If screenshot capture or scoring cannot run, mark visual_alignment_status as BLOCKED with the exact missing prerequisite; do not claim COMPLETE with no PNG evidence.",
+                *visual_references,
+                "",
+            ])
+        return prompt + "\n" + "\n".join(guard)
+
+    def _benchmark_visual_alignment_instruction_lines(self, task: TaskExecution, artifact_root: Optional[str] = None) -> List[str]:
+        platform_config = get_platform_config()
+        multimodal_model = (
+            (platform_config.get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+        )
+        skill_root = Path(task.target_project_path).expanduser() / ".opencode" / "skills" / "kmp-ui-visual-aligner-node"
+        script_path = skill_root / "scripts" / "semantic_visual_inspect.py"
+        artifact_root = artifact_root or str(self._task_kmp_artifact_root(task))
+        return [
+            "BENCHMARK UI VISUAL ALIGNER CONFIG:",
+            "-" * 40,
+            f"- Android source project path: {Path(task.android_project_path).expanduser().resolve()}",
+            f"- Skill path: {skill_root}",
+            f"- Semantic inspector script: {script_path}",
+            f"- Runtime config file: {get_config_paths().get('runtime')}",
+            f"- Multimodal enabled: {bool(multimodal_model.get('enabled', True))}",
+            f"- Multimodal provider: {multimodal_model.get('provider') or ''}",
+            f"- Multimodal model: {multimodal_model.get('name') or ''}",
+            f"- Multimodal base URL: {multimodal_model.get('base_url') or ''}",
+            "- API key is stored in the runtime config file; do not print it in logs or reports.",
+            f"- Before visual repair, inspect the Android source project and write `{artifact_root}/nodes/ui-visual-aligner/android-ui-source-contract.json` with source-backed layout/resource/state evidence.",
+            f"- Before screenshot-only issue selection, read `{artifact_root}/nodes/phase1/ui_tree.json`, `{artifact_root}/nodes/phase1/resource_parity_matrix.json`, and `{artifact_root}/nodes/phase2/resource_fill_status.json` when present.",
+            "- Use Android XML/layout includes, drawable/style/color/dimens resources, Activity/Fragment setup, adapters, and initial state/data paths to decide what to fix; do not rely on screenshot-only guessing when source evidence exists.",
+            "- Expected semantic inspector command shape:",
+            f"  <python> {script_path} \\",
+            f"    --runtime-config {get_config_paths().get('runtime')} \\",
+            "    --reference <android-reference.png> \\",
+            "    --candidate <kmp-generated.png> \\",
+            "    --score <artifact-dir>/score-report/<visual_id>/score.json \\",
+            "    --out <artifact-dir>/visual-issues.json \\",
+            "    --visual-id <visual_id>",
+            "",
+        ]
+
+    def _benchmark_visual_reference_lines(self, task: TaskExecution) -> List[str]:
+        try:
+            suite_path, _benchmark_id, _suite, benchmark = BenchmarkScoreService()._benchmark_context(task.custom_prompt)
+        except Exception:
+            return []
+
+        suite_root = suite_path.parent
+        lines: List[str] = []
+        for item in benchmark.get("visual_references") or []:
+            if not isinstance(item, dict):
+                continue
+            raw_path = str(item.get("path") or "").strip()
+            if not raw_path:
+                continue
+            path = Path(raw_path).expanduser()
+            if not path.is_absolute():
+                path = suite_root / path
+            parts = [
+                f"visual_id={item.get('visual_id') or 'unnamed'}",
+                f"screen={item.get('screen') or 'unknown'}",
+                f"state={item.get('state') or 'unknown'}",
+                f"path={path.resolve()}",
+            ]
+            viewport = item.get("viewport") or {}
+            if isinstance(viewport, dict):
+                width = viewport.get("width_px")
+                height = viewport.get("height_px")
+                density = viewport.get("density")
+                if width and height:
+                    parts.append(f"viewport={width}x{height}")
+                if density:
+                    parts.append(f"density={density}")
+            lines.append("- " + "; ".join(parts))
+        return lines
+
+    async def _translate_node_artifacts(self, task_id: str, task: TaskExecution, node) -> bool:
+        """Translate node artifacts to English. Returns True if successful."""
+        output_path = task.assets_output_path or ""
+        if not output_path:
+            return True
+
+        suite_root = str(Path(__file__).resolve().parent.parent.parent.parent)
+        skills_dir = os.path.join(suite_root, "Skills", "android-analysis")
+        source_analysis_dir = os.path.join(output_path, "source_analysis")
+        testcase_design_dir = os.path.join(output_path, "testcase_design")
+        node_id = node.id
+
+        def _log(line_text):
+            self._stdout_buffers.get(task_id, {}).get(node_id, []).append(line_text)
+            node.stdout_lines.append(line_text)
+            asyncio.create_task(self._broadcast_ws(task_id, {"type": "stdout_line", "task_id": task_id, "node_id": node_id, "line": line_text}))
+
+        async def _run_script(script_path, input_file, out_dir, label):
+            if not os.path.isfile(script_path):
+                _log(f"[Translation] Script not found: {script_path}")
+                return False
+            # Remove placeholder if exists
+            en_file = os.path.join(out_dir, os.path.basename(input_file).replace(".json", "_en.json"))
+            if os.path.isfile(en_file):
+                os.remove(en_file)
+            _log(f"[Translation] Translating {os.path.basename(input_file)} -> {os.path.basename(en_file)} ...")
+            env = {**os.environ, "SUITE_ROOT": suite_root}
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, script_path, input_file, out_dir,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env,
+            )
+            # Register the translation subprocess so the process list UI
+            # stays consistent with the node's in_progress (yellow) state
+            # during this post-translation phase.
+            proc_key = f"{task_id}:{proc.pid}"
+            proc_info = ProcessInfo(
+                pid=proc.pid, task_id=task_id,
+                agent_type=f"translation-{label}", status="running",
+            )
+            self._running_processes[proc_key] = proc_info
+            await self._broadcast_process_update(task_id, proc_info)
+            try:
+                while True:
+                    try:
+                        line_bytes = await asyncio.wait_for(proc.stdout.readline(), timeout=120)
+                    except asyncio.TimeoutError:
+                        _log(f"[Translation] Still running, no output for 120s...")
+                        continue
+                    if not line_bytes:
+                        break
+                    line_text = line_bytes.decode("utf-8", errors="replace").rstrip()
+                    if line_text:
+                        _log(f"  {line_text}")
+                await proc.wait()
+            finally:
+                proc_info.status = "terminated"
+                await self._broadcast_process_update(task_id, proc_info)
+                self._running_processes.pop(proc_key, None)
+            if os.path.isfile(en_file):
+                _log(f"[Translation] OK {os.path.basename(en_file)} generated")
+                return True
+            else:
+                _log(f"[Translation] FAIL {os.path.basename(en_file)} not generated")
+                return False
+
+        if node.skill == "feature-checklist-gen":
+            ft_json = os.path.join(source_analysis_dir, "feature_tree.json")
+            if not os.path.isfile(ft_json):
+                return True  # Nothing to translate
+            script = os.path.join(skills_dir, "feature-checklist-gen", "scripts", "translate_tree.py")
+            return await _run_script(script, ft_json, source_analysis_dir, "feature_tree")
+
+        elif node.skill == "testcase-gen":
+            # Find test_intents.json in source_analysis/ or testcase_design/
+            ti_json = None
+            ti_out_dir = None
+            for d in [source_analysis_dir, testcase_design_dir]:
+                p = os.path.join(d, "test_intents.json")
+                if os.path.isfile(p):
+                    ti_json = p
+                    ti_out_dir = d
+                    break
+            if not ti_json:
+                return True  # Nothing to translate
+            script = os.path.join(skills_dir, "testcase-gen", "scripts", "translate_intents.py")
+            return await _run_script(script, ti_json, ti_out_dir, "test_intents")
+
+        return True  # No translation needed for this node
+
+    async def _enforce_benchmark_artifact_gate(self, task_id: str, task: TaskExecution, nodes_to_execute: List[PipelineNode]):
+        if task.scenario_id != "full-migration-android-to-kmp-benchmark":
+            return
+        if not any(n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"} for n in nodes_to_execute):
+            return
+
+        target_root = Path(task.target_project_path).expanduser()
+        artifact_root = self._task_kmp_artifact_root(task)
+        required_groups = {
+            "phase1_prd": [
+                artifact_root / "spec" / "prd.md",
+            ],
+            "phase1_design": [
+                artifact_root / "spec" / "design.md",
+            ],
+            "phase1_ui_tree": [
+                artifact_root / "nodes" / "phase1" / "ui_tree.json",
+            ],
+            "phase1_ui_parity_matrix": [
+                artifact_root / "nodes" / "phase1" / "ui_parity_matrix.json",
+            ],
+            "phase1_resource_parity_matrix": [
+                artifact_root / "nodes" / "phase1" / "resource_parity_matrix.json",
+            ],
+            "phase1_logic_behavior_contract": [
+                artifact_root / "nodes" / "phase1" / "logic_behavior_contract.json",
+            ],
+            "phase1_analysis_report": [
+                artifact_root / "nodes" / "phase1" / "source_analysis_spec.md",
+                artifact_root / "nodes" / "phase1" / "source_analysis_report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "source_analysis_report.md",
+                artifact_root / "nodes" / "phase1-analysis" / "source-analysis-report.md",
+            ],
+            "phase2_migration_report": [
+                artifact_root / "final_report.md",
+                artifact_root / "nodes" / "phase2" / "dependency_resolution_report.md",
+                artifact_root / "nodes" / "phase2-migration" / "report.md",
+                artifact_root / "nodes" / "phase2-migration" / "migration-report.md",
+                artifact_root / "nodes" / "phase2-migration" / "migration_report.md",
+                artifact_root / "reports" / "migration-report.md",
+            ],
+            "phase2_logic_fill_status": [
+                artifact_root / "nodes" / "phase2" / "logic_fill_status.json",
+            ],
+            "phase2_post_visual_logic_fill_report": [
+                artifact_root / "nodes" / "phase2" / "post_visual_logic_fill_report.md",
+            ],
+            "phase2_resource_fill_status": [
+                artifact_root / "nodes" / "phase2" / "resource_fill_status.json",
+            ],
+            "phase3_validation_report": [
+                artifact_root / "nodes" / "phase3" / "validation_report.json",
+                artifact_root / "nodes" / "phase3-validation" / "report.md",
+                artifact_root / "nodes" / "phase3-validation" / "validation-report.md",
+                artifact_root / "nodes" / "phase3-validation" / "validation_report.md",
+                artifact_root / "reports" / "validation-report.md",
+                artifact_root / "reports" / "functional-parity-report.md",
+            ],
+        }
+        missing = [
+            name for name, candidates in required_groups.items()
+            if not any(path.is_file() for path in candidates)
+        ]
+        if not missing:
+            return
+
+        stale_hint = ""
+        run_dir = target_root.parents[1] if len(target_root.parents) > 1 else None
+        if run_dir:
+            pending_root = run_dir.parent / "_pending" / "target" / ".a2c" / "kmp-migration"
+            if pending_root.exists():
+                stale_hint = f"; stale artifacts found at {pending_root}"
+
+        message = (
+            "Benchmark artifact gate warning: missing canonical .a2c/kmp-migration artifacts "
+            f"under {artifact_root}: {', '.join(missing)}{stale_hint}"
+        )
+        await self.write_node_stdout(task_id, nodes_to_execute[-1].id, f"[artifact-gate] {message}")
+
+    async def _enforce_harmony_hap_packaging_gate(self, task_id: str, task: TaskExecution) -> bool:
+        failure = self._harmony_hap_packaging_gate_failure(task)
+        if not failure:
+            return True
+
+        validate_node = self._find_validate_node(task.pipeline.nodes)
+        if validate_node:
+            if validate_node.started_at is None:
+                validate_node.started_at = datetime.now()
+            await self.write_node_stdout(task_id, validate_node.id, "[hap-gate] No current HAP found; attempting HarmonyOS packaging generation")
+            generated, generation_detail = await self._generate_harmony_hap_package(task_id, task, validate_node)
+            if generated and not self._harmony_hap_packaging_gate_failure(task):
+                await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] Generated current HAP: {generation_detail}")
+                return True
+            failure = f"{failure} Packaging generation attempted but did not produce a current HAP. {generation_detail}"
+
+        if validate_node:
+            await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] {failure}")
+            await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, failure)
+
+        task.status = TaskStatus.FAILED
+        task.ended_at = datetime.now()
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": failure})
+        await self._broadcast_ws(task_id, {
+            "type": "task_completed",
+            "task_id": task_id,
+            "status": task.status.value,
+        })
+        return False
+
+    async def _generate_harmony_hap_package(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        validate_node: Optional[PipelineNode],
+    ) -> tuple[bool, str]:
+        target_root = Path(task.target_project_path).expanduser()
+        harmony_root = target_root / "harmonyApp"
+        if not harmony_root.is_dir():
+            return False, f"harmonyApp directory not found: {harmony_root}"
+
+        output_root = Path(task.assets_output_path).expanduser() if task.assets_output_path else target_root / "test_pipeline_outputs" / task_id
+        log_dir = output_root / "hap_packaging"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "hap-packaging.log"
+        log_path.write_text("", encoding="utf-8")
+
+        deveco_path = Path(os.environ.get("DEVECO_PATH") or "/Applications/DevEco-Studio.app")
+        deveco_home = Path(os.environ.get("DEVECO_HOME") or str(deveco_path / "Contents"))
+        hvigorw = deveco_home / "tools" / "hvigor" / "bin" / "hvigorw.js"
+        bundled_node = deveco_home / "tools" / "node" / "bin" / "node"
+        bundled_ohpm = deveco_home / "tools" / "ohpm" / "bin" / "ohpm"
+
+        gradlew = target_root / "gradlew"
+        if not gradlew.is_file():
+            return False, f"missing Gradle wrapper: {gradlew}"
+        if not hvigorw.is_file():
+            return False, f"missing hvigorw.js: {hvigorw}"
+
+        env = os.environ.copy()
+        env["DEVECO_HOME"] = str(deveco_home)
+        env["DEVECO_SDK_HOME"] = str(deveco_home / "sdk")
+        extra_path = [
+            str(deveco_home / "jbr" / "Contents" / "Home" / "bin"),
+            str(deveco_home / "tools" / "node" / "bin"),
+            str(deveco_home / "tools" / "ohpm" / "bin"),
+            str(deveco_home / "tools" / "hvigor" / "bin"),
+        ]
+        env["PATH"] = os.pathsep.join(extra_path + [env.get("PATH", "")])
+
+        node_cmd = str(bundled_node) if bundled_node.is_file() else "node"
+        ohpm_cmd = str(bundled_ohpm) if bundled_ohpm.is_file() else "ohpm"
+        commands = [
+            (
+                "Gradle publishDebugBinariesToHarmonyApp",
+                [str(gradlew), ":composeApp:publishDebugBinariesToHarmonyApp"],
+                target_root,
+            ),
+            (
+                "ohpm install --all",
+                [ohpm_cmd, "install", "--all"],
+                harmony_root,
+            ),
+            (
+                "hvigor sync",
+                [
+                    node_cmd,
+                    str(hvigorw),
+                    "--sync",
+                    "-p",
+                    "product=default",
+                    "-p",
+                    "buildMode=debug",
+                    "--analyze=normal",
+                    "--parallel",
+                    "--incremental",
+                    "--daemon",
+                ],
+                harmony_root,
+            ),
+            (
+                "hvigor assembleHap",
+                [
+                    node_cmd,
+                    str(hvigorw),
+                    "--mode",
+                    "module",
+                    "-p",
+                    "module=entry@default",
+                    "-p",
+                    "product=default",
+                    "-p",
+                    "buildMode=debug",
+                    "-p",
+                    "requiredDeviceType=phone",
+                    "assembleHap",
+                    "--analyze=normal",
+                    "--parallel",
+                    "--incremental",
+                    "--daemon",
+                ],
+                harmony_root,
+            ),
+        ]
+
+        for label, command, cwd in commands:
+            if validate_node:
+                await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] Running {label}")
+            return_code, output_tail = await self._run_hap_packaging_command(label, command, cwd, env, log_path)
+            if return_code != 0:
+                return False, f"{label} failed with exit code {return_code}. Log: {log_path}. Tail: {output_tail}"
+
+        task_started_at = task.started_at.timestamp() if task.started_at else task.created_at.timestamp()
+        current_haps = self._current_harmony_haps(target_root, task_started_at)
+        if not current_haps:
+            return False, f"commands completed but no current .hap found. Log: {log_path}"
+        return True, ", ".join(path.relative_to(target_root).as_posix() for path in current_haps)
+
+    @staticmethod
+    async def _run_hap_packaging_command(
+        label: str,
+        command: List[str],
+        cwd: Path,
+        env: Dict[str, str],
+        log_path: Path,
+        timeout_seconds: int = 900,
+    ) -> tuple[int, str]:
+        with log_path.open("a", encoding="utf-8") as log_file:
+            log_file.write(f"\n$ {' '.join(command)}\n")
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                cwd=str(cwd),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            return 124, f"{label} timed out after {timeout_seconds}s"
+        except FileNotFoundError as e:
+            return 127, str(e)
+
+        output = stdout.decode("utf-8", errors="replace") if stdout else ""
+        with log_path.open("a", encoding="utf-8") as log_file:
+            log_file.write(output)
+        output_tail = "\n".join(output.splitlines()[-20:])
+        if "BUILD FAILED" in output:
+            return process.returncode or 1, output_tail
+        return process.returncode or 0, output_tail
 
     async def cancel_task(self, task_id: str):
         task = self._tasks.get(task_id)
@@ -499,7 +2021,7 @@ class PipelineService:
     # Process management
     # ------------------------------------------------------------------ #
 
-    def get_processes(self, task_id: str) -> list[ProcessInfo]:
+    def get_processes(self, task_id: str) -> List[ProcessInfo]:
         """Get all tracked processes for a task."""
         result = []
         for key, proc_info in self._running_processes.items():
@@ -507,7 +2029,7 @@ class PipelineService:
                 result.append(proc_info)
         return result
 
-    async def kill_process(self, task_id: str, pid: int) -> ProcessInfo | None:
+    async def kill_process(self, task_id: str, pid: int) -> Optional[ProcessInfo]:
         """Kill a specific process by PID, validating it belongs to this task."""
         key = f"{task_id}:{pid}"
         proc_info = self._running_processes.get(key)
@@ -541,9 +2063,22 @@ class PipelineService:
             else:
                 # Unix: SIGTERM to process group, then SIGKILL
                 try:
-                    os.killpg(os.getpgid(proc_info.pid), signal.SIGTERM)
-                    await asyncio.sleep(1)
-                    os.killpg(os.getpgid(proc_info.pid), signal.SIGKILL)
+                    target_pgid = os.getpgid(proc_info.pid)
+                    backend_pgid = os.getpgrp()
+                    if target_pgid == backend_pgid:
+                        # Older task processes may have been launched in the
+                        # backend server's process group. Never kill that group,
+                        # because it terminates the Suite service itself.
+                        os.kill(proc_info.pid, signal.SIGTERM)
+                        await asyncio.sleep(1)
+                        try:
+                            os.kill(proc_info.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    else:
+                        os.killpg(target_pgid, signal.SIGTERM)
+                        await asyncio.sleep(1)
+                        os.killpg(target_pgid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError, OSError):
                     pass
         except Exception:
@@ -583,10 +2118,10 @@ class PipelineService:
             "started_at": proc_info.started_at.isoformat(),
         })
 
-    def get_task(self, task_id: str) -> TaskExecution | None:
+    def get_task(self, task_id: str) -> Optional[TaskExecution]:
         return self._tasks.get(task_id)
 
-    def list_tasks(self) -> list[TaskSummary]:
+    def list_tasks(self) -> List[TaskSummary]:
         result = []
         for t in self._tasks.values():
             total = len(t.pipeline.nodes)
@@ -595,13 +2130,13 @@ class PipelineService:
             if t.started_at and t.ended_at:
                 dur = (t.ended_at - t.started_at).total_seconds()
             result.append(TaskSummary(
-                id=t.id, scenario_name=t.scenario_name, status=t.status,
+                id=t.id, scenario_id=t.scenario_id, scenario_name=t.scenario_name, status=t.status,
                 created_at=t.created_at, duration_seconds=dur,
                 completed_nodes=completed, total_nodes=total,
             ))
         return sorted(result, key=lambda x: x.created_at, reverse=True)
 
-    def get_stdout(self, task_id: str, node_id: str) -> list[str]:
+    def get_stdout(self, task_id: str, node_id: str) -> List[str]:
         """Get stdout lines for a node.
 
         Tries in-memory buffer first (for running tasks).
@@ -620,15 +2155,29 @@ class PipelineService:
             # Search flat nodes and sub_nodes
             for node in task.pipeline.nodes:
                 if node.id == node_id:
-                    return node.stdout_lines or []
+                    if node.stdout_lines:
+                        return node.stdout_lines
+                    if node.error_message:
+                        return [f"[ERROR] {node.error_message}"]
+                    status = node.status.value if hasattr(node.status, "value") else str(node.status)
+                    if status == "failed":
+                        return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                    return []
                 if node.sub_nodes:
                     for sn in node.sub_nodes:
                         if sn.id == node_id:
-                            return sn.stdout_lines or []
+                            if sn.stdout_lines:
+                                return sn.stdout_lines
+                            if sn.error_message:
+                                return [f"[ERROR] {sn.error_message}"]
+                            status = sn.status.value if hasattr(sn.status, "value") else str(sn.status)
+                            if status == "failed":
+                                return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                            return []
 
         return []
 
-    def get_sse_queue(self, task_id: str, node_id: str) -> asyncio.Queue | None:
+    def get_sse_queue(self, task_id: str, node_id: str) -> asyncio.Optional[Queue]:
         queues = self._sse_queues.get(task_id, {})
         return queues.get(node_id)
 
@@ -661,13 +2210,64 @@ class PipelineService:
         with open(path, "w", encoding="utf-8") as f:
             f.write(task.model_dump_json(indent=2))
 
+    def _load_scenario_node_defaults(self) -> Dict[tuple[str, str], PipelineNode]:
+        config_path = Path(__file__).resolve().parent.parent / "config" / "scenarios.yaml"
+        with open(config_path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+
+        defaults: Dict[tuple[str, str], PipelineNode] = {}
+        for scenario_data in data.get("scenarios", []):
+            scenario_id = scenario_data.get("id")
+            if not scenario_id:
+                continue
+            for node_data in scenario_data.get("pipeline", {}).get("nodes", []):
+                try:
+                    node = PipelineNode(**node_data)
+                except Exception:
+                    continue
+                defaults[(scenario_id, node.id)] = node
+                for sub_node in node.sub_nodes:
+                    defaults[(scenario_id, sub_node.id)] = sub_node
+        return defaults
+
+    def _restore_node_execution_defaults(
+        self,
+        task: TaskExecution,
+        defaults: Dict[tuple[str, str], PipelineNode],
+    ) -> bool:
+        if not task.scenario_id:
+            return False
+
+        dirty = False
+
+        def restore(node: PipelineNode):
+            nonlocal dirty
+            default = defaults.get((task.scenario_id, node.id))
+            if default:
+                for field in ("skill", "subagent_type", "execution_mode"):
+                    if getattr(node, field) != getattr(default, field):
+                        setattr(node, field, getattr(default, field))
+                        dirty = True
+                if node.description != default.description:
+                    node.description = default.description
+                    dirty = True
+            for sub_node in node.sub_nodes:
+                restore(sub_node)
+
+        for node in task.pipeline.nodes:
+            restore(node)
+        return dirty
+
     def load_all_tasks(self):
+        scenario_node_defaults = self._load_scenario_node_defaults()
         for path in self._data_dir.glob("task-*.json"):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 task = TaskExecution(**data)
                 self._tasks[task.id] = task
                 dirty = False
+                if self._restore_node_execution_defaults(task, scenario_node_defaults):
+                    dirty = True
                 if task.status == TaskStatus.RUNNING:
                     # Server crashed/restarted while task was running.
                     task.status = TaskStatus.FAILED

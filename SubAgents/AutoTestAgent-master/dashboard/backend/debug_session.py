@@ -102,7 +102,7 @@ def _load_config_if_changed():
     return config_manager.get_effective_config()
 
 
-async def start_debug_session(task_id: str, task_report_dir: str) -> DebugSession:
+async def start_debug_session(task_id: str, task_report_dir: str, app_package: Optional[str] = None) -> DebugSession:
     if task_id in _active_sessions:
         raise ValueError(f"Debug session already active for task {task_id}")
 
@@ -144,7 +144,8 @@ async def start_debug_session(task_id: str, task_report_dir: str) -> DebugSessio
     is_recovery = await _has_existing_messages(session_db)
     if not is_recovery:
         try:
-            await adapter.reset()
+            # 传入 app_package：仅终止被测应用，避免清理所有后台应用
+            await adapter.reset(app_package=app_package)
         except Exception as e:
             _logger.warning(f"Adapter reset failed: {e}")
     else:

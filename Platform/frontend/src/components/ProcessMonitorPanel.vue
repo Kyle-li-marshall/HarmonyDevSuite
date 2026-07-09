@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import type { ProcessInfo } from '../types'
 import { killTaskProcess } from '../api'
 
@@ -14,6 +14,10 @@ const emit = defineEmits<{
 
 const killing = ref(false)
 
+// Tick every second so uptime display auto-refreshes while the page stays open
+const now = ref(Date.now())
+let uptimeTimer: ReturnType<typeof setInterval> | null = null
+
 const runningProcesses = computed(() =>
   props.processes.filter(p => p.status === 'running')
 )
@@ -22,8 +26,7 @@ const hasProcesses = computed(() => props.processes.length > 0)
 
 function formatUptime(startedAt: string): string {
   const start = new Date(startedAt).getTime()
-  const now = Date.now()
-  const seconds = Math.floor((now - start) / 1000)
+  const seconds = Math.floor((now.value - start) / 1000)
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   const secs = seconds % 60
@@ -62,6 +65,14 @@ async function handleKill() {
     killing.value = false
   }
 }
+
+onMounted(() => {
+  uptimeTimer = setInterval(() => { now.value = Date.now() }, 1000)
+})
+
+onUnmounted(() => {
+  if (uptimeTimer) { clearInterval(uptimeTimer); uptimeTimer = null }
+})
 </script>
 
 <template>

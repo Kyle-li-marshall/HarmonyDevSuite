@@ -36,25 +36,42 @@ def sanitize_filename(name: str) -> str:
 
 class AutoTestBackend:
     """AutoTest执行后端"""
-    
-    def __init__(self, base_dir: str, config: str = ''):
+
+    def __init__(self, base_dir: str, config: str = '', device: str = '', ip: str = '127.0.0.1', port: int = 8710):
         self.base_dir = base_dir
         self.config = config
+        self.device = device
+        self.ip = ip
+        self.port = port
         os.environ['PYTHONPATH'] = base_dir
-    
-    def execute_case(self, test_steps: str, report_dir: str):
-        """执行单个用例"""
+
+    def execute_case(self, test_steps: str, report_dir: str, app_package: str = ''):
+        """执行单个用例
+
+        Args:
+            test_steps: 测试步骤描述
+            report_dir: 报告目录
+            app_package: 目标应用 bundle name，用于执行前预启动应用
+        """
         cmd = [
             sys.executable,
             '-m', 'AutoTest',
             '--task', test_steps,
-            '--report-dir', report_dir
+            '--report-dir', report_dir,
+            '--ip', self.ip,
+            '--port', str(self.port),
         ]
-        
+        if self.device:
+            cmd.extend(['--device', self.device])
+
         # 添加配置文件参数
         if self.config:
             cmd.extend(['--config', self.config])
-        
+
+        # 添加目标应用包名参数，用于执行前预启动应用
+        if app_package:
+            cmd.extend(['--app-package', app_package])
+
         result = subprocess.run(
             cmd,
             env=os.environ,
@@ -62,18 +79,18 @@ class AutoTestBackend:
             cwd=self.base_dir
         )
         return result
-    
+
     def check_result(self, report_dir: str) -> tuple[str, str]:
         """检查执行结果状态，返回(status, reason)"""
         reason = ""
-        
+
         # 方法1：递归检查HTML文件中的执行结果关键字PASS/FAIL
         html_files = []
         for root, dirs, files in os.walk(report_dir):
             for f in files:
                 if f.endswith('.html'):
                     html_files.append(os.path.join(root, f))
-        
+
         if html_files:
             html_file = html_files[0]
             with open(html_file, 'r', encoding=UTF_8) as f:
@@ -87,7 +104,7 @@ class AutoTestBackend:
                     if match:
                         reason = match.group(0)
                     return 'FAIL', reason or 'HTML报告显示失败'
-        
+
         # 方法2：检查日志文件中的任务结果
         log_file = os.path.join(report_dir, 'agent.log')
         if os.path.exists(log_file):
@@ -102,7 +119,7 @@ class AutoTestBackend:
                         if reason_match:
                             reason = reason_match.group(0)
                     return status, reason
-        
+
         return 'UNKNOWN', '无法确定执行状态'
 
 
@@ -112,12 +129,12 @@ def write_result(jsonl_file: str, csv_file: str, result_data: dict):
     with open(jsonl_file, 'a', encoding=UTF_8) as f:
         json.dump(result_data, f, ensure_ascii=False)
         f.write('\n')
-    
+
     # 写入CSV
-    csv_headers = ['exec_index', 'uuid', 'spec', 'case_name', 'category', 'test_steps', 
-                   'report_dir', 'start_time', 'end_time', 'duration_seconds', 
+    csv_headers = ['exec_index', 'uuid', 'spec', 'case_name', 'category', 'test_steps',
+                   'app_package', 'report_dir', 'start_time', 'end_time', 'duration_seconds',
                    'status', 'return_code', 'reason']
-    
+
     csv_exists = os.path.exists(csv_file)
     with open(csv_file, 'a', encoding=UTF_8, newline='') as f:
         writer = csv.DictWriter(f, fieldnames=csv_headers)
@@ -132,7 +149,7 @@ def read_report_metadata(report_dir: str) -> dict:
     result = {'total_tokens': 0, 'start_time': '', 'end_time': ''}
     if not os.path.exists(report_dir):
         return result
-    
+
     # 递归查找报告 JSON 文件（非 step_*.json，非 layout）
     for root, dirs, files in os.walk(report_dir):
         for f in files:
@@ -167,7 +184,7 @@ def update_original_testcase(testset_root: str, category: str, uuid: str, status
     if not os.path.exists(json_file):
         print(f"未找到原始用例文件: {json_file}")
         return False
-    
+
     # 读取所有用例（JSON数组格式）
     try:
         with open(json_file, 'r', encoding=UTF_8) as f:
@@ -178,11 +195,11 @@ def update_original_testcase(testset_root: str, category: str, uuid: str, status
     except Exception as e:
         print(f"[ERROR] 读取用例文件失败: {e}")
         return False
-    
+
     if not isinstance(testcases, list):
         print(f"[ERROR] 用例文件格式异常，不是JSON数组")
         return False
-    
+
     # 更新用例
     updated = False
     for tc in testcases:
@@ -194,27 +211,27 @@ def update_original_testcase(testset_root: str, category: str, uuid: str, status
                     del tc[field]
             updated = True
             break
-    
+
     if updated:
         with open(json_file, 'w', encoding=UTF_8) as f:
             json.dump(testcases, f, ensure_ascii=False, indent=2)
         print(f"已更新用例: {uuid} -> {status}")
         return True
-    
+
     return False
 
 
-def update_reports_file(testset_root: str, category: str, uuid: str, report_dir: str, status: str, 
+def update_reports_file(testset_root: str, category: str, uuid: str, report_dir: str, status: str,
                         start_time: str = '', end_time: str = '', duration_seconds: float = 0, total_tokens: int = 0):
     """更新分类的 reports.json 文件（JSON数组格式）"""
     reports_file = os.path.join(testset_root, f"{category}_reports.json")
     old_reports_file_jsonl = os.path.join(testset_root, f"{category}_reports.jsonl")
     old_reports_file_legacy = os.path.join(testset_root, 'result', f"{category}_reports.json")
-    
+
     print(f"[INFO] 开始更新 reports 文件: {reports_file}, uuid={uuid}, status={status}")
-    
+
     reports_dict = {}
-    
+
     # 优先读取 .json 文件
     if os.path.exists(reports_file):
         try:
@@ -232,7 +249,7 @@ def update_reports_file(testset_root: str, category: str, uuid: str, report_dir:
             print(f"[INFO] 从 .json 读取到 {len(reports_dict)} 条记录")
         except Exception as e:
             print(f"[WARN] 读取 reports.json 失败: {e}")
-    
+
     # 兼容旧 .jsonl 文件（首次使用时自动迁移）
     elif os.path.exists(old_reports_file_jsonl):
         try:
@@ -249,7 +266,7 @@ def update_reports_file(testset_root: str, category: str, uuid: str, report_dir:
             print(f"[INFO] 从 .jsonl 读取到 {len(reports_dict)} 条记录，将迁移到 .json")
         except Exception as e:
             print(f"[WARN] 读取 reports.jsonl 失败: {e}")
-    
+
     # 兼容旧路径 result/{category}_reports.json
     elif os.path.exists(old_reports_file_legacy):
         try:
@@ -267,7 +284,7 @@ def update_reports_file(testset_root: str, category: str, uuid: str, report_dir:
             print(f"[INFO] 从旧路径读取到 {len(reports_dict)} 条记录，将迁移到新路径")
         except Exception as e:
             print(f"[WARN] 读取旧路径 reports 失败: {e}")
-    
+
     # 更新或添加该 uuid 的记录
     reports_dict[uuid] = {
         'uuid': uuid,
@@ -280,7 +297,7 @@ def update_reports_file(testset_root: str, category: str, uuid: str, report_dir:
         'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     }
     print(f"[INFO] 更新记录: uuid={uuid}")
-    
+
     # 写入 .json 文件（JSON数组格式）
     try:
         with open(reports_file, 'w', encoding=UTF_8) as f:
@@ -298,7 +315,7 @@ def generate_summary(task_dir: str, category: str, testset_root: str = ''):
     if not os.path.exists(jsonl_file):
         print(f'未找到JSONL文件: {jsonl_file}')
         return {}
-    
+
     # 读取结果
     results = []
     with open(jsonl_file, 'r', encoding=UTF_8) as f:
@@ -306,21 +323,21 @@ def generate_summary(task_dir: str, category: str, testset_root: str = ''):
             line = line.strip()
             if line:
                 results.append(json.loads(line))
-    
+
     if not results:
         return {}
-    
+
     # 计算统计信息
     total_cases = len(results)
     pass_count = sum(1 for r in results if r['status'] == 'PASS')
     fail_count = sum(1 for r in results if r['status'] == 'FAIL')
     unknown_count = total_cases - pass_count - fail_count
-    
+
     durations = [r['duration_seconds'] for r in results]
     avg_duration = sum(durations) / total_cases if total_cases > 0 else 0
     max_duration = max(durations) if durations else 0
     min_duration = min(durations) if durations else 0
-    
+
     # 保存汇总报告
     summary_data = {
         'total_cases': total_cases,
@@ -336,27 +353,27 @@ def generate_summary(task_dir: str, category: str, testset_root: str = ''):
         'end_time': results[-1]['end_time'] if results else '',
         'task_dir': task_dir
     }
-    
+
     summary_file = os.path.join(task_dir, 'summary.json').replace('\\', '/')
     with open(summary_file, 'w', encoding=UTF_8) as f:
         json.dump(summary_data, f, ensure_ascii=False, indent=4)
-    
+
     print(f'已生成汇总报告: {summary_file}')
-    
+
     return summary_data
 
 
-def print_progress_report(pass_count: int, fail_count: int, unknown_count: int, 
+def print_progress_report(pass_count: int, fail_count: int, unknown_count: int,
                           executed_count: int, total_cases: int, start_time: datetime):
     """打印阶段性进度报告"""
     elapsed = datetime.now() - start_time
     elapsed_seconds = elapsed.total_seconds()
-    
+
     if executed_count > 0:
         avg_time_per_case = elapsed_seconds / executed_count
         remaining_cases = total_cases - executed_count
         estimated_remaining_time = remaining_cases * avg_time_per_case
-        
+
         print("\n" + "=" * 60)
         print(f"阶段性进度报告 [已执行 {executed_count}/{total_cases}]")
         print(f"  通过: {pass_count}, 失败: {fail_count}, 未知: {unknown_count}")
@@ -366,13 +383,16 @@ def print_progress_report(pass_count: int, fail_count: int, unknown_count: int,
         print("=" * 60 + "\n")
 
 
-def execute_batch(task_dir: str, testcases: str, category: str, 
+def execute_batch(task_dir: str, testcases: str, category: str,
                   work_dir: str = '',
                   testset_root: str = '',
-                  config: str = ''):
+                  config: str = '',
+                  device: str = '',
+                  ip: str = '127.0.0.1',
+                  port: int = 8710):
     """
     批量执行测试用例
-    
+
     Args:
         task_dir: 任务目录路径
         testcases: testcases.jsonl文件路径
@@ -383,20 +403,20 @@ def execute_batch(task_dir: str, testcases: str, category: str,
     """
     # 使用传入的 work_dir
     base_dir = work_dir
-    
+
     # 创建执行后端（传递配置文件路径）
-    backend = AutoTestBackend(base_dir, config)
-    
+    backend = AutoTestBackend(base_dir, config, device=device, ip=ip, port=port)
+
     # 统一路径格式
     task_dir = task_dir.replace('\\', '/')
-    
+
     # 结果文件路径
     csv_file = os.path.join(task_dir, 'task_results.csv').replace('\\', '/')
     jsonl_file = os.path.join(task_dir, 'task_results.jsonl').replace('\\', '/')
-    
+
     # 创建任务目录（如果不存在）
     os.makedirs(task_dir, exist_ok=True)
-    
+
     # 读取测试用例
     with open(testcases, 'r', encoding=UTF_8) as f:
         content = f.read()
@@ -404,25 +424,25 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         if content.startswith('\ufeff'):
             content = content[1:]
         test_cases = [json.loads(line) for line in content.split('\n') if line.strip()]
-    
+
     total_cases = len(test_cases)
     if total_cases == 0:
         print("测试集无用例，退出执行")
         return {}
-    
+
     index_width = len(str(total_cases))  # 计算序号位数，用于补0排序
-    
+
     print(f"总共需要执行 {total_cases} 个测试用例", flush=True)
     print(f"测试分类: {category}", flush=True)
     print(f"任务目录: {task_dir}", flush=True)
     print("=" * 60, flush=True)
-    
+
     pass_count = 0
     fail_count = 0
     unknown_count = 0
-    
+
     batch_start_time = datetime.now()
-    
+
     for idx in range(1, total_cases + 1):
         test_case = test_cases[idx - 1]  # test_cases是0索引，idx是1索引
         exec_index = idx
@@ -430,7 +450,8 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         spec = test_case.get('spec', '')
         case_name = test_case.get('case_name', '')
         test_steps = test_case.get('test_steps', '')
-        
+        app_package = test_case.get('app_package', '')
+
         # 创建 UUID 目录（清理旧的）
         dirname = sanitize_filename(f"{uuid}_{case_name}") if uuid else sanitize_filename(f"{str(exec_index).zfill(index_width)}_{case_name}")
         report_dir = os.path.join(task_dir, dirname).replace('\\', '/')
@@ -438,19 +459,21 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             import shutil
             shutil.rmtree(report_dir)
         os.makedirs(report_dir, exist_ok=True)
-        
+
         print("\n" + "-" * 60, flush=True)
         print(f"[{category}][{str(idx).zfill(index_width)}/{total_cases}] 执行: {case_name}", flush=True)
+        if app_package:
+            print(f"目标应用: {app_package}", flush=True)
         print("-" * 60, flush=True)
-        
+
         start_time = datetime.now()
         start_time_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
-        
+
         # 执行测试用例
         try:
-            result = backend.execute_case(test_steps, report_dir)
+            result = backend.execute_case(test_steps, report_dir, app_package)
             return_code = result.returncode
-            
+
             # 检查执行状态
             status, reason = backend.check_result(report_dir)
             if status == 'PASS':
@@ -459,23 +482,23 @@ def execute_batch(task_dir: str, testcases: str, category: str,
                 fail_count += 1
             else:
                 unknown_count += 1
-        
+
         except subprocess.TimeoutExpired:
             return_code = -1
             status = 'FAIL'
             reason = f'执行超时（超过{CASE_TIMEOUT}秒）'
             fail_count += 1
-        
+
         except Exception as e:
             return_code = -1
             status = 'FAIL'
             reason = f'执行异常：{str(e)}'
             fail_count += 1
-        
+
         end_time = datetime.now()
         end_time_str = end_time.strftime("%Y-%m-%d %H:%M:%S")
         duration = (end_time - start_time).total_seconds()
-        
+
         # 准备结果数据
         result_data = {
             'exec_index': exec_index,
@@ -484,6 +507,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             'case_name': case_name,
             'category': category,
             'test_steps': test_steps,
+            'app_package': app_package,
             'report_dir': report_dir,
             'start_time': start_time_str,
             'end_time': end_time_str,
@@ -492,10 +516,10 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             'return_code': return_code,
             'reason': reason
         }
-        
+
         # 写入结果文件
         write_result(jsonl_file, csv_file, result_data)
-        
+
         # 更新原始用例文件和 reports 文件
         print(f"[INFO] testset_root={testset_root}, uuid={uuid}, category={category}")
         if testset_root and uuid:
@@ -523,7 +547,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             # 当 metadata 时间为空时（如超时情况），使用 batch_execute 自己计算的时间作为后备
             final_start_time = metadata['start_time'] if metadata['start_time'] else start_time_str
             final_end_time = metadata['end_time'] if metadata['end_time'] else end_time_str
-            reports_success = update_reports_file(testset_root, category, uuid, relative_report_dir, status, 
+            reports_success = update_reports_file(testset_root, category, uuid, relative_report_dir, status,
                                 final_start_time, final_end_time, report_duration, metadata['total_tokens'])
             if not jsonl_success:
                 print(f"[ERROR] jsonl 更新失败！请检查用例文件是否存在")
@@ -534,7 +558,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
                 print(f"[WARN] testset_root 为空，跳过更新原始用例文件")
             if not uuid:
                 print(f"[WARN] uuid 为空，跳过更新")
-        
+
         # 打印结果
         status_icon = '✓' if status == 'PASS' else '✗' if status == 'FAIL' else '?'
         print(f"结果: {status_icon} {status} | 耗时: {duration:.2f}秒")
@@ -542,16 +566,16 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             print(f"原因: {reason[:100]}")
         print(f"报告: {report_dir}")
         print("-" * 60)
-        
+
         # 定期进度报告
         executed_count = idx
         if executed_count % PROGRESS_REPORT_INTERVAL == 0:
             print_progress_report(pass_count, fail_count, unknown_count,
                                   executed_count, total_cases, batch_start_time)
-    
+
     # 生成汇总报告
     summary_data = generate_summary(task_dir, category, testset_root)
-    
+
     # 打印最终汇总
     print("\n" + "=" * 60)
     print("执行完成！")
@@ -560,13 +584,13 @@ def execute_batch(task_dir: str, testcases: str, category: str,
     print(f"失败数: {fail_count}")
     print(f"未知数: {unknown_count}")
     print(f"通过率: {pass_count/total_cases*100:.2f}%")
-    
+
     total_elapsed = (datetime.now() - batch_start_time).total_seconds()
     print(f"本次耗时: {total_elapsed:.0f}秒 ({total_elapsed/60:.1f}分钟)")
     print(f"结果文件: {jsonl_file}")
     print(f"结果文件: {csv_file}")
     print("=" * 60)
-    
+
     return summary_data
 
 
@@ -578,18 +602,24 @@ def main():
     parser.add_argument('--work-dir', required=True, help='AutoTest工作目录路径')
     parser.add_argument('--testset-root', required=False, default='', help='测试集根目录，用于更新原始用例文件')
     parser.add_argument('--config', required=False, default='', help='配置文件路径')
-    
+    parser.add_argument('--device', required=False, default='', help='Device serial number')
+    parser.add_argument('--ip', required=False, default='127.0.0.1', help='Device ip')
+    parser.add_argument('--port', required=False, default=8710, type=int, help='Device port')
+
     args = parser.parse_args()
-    
+
     summary_data = execute_batch(
         task_dir=args.task_dir,
         testcases=args.testcases,
         category=args.category,
         work_dir=args.work_dir,
         testset_root=args.testset_root,
-        config=args.config
+        config=args.config,
+        device=args.device,
+        ip=args.ip,
+        port=args.port
     )
-    
+
     # 删除临时用例文件
     if args.testcases and '.temp_' in args.testcases and os.path.exists(args.testcases):
         try:
@@ -597,7 +627,7 @@ def main():
             print(f"已删除临时文件: {args.testcases}")
         except Exception as e:
             print(f"删除临时文件失败: {e}")
-    
+
     return 0
 
 

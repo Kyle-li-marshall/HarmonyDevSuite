@@ -81,10 +81,43 @@ def find_session_db(task_report_dir: str) -> Optional[Path]:
     return result
 
 
+# 缓存字典：key -> (result, timestamp)
+_case_bundle_cache: dict[str, tuple[Optional[str], float]] = {}
+
+
+def find_case_bundle_name_by_index(task_dir: str, exec_index: int) -> Optional[str]:
+    """
+    根据执行索引查找被测应用包名（带缓存）
+
+    读取 task_results.jsonl，匹配 exec_index，返回 app_package（兼容旧格式 bundle_name）。
+    用于调试启动前仅清理被测应用，避免清理所有后台应用。
+
+    Args:
+        task_dir: 任务目录路径
+        exec_index: 执行索引
+
+    Returns:
+        被测应用包名（app_package / bundle_name），未找到返回 None
+    """
+    cache_key = f"{task_dir}::{exec_index}"
+    now = time.monotonic()
+
+    cached = _case_bundle_cache.get(cache_key)
+    if cached is not None:
+        result, ts = cached
+        if now - ts < _CACHE_TTL:
+            return result
+
+    result = _find_case_bundle_name_by_index_impl(task_dir, exec_index)
+    _case_bundle_cache[cache_key] = (result, now)
+    return result
+
+
 def clear_caches():
     """清除所有路径缓存（用于测试或手动刷新）"""
     _case_dir_cache.clear()
     _session_db_cache.clear()
+    _case_bundle_cache.clear()
 
 
 # ============================================================================
@@ -127,4 +160,29 @@ def _find_session_db_impl(task_report_dir: str) -> Optional[Path]:
     db_files = list(report_path.rglob("debug_session.db"))
     if db_files:
         return max(db_files, key=lambda f: f.stat().st_mtime)
+    return None
+
+
+def _find_case_bundle_name_by_index_impl(task_dir: str, exec_index: int) -> Optional[str]:
+    """根据执行索引查找被测应用包名（原始实现）
+
+    优先取 app_package（AutoTest/batch.py 写入），兼容 bundle_name
+    （batch_execute_cases.py 旧格式）；空字符串视为未设置返回 None。
+    """
+    jsonl_file = Path(task_dir) / "task_results.jsonl"
+    if not jsonl_file.exists():
+        return None
+
+    with open(jsonl_file, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+                if item.get("exec_index") == exec_index:
+                    bundle = item.get("app_package") or item.get("bundle_name") or ""
+                    return bundle.strip() or None
+            except json.JSONDecodeError:
+                continue
     return None

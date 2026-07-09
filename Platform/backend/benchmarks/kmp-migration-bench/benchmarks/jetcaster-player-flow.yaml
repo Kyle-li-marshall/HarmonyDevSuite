@@ -1,0 +1,78 @@
+id: jetcaster-player-flow
+version: 1
+status: active
+layer: L2_MEDIUM_APP
+source:
+  repo: https://github.com/android/compose-samples
+  subdir: Jetcaster
+  default_branch: main
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/kotlin-hands-on/jetcaster-kmp-migration
+  default_branch: main
+  pin_policy: pin_before_run
+scope:
+  type: feature
+  name: player_flow
+  description: Migrate the Jetcaster player surface and state flow without implementing real platform audio playback beyond the source-backed boundary.
+  in_scope:
+    - Player UI surface
+    - Play, pause, seek, and episode metadata state
+    - Navigation into and out of player
+    - Shared player state model and event handling
+    - Platform playback abstraction boundary if required
+  out_of_scope:
+    - Full media service implementation on every platform unless already in reference scope
+    - Background playback and notification controls
+    - Wear and TV playback surfaces
+  entry_points:
+    - player screen composables
+    - player state holder
+    - episode playback event handlers
+  reference_paths:
+    - sharedUi/src/commonMain/kotlin/com/example/jetcaster/ui/player
+    - sharedLogic/domain/src/commonMain/kotlin/com/example/jetcaster/core/player
+    - sharedLogic/domain/src/commonTest/kotlin/com/example/jetcaster/core/domain/player
+visual_references:
+  - visual_id: player_stopped
+    screen: player
+    state: stopped
+    path: references/screenshots/jetcaster-player-flow/player_stopped.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
+targets:
+  android: optional
+  ios: optional
+  desktop: optional
+  web: optional
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew :Jetcaster:mobile:assembleDebug
+  source_tests: ./gradlew :Jetcaster:mobile:testDebugUnitTest
+  target_build_android: ./gradlew :androidApp:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew :sharedUi:compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 15
+    dependency_migration: 10
+    api_and_logic_parity: 25
+    ui_parity: 15
+    reference_alignment: 10
+    code_quality: 5
+  evidence:
+    - logic_behavior_contract.json for player state transitions
+    - Screenshots for stopped, playing, paused, and seek states
+    - expect/actual or adapter mapping for platform playback boundary
+    - Tests for event-to-state transitions
+hard_gates:
+  - required_targets_compile
+  - no_empty_actual_for_player_boundary
+  - player_state_transitions_verified
+  - platform_audio_limitations_documented
+known_risks:
+  - Real audio playback may require platform-specific capabilities; accepted differences must include user-visible impact.

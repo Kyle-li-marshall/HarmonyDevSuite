@@ -1,4 +1,5 @@
 import yaml
+from typing import Optional, List, Dict, Any
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -6,10 +7,12 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from models.models import TaskExecution
 from services.scenario_service import ScenarioService
 from services.pipeline_service import PipelineService
+from services.test_execution_service import TestExecutionService
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -17,6 +20,21 @@ CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
 scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
+test_execution_service = TestExecutionService()
+
+
+class SPAStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            if path.startswith(("api/", "ws/")):
+                raise
+            if "." in Path(path).name:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def _load_ports():
@@ -61,6 +79,9 @@ from routes.stdout import router as stdout_router
 from routes.websocket import router as ws_router
 from routes.agents import router as agents_router
 from routes.skills import router as skills_router
+from routes.subagents import router as subagents_router
+from routes.devices import router as devices_router
+from routes.config import router as config_router
 
 app.include_router(scenarios_router)
 app.include_router(tasks_router)
@@ -68,6 +89,9 @@ app.include_router(stdout_router)
 app.include_router(ws_router)
 app.include_router(agents_router)
 app.include_router(skills_router)
+app.include_router(subagents_router)
+app.include_router(devices_router)
+app.include_router(config_router)
 
 
 @app.get("/api/health")
@@ -76,7 +100,7 @@ async def health():
 
 
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
+    app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
 
 
 if __name__ == "__main__":

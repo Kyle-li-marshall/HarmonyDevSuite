@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElIcon } from 'element-plus'
 import {
-  HomeFilled, Grid, EditPen, Document, Collection,
+  HomeFilled, Grid, EditPen, Document, Collection, Setting,
 } from '@element-plus/icons-vue'
 import { toggleLocale } from './locales'
 
@@ -14,14 +14,16 @@ const { t, locale } = useI18n()
 const activeMenu = computed(() => route.name as string)
 
 const navItems = computed(() => [
-  { name: 'dashboard', icon: HomeFilled, label: t('nav.dashboard') },
-  { name: 'scenarios', icon: Grid, label: t('nav.scenarios') },
-  { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate') },
-  { name: 'skills', icon: Collection, label: t('nav.skills') },
-  { name: 'history', icon: Document, label: t('nav.history') },
+  { name: 'dashboard', icon: HomeFilled, label: t('nav.dashboard'), disabled: false },
+  { name: 'scenarios', icon: Grid, label: t('nav.scenarios'), disabled: false },
+  { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate'), disabled: true },
+  { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
+  { name: 'history', icon: Document, label: t('nav.history'), disabled: false },
+  { name: 'config', icon: Setting, label: t('nav.config'), disabled: false },
 ])
 
-function navigate(name: string) {
+function navigate(name: string, disabled?: boolean) {
+  if (disabled) return
   router.push({ name })
 }
 
@@ -53,12 +55,14 @@ function switchLang() {
         <div
           v-for="item in navItems"
           :key="item.name"
-          @click="navigate(item.name)"
+          @click="navigate(item.name, item.disabled)"
           :class="[
-            'flex items-center gap-2.5 px-3 py-2 rounded-md cursor-pointer transition-all duration-150 text-[13px] mb-0.5',
-            activeMenu === item.name
-              ? 'bg-[var(--bg-active)] text-[var(--accent-blue)] font-medium'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+            'flex items-center gap-2.5 px-3 py-2 rounded-md transition-all duration-150 text-[13px] mb-0.5',
+            item.disabled
+              ? 'opacity-40 cursor-not-allowed text-[var(--text-muted)]'
+              : activeMenu === item.name
+                ? 'bg-[var(--bg-active)] text-[var(--accent-blue)] font-medium cursor-pointer'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer',
           ]"
         >
           <el-icon :size="15"><component :is="item.icon" /></el-icon>

@@ -11,14 +11,15 @@
 
 使用方式：
     async with adapter:
-        # 清理所有后台应用（自动执行）
-        await adapter.reset()
+        # 执行测试前清理：优先只终止被测应用，不传 app_package 时回退到平台默认清理
+        await adapter.reset(app_package=app_package)
         
         # 创建并运行Agent
         agent = Agent(mcp_servers=[adapter.mcp_server], tools=[...])
         result = await Runner.run(agent, task, hooks=hooks)
 
-reset方法会调用 MCP 的 stop_all_app 工具，清空最近任务列表中的所有应用。
+reset方法：传入 app_package 时仅终止被测应用（不影响其他后台应用）；
+不传时回退到各平台默认清理逻辑（如 Harmony 的 clear_recent_task）。
 """
 
 import asyncio
@@ -396,12 +397,18 @@ class MCPDeviceAdapter(ABC):
             logger.info(f"[{self.platform}] MCP服务重启成功")
     
     @abstractmethod
-    async def reset(self) -> None:
-        """重置应用状态（清理所有后台应用）
-        
-        执行前清理所有后台应用，确保干净的测试环境。
+    async def reset(self, app_package: Optional[str] = None) -> None:
+        """重置应用状态（执行测试前清理）
+
+        优先只终止被测应用，避免清理所有后台应用影响设备其他进程。
+
+        Args:
+            app_package: 被测应用包名（HarmonyOS 为 bundle_name）。
+                传入时仅终止该应用，不影响其他后台应用；
+                为 None 时回退到平台默认清理逻辑（如 Harmony 的 clear_recent_task）。
+
         具体实现由子类提供（不同平台有不同的清理方式）。
-        
+
         Raises:
             RuntimeError: MCPServer未初始化
         """

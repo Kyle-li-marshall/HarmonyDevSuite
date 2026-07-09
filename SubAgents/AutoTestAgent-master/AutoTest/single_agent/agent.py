@@ -1,5 +1,8 @@
+import asyncio
 import os
 import json
+import shutil
+import subprocess
 from typing import Any, Optional
 
 from agents import Agent, Runner, RunConfig, RunErrorHandlers, ModelSettings
@@ -22,6 +25,33 @@ from .mcp.local_tools import wait, load_skill
 
 
 _current_report_generator: ReportGenerator = None
+
+
+def _find_hdc_path() -> str:
+    env_path = os.environ.get("HDC_PATH")
+    if env_path and os.path.isfile(env_path):
+        return env_path
+    path_candidate = shutil.which("hdc")
+    if path_candidate and os.path.isfile(path_candidate):
+        return path_candidate
+    default_path = "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
+    if os.path.isfile(default_path):
+        return default_path
+    return ""
+
+
+def _start_harmony_app_with_hdc(bundle_name: str, ability_name: str, device_sn: str | None = None) -> str:
+    hdc_path = _find_hdc_path()
+    if not hdc_path:
+        return "hdc not found"
+
+    cmd = [hdc_path]
+    if device_sn:
+        cmd.extend(["-t", device_sn])
+    cmd.extend(["shell", "aa", "start", "-b", bundle_name, "-a", ability_name])
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    output = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+    return f"returncode={result.returncode} output={output}"
 
 
 def extract_verdict_from_reasoning(result) -> str:
@@ -57,36 +87,36 @@ def create_client(config: AppConfig, run_id: Optional[str] = None, report_dir: O
 async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[str] = None):
     """
     执行 Single Agent 对话
-    
+
     Args:
         args: 命令行参数
         config: 应用配置（通过 dataclasses.replace 克隆，不要修改单例）
         prompt_version: 可选的提示词版本覆盖（如 "v1.0"），为 None 时使用默认版本
     """
     global _current_report_generator
-    
+
     report_generator = ReportGenerator(output_dir=args.report_dir)
     report_generator.set_task(args.task)
     report_generator.set_test_case(args.task_name)
     report_generator.initialize_report_dir()
-    
+
     _current_report_generator = report_generator
-    
+
     device_sn = args.device if args.device else config.device_sn
     ip = args.ip if args.ip else config.ip
     port = args.port if args.port else config.port
-    
+
     logger.info(f"Initializing SingleAgent ({config.unified_model_name})...")
     logger.info(f"Device params: device_sn={device_sn}, ip={ip}, port={port}")
-    
+
     run_id = getattr(args, 'run_id', None)
     client, model_settings = create_client(config, run_id=run_id, report_dir=args.report_dir)
-    
+
     model = CustomOpenAIChatCompletionsModel(
         model=config.unified_model_name,
         openai_client=client,
     )
-    
+
     # 任务预处理（仅在 enable_preprocess=True 时启用）
     if config.enable_preprocess:
         try:
@@ -95,7 +125,7 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
             split_result = await split_task_async(args.task, config)
             args.task = split_result.to_prompt_text()
             logger.info(f"任务拆分完成，共 {len(split_result.steps)} 个步骤")
-            
+
             if split_result.token_usage:
                 report_generator.add_token_usage({
                     "input_tokens": split_result.token_usage.input_tokens,
@@ -106,22 +136,22 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
                 }, source="Preprocess")
         except Exception as e:
             logger.warning(f"任务预处理失败，使用原始任务: {e}")
-    
+
     if prompt_version:
         instructions = load_prompt(prompt_version, keep_headers=True)
         logger.info(f"Using prompt version: {prompt_version}")
     else:
         instructions = SINGLE_AGENT_PROMPT
-    
+
     logger.info(f"\nTask: {args.task}")
     logger.info("SingleAgent is thinking...")
-    
+
     report_generator.start_task()
-    
+
     async def max_turns_handler(handler_input):
         logger.warning("Max turns exceeded")
         return "任务结果: 不通过 (超过最大步数)"
-    
+
     if config.debug_mode == "file":
         session_db_path = str(report_generator.report_dir / "debug_session.db")
         session = SQLiteSession("debug_session", db_path=session_db_path)
@@ -129,13 +159,62 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
     else:
         session = SQLiteSession("debug_session", db_path=":memory:")
         logger.info("Session 内存模式")
-    
+
     try:
         adapter = create_adapter_from_device_info(device_sn, ip, port, config)
-        
+        # 前置取被测应用包名：reset() 传入时仅终止被测应用，避免清理所有后台应用
+        app_package = getattr(args, 'app_package', None)
+
         async with adapter:
-            await adapter.reset()
-            
+            await adapter.reset(app_package=app_package)
+
+            # 预启动目标应用（通过 bundle name 确保打开正确的应用）
+            if app_package:
+                logger.info(f"预启动目标应用: {app_package}")
+                try:
+                    start_payloads = [
+                        {"bundle_name": app_package, "ability_name": "EntryAbility"},
+                        {"bundle_name": app_package, "ability": "EntryAbility"},
+                        {"bundle_name": app_package},
+                    ]
+                    last_result_text = ""
+                    for payload in start_payloads:
+                        logger.info(f"预启动参数: {payload}")
+                        start_result = await adapter.call_mcp_tool(
+                            "start_app",
+                            payload,
+                            timeout=30.0,
+                        )
+                        result_text = ""
+                        if start_result and start_result.content:
+                            content = start_result.content[0]
+                            result_text = getattr(content, 'text', str(content))
+                        last_result_text = result_text
+                        logger.info(f"预启动结果: {result_text}")
+                        lower_result = result_text.lower()
+                        failed_markers = (
+                            "error calling tool",
+                            "failed",
+                            "validation error",
+                            "unexpected keyword argument",
+                            "missing required argument",
+                            "fail to get main ability",
+                        )
+                        if not any(marker in lower_result for marker in failed_markers):
+                            break
+                    else:
+                        logger.warning(f"预启动应用可能失败: {last_result_text}")
+                        if "fail to get main ability" in last_result_text.lower():
+                            hdc_result = await asyncio.to_thread(
+                                _start_harmony_app_with_hdc,
+                                app_package,
+                                "EntryAbility",
+                                device_sn,
+                            )
+                            logger.info(f"预启动hdc fallback结果: {hdc_result}")
+                except Exception as e:
+                    logger.warning(f"预启动应用异常（Agent 将自行尝试启动）: {e}")
+
             agent = Agent(
                 name="SingleAgent",
                 instructions=instructions,
@@ -144,9 +223,14 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
                 tools=[],
                 model_settings=model_settings,
             )
-            
+
             error_handlers = RunErrorHandlers(max_turns=max_turns_handler)
-            hooks = SingleAgentHooks(adapter, report_generator)
+            logger.info(f"模型图片输入: enabled with fallback ({config.unified_model_name})")
+            hooks = SingleAgentHooks(
+                adapter,
+                report_generator,
+                allow_image_input=True,
+            )
             task_msg = args.task
             for attempt in range(1 + config.max_result_retries):
                 result = await Runner.run(
@@ -172,10 +256,10 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
                         f"retrying ({attempt + 1}/{config.max_result_retries})..."
                     )
                     task_msg = "请继续完成当前任务。如果所有步骤已执行完毕，请输出最终结果"
-            
+
             logger.info(f"\nFinal Result: {result.final_output}")
             report_generator.end_task(str(result.final_output))
-            
+
             # 先生成报告
             try:
                 logger.info("\nGenerating reports...")
@@ -186,10 +270,10 @@ async def single_agent_chat(args, config: AppConfig, prompt_version: Optional[st
                     logger.info(f"  - {format_name.upper()}: file://{absolute_path}")
             except Exception as e:
                 logger.exception(f"Report error: {e}")
-        
+
     except Exception as e:
         logger.exception(f"\nError: {e}")
         report_generator.end_task(f"Error: {e}")
-        
+
     finally:
         _current_report_generator = None
