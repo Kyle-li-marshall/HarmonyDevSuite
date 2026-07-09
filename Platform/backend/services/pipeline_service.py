@@ -1316,7 +1316,22 @@ class PipelineService:
                 sys.executable, script_path, input_file, out_dir,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env,
             )
-            stdout, _ = await proc.communicate()
+            # Register the translation subprocess so the process list UI
+            # stays consistent with the node's in_progress (yellow) state
+            # during this post-translation phase.
+            proc_key = f"{task_id}:{proc.pid}"
+            proc_info = ProcessInfo(
+                pid=proc.pid, task_id=task_id,
+                agent_type=f"translation-{label}", status="running",
+            )
+            self._running_processes[proc_key] = proc_info
+            await self._broadcast_process_update(task_id, proc_info)
+            try:
+                stdout, _ = await proc.communicate()
+            finally:
+                proc_info.status = "terminated"
+                await self._broadcast_process_update(task_id, proc_info)
+                self._running_processes.pop(proc_key, None)
             output_str = stdout.decode("utf-8", errors="replace") if stdout else ""
             for line in output_str.strip().splitlines():
                 _log(f"  {line}")

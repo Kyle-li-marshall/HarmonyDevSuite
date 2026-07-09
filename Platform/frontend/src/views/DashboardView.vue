@@ -139,9 +139,42 @@ function taskScenarioName(task: TaskSummary): string {
       <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('dashboard.subtitle') }}</p>
     </div>
 
-    <div v-if="loading" class="text-center py-24 text-[var(--text-muted)]">
-      <div class="inline-block w-5 h-5 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-3" />
-      <p class="text-[13px]">{{ t('common.loading') }}</p>
+    <div v-if="loading" class="animate-pulse">
+      <!-- Skeleton stat cards -->
+      <div class="grid grid-cols-4 gap-5 mb-10">
+        <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] px-6 py-5">
+          <div class="h-3 w-20 rounded bg-[#e8eaed] mb-2"></div>
+          <div class="h-8 w-12 rounded bg-[#eef0f2]"></div>
+        </div>
+      </div>
+      <!-- Skeleton scenario groups -->
+      <div class="mb-8">
+        <div class="h-4 w-32 rounded bg-[#e8eaed] mb-4"></div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 8" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- Skeleton recent tasks -->
+      <div>
+        <div class="h-4 w-28 rounded bg-[#e8eaed] mb-4"></div>
+        <div class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
+          <div v-for="i in 5" :key="i" class="flex items-center px-5 py-3.5 border-b border-[var(--border-subtle)] last:border-0">
+            <div class="w-2 h-2 rounded-full bg-[#e8eaed]"></div>
+            <div class="flex-1 ml-3"><div class="h-3 w-40 rounded bg-[#e8eaed]"></div></div>
+            <div class="h-2 w-16 rounded bg-[#eef0f2]"></div>
+            <div class="h-2 w-10 rounded bg-[#eef0f2] ml-2"></div>
+            <div class="h-2 w-12 rounded bg-[#eef0f2] ml-5"></div>
+          </div>
+        </div>
+      </div>
     </div>
     <div v-else>
       <!-- Stat cards -->

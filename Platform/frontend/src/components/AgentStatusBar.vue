@@ -5,6 +5,7 @@ import { getAgentStatusAll, installAgent, validateAgent } from '../api'
 import type { AgentStatus, CodingAgentType } from '../types'
 
 const agentStatuses = ref<AgentStatus[]>([])
+const statusLoading = ref(true)
 const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
 const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
 
@@ -18,6 +19,7 @@ const props = defineProps<{
 }>()
 
 async function refreshStatus() {
+  statusLoading.value = true
   try {
     const res = await getAgentStatusAll()
     agentStatuses.value = res.data
@@ -28,6 +30,8 @@ async function refreshStatus() {
       { agent_type: 'jiuwenswarm', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
       { agent_type: 'deveco-coder', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
     ]
+  } finally {
+    statusLoading.value = false
   }
 }
 
@@ -106,7 +110,31 @@ onMounted(() => {
         Refresh
       </button>
     </div>
-    <div class="p-4 grid grid-cols-3 gap-3">
+    <!-- Skeleton loading -->
+    <div v-if="statusLoading" class="p-4 grid grid-cols-3 gap-3">
+      <div
+        v-for="i in 3"
+        :key="i"
+        class="relative rounded-lg border border-[var(--border-card)] p-4 animate-pulse"
+      >
+        <div class="flex items-center gap-2.5 mb-2.5">
+          <div class="w-8 h-8 rounded-md bg-[#f2f3f5]"></div>
+          <div class="flex-1 min-w-0 space-y-1.5">
+            <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
+            <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
+          </div>
+        </div>
+        <div class="mb-2.5">
+          <div class="h-3 w-16 rounded bg-[#e8eaed]"></div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <div class="h-7 w-16 rounded bg-[#e8eaed]"></div>
+        </div>
+        <div class="h-2 w-full rounded bg-[#eef0f2] mt-2"></div>
+      </div>
+    </div>
+
+    <div v-else class="p-4 grid grid-cols-3 gap-3">
       <div
         v-for="type in (['opencode', 'jiuwenswarm', 'deveco-coder'] as CodingAgentType[])"
         :key="type"

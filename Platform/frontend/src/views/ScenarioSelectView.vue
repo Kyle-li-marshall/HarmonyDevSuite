@@ -712,9 +712,42 @@ async function submitTask() {
 
     <AgentStatusBar :selected-agent="selectedAgent" @select="onAgentSelect" @status-updated="onStatusUpdated" />
 
-    <div v-if="loading" class="text-center py-24 text-[var(--text-muted)]">
-      <div class="inline-block w-5 h-5 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-3" />
-      <p class="text-[13px]">{{ t('common.loading') }}</p>
+    <div v-if="loading" class="animate-pulse mt-8">
+      <!-- Skeleton scenario groups -->
+      <div class="mb-8">
+        <div class="flex items-center justify-between mb-4">
+          <div class="h-4 w-32 rounded bg-[#e8eaed]"></div>
+          <div class="h-3 w-20 rounded bg-[#eef0f2]"></div>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 8" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="mb-8">
+        <div class="flex items-center justify-between mb-4">
+          <div class="h-4 w-28 rounded bg-[#e8eaed]"></div>
+          <div class="h-3 w-20 rounded bg-[#eef0f2]"></div>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-16 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-10 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
     <div v-else>
       <section v-for="g in groups" :key="g.group" class="mb-8 mt-8">

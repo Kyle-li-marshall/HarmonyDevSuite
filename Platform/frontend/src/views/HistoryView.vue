@@ -86,7 +86,22 @@ const filterOptions = ['all', 'completed', 'running', 'failed'] as const
         </button>
       </div>
     </div>
-    <div v-if="loading" class="text-center py-16 text-[var(--text-muted)]">{{ t('common.loading') }}</div>
+    <div v-if="loading" class="space-y-3 animate-pulse">
+      <div v-for="i in 6" :key="i" class="bg-white rounded-xl border border-[var(--border-card)] p-4">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-2.5 h-2.5 rounded-full bg-[#e8eaed]"></div>
+            <div class="h-3 w-40 rounded bg-[#e8eaed]"></div>
+            <div class="h-4 w-16 rounded bg-[#eef0f2]"></div>
+          </div>
+          <div class="flex items-center gap-5">
+            <div class="h-3 w-10 rounded bg-[#eef0f2]"></div>
+            <div class="h-3 w-10 rounded bg-[#eef0f2]"></div>
+            <div class="h-3 w-24 rounded bg-[#eef0f2]"></div>
+          </div>
+        </div>
+      </div>
+    </div>
     <div v-else-if="filteredTasks.length === 0" class="text-center py-16 text-[var(--text-muted)] bg-white rounded-xl border border-[var(--border-card)]">{{ t('history.noTasks') }}</div>
     <div v-else class="space-y-3">
       <div v-for="task in filteredTasks" :key="task.id" @click="goToTask(task.id)"
