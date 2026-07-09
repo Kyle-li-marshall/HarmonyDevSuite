@@ -430,7 +430,10 @@ class PipelineService:
             stages.append(stage)
             for n in stage:
                 completed.add(n.id)
-                remaining.remove(n)
+                try:
+                    remaining.remove(n)
+                except ValueError:
+                    pass
 
         return stages
 
@@ -905,8 +908,10 @@ class PipelineService:
                             _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
                             _err = None if ok else "English artifact translation failed"
                             await self._complete_node(task_id, task, node_to_complete, _status, _err)
-                            if node_to_complete in all_active_nodes:
+                            try:
                                 all_active_nodes.remove(node_to_complete)
+                            except ValueError:
+                                pass
                     active_nodes = []
 
                     active_node = new_node
@@ -937,8 +942,10 @@ class PipelineService:
                 for node_to_complete in list(active_nodes):
                     if node_to_complete.status == NodeStatus.IN_PROGRESS:
                         await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
-                        if node_to_complete in all_active_nodes:
+                        try:
                             all_active_nodes.remove(node_to_complete)
+                        except ValueError:
+                            pass
                 active_nodes = []
                 active_node = inferred
                 await self._activate_node_with_parent(task_id, task, active_node)
@@ -1011,8 +1018,10 @@ class PipelineService:
                 _status = NodeStatus.COMPLETED if ok else NodeStatus.FAILED
                 _err = None if ok else "English artifact translation failed"
                 await self._complete_node(task_id, task, node_to_complete, _status, _err)
-                if node_to_complete in all_active_nodes:
+                try:
                     all_active_nodes.remove(node_to_complete)
+                except ValueError:
+                    pass
 
     async def _run_parallel_e2e_stage(
         self,

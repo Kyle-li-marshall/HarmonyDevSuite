@@ -32,6 +32,10 @@ class AgentRunner:
         # on the same target_path, causing WinError 145 rmtree/symlink races.
         self._skills_lock = asyncio.Lock()
         self._skills_setup_done: set[str] = set()
+        # Guard old-artifact cleanup against cross-stage deletion - without this,
+        # Stage 2's run_e2e call deletes target_path/source_analysis etc. that
+        # Stage 1 may have written into, wiping earlier node artifacts.
+        self._old_dirs_cleaned: set[str] = set()
 
     def _ts(self) -> str:
         return datetime.now().strftime('%H:%M:%S')
@@ -2101,16 +2105,21 @@ class AgentRunner:
         yield f"[{ts()}] Output: {output_path}"
 
         # Clean up old artifacts in the target project that could confuse the LLM
-        # Only remove non-task-specific directories (the old shared output dirs)
-        old_dirs = ["source_analysis", "testcase_design", "test_report"]
-        for d in old_dirs:
-            old_path = os.path.join(target_path, d)
-            if os.path.isdir(old_path):
-                try:
-                    await asyncio.to_thread(shutil.rmtree, old_path, True)
-                    yield f"[{ts()}] Cleaned old artifact dir: {d}/"
-                except Exception:
-                    pass
+        # Only remove non-task-specific directories (the old shared output dirs).
+        # Guard against cross-stage deletion: only clean on the first run_e2e
+        # call for a given target_path so Stage 2 doesn't wipe Stage 1 artifacts
+        # that the LLM may have written into target_path/<dir>/.
+        if target_path not in self._old_dirs_cleaned:
+            self._old_dirs_cleaned.add(target_path)
+            old_dirs = ["source_analysis", "testcase_design", "test_report"]
+            for d in old_dirs:
+                old_path = os.path.join(target_path, d)
+                if os.path.isdir(old_path):
+                    try:
+                        await asyncio.to_thread(shutil.rmtree, old_path, True)
+                        yield f"[{ts()}] Cleaned old artifact dir: {d}/"
+                    except Exception:
+                        pass
 
         # Ensure task-specific output directory exists
         if output_path:
