@@ -677,11 +677,30 @@ class PipelineService:
                 return
 
             if not nodes_to_execute and direct_nodes:
-                await self._broadcast_ws(task_id, {
-                    "type": "direct_execution_ready",
-                    "task_id": task_id,
-                    "direct_nodes": [{"id": n.id, "name": n.name} for n in direct_nodes],
-                })
+                # 自动触发 test-execution 节点（全量执行），其他 direct 节点仍交给前端
+                test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
+                if test_exec_node:
+                    from main import test_execution_service
+                    try:
+                        await test_execution_service.start_execution(
+                            task_id=task_id,
+                            android_path=task.target_project_path,
+                            selected_ids=None,
+                            model_override=None,
+                            broadcast_ws=self._broadcast_ws,
+                            pipeline_service=self,
+                        )
+                    except Exception as e:
+                        await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
+                        await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+
+                other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
+                if other_direct_nodes:
+                    await self._broadcast_ws(task_id, {
+                        "type": "direct_execution_ready",
+                        "task_id": task_id,
+                        "direct_nodes": [{"id": n.id, "name": n.name} for n in other_direct_nodes],
+                    })
                 self._persist_task(task)
                 await self._persist_task_async(task)
                 await self._broadcast_ws(task_id, {
@@ -747,9 +766,30 @@ class PipelineService:
             for node in auto_direct_nodes:
                 await self._run_benchmark_score_node(task_id, task, node)
 
-            # If there are direct nodes, pause pipeline and wait for frontend to trigger them
-            if direct_nodes:
-                direct_node_info = [{"id": n.id, "name": n.name} for n in direct_nodes]
+            # If there are direct nodes, pause pipeline and wait for frontend to trigger them.
+            # Exception: test-execution node is auto-triggered (full suite) so the pipeline
+            # runs to completion without manual interaction.
+            test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
+            other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
+
+            if test_exec_node:
+                # 自动触发首次全量测试用例执行（selected_ids=None 即跑全部）
+                from main import test_execution_service
+                try:
+                    await test_execution_service.start_execution(
+                        task_id=task_id,
+                        android_path=task.target_project_path,
+                        selected_ids=None,
+                        model_override=None,
+                        broadcast_ws=self._broadcast_ws,
+                        pipeline_service=self,
+                    )
+                except Exception as e:
+                    await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
+                    await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+
+            if other_direct_nodes:
+                direct_node_info = [{"id": n.id, "name": n.name} for n in other_direct_nodes]
                 await self._broadcast_ws(task_id, {
                     "type": "direct_execution_ready",
                     "task_id": task_id,
