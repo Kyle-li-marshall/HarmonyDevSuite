@@ -267,6 +267,7 @@ function applyDagreLayout(nodes: Node[], edges: Edge[]): Node[] {
 
 const flowNodes = ref<Node[]>([])
 const flowEdges = ref<Edge[]>([])
+let hasInitialZoom = false
 
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
@@ -275,12 +276,12 @@ function refreshGraph() {
   flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 
-  // In fullscreen mode, zoom out after fit-view settles
-  if (props.fullscreen) {
+  // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
+  if (props.fullscreen && !hasInitialZoom) {
+    hasInitialZoom = true
     nextTick(() => {
       setTimeout(() => {
         fitView()
-        // Further zoom out so the graph appears smaller initially
         nextTick(() => {
           const vp = getViewport()
           setViewport({ x: vp.x, y: vp.y, zoom: 0.6 })
