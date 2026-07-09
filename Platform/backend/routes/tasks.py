@@ -89,7 +89,6 @@ KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
 )
 KMP_TEST_DESIGN_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents.json", "Test intents"),
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
     ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
 )
@@ -100,7 +99,6 @@ FEATURE_CHECKLIST_DELIVERABLES = (
 )
 TESTCASE_GEN_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents.json", "Test intents"),
     ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
     ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
     ("test_pipeline_outputs/{task_id}/source_analysis/intent-manifest.md", "Intent manifest"),
