@@ -345,6 +345,8 @@ class SdkScreencastSession:
         self._scale = scale
         self._latest_frame: Optional[bytes] = None
         self._frame_seq: int = 0
+        self._raw_frame: Optional[bytes] = None
+        self._raw_seq: int = 0
         self._lock = threading.Lock()
         self._fatal_error: Optional[str] = None
         self._fps = 0.0
@@ -382,7 +384,7 @@ class SdkScreencastSession:
         try:
             img = frame.to_image()
             buf = io.BytesIO()
-            img.save(buf, format='JPEG', quality=80)
+            img.save(buf, format='JPEG', quality=50)
             return buf.getvalue()
         except Exception:
             return None
@@ -434,6 +436,14 @@ class SdkScreencastSession:
             except Exception as e:
                 logger.warning(f"fport setup failed (may already exist): {e}")
 
+            # Wake screen and keep it on during screencast
+            try:
+                _run_hdc(["hdc", "-t", self.device_sn, "shell", "power-shell wakeup"], timeout=5)
+                _run_hdc(["hdc", "-t", self.device_sn, "shell", "snapshot_display set screenalways on"], timeout=5)
+                logger.info(f"Screen wakeup + always-on for {self.device_sn}")
+            except Exception as e:
+                logger.warning(f"Screen wakeup failed: {e}")
+
             self._device = HosRemoteDevice(config)
 
             session_ref = self
@@ -446,8 +456,11 @@ class SdkScreencastSession:
                         if not session_ref._capturing:
                             return
                         remaining = byteBuffer.remaining()
+                        if session_ref._frame_count == 0:
+                            logger.info(f"SDK onData first frame: {remaining} bytes")
                         if remaining <= 0:
                             return
+                        # Fast path: use jpype's built-in buffer conversion
                         data = None
                         try:
                             if byteBuffer.hasArray():
@@ -459,27 +472,19 @@ class SdkScreencastSession:
                             data = None
                         if data is None:
                             try:
+                                # Allocate byte[] and bulk-get, then convert via memoryview
                                 JArray = jpype.JClass("java.lang.reflect.Array")
                                 JByte = jpype.JClass("java.lang.Byte")
                                 arr = JArray.newInstance(JByte.TYPE, remaining)
                                 byteBuffer.get(arr)
-                                buf = bytearray(remaining)
-                                for i in range(remaining):
-                                    v = int(arr[i])
-                                    buf[i] = v if v >= 0 else v + 256
-                                data = bytes(buf)
+                                data = bytes(arr)
                             except Exception:
                                 data = None
                         if data is None:
                             buf = bytearray(remaining)
-                            pos = byteBuffer.position()
                             for i in range(remaining):
                                 buf[i] = byteBuffer.get() & 0xFF
                             data = bytes(buf)
-
-                        jpeg_data = session_ref._decode_h264_to_jpeg(data)
-                        if jpeg_data is None:
-                            return
 
                         session_ref._frame_count += 1
                         now = time.monotonic()
@@ -490,9 +495,10 @@ class SdkScreencastSession:
                             session_ref._frame_count = 0
                             session_ref._fps_start = now
 
+                        # Store raw H264 data; decoding happens in get_frame()
                         with session_ref._lock:
-                            session_ref._latest_frame = jpeg_data
-                            session_ref._frame_seq += 1
+                            session_ref._raw_frame = data
+                            session_ref._raw_seq += 1
                             session_ref._fatal_error = None
                     except Exception as e:
                         logger.warning(f"SDK onData error: {type(e).__name__}: {e}")
@@ -527,15 +533,13 @@ class SdkScreencastSession:
             self._capturing = False
             self._fatal_error = str(e)
             with self._decoder_lock:
-                if self._codec_ctx:
-                    self._codec_ctx = None
+                self._codec_ctx = None
             return False
 
     def stop(self):
         self._capturing = False
         with self._decoder_lock:
-            if self._codec_ctx:
-                self._codec_ctx = None
+            self._codec_ctx = None
         if self._device:
             try:
                 self._device.stopCaptureScreen()
@@ -545,9 +549,20 @@ class SdkScreencastSession:
             _run_hdc(["hdc", "-t", self.device_sn, "fport", "rm", "tcp:5000", "tcp:5000"], timeout=5)
         except Exception:
             pass
+        try:
+            _run_hdc(["hdc", "-t", self.device_sn, "shell", "snapshot_display set screenalways off"], timeout=5)
+        except Exception:
+            pass
         logger.info(f"SDK screencast stopped for {self.device_sn}")
 
     def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
+        with self._lock:
+            raw, raw_seq, fatal, fps = self._raw_frame, self._raw_seq, self._fatal_error, self._fps
+        if raw is not None and raw_seq > self._frame_seq:
+            jpeg = self._decode_h264_to_jpeg(raw)
+            if jpeg is not None:
+                self._frame_seq = raw_seq
+                self._latest_frame = jpeg
         with self._lock:
             return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
 
