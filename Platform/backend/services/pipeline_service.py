@@ -851,7 +851,25 @@ class PipelineService:
 
         This is the building block for both serial and parallel stage execution.
         """
-        # Build a single-node skill map for this node's stdout routing
+        # For e2e-test-design, each node should only see its own EXECUTION
+        # PIPELINE steps. The full multi-step prompt_override causes later
+        # nodes (e.g. testcase-gen) to re-execute earlier steps (e.g.
+        # feature-checklist-gen), which deletes intermediate artifacts like
+        # feature_tree_en.json. Instead, let build_e2e_prompt([node]) generate
+        # a single-step prompt, and only carry over the user's feature
+        # selection block if present.
+        effective_prompt_override = prompt_override
+        if task.scenario_id == "e2e-test-design":
+            selection_block = runner._feature_selection_block(prompt_override or "")
+            effective_prompt_override = selection_block if selection_block else None
+
+        agent_gen = runner.run_e2e(
+            nodes=[node],
+            android_path=task.android_project_path,
+            target_path=task.target_project_path,
+            output_path=task.assets_output_path or "",
+            custom_prompt=effective_prompt_override,
+        )
         local_skill_map: Dict[str, PipelineNode] = {}
         if node.is_loop and node.sub_nodes:
             for sn in node.sub_nodes:
