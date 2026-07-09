@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 import time
+from collections import deque
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import jpype
@@ -94,6 +95,16 @@ SCREENSHOT_METHODS = [
     ("screenshot", "screenshot", "-f"),
 ]
 
+_screencast_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_screencast_lock(device_sn: str) -> asyncio.Lock:
+    lock = _screencast_locks.get(device_sn)
+    if lock is None:
+        lock = asyncio.Lock()
+        _screencast_locks[device_sn] = lock
+    return lock
+
 
 def _run_hdc(args: list, timeout: int = 15) -> subprocess.CompletedProcess:
     hdc_path = _find_hdc_path()
@@ -104,6 +115,17 @@ def _run_hdc(args: list, timeout: int = 15) -> subprocess.CompletedProcess:
         command, capture_output=True, text=True, timeout=timeout,
         creationflags=WIN_FLAGS
     )
+
+
+def _is_device_online(device_sn: str) -> bool:
+    try:
+        result = _run_hdc(["hdc", "list", "targets"], timeout=3)
+    except Exception:
+        return False
+    if result.returncode != 0:
+        return False
+    lines = [line.strip().split()[0] for line in result.stdout.splitlines() if line.strip() and line.strip() != "[Empty]"]
+    return device_sn in lines
 
 
 @router.get("")
@@ -347,6 +369,7 @@ class SdkScreencastSession:
         self._frame_seq: int = 0
         self._raw_frame: Optional[bytes] = None
         self._raw_seq: int = 0
+        self._raw_queue = deque(maxlen=300)
         self._lock = threading.Lock()
         self._fatal_error: Optional[str] = None
         self._fps = 0.0
@@ -355,22 +378,47 @@ class SdkScreencastSession:
         self._device = None
         self._callback = None
         self._capturing = False
+        self._ready = False
         self._codec_ctx = None
         self._decoder_lock = threading.Lock()
         self._buffer = bytearray()
+        self._logged_raw_prefix = False
+        self._decode_error_count = 0
 
     def _init_decoder(self):
         self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
         self._codec_ctx.open()
 
+    def _normalize_h264_chunk(self, data: bytes) -> bytes:
+        if data.startswith(b"\x00\x00\x00\x01") or data.startswith(b"\x00\x00\x01"):
+            return data
+        if len(data) < 5:
+            return data
+
+        out = bytearray()
+        pos = 0
+        nal_count = 0
+        while pos + 4 <= len(data):
+            nal_len = int.from_bytes(data[pos:pos + 4], "big")
+            if nal_len <= 0 or pos + 4 + nal_len > len(data):
+                break
+            out.extend(b"\x00\x00\x00\x01")
+            out.extend(data[pos + 4:pos + 4 + nal_len])
+            pos += 4 + nal_len
+            nal_count += 1
+        if nal_count > 0 and pos == len(data):
+            return bytes(out)
+        return data
+
     def _try_decode(self, data: bytes) -> Optional[list]:
         if self._codec_ctx is None:
             return None
         try:
-            packet = av.Packet(data)
-            frames = self._codec_ctx.decode(packet)
+            frames = []
+            for packet in self._codec_ctx.parse(data):
+                frames.extend(self._codec_ctx.decode(packet))
             if frames:
-                return list(frames)
+                return frames
             return []
         except av.error.InvalidDataError:
             return None
@@ -394,21 +442,27 @@ class SdkScreencastSession:
             if self._codec_ctx is None:
                 return None
 
-            self._buffer.extend(data)
-
-            if len(self._buffer) >= 8192:
-                result = self._try_decode(bytes(self._buffer))
-                if result is not None and len(result) > 0:
-                    self._buffer.clear()
-                    return self._frames_to_jpeg(result)
-                elif result is None:
-                    self._buffer.clear()
-                    return None
-
-            if len(self._buffer) > 1024 * 1024:
-                self._buffer.clear()
-
+            normalized = self._normalize_h264_chunk(data)
+            result = self._try_decode(normalized)
+            if result is not None and len(result) > 0:
+                self._decode_error_count = 0
+                return self._frames_to_jpeg(result)
+            if result is None:
+                self._decode_error_count += 1
+                if self._decode_error_count >= 60:
+                    self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
+                    self._codec_ctx.open()
+                    self._decode_error_count = 0
             return None
+
+    def request_keyframe(self):
+        if not self._device:
+            return
+        try:
+            self._device.requestIDRFrame()
+            logger.info(f"Requested SDK IDR frame for {self.device_sn}")
+        except Exception as e:
+            logger.warning(f"SDK requestIDRFrame failed for {self.device_sn}: {e}")
 
     def start(self) -> bool:
         if not _ensure_jvm():
@@ -498,8 +552,16 @@ class SdkScreencastSession:
                         # Store raw H264 data; decoding happens in get_frame()
                         with session_ref._lock:
                             session_ref._raw_frame = data
+                            session_ref._raw_queue.append(data)
                             session_ref._raw_seq += 1
                             session_ref._fatal_error = None
+                            should_log_prefix = not session_ref._logged_raw_prefix
+                            session_ref._logged_raw_prefix = True
+                        if should_log_prefix:
+                            logger.info(
+                                f"SDK raw first chunk for {session_ref.device_sn}: "
+                                f"{len(data)} bytes, prefix={data[:32].hex()}"
+                            )
                     except Exception as e:
                         logger.warning(f"SDK onData error: {type(e).__name__}: {e}")
 
@@ -521,11 +583,13 @@ class SdkScreencastSession:
 
                 @jpype.JOverride
                 def onReady(self):
-                    pass
+                    session_ref._ready = True
+                    session_ref.request_keyframe()
 
             self._capturing = True
             self._callback = PyScreenCapCallback()
             self._device.startCaptureScreen(self._callback)
+            self.request_keyframe()
             logger.info(f"SDK screencast started for {self.device_sn} (H.264 mode)")
             return True
         except Exception as e:
@@ -557,30 +621,63 @@ class SdkScreencastSession:
 
     def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
         with self._lock:
-            raw, raw_seq, fatal, fps = self._raw_frame, self._raw_seq, self._fatal_error, self._fps
-        if raw is not None and raw_seq > self._frame_seq:
+            raw_items = list(self._raw_queue)
+            self._raw_queue.clear()
+            fatal, fps = self._fatal_error, self._fps
+        for raw in raw_items:
             jpeg = self._decode_h264_to_jpeg(raw)
             if jpeg is not None:
-                self._frame_seq = raw_seq
+                self._frame_seq += 1
                 self._latest_frame = jpeg
         with self._lock:
             return self._latest_frame, self._frame_seq, self._fatal_error, self._fps
+
+    def get_raw_seq(self) -> int:
+        with self._lock:
+            return self._raw_seq
 
 
 @router.websocket("/{device_sn}/screencast")
 async def screencast_ws(websocket: WebSocket, device_sn: str):
     await websocket.accept()
 
-    session = SdkScreencastSession(device_sn)
-    if not session.start():
+    lock = _get_screencast_lock(device_sn)
+    if lock.locked():
+        await websocket.send_json({"type": "status", "message": "已有投屏连接，正在等待释放"})
+    await lock.acquire()
+
+    async def start_snapshot_fallback(reason: str) -> Optional[ScreencastSession]:
+        logger.warning(f"SDK screencast unavailable for {device_sn}: {reason}; falling back to hdc screenshots")
         try:
-            await websocket.send_json({"type": "fatal_error", "message": "SDK 视频流启动失败"})
+            await websocket.send_json({"type": "status", "message": "SDK 视频流无首帧，切换截图模式"})
         except Exception:
             pass
-        await websocket.close()
-        return
+        method_name = await _detect_screenshot_method(device_sn)
+        if not method_name:
+            try:
+                await websocket.send_json({"type": "fatal_error", "message": "SDK 视频流无首帧，且未找到可用截图命令"})
+            except Exception:
+                pass
+            return None
+        fallback = ScreencastSession(device_sn, method_name)
+        fallback.start()
+        return fallback
+
+    session = None
+    sdk_session = SdkScreencastSession(device_sn)
+    if sdk_session.start():
+        session = sdk_session
+    else:
+        session = await start_snapshot_fallback("SDK start failed")
+        if session is None:
+            await websocket.close()
+            lock.release()
+            return
 
     last_sent_seq = -1
+    last_keyframe_request = time.monotonic()
+    sdk_start_time = time.monotonic()
+    last_device_check = 0.0
 
     try:
         while True:
@@ -590,13 +687,46 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
                 pass
 
             frame, seq, fatal_error, fps = session.get_frame()
+            now = time.monotonic()
+
+            if now - last_device_check >= 1.0:
+                last_device_check = now
+                if not await asyncio.to_thread(_is_device_online, device_sn):
+                    try:
+                        await websocket.send_json({"type": "device_disconnected", "message": "设备已断开，请重新连接后点击重连"})
+                    except Exception:
+                        pass
+                    break
 
             if fatal_error:
+                if isinstance(session, SdkScreencastSession):
+                    session.stop()
+                    session = await start_snapshot_fallback(fatal_error)
+                    last_sent_seq = -1
+                    if session is not None:
+                        continue
                 try:
                     await websocket.send_json({"type": "fatal_error", "message": fatal_error})
                 except Exception:
                     pass
                 break
+
+            if isinstance(session, SdkScreencastSession) and seq <= 0 and now - sdk_start_time >= 8.0:
+                raw_seq = session.get_raw_seq()
+                session.stop()
+                session = await start_snapshot_fallback(f"SDK decoded first frame timeout, raw_seq={raw_seq}")
+                last_sent_seq = -1
+                if session is None:
+                    break
+                continue
+
+            if (
+                isinstance(session, SdkScreencastSession)
+                and seq <= 0
+                and now - last_keyframe_request >= 1.0
+            ):
+                session.request_keyframe()
+                last_keyframe_request = now
 
             if frame is not None and seq > last_sent_seq:
                 last_sent_seq = seq
@@ -614,4 +744,7 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
     except Exception:
         pass
     finally:
-        session.stop()
+        if session is not None:
+            session.stop()
+        if lock.locked():
+            lock.release()
