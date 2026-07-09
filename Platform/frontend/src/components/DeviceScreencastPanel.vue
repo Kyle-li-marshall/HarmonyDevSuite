@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
       <div v-else-if="devices.length === 0" class="panel-empty">
         <p class="empty-text">未检测到设备</p>
         <p class="empty-sub">请确保鸿蒙手机已连接</p>
-        <el-button size="small" class="reconnect-btn" @click="reconnect">重连</el-button>
+        <el-button size="small" class="reconnect-btn" @click="reconnect">检查设备</el-button>
       </div>
       <div v-else class="screencast-content">
         <div class="device-selector">
@@ -414,6 +414,10 @@ onBeforeUnmount(() => {
 
 .reconnect-btn {
   flex-shrink: 0;
+}
+
+.panel-empty .reconnect-btn {
+  margin-top: 8px;
 }
 
 .screencast-content {
