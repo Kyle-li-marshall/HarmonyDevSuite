@@ -1,47 +1,68 @@
-# Pipeline Node Boundary Enforcement Design
+# 流水线节点边界防护设计
 
-## Problem
+## 问题背景
 
-The incremental Android-to-KMP pipeline launches each visible node as a separate agent call, but a user-edited full-pipeline prompt is currently passed unchanged to every call. During `diff-analyze`, that prompt exposes Phase 2 implementation instructions and tells the agent to treat visible nodes as orchestrator phases rather than independent execution boundaries. The analyzer can therefore edit KMP source files while the task state remains `diff-analyze`.
+Android 到 KMP 的增量迁移流水线会把每个可见节点作为一次独立的 Agent 调用执行，但目前用户编辑后的全流程 Prompt 会被原样传给每一次调用。因此，`diff-analyze` 调用也能看到 Phase 2 的实现指令，以及“不要把可见节点当成独立步骤”的要求。这会导致分析 Agent 在任务状态仍显示为 `diff-analyze` 时，提前修改 KMP 源码。
 
-## Required behavior
+## 预期行为
 
-- Every agent call receives the global migration contract plus an explicit current-node execution boundary.
-- The agent must execute only the current node and must not activate or perform later phases.
-- `diff-analyze` may read Android and target sources and may write task analysis artifacts.
-- `diff-analyze` must not create, edit, delete, or rename target project source files.
-- `incremental-migrate` remains the first node allowed to change target source files.
-- A boundary violation fails the current node and task and reports the changed target files.
+- 每次 Agent 调用都能获得全局迁移契约，同时具有明确的当前节点执行边界。
+- Agent 只能执行当前节点，不能激活或执行后续阶段。
+- `diff-analyze` 可以读取 Android 与目标工程源码，也可以写入当前任务的分析产物。
+- `diff-analyze` 不得创建、修改、删除或重命名目标工程源码文件。
+- `incremental-migrate` 是第一个允许修改目标工程源码的节点。
+- 一旦发现节点越权，当前节点和任务立即失败，并明确报告发生变化的目标文件。
 
-## Design
+## 设计方案
 
-### Node-scoped prompt
+### 节点专属 Prompt
 
-Before calling `AgentRunner.run_e2e`, the pipeline service derives a node-scoped prompt from the generated single-node prompt. User-selected feature scope is retained. Relevant global contracts remain available through the generated KMP prompt and project-local skills, but the full user-edited multi-step execution pipeline is not used as the executable prompt for an individual node.
+在调用 `AgentRunner.run_e2e` 之前，流水线服务基于系统生成的单节点 Prompt 构造节点专属 Prompt。用户选择的功能范围会继续保留；全局迁移契约仍可通过生成的 KMP Prompt 和项目内 skill 获取，但用户编辑的多步骤全流程 Prompt 不再直接作为单个节点的执行指令。
 
-The generated prompt includes a `CURRENT NODE EXECUTION BOUNDARY` section containing the node ID, skill, allowed responsibility, and an instruction to stop after producing that node's artifacts. For analysis nodes it explicitly prohibits target source mutation and Phase 2 implementation.
+生成的 Prompt 会加入 `CURRENT NODE EXECUTION BOUNDARY`（当前节点执行边界）段落，包含：
 
-### Target source mutation guard
+- 当前节点 ID；
+- 当前节点 skill；
+- 当前节点允许承担的职责；
+- 完成当前节点产物后必须停止的要求。
 
-Immediately before `diff-analyze`, the service snapshots target source files using relative path, size, and content digest. It excludes generated/build/output/cache/VCS directories and task artifact roots. After the agent exits, the service compares the snapshot with the current tree.
+对于分析节点，该段落还会明确禁止修改目标源码和提前执行 Phase 2 实现。
 
-Created, modified, deleted, or renamed source files are boundary violations. Permitted analysis artifacts outside the source tree do not trigger the guard. On violation, the service:
+### 目标源码变更门禁
 
-1. marks `diff-analyze` failed;
-2. marks the task failed;
-3. records a concise error containing the changed relative paths;
-4. broadcasts the existing failure events;
-5. does not revert user or agent files automatically.
+在执行 `diff-analyze` 前，服务会对目标源码文件建立快照。快照记录相对路径、文件大小和内容摘要，并排除以下内容：
 
-Not reverting is intentional: the platform must not destroy pre-existing user work, and the evidence remains available for review.
+- 构建产物和生成目录；
+- 输出目录和缓存目录；
+- 版本控制目录；
+- 当前任务的分析及编排产物目录。
 
-## Failure and cancellation behavior
+Agent 退出后，服务会比较执行前后的源码树。以下情况均视为越权：
 
-The mutation check runs when the agent completes normally or raises. Cancellation keeps the existing task cancellation behavior. If both agent execution and the boundary check fail, the original execution error is retained with the boundary violation appended when possible.
+- 新建源码文件；
+- 修改源码文件；
+- 删除源码文件；
+- 重命名源码文件。
 
-## Tests
+允许写入的分析产物位于源码树之外，不会触发门禁。发现越权后，服务会：
 
-- A node-scoping test proves a full pipeline custom prompt is not passed verbatim to `diff-analyze` and that the generated prompt contains the current-node boundary.
-- A mutation-guard test writes a target source file during `diff-analyze` and expects node/task failure with the file path in the error.
-- A control test writes an allowed analysis artifact and expects no boundary failure.
-- Existing migrate/validate concurrency and full backend tests remain green.
+1. 将 `diff-analyze` 标记为失败；
+2. 将整个任务标记为失败；
+3. 在错误信息中记录发生变化的相对路径；
+4. 通过现有事件通道广播失败状态；
+5. 不自动回滚用户或 Agent 修改的文件。
+
+不自动回滚是有意设计：平台无法安全判断哪些内容是任务开始前已经存在的用户改动，同时保留文件也便于排查越权行为。
+
+## 失败与取消处理
+
+无论 Agent 正常结束还是抛出异常，源码变更检查都会执行。用户取消任务时继续沿用现有取消逻辑。
+
+如果 Agent 执行本身发生异常，同时也检测到节点越权，应尽可能保留原始执行错误，并追加源码越权信息，避免根因被覆盖。
+
+## 测试范围
+
+- 节点 Prompt 测试：证明完整的全流程自定义 Prompt 不会被原样传给 `diff-analyze`，且最终 Prompt 包含当前节点执行边界。
+- 变更门禁测试：模拟 `diff-analyze` 修改目标源码，验证节点和任务失败，错误信息包含被修改文件路径。
+- 合法产物测试：模拟 `diff-analyze` 只写分析产物，验证不会触发越权失败。
+- 回归测试：现有迁移/验证小 loop 并发测试以及全部后端测试继续通过。
