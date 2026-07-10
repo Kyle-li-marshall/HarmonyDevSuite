@@ -28,6 +28,7 @@ test('renders the pipeline execution flow inline without floating controls', asy
   assert.ok(disconnectWarningIndex < executionFlowPanelIndex, 'places the execution flow after the disconnect warning')
   assert.ok(executionFlowPanelIndex < processMonitorIndex, 'places the execution flow before the process monitor')
   assert.ok(executionFlowPanel.includes("t('pipelineRun.flowTitle')"), 'includes the flow title inside the inline execution panel')
+  assert.match(source, /\.pipeline-workspace\s*\{\s*min-height:\s*0;/, 'allows the workspace to shrink beneath the inline flow')
 
   assert.doesNotMatch(source, /flowPanelOpen/)
   assert.doesNotMatch(source, /flow-floating-panel/)

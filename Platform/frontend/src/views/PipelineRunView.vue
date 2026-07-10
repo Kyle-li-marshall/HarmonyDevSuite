@@ -1342,7 +1342,7 @@ watch(stdoutLines, () => {
 }
 
 .pipeline-workspace {
-  min-height: 360px;
+  min-height: 0;
   position: relative;
 }
 
