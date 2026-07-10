@@ -46,11 +46,21 @@ test('renders view actions directly in the task header without a dropdown', asyn
   assert.ok(source.includes('showIntentsDialog = true'))
   assert.ok(source.includes('showReportDialog = true'))
 
-  const refreshIndex = source.indexOf('@click="refreshTask"')
-  const checklistIndex = source.indexOf('showChecklistDialog = true')
-  const intentsIndex = source.indexOf('showIntentsDialog = true')
-  const reportIndex = source.indexOf('showReportDialog = true')
-  const executionIndex = source.indexOf('showExecutionDialog = true')
+  const headerStart = source.indexOf('<header')
+  const headerEnd = source.indexOf('</header>', headerStart)
+  assert.ok(headerStart >= 0 && headerEnd > headerStart, 'task header should exist')
+  const headerSource = source.slice(headerStart, headerEnd)
+
+  assert.ok(headerSource.includes('class="header-view-actions flex items-center gap-2 flex-shrink-0"'))
+  assert.ok(headerSource.includes('@click="showChecklistDialog = true"'))
+  assert.ok(headerSource.includes('@click="showIntentsDialog = true"'))
+  assert.ok(headerSource.includes('@click="showReportDialog = true"'))
+
+  const refreshIndex = headerSource.indexOf('@click="refreshTask"')
+  const checklistIndex = headerSource.indexOf('@click="showChecklistDialog = true"')
+  const intentsIndex = headerSource.indexOf('@click="showIntentsDialog = true"')
+  const reportIndex = headerSource.indexOf('@click="showReportDialog = true"')
+  const executionIndex = headerSource.indexOf('@click="showExecutionDialog = true"')
 
   assert.ok(refreshIndex < checklistIndex)
   assert.ok(checklistIndex < intentsIndex)
