@@ -19,6 +19,7 @@ from services.agent_runner import AgentRunner
 from services.benchmark_score_service import BenchmarkScoreService
 from services.environment_config_service import get_config_paths, get_platform_config
 from services.hdc_service import HdcError, install_hap, list_targets, resolve_hdc, select_device
+from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 from services.migrate_validate_loop import (
     MigrateValidateLoopService,
     ValidationGapReportInvalid,
@@ -857,12 +858,14 @@ class PipelineService:
         runner: AgentRunner,
         max_rounds: int,
         prompt_override: Optional[str],
+        round_offset: int = 0,
     ) -> bool:
         loop_service = MigrateValidateLoopService()
         artifact_root = self._task_kmp_artifact_root(task)
         loop_nodes = [migrate_node, validate_node]
 
-        for round_num in range(1, max_rounds + 1):
+        for attempt_num in range(1, max_rounds + 1):
+            round_num = round_offset + attempt_num
             for node in loop_nodes:
                 self._reset_node_for_resume(task_id, node)
                 node.current_round = round_num
@@ -877,7 +880,7 @@ class PipelineService:
             await self.write_node_stdout(
                 task_id,
                 validate_node.id,
-                f"[migrate-validate-loop] round {round_num}/{max_rounds}",
+                f"[migrate-validate-loop] round {round_num} (attempt {attempt_num}/{max_rounds})",
             )
 
             skill_to_node, flat_nodes = self._build_skill_node_map(loop_nodes)
@@ -912,7 +915,7 @@ class PipelineService:
 
             report = loop_service.with_deterministic_blockers(task, artifact_root, report)
             loop_service.write_gap_report_artifacts(report, round_root)
-            decision = loop_service.decide(report, round_num, max_rounds)
+            decision = loop_service.decide(report, attempt_num, max_rounds)
             await self.write_node_stdout(
                 task_id,
                 validate_node.id,
@@ -947,6 +950,116 @@ class PipelineService:
         task.ended_at = datetime.now()
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+        return False
+
+    async def _run_functional_test_remediation_loop(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        test_execution_service,
+        runner: AgentRunner,
+        migrate_node: PipelineNode,
+        validate_node: PipelineNode,
+        max_rounds: int = 3,
+        prompt_override: Optional[str] = None,
+    ) -> bool:
+        loop_service = FunctionalTestLoopService()
+        artifact_root = self._task_kmp_artifact_root(task)
+        selected_ids: Optional[List[str]] = None
+        remediation_round = 0
+
+        while True:
+            test_node = next((node for node in task.pipeline.nodes if node.id == "test-execution"), None)
+            if test_node:
+                self._reset_node_for_resume(task_id, test_node)
+            await test_execution_service.start_execution(
+                task_id=task_id,
+                android_path=task.target_project_path,
+                selected_ids=selected_ids,
+                model_override=None,
+                broadcast_ws=self._broadcast_ws,
+                pipeline_service=self,
+            )
+            completion_event = test_execution_service.get_completion_event(task_id)
+            if completion_event:
+                await completion_event.wait()
+            raw_result = test_execution_service.get_functional_result(task_id)
+            if not raw_result:
+                return await self._fail_functional_test_loop(
+                    task_id, task, test_node, "functional test result is missing"
+                )
+            result = FunctionalExecutionResult.model_validate(raw_result)
+
+            if result.status == "PASSED":
+                if selected_ids is None:
+                    return True
+                selected_ids = None
+                continue
+            if result.status != "FUNCTIONAL_FAILURE":
+                return await self._fail_functional_test_loop(
+                    task_id, task, test_node, result.reason or result.status
+                )
+
+            remediation_round += 1
+            if remediation_round > max_rounds:
+                return await self._fail_functional_test_loop(
+                    task_id, task, test_node, "functional_remediation_exhausted"
+                )
+            round_root = loop_service.write_round_artifacts(
+                artifact_root, remediation_round, result
+            )
+
+            fix_request = round_root / "functional_fix_request.json"
+            functional_prompt = (
+                f"{prompt_override or ''}\n\nFUNCTIONAL FIX MODE\n"
+                f"Read {fix_request} before editing. Fix only listed product_defect items. "
+                "Do not edit test reports or expand scope. Write functional_fix_report.json."
+            ).strip()
+            for node in (migrate_node, validate_node):
+                self._reset_node_for_resume(task_id, node)
+            small_loop_passed = await self._run_migrate_validate_edge_loop(
+                task_id,
+                task,
+                migrate_node,
+                validate_node,
+                runner,
+                max_rounds=3,
+                prompt_override=functional_prompt,
+                round_offset=self._latest_migrate_validate_round(artifact_root),
+            )
+            if not small_loop_passed:
+                return False
+            selected_ids = loop_service.load_impact_case_ids(round_root)
+
+    @staticmethod
+    def _latest_migrate_validate_round(artifact_root: Path) -> int:
+        loop_root = artifact_root / "loops" / "migrate-validate"
+        rounds = []
+        if loop_root.is_dir():
+            for path in loop_root.glob("round-*"):
+                try:
+                    rounds.append(int(path.name.removeprefix("round-")))
+                except ValueError:
+                    continue
+        return max(rounds, default=0)
+
+    async def _fail_functional_test_loop(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        test_node: Optional[PipelineNode],
+        reason: str,
+    ) -> bool:
+        message = f"Functional test remediation loop failed: {reason}"
+        if test_node:
+            await self.write_node_stdout(task_id, test_node.id, f"[functional-loop] {message}")
+            await self._complete_node(task_id, task, test_node, NodeStatus.FAILED, message)
+        task.status = TaskStatus.FAILED
+        task.ended_at = datetime.now()
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {
+            "type": "task_failed", "task_id": task_id, "error": message,
+        })
         return False
 
     async def _run_pipeline_e2e(self, task_id: str, resume_nodes: Optional[List[PipelineNode]] = None):
@@ -1244,25 +1357,45 @@ class PipelineService:
             other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
 
             if test_exec_node:
-                # 自动触发首次全量测试用例执行（selected_ids=None 即跑全部）
                 from main import test_execution_service
                 try:
-                    await test_execution_service.start_execution(
-                        task_id=task_id,
-                        android_path=task.target_project_path,
-                        selected_ids=None,
-                        model_override=None,
-                        broadcast_ws=self._broadcast_ws,
-                        pipeline_service=self,
+                    functional_migrate = next(
+                        (node for node in flat_nodes if node.id == "incremental-migrate"), None
                     )
-                    # Wait for test-execution to finish before running deferred
-                    # nodes (e.g. report) that depend on it.
-                    completion_event = test_execution_service.get_completion_event(task_id)
-                    if completion_event:
-                        await completion_event.wait()
+                    functional_validate = self._find_validate_node(flat_nodes)
+                    if functional_migrate and functional_validate:
+                        functional_passed = await self._run_functional_test_remediation_loop(
+                            task_id,
+                            task,
+                            test_execution_service,
+                            runner,
+                            functional_migrate,
+                            functional_validate,
+                            max_rounds=3,
+                            prompt_override=prompt_override,
+                        )
+                        if not functional_passed:
+                            await self._cleanup_processes(task_id, "terminated")
+                            return
+                    else:
+                        await test_execution_service.start_execution(
+                            task_id=task_id,
+                            android_path=task.target_project_path,
+                            selected_ids=None,
+                            model_override=None,
+                            broadcast_ws=self._broadcast_ws,
+                            pipeline_service=self,
+                        )
+                        completion_event = test_execution_service.get_completion_event(task_id)
+                        if completion_event:
+                            await completion_event.wait()
                 except Exception as e:
                     await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
                     await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    return
 
                 # Execute deferred nodes (e.g. report) that depend on direct
                 # nodes, now that the direct nodes have finished.
@@ -2074,17 +2207,23 @@ class PipelineService:
         if resolution.path is None:
             return False, resolution.detail
 
+        output_root = Path(task.assets_output_path).expanduser() if task.assets_output_path else target_root / "test_pipeline_outputs" / task_id
+        log_path = output_root / "hap_packaging" / "hap-packaging.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        relative_hap = hap_path.relative_to(target_root).as_posix()
+        device_sn = ""
         try:
             targets = await asyncio.to_thread(list_targets, resolution.path)
             device_sn = select_device(targets)
             result = await asyncio.to_thread(install_hap, resolution.path, device_sn, hap_path)
         except HdcError as exc:
+            with log_path.open("a", encoding="utf-8") as log:
+                log.write(
+                    f"\n[HDC install failed] source={resolution.source} "
+                    f"device={device_sn or 'unavailable'} hap={relative_hap}\n{exc}\n"
+                )
             return False, str(exc)
 
-        output_root = Path(task.assets_output_path).expanduser() if task.assets_output_path else target_root / "test_pipeline_outputs" / task_id
-        log_path = output_root / "hap_packaging" / "hap-packaging.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        relative_hap = hap_path.relative_to(target_root).as_posix()
         with log_path.open("a", encoding="utf-8") as log:
             log.write(f"\n[HDC install] source={resolution.source} device={device_sn} hap={relative_hap}\n")
             if result.stdout:

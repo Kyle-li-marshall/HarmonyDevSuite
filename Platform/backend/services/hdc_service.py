@@ -114,7 +114,20 @@ def install_hap(hdc_path: Path, device_sn: str, hap_path: Path, timeout: int = 1
         raise HdcError(f"HAP installation timed out for device {device_sn}: {hap_path}") from exc
     except OSError as exc:
         raise HdcError(f"HAP installation could not start for device {device_sn}: {hap_path}: {exc}") from exc
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown error").strip()
+    combined_output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
+    normalized_output = combined_output.lower()
+    output_reports_failure = (
+        "failed to install" in normalized_output
+        or "install failed" in normalized_output
+        or "error: failed" in normalized_output
+    )
+    if result.returncode != 0 or output_reports_failure:
+        detail = combined_output or "unknown error"
+        if "9568423" in detail and "unauthorized" in normalized_output:
+            raise HdcError(
+                f"HAP installation failed (9568423) for device {device_sn}: "
+                "the device UDID is not authorized by the signing profile. "
+                f"Reconfigure the debug signing profile and rebuild the package. HDC output: {detail}"
+            )
         raise HdcError(f"HAP installation failed for device {device_sn}, package {hap_path}: {detail}")
     return HdcInstallResult(result.stdout.strip(), result.stderr.strip())

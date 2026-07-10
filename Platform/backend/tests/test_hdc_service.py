@@ -103,6 +103,23 @@ class HdcInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(HdcError, "device-a.*app.hap"):
             install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
 
+    @patch("services.hdc_service.subprocess.run")
+    def test_zero_exit_with_install_error_output_is_error(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [],
+            0,
+            "error: failed to install bundle. code:9568423 error: Failed to install the HAP "
+            "because the device is unauthorized, make sure the UDID of your device is "
+            "configured in the signing profile.",
+            "",
+        )
+
+        with self.assertRaisesRegex(
+            HdcError,
+            "9568423.*device-a.*signing profile",
+        ):
+            install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
+
     @patch("services.hdc_service.subprocess.run", side_effect=subprocess.TimeoutExpired("hdc", 120))
     def test_install_timeout_is_error(self, _run):
         with self.assertRaisesRegex(HdcError, "timed out.*device-a"):
