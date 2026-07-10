@@ -438,6 +438,7 @@ class SdkScreencastSession:
             return None
 
     def _decode_h264_to_jpeg(self, data: bytes) -> Optional[bytes]:
+        """单包解码（保留兼容），推荐使用 _decode_h264_batch。"""
         with self._decoder_lock:
             if self._codec_ctx is None:
                 return None
@@ -454,6 +455,40 @@ class SdkScreencastSession:
                     self._codec_ctx.open()
                     self._decode_error_count = 0
             return None
+
+    def _decode_h264_batch(self, chunks: list) -> Optional[bytes]:
+        """累积多个 H264 chunk 后一起 parse+decode，解决 SPS/PPS/IDR 分包导致首帧解不出的问题。"""
+        if not chunks:
+            return None
+        with self._decoder_lock:
+            if self._codec_ctx is None:
+                return None
+            # 累积到 buffer，限制大小避免无限增长
+            for chunk in chunks:
+                normalized = self._normalize_h264_chunk(chunk)
+                self._buffer.extend(normalized)
+            if len(self._buffer) > 4 * 1024 * 1024:
+                self._buffer = self._buffer[-4 * 1024 * 1024:]
+            try:
+                frames = []
+                for packet in self._codec_ctx.parse(bytes(self._buffer)):
+                    frames.extend(self._codec_ctx.decode(packet))
+                if frames:
+                    self._decode_error_count = 0
+                    # 解出帧后清空 buffer，后续从新 IDR 开始累积
+                    self._buffer.clear()
+                    return self._frames_to_jpeg(frames)
+                return None
+            except av.error.InvalidDataError:
+                self._decode_error_count += 1
+                if self._decode_error_count >= 60:
+                    self._codec_ctx = av.codec.CodecContext.create('h264', 'r')
+                    self._codec_ctx.open()
+                    self._decode_error_count = 0
+                    self._buffer.clear()
+                return None
+            except Exception:
+                return None
 
     def request_keyframe(self):
         if not self._device:
@@ -484,11 +519,21 @@ class SdkScreencastSession:
             else:
                 logger.warning("hdc path not found, SDK may fail to connect device")
 
+            # 先尝试清理可能残留的 5000 端口转发（忽略 not exist）
             try:
-                _run_hdc(["hdc", "-t", self.device_sn, "fport", "tcp:5000", "tcp:5000"], timeout=5)
-                logger.info(f"fport tcp:5000 -> tcp:5000 established for {self.device_sn}")
+                _run_hdc(["hdc", "-t", self.device_sn, "fport", "rm", "tcp:5000", "tcp:5000"], timeout=5)
+            except Exception:
+                pass
+            # 建立 5000 端口转发，检查返回值
+            try:
+                fp_result = _run_hdc(["hdc", "-t", self.device_sn, "fport", "tcp:5000", "tcp:5000"], timeout=10)
+                if fp_result.returncode != 0:
+                    err = (fp_result.stderr or fp_result.stdout or "").strip()
+                    logger.warning(f"fport tcp:5000 setup failed (rc={fp_result.returncode}): {err}")
+                else:
+                    logger.info(f"fport tcp:5000 -> tcp:5000 established for {self.device_sn}")
             except Exception as e:
-                logger.warning(f"fport setup failed (may already exist): {e}")
+                logger.warning(f"fport tcp:5000 setup exception: {e}")
 
             # Wake screen and keep it on during screencast
             try:
@@ -607,16 +652,21 @@ class SdkScreencastSession:
         if self._device:
             try:
                 self._device.stopCaptureScreen()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"stopCaptureScreen failed for {self.device_sn}: {e}")
+            self._device = None
         try:
-            _run_hdc(["hdc", "-t", self.device_sn, "fport", "rm", "tcp:5000", "tcp:5000"], timeout=5)
-        except Exception:
-            pass
+            rm_result = _run_hdc(["hdc", "-t", self.device_sn, "fport", "rm", "tcp:5000", "tcp:5000"], timeout=5)
+            if rm_result.returncode != 0:
+                err = (rm_result.stderr or rm_result.stdout or "").strip()
+                if "not exist" not in err.lower():
+                    logger.warning(f"fport rm tcp:5000 failed for {self.device_sn}: {err}")
+        except Exception as e:
+            logger.warning(f"fport rm tcp:5000 exception for {self.device_sn}: {e}")
         try:
             _run_hdc(["hdc", "-t", self.device_sn, "shell", "snapshot_display set screenalways off"], timeout=5)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"screenalways off failed for {self.device_sn}: {e}")
         logger.info(f"SDK screencast stopped for {self.device_sn}")
 
     def get_frame(self) -> tuple[Optional[bytes], int, Optional[str], float]:
@@ -624,8 +674,9 @@ class SdkScreencastSession:
             raw_items = list(self._raw_queue)
             self._raw_queue.clear()
             fatal, fps = self._fatal_error, self._fps
-        for raw in raw_items:
-            jpeg = self._decode_h264_to_jpeg(raw)
+        if raw_items:
+            # 批量累积解码，解决 SPS/PPS/IDR 分包导致首帧解不出的问题
+            jpeg = self._decode_h264_batch(raw_items)
             if jpeg is not None:
                 self._frame_seq += 1
                 self._latest_frame = jpeg
@@ -711,7 +762,7 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
                     pass
                 break
 
-            if isinstance(session, SdkScreencastSession) and seq <= 0 and now - sdk_start_time >= 8.0:
+            if isinstance(session, SdkScreencastSession) and seq <= 0 and now - sdk_start_time >= 15.0:
                 raw_seq = session.get_raw_seq()
                 session.stop()
                 session = await start_snapshot_fallback(f"SDK decoded first frame timeout, raw_seq={raw_seq}")

@@ -910,6 +910,7 @@ class StartTestExecutionRequest(BaseModel):
 @router.get("/{task_id}/test-execution/intents")
 async def get_execution_intents(
     task_id: str,
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
     tes: TestExecutionService = Depends(get_test_execution_service),
     ps: PipelineService = Depends(get_pipeline_service),
 ):
@@ -917,7 +918,7 @@ async def get_execution_intents(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     try:
-        summary = tes.get_intents(task_id, task.target_project_path)
+        summary = tes.get_intents(task_id, task.target_project_path, lang)
         return summary
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="test_intents.json not found")
@@ -927,6 +928,7 @@ async def get_execution_intents(
 async def start_test_execution(
     task_id: str,
     request: StartTestExecutionRequest,
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
     tes: TestExecutionService = Depends(get_test_execution_service),
     ps: PipelineService = Depends(get_pipeline_service),
 ):
@@ -945,6 +947,7 @@ async def start_test_execution(
             model_override=request.model_override,
             broadcast_ws=broadcast_ws,
             pipeline_service=ps,
+            lang=lang,
         )
         return result
     except FileNotFoundError:

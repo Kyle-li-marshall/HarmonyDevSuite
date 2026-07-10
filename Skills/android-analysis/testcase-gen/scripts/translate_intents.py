@@ -10,7 +10,7 @@ test_intents.json → test_intents_en.json 翻译脚本
 
 翻译策略：
 - 调用 LLM API 将自然语言字段翻译为英文
-- 翻译字段：steps, feature_path, domain, description, reason
+- 翻译字段：steps, feature_path, domain, description, reason, block_reason
 - 保持 JSON 结构、key 名、id/source_file/raw_identifier/statistics 等技术字段不变
 - 从 runtime.yaml 读取 LLM API 配置
 """
@@ -108,7 +108,7 @@ def _call_llm(config, messages):
 
 
 # 需要翻译的字段名
-TRANSLATABLE_FIELDS = ["steps", "feature_path", "domain", "description", "reason"]
+TRANSLATABLE_FIELDS = ["steps", "feature_path", "domain", "description", "reason", "block_reason"]
 
 
 def _collect_texts(intent_groups, texts_list):
@@ -180,7 +180,7 @@ def _batch_translate(items, config, batch_size=20):
         batch_text = "\n".join(f"{idx+1}. {text}" for idx, text in enumerate(batch))
         prompt = (
             "Translate the following Chinese test-related texts to English. "
-            "These are test steps, feature paths, domain names, descriptions, and reasons. "
+            "These are test steps, feature paths, domain names, descriptions, reasons, and block reasons. "
             "Output ONLY the translated lines, one per line, keeping the same numbering format 'N. translated'. "
             "Do NOT translate file paths, code identifiers, or technical terms—only natural language.\n\n"
             f"{batch_text}"

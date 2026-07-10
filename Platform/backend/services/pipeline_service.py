@@ -437,6 +437,31 @@ class PipelineService:
 
         return stages
 
+    def _compute_deferred_nodes(self, nodes: List[PipelineNode], direct_ids: set) -> set:
+        """Return IDs of non-direct nodes that depend (directly or transitively)
+        on a direct node.  These nodes must be executed *after* the direct
+        nodes finish, not in the main E2E stage loop.
+        """
+        if not direct_ids:
+            return set()
+
+        deferred = set()
+        # Build reverse dependency map: for each node, which nodes depend on it
+        dependents: Dict[str, List[str]] = {}
+        for node in nodes:
+            for dep_id in (node.depends_on or []):
+                dependents.setdefault(dep_id, []).append(node.id)
+
+        # BFS from each direct node to find all transitive dependents
+        queue = list(direct_ids)
+        while queue:
+            current = queue.pop(0)
+            for child_id in dependents.get(current, []):
+                if child_id not in direct_ids and child_id not in deferred:
+                    deferred.add(child_id)
+                    queue.append(child_id)
+        return deferred
+
     # ------------------------------------------------------------------ #
     # E2E pipeline execution — single opencode process, stdout-parsed progress
     # ------------------------------------------------------------------ #
@@ -638,32 +663,39 @@ class PipelineService:
         prepare_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-prepare"]
         normalize_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-artifact-normalize"]
         auto_direct_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-score"]
+        # nodes_to_execute includes direct nodes so that _compute_stages can
+        # correctly resolve depends_on chains (e.g. report depends on
+        # test-execution).  Direct nodes are skipped during stage execution
+        # below and triggered via their own logic.
+        benchmark_ids = {n.id for n in prepare_nodes + normalize_nodes + auto_direct_nodes}
         nodes_to_execute = [
             n for n in execution_nodes
-            if n.execution_mode not in {"direct", "benchmark-prepare", "benchmark-artifact-normalize", "benchmark-score"}
+            if n.id not in benchmark_ids
         ]
         if direct_nodes or prepare_nodes or normalize_nodes or auto_direct_nodes:
-            direct_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
+            all_removed_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
             for skill_name in list(skill_to_node.keys()):
-                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in direct_ids:
+                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in all_removed_ids:
                     del skill_to_node[skill_name]
-            flat_nodes = [n for n in flat_nodes if n.id not in direct_ids]
+            flat_nodes = [n for n in flat_nodes if n.id not in all_removed_ids]
 
         # Track all active nodes across the pipeline for error handling
         all_active_nodes: List[PipelineNode] = []
+        # E2E skill nodes = nodes_to_execute minus direct nodes
+        e2e_skill_nodes = [n for n in nodes_to_execute if n.id not in {d.id for d in direct_nodes}]
         try:
             for node in prepare_nodes:
                 await self._run_benchmark_prepare_node(task_id, task, node)
 
             prompt_override = self._build_benchmark_prompt_override(task)
 
-            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes):
+            if not e2e_skill_nodes and (normalize_nodes or auto_direct_nodes):
                 for node in normalize_nodes:
                     await self._run_benchmark_artifact_normalize_node(task_id, task, node)
                 for node in auto_direct_nodes:
                     await self._run_benchmark_score_node(task_id, task, node)
 
-            if not nodes_to_execute and (normalize_nodes or auto_direct_nodes) and not direct_nodes:
+            if not e2e_skill_nodes and (normalize_nodes or auto_direct_nodes) and not direct_nodes:
                 if task.status == TaskStatus.RUNNING:
                     task.status = TaskStatus.COMPLETED
                     task.ended_at = datetime.now()
@@ -676,7 +708,7 @@ class PipelineService:
                 })
                 return
 
-            if not nodes_to_execute and direct_nodes:
+            if not e2e_skill_nodes and direct_nodes:
                 # 自动触发 test-execution 节点（全量执行），其他 direct 节点仍交给前端
                 test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
                 if test_exec_node:
@@ -690,9 +722,42 @@ class PipelineService:
                             broadcast_ws=self._broadcast_ws,
                             pipeline_service=self,
                         )
+                        # Wait for test-execution to finish before running deferred
+                        # nodes (e.g. report) that depend on it.
+                        completion_event = test_execution_service.get_completion_event(task_id)
+                        if completion_event:
+                            await completion_event.wait()
                     except Exception as e:
                         await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
                         await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+
+                # Execute deferred nodes that depend on direct nodes
+                deferred_node_ids = self._compute_deferred_nodes(nodes_to_execute, {n.id for n in direct_nodes})
+                deferred_nodes = [
+                    n for n in nodes_to_execute
+                    if n.id in deferred_node_ids and n.status == NodeStatus.PENDING
+                ]
+                if deferred_nodes:
+                    deferred_stages = self._compute_stages(deferred_nodes)
+                    for stage_nodes in deferred_stages:
+                        if task.status == TaskStatus.CANCELLED:
+                            break
+                        pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                        if not pending:
+                            continue
+                        if len(pending) == 1:
+                            await self._run_single_e2e_node(
+                                task_id, task, runner, pending[0],
+                                skill_to_node, prompt_override, all_active_nodes
+                            )
+                        else:
+                            await self._run_parallel_e2e_stage(
+                                task_id, task, runner, pending,
+                                skill_to_node, prompt_override, all_active_nodes
+                            )
+                    for node in deferred_nodes:
+                        if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
 
                 other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
                 if other_direct_nodes:
@@ -711,14 +776,31 @@ class PipelineService:
                 return
 
             # ── Compute parallel stages from depends_on DAG ──
+            # nodes_to_execute now includes direct nodes so that the topology
+            # sort can correctly order nodes that depend on direct nodes (e.g.
+            # report depends on test-execution).  Direct nodes are skipped
+            # during stage execution below; they are triggered via their own
+            # logic after the E2E stages finish.
+            direct_node_ids = {n.id for n in direct_nodes}
             stages = self._compute_stages(nodes_to_execute)
+
+            # Nodes that depend (directly or transitively) on a direct node.
+            # These cannot be executed in the E2E stage loop because their
+            # dependency has not run yet.  They are executed after the direct
+            # nodes finish.
+            deferred_node_ids = self._compute_deferred_nodes(nodes_to_execute, direct_node_ids)
 
             for stage_idx, stage_nodes in enumerate(stages):
                 if task.status == TaskStatus.CANCELLED:
                     break
 
-                # Filter out already-completed nodes (e.g. scope-bind handled by platform)
-                pending_in_stage = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                # Filter out already-completed nodes and direct/deferred nodes
+                pending_in_stage = [
+                    n for n in stage_nodes
+                    if n.status == NodeStatus.PENDING
+                    and n.id not in direct_node_ids
+                    and n.id not in deferred_node_ids
+                ]
 
                 if not pending_in_stage:
                     continue
@@ -736,12 +818,9 @@ class PipelineService:
                         skill_to_node, prompt_override, all_active_nodes
                     )
 
-            # Direct-execution nodes stay PENDING — they are triggered via API by the frontend
-            direct_node_ids = {n.id for n in direct_nodes}
-
-            # Mark remaining non-direct nodes: IN_PROGRESS → COMPLETED, PENDING → COMPLETED
+            # Mark remaining non-direct, non-deferred nodes: IN_PROGRESS → COMPLETED, PENDING → COMPLETED
             for node in flat_nodes:
-                if node.id in direct_node_ids:
+                if node.id in direct_node_ids or node.id in deferred_node_ids:
                     continue
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
@@ -784,9 +863,44 @@ class PipelineService:
                         broadcast_ws=self._broadcast_ws,
                         pipeline_service=self,
                     )
+                    # Wait for test-execution to finish before running deferred
+                    # nodes (e.g. report) that depend on it.
+                    completion_event = test_execution_service.get_completion_event(task_id)
+                    if completion_event:
+                        await completion_event.wait()
                 except Exception as e:
                     await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
                     await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+
+                # Execute deferred nodes (e.g. report) that depend on direct
+                # nodes, now that the direct nodes have finished.
+                deferred_nodes = [
+                    n for n in nodes_to_execute
+                    if n.id in deferred_node_ids and n.status == NodeStatus.PENDING
+                ]
+                # Re-compute stages for deferred nodes only
+                if deferred_nodes:
+                    deferred_stages = self._compute_stages(deferred_nodes)
+                    for stage_nodes in deferred_stages:
+                        if task.status == TaskStatus.CANCELLED:
+                            break
+                        pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                        if not pending:
+                            continue
+                        if len(pending) == 1:
+                            await self._run_single_e2e_node(
+                                task_id, task, runner, pending[0],
+                                skill_to_node, prompt_override, all_active_nodes
+                            )
+                        else:
+                            await self._run_parallel_e2e_stage(
+                                task_id, task, runner, pending,
+                                skill_to_node, prompt_override, all_active_nodes
+                            )
+                    # Mark any remaining deferred nodes as completed
+                    for node in deferred_nodes:
+                        if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
 
             if other_direct_nodes:
                 direct_node_info = [{"id": n.id, "name": n.name} for n in other_direct_nodes]
