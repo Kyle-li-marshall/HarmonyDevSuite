@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,21 @@ class DeviceScreencastStabilityTests(unittest.TestCase):
         session = devices.SdkScreencastSession("device-a")
 
         self.assertEqual(300, session._raw_queue.maxlen)
+
+    def test_sdk_defaults_to_native_scale(self):
+        self.assertEqual(1, devices.SdkScreencastSession("device-a")._scale)
+
+    def test_jpeg_encoding_only_converts_latest_decoded_frame(self):
+        session = devices.SdkScreencastSession("device-a")
+        stale = MagicMock()
+        latest = MagicMock()
+        latest.to_image.return_value.save.side_effect = lambda buffer, **_kwargs: buffer.write(b"jpeg")
+
+        result = session._frames_to_jpeg([stale, latest])
+
+        stale.to_image.assert_not_called()
+        latest.to_image.assert_called_once()
+        self.assertEqual(b"jpeg", result)
 
 
 if __name__ == "__main__":

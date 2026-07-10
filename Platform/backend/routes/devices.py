@@ -340,7 +340,7 @@ class ScreencastSession:
 
 
 class SdkScreencastSession:
-    def __init__(self, device_sn: str, scale: int = 2):
+    def __init__(self, device_sn: str, scale: int = 1):
         self.device_sn = device_sn
         self._scale = scale
         self._latest_frame: bytes | None = None
@@ -398,16 +398,15 @@ class SdkScreencastSession:
             return None
 
     def _frames_to_jpeg(self, frames) -> bytes | None:
-        last_jpeg = None
-        for frame in frames:
-            try:
-                img = frame.to_image()
-                buf = io.BytesIO()
-                img.save(buf, format='JPEG', quality=80)
-                last_jpeg = buf.getvalue()
-            except Exception:
-                pass
-        return last_jpeg
+        if not frames:
+            return None
+        try:
+            img = frames[-1].to_image()
+            buf = io.BytesIO()
+            img.save(buf, format='JPEG', quality=50)
+            return buf.getvalue()
+        except Exception:
+            return None
 
     def _decode_h264_to_jpeg(self, data: bytes) -> bytes | None:
         with self._decoder_lock:
@@ -447,6 +446,7 @@ class SdkScreencastSession:
 
             config = HosRemoteConfig(self.device_sn)
             config.setScale(self._scale)
+            config.setFrameRate(60)
             hdc_path = _find_hdc_path()
             if hdc_path:
                 config.setHdcPath(hdc_path)
@@ -609,7 +609,7 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
     try:
         while True:
             try:
-                await asyncio.wait_for(websocket.receive_text(), timeout=0.001)
+                await asyncio.wait_for(websocket.receive_text(), timeout=0.05)
             except asyncio.TimeoutError:
                 pass
 
@@ -637,6 +637,8 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
                     await websocket.send_bytes(frame)
                 except Exception:
                     break
+            else:
+                await asyncio.sleep(0.005)
 
     except WebSocketDisconnect:
         pass
