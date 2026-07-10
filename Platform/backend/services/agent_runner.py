@@ -1334,9 +1334,14 @@ class AgentRunner:
             n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"}
             for n in flat_nodes
         )
+        is_single_kmp_node = is_kmp_migration and len(flat_nodes) == 1
         has_kmp_migrator = any(n.skill == "android-to-kmp-migrator-team" or n.id == "incremental-migrate" for n in flat_nodes)
         has_kmp_validator = any(n.skill == "kmp-test-validator-team" or n.id in {"validate", "phase3-validate"} for n in flat_nodes)
-        use_kmp_orchestrator = is_kmp_migration
+        # The pipeline service launches one agent per node. Injecting the
+        # governing orchestrator into those single-node prompts makes the
+        # agent continue into later phases instead of returning control to
+        # the platform. Keep it only for legacy multi-node invocations.
+        use_kmp_orchestrator = is_kmp_migration and not is_single_kmp_node
         if use_kmp_orchestrator and "kmp-migration-orchestrator" not in skill_names:
             skill_names.insert(0, "kmp-migration-orchestrator")
         skill_names = list(dict.fromkeys(skill_names))
@@ -1427,6 +1432,39 @@ class AgentRunner:
                     prompt_parts.append(f"- {skill_name}: {execution_dir}/.opencode/skills/{skill_name}/SKILL.md")
                 prompt_parts.append(f"- {skill_name} target mirror: {target_path}/.opencode/skills/{skill_name}/SKILL.md")
             prompt_parts.append("If a skill tool reports the skill is missing or a duplicate global skill is selected, read the listed project-local SKILL.md directly and follow it.")
+            prompt_parts.append("")
+
+        if is_single_kmp_node:
+            current = flat_nodes[0]
+            allowed_skill = current.skill or current.id
+            scope_binding_path = f"{kmp_artifact_root}/nodes/preflight/scope_binding.json"
+            prompt_parts.append("SINGLE KMP NODE EXECUTION CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append(f"Current node: {current.id}")
+            prompt_parts.append(f"Allowed skill: {allowed_skill}")
+            prompt_parts.append("Execute only this node and return control to the platform when its artifacts are complete.")
+            prompt_parts.append("Do not activate any governing pipeline/orchestration skill or any later node skill.")
+            prompt_parts.append("Do not rely on prior agent conversation or logs. Read upstream context only from these task artifacts:")
+            prompt_parts.append(f"  - {scope_binding_path}")
+            if current.id in {"incremental-migrate", "validate", "phase3-validate"}:
+                prompt_parts.extend([
+                    f"  - {kmp_artifact_root}/spec/prd.md",
+                    f"  - {kmp_artifact_root}/spec/design.md",
+                    f"  - {kmp_artifact_root}/spec/verification.md",
+                    f"  - {kmp_artifact_root}/spec/migration-plan.md",
+                    f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
+                ])
+            if current.id in {"validate", "phase3-validate"}:
+                prompt_parts.extend([
+                    f"  - {kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
+                ])
+            prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
             prompt_parts.append("")
 
         if is_ui_visual_align:

@@ -68,6 +68,40 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertNotIn("HARMONYOS HAP PACKAGING GATE", prompt)
         self.assertNotIn("KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT", prompt)
 
+    def test_single_diff_agent_uses_only_analysis_skill_and_scope_contract(self):
+        node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
+
+        prompt = AgentRunner().build_e2e_prompt(
+            [node], "/android", "/target", "/output", "/output/agent_workspace"
+        )
+
+        self.assertIn("SINGLE KMP NODE EXECUTION CONTRACT", prompt)
+        self.assertIn("Allowed skill: android-project-analyst-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/preflight/scope_binding.json", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+        self.assertNotIn("Phase 2", prompt)
+        self.assertNotIn("Phase 3", prompt)
+
+    def test_migration_agent_consumes_phase1_contracts_without_orchestrator(self):
+        node = PipelineNode(id="incremental-migrate", name="增量迁移", skill="android-to-kmp-migrator-team")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("Allowed skill: android-to-kmp-migrator-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+
+    def test_validation_agent_consumes_phase1_and_phase2_contracts(self):
+        node = PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("Allowed skill: kmp-test-validator-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase2/logic_fill_status.json", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+
     def _run_diff(self, root: Path, runner: MutatingRunner):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
         task = TaskExecution(
