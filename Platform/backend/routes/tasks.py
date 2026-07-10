@@ -1,13 +1,118 @@
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional, List, Dict, Any
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
 from services.test_execution_service import TestExecutionService
+from services.environment_config_service import get_platform_config
+import asyncio
+import json
+from pathlib import Path
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
+IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv"} | IMAGE_ARTIFACT_SUFFIXES
+DIR_ARTIFACT_SUFFIXES = {".framework", ".xcframework"}
+ARTIFACT_SUFFIXES = TEXT_ARTIFACT_SUFFIXES | FILE_ARTIFACT_SUFFIXES | DIR_ARTIFACT_SUFFIXES
+ARTIFACT_MEDIA_TYPES = {
+    ".md": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".log": "text/plain; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".json5": "application/json; charset=utf-8",
+    ".yaml": "application/yaml; charset=utf-8",
+    ".yml": "application/yaml; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+IGNORED_ARTIFACT_PARTS = {
+    ".git",
+    ".gradle",
+    ".idea",
+    ".kotlin",
+    ".opencode",
+    ".deveco",
+    ".claude",
+    "node_modules",
+    "oh_modules",
+    "deriveddata",
+}
+
+KMP_ANALYZE_DELIVERABLES = (
+    (".a2c/kmp-migration/spec/prd.md", "PRD"),
+    (".a2c/kmp-migration/spec/design.md", "Design"),
+    (".a2c/kmp-migration/spec/verification.md", "Verification plan"),
+    (".a2c/kmp-migration/nodes/phase1/ui_tree.json", "UI Tree"),
+    (".a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json", "Resource parity matrix"),
+)
+KMP_PREFLIGHT_DELIVERABLES = (
+    (".a2c/kmp-migration/nodes/preflight/feature_tree.json", "Feature tree"),
+    (".a2c/kmp-migration/nodes/preflight/feature_scope_selection.json", "Feature scope"),
+    (".a2c/kmp-migration/nodes/preflight/scope_binding.json", "Scope binding"),
+)
+KMP_MIGRATION_DELIVERABLES = (
+    (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
+    (".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "Logic fill status"),
+    (".a2c/kmp-migration/nodes/phase2/resource_fill_status.json", "Resource fill status"),
+    (".a2c/kmp-migration/nodes/phase2/post_visual_logic_fill_report.md", "Post-visual logic fill report"),
+    (".a2c/kmp-migration/nodes/phase2-migration/report.md", "Phase 2 migration report"),
+    (".a2c/kmp-migration/nodes/phase2-migration/visual_alignment.md", "Visual alignment note"),
+)
+KMP_VALIDATION_DELIVERABLES = (
+    (".a2c/kmp-migration/nodes/phase3-validation/report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3-validation/validation-report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3-validation/validation_report.md", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3/validation_report.json", "Phase 3 validation report"),
+    (".a2c/kmp-migration/nodes/phase3/gate-audit.md", "Phase 3 gate audit"),
+    (".a2c/kmp-migration/reports/validation-report.md", "Validation report"),
+    (".a2c/kmp-migration/reports/functional-parity-report.md", "Functional parity report"),
+    ("test_pipeline_outputs/{task_id}/hap_packaging/hap-packaging.log", "HAP packaging log"),
+)
+KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
+    (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
+    (".a2c/kmp-migration/source_to_target_mapping.json", "Source mapping"),
+    (".a2c/kmp-migration/evaluation/functional_code_parity_matrix.json", "Functional code parity matrix"),
+    (".a2c/kmp-migration/reports/functional-parity-report.md", "Functional parity report"),
+    (".a2c/kmp-migration/evaluation/ui_code_parity_matrix.json", "UI code parity matrix"),
+    (".a2c/kmp-migration/nodes/phase3/fidelity-auditor.md", "Code-level fidelity report"),
+)
+KMP_TEST_DESIGN_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
+    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
+)
+FEATURE_CHECKLIST_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree.json", "Feature tree"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_checklist.md", "Feature checklist"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree_en.json", "Feature tree (EN)"),
+)
+TESTCASE_GEN_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
+    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
+    ("test_pipeline_outputs/{task_id}/source_analysis/intent-manifest.md", "Intent manifest"),
+)
+KMP_FINAL_REPORT_DELIVERABLES = (
+    (".a2c/kmp-migration/final_report.md", "Final report"),
+    (".a2c/kmp-migration/final_report.json", "Final report"),
+    (".a2c/kmp-migration/final-report.md", "Final report"),
+    (".a2c/kmp-migration/reports/final-report.md", "Final report"),
+)
+KMP_BENCHMARK_SCORE_DELIVERABLES = (
+    ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-report.json", "Benchmark evaluation report"),
+    ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-summary.md", "Benchmark evaluation summary"),
+)
 
 
 def get_pipeline_service():
@@ -28,9 +133,348 @@ def get_test_execution_service():
 class PromptPreviewRequest(BaseModel):
     android_project_path: str
     target_project_path: str
-    assets_output_path: str | None = None
+    assets_output_path: Optional[str] = None
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    nodes: list[PipelineNode]
+    nodes: List[PipelineNode]
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _artifact_type(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".apk", ".aab", ".hap", ".har", ".ipa", ".klib"}:
+        return suffix.lstrip(".")
+    if suffix in {".framework", ".xcframework"}:
+        return "framework"
+    if suffix in {".md", ".txt", ".log"}:
+        return "text"
+    if suffix in IMAGE_ARTIFACT_SUFFIXES:
+        return "image"
+    if suffix in {".json", ".json5", ".yaml", ".yml", ".xml", ".html"}:
+        return "data"
+    if suffix == ".pdf":
+        return "report"
+    return "file"
+
+
+def _artifact_platform(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".apk", ".aab"}:
+        return "android"
+    if suffix in {".hap", ".har"}:
+        return "harmony"
+    if suffix in {".ipa", ".framework", ".xcframework"}:
+        return "ios"
+    if suffix == ".so":
+        parts = {part.lower() for part in path.parts}
+        if {"harmonyapp", "ohos", "oh_modules"} & parts:
+            return "harmony"
+        if {"androidmain", "jnilibs"} & parts:
+            return "android"
+    return "common"
+
+
+def _artifact_payload(path: Path, target_root: Path, node_id: str, label: str, task_started_at: Optional[float]) -> dict:
+    stat = path.stat()
+    is_directory = path.is_dir()
+    is_current = task_started_at is None or stat.st_mtime >= task_started_at - 1
+    return {
+        "node_id": node_id,
+        "label": label,
+        "path": path.relative_to(target_root).as_posix(),
+        "name": path.name,
+        "size": 0 if is_directory else stat.st_size,
+        "modified_at": stat.st_mtime,
+        "type": _artifact_type(path),
+        "platform": _artifact_platform(path),
+        "is_text": path.suffix.lower() in TEXT_ARTIFACT_SUFFIXES,
+        "is_directory": is_directory,
+        "origin": "current" if is_current else "existing",
+        "is_current": is_current,
+    }
+
+
+def _build_output_label(path: Path, target_root: Path) -> str:
+    rel_parts = path.relative_to(target_root).parts
+    if path.suffix.lower() in {".framework", ".xcframework"} and "bin" in rel_parts:
+        bin_index = rel_parts.index("bin")
+        if len(rel_parts) > bin_index + 2:
+            target = rel_parts[bin_index + 1]
+            build_dir = rel_parts[bin_index + 2].replace("Framework", "")
+            return f"Build output · {target} {build_dir}"
+    if path.suffix.lower() in {".apk", ".aab", ".hap", ".har", ".ipa"}:
+        for part in rel_parts:
+            if part in {"debug", "release", "default"}:
+                return f"Build output · {part}"
+    return "Build output"
+
+
+def _collect_explicit_files(
+    target_root: Path,
+    node_id: str,
+    files_to_collect: tuple[tuple[str, str], ...],
+    task_started_at: Optional[float],
+    task_id: Optional[str] = None,
+    task_output_root: Optional[Path] = None,
+) -> List[dict]:
+    items = []
+    for rel_path, label in files_to_collect:
+        resolved_rel_path = rel_path.format(task_id=task_id) if task_id else rel_path
+        for path in _explicit_artifact_candidates(target_root, task_output_root, resolved_rel_path, task_id):
+            if path.is_file() and path.suffix.lower() in ARTIFACT_SUFFIXES and _is_inside(path, target_root):
+                items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+                break
+    return items
+
+
+def _explicit_artifact_candidates(
+    target_root: Path,
+    task_output_root: Optional[Path],
+    rel_path: str,
+    task_id: Optional[str],
+) -> List[Path]:
+    candidates: List[Path] = []
+    if task_output_root and rel_path.startswith(".a2c/kmp-migration/"):
+        candidates.append(task_output_root / rel_path)
+        return candidates
+    if task_output_root and task_id:
+        task_prefix = f"test_pipeline_outputs/{task_id}/"
+        if rel_path.startswith(task_prefix):
+            candidates.append(task_output_root / rel_path[len(task_prefix):])
+    candidates.append(target_root / rel_path)
+    return candidates
+
+
+def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task_started_at: Optional[float]) -> List[dict]:
+    if not root.exists():
+        return []
+    items = []
+    for path in sorted(root.rglob("*")):
+        if len(items) >= 200:
+            break
+        if not path.is_file():
+            continue
+        if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
+            continue
+        if path.suffix.lower() not in ARTIFACT_SUFFIXES or not _is_inside(path, target_root):
+            continue
+        items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+    return items
+
+
+def _collect_build_outputs(
+    target_root: Path,
+    node_id: str,
+    task_started_at: Optional[float],
+    include_existing: bool = True,
+) -> List[dict]:
+    items = []
+    for path in sorted(target_root.rglob("*")):
+        if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
+            continue
+        rel_text = path.relative_to(target_root).as_posix()
+        suffix = path.suffix.lower()
+        is_build_file = (
+            path.is_file()
+            and (
+                (suffix in {".apk", ".aab"} and "/build/outputs/" in f"/{rel_text}")
+                or (suffix in {".hap", ".har"} and ("harmonyApp/" in rel_text or rel_text.startswith("harmonyApp/")))
+                or (suffix == ".hap" and ("/build/default/outputs/" in f"/{rel_text}" or "/build/outputs/" in f"/{rel_text}"))
+                or suffix == ".ipa"
+            )
+        )
+        is_build_dir = (
+            path.is_dir()
+            and suffix in DIR_ARTIFACT_SUFFIXES
+            and ("/build/bin/" in f"/{rel_text}" or "/build/xcode-frameworks/" in f"/{rel_text}")
+        )
+        is_current = task_started_at is None or path.stat().st_mtime >= task_started_at - 1
+        if not include_existing and not is_current:
+            continue
+        if (is_build_file or is_build_dir) and _is_inside(path, target_root):
+            items.append(_artifact_payload(path, target_root, node_id, _build_output_label(path, target_root), task_started_at))
+    return items
+
+
+def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = None) -> Dict[str, List[tuple[Path, str]]]:
+    private_visual_dir = (
+        task_output_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
+        if task_output_root
+        else None
+    )
+    shared_visual_dir = target_root / ".a2c" / "kmp-migration" / "nodes" / "ui-visual-aligner"
+    visual_alignment_dirs = [(private_visual_dir, "UI visual alignment artifact")] if private_visual_dir else [(shared_visual_dir, "UI visual alignment artifact")]
+    private_loop_dir = (
+        task_output_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
+        if task_output_root
+        else None
+    )
+    shared_loop_dir = target_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
+    migrate_validate_loop_dirs = [(private_loop_dir, "Migrate/validate loop artifact")] if private_loop_dir else [(shared_loop_dir, "Migrate/validate loop artifact")]
+    return {
+        "ui-visual-align": visual_alignment_dirs,
+        "migrate": visual_alignment_dirs,
+        "phase2-migrate": visual_alignment_dirs,
+        "incremental-migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
+        "validate": migrate_validate_loop_dirs,
+        "phase3-validate": migrate_validate_loop_dirs,
+    }
+
+
+def _dedupe_artifacts(items: List[dict]) -> List[dict]:
+    seen: set[str] = set()
+    unique = []
+    for item in items:
+        path = item.get("path")
+        if path in seen:
+            continue
+        seen.add(path)
+        unique.append(item)
+    return unique
+
+
+def _build_task_artifacts(task: TaskExecution) -> dict:
+    target_root = Path(task.target_project_path).expanduser().resolve()
+    result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
+    task_started_at = task.started_at.timestamp() if task.started_at else None
+    task_output_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    dirs_by_node = _artifact_node_dirs(target_root, task_output_root)
+
+    for node in task.pipeline.nodes:
+        if node.id == "scope-bind":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_PREFLIGHT_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"diff-analyze", "analyze", "phase1-analyze"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_ANALYZE_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"incremental-migrate", "migrate", "phase2-migrate"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"validate", "phase3-validate"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id, task_output_root))
+            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
+        if node.id in {"benchmark-artifact-normalize"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"test-design", "testcase-design", "generate-tests"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id == "feature-checklist-gen":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id == "testcase-gen":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"report", "phase4-report"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id in {"benchmark-score", "score"}:
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id, task_output_root))
+        for root, label in dirs_by_node.get(node.id, []):
+            result[node.id].extend(_collect_files(root, target_root, node.id, label, task_started_at))
+
+    return {
+        "task_id": task.id,
+        "target_root": str(target_root),
+        "started_at": task.started_at.isoformat() if task.started_at else None,
+        "artifacts": {node_id: _dedupe_artifacts(items) for node_id, items in result.items()},
+    }
+
+
+@router.get("/feature-tree-source")
+async def get_feature_tree_source(
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+):
+    """Return the configured feature tree used by the KMP incremental scope picker.
+
+    When lang='en', tries feature_tree_en.json in the same directory first; falls back to feature_tree.json.
+    """
+    source_path = str((get_platform_config().get("feature_tree") or {}).get("source_path") or "").strip()
+    if not source_path:
+        raise HTTPException(status_code=404, detail="Feature tree source path is not configured")
+    feature_tree_source_path = Path(source_path)
+    if not feature_tree_source_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Feature tree not found: {feature_tree_source_path}")
+
+    # When English is requested, try feature_tree_en.json in the same directory first
+    if lang == "en":
+        en_path = feature_tree_source_path.parent / "feature_tree_en.json"
+        if en_path.is_file():
+            feature_tree_source_path = en_path
+
+    try:
+        data = json.loads(feature_tree_source_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"Invalid feature tree JSON: {e}") from e
+    return {
+        "source_path": str(feature_tree_source_path),
+        "data": data,
+        "modified_time": _get_file_modified_time(feature_tree_source_path),
+    }
+
+
+def _get_file_modified_time(path: Path) -> str | None:
+    """Return the last-modified time of a file as an ISO 8601 string."""
+    import os
+    from datetime import datetime, timezone
+    try:
+        ts = os.path.getmtime(str(path))
+        return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat()
+    except Exception:
+        return None
+
+
+@router.get("/feature-tree-from-project")
+async def get_feature_tree_from_project(
+    android_path: str = Query(..., description="Absolute path to the Android project"),
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+):
+    """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
+
+    When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
+    Recursively finds all matching files, picks the most recently modified one,
+    and returns its parsed content along with source path and modification time.
+    """
+    import glob
+    import os
+
+    if not android_path:
+        raise HTTPException(status_code=400, detail="android_path is required")
+    android_root = Path(android_path)
+    if not android_root.is_dir():
+        raise HTTPException(status_code=404, detail=f"Android project path not found: {android_path}")
+
+    search_root = android_root / "test_pipeline_outputs"
+    if not search_root.is_dir():
+        raise HTTPException(status_code=404, detail=f"test_pipeline_outputs directory not found under: {android_path}")
+
+    # Determine preferred filename based on lang, with fallback
+    if lang == "en":
+        preferred_names = ["feature_tree_en.json", "feature_tree.json"]
+    else:
+        preferred_names = ["feature_tree.json"]
+
+    latest_path = None
+    for fname in preferred_names:
+        pattern = str(search_root / "**" / fname)
+        matches = glob.glob(pattern, recursive=True)
+        matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
+        if matches:
+            latest_path = Path(max(matches, key=lambda f: os.path.getmtime(f)))
+            break
+
+    if not latest_path:
+        raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
+
+    try:
+        data = json.loads(latest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"Invalid feature tree JSON: {e}") from e
+
+    return {
+        "source_path": str(latest_path),
+        "data": data,
+        "modified_time": _get_file_modified_time(latest_path),
+    }
 
 
 @router.post("", response_model=TaskExecution)
@@ -57,7 +501,15 @@ async def create_custom_task(
 async def preview_prompt(request: PromptPreviewRequest):
     runner = AgentRunner(coding_agent_type=request.coding_agent_type)
     prompts = []
+    # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
+    flat_nodes = []
     for node in request.nodes:
+        if node.is_loop and node.sub_nodes:
+            for sn in node.sub_nodes:
+                flat_nodes.append(sn)
+        else:
+            flat_nodes.append(node)
+    for node in flat_nodes:
         prompt_text = runner.build_prompt(
             node=node,
             android_path=request.android_project_path,
@@ -88,7 +540,7 @@ async def preview_prompt(request: PromptPreviewRequest):
     }
 
 
-@router.get("", response_model=list[TaskSummary])
+@router.get("", response_model=List[TaskSummary])
 async def list_tasks(ps: PipelineService = Depends(get_pipeline_service)):
     return ps.list_tasks()
 
@@ -110,19 +562,64 @@ async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_se
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/{task_id}/cancel")
-async def cancel_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+@router.post("/{task_id}/resume-from-failed")
+async def resume_task_from_failed(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:
+        await ps.resume_from_failed(task_id)
+        return {"status": "started", "task_id": task_id}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{task_id}/cancel")
+async def cancel_task(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+    tes: TestExecutionService = Depends(get_test_execution_service),
+):
+    try:
+        test_execution_cancelled = await tes.cancel_execution(task_id)
         await ps.cancel_task(task_id)
-        return {"status": "cancelled", "task_id": task_id}
+        return {
+            "status": "cancelled",
+            "task_id": task_id,
+            "test_execution_cancelled": test_execution_cancelled,
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/{task_id}/stdout/{node_id}")
-async def get_stdout(task_id: str, node_id: str, ps: PipelineService = Depends(get_pipeline_service)):
-    lines = ps.get_stdout(task_id, node_id)
-    return {"lines": lines, "count": len(lines)}
+async def get_stdout(
+    task_id: str,
+    node_id: str,
+    page: int = 1,
+    page_size: int = 0,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    """Get stdout lines for a node, with optional pagination.
+
+    - page: 1-based page number (default 1)
+    - page_size: lines per page; 0 = return all lines (default 0)
+    """
+    all_lines = ps.get_stdout(task_id, node_id)
+    total = len(all_lines)
+
+    if page_size > 0:
+        start = (page - 1) * page_size
+        end = start + page_size
+        paged_lines = all_lines[start:end]
+        total_pages = (total + page_size - 1) // page_size
+        return {
+            "lines": paged_lines,
+            "count": len(paged_lines),
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        }
+
+    return {"lines": all_lines, "count": total, "total": total}
 
 
 @router.get("/{task_id}/processes")
@@ -132,6 +629,42 @@ async def get_processes(task_id: str, ps: PipelineService = Depends(get_pipeline
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     processes = ps.get_processes(task_id)
     return {"processes": [p.model_dump(mode="json") for p in processes]}
+
+
+@router.get("/{task_id}/artifacts")
+async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    target_root = Path(task.target_project_path).expanduser()
+    if not target_root.is_dir():
+        raise HTTPException(status_code=404, detail="Target project path not found")
+    return _build_task_artifacts(task)
+
+
+@router.get("/{task_id}/artifacts/file")
+async def get_task_artifact_file(
+    task_id: str,
+    path: str = Query(...),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    target_root = Path(task.target_project_path).expanduser().resolve()
+    file_path = (target_root / path).resolve()
+    if not _is_inside(file_path, target_root):
+        raise HTTPException(status_code=400, detail="Artifact path escapes target project")
+    if not file_path.exists() or file_path.is_dir():
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+    media_type = ARTIFACT_MEDIA_TYPES.get(file_path.suffix.lower())
+    disposition = "inline" if file_path.suffix.lower() in ARTIFACT_MEDIA_TYPES else "attachment"
+    return FileResponse(
+        str(file_path),
+        filename=file_path.name,
+        media_type=media_type,
+        content_disposition_type=disposition,
+    )
 
 
 @router.post("/{task_id}/kill-process")
@@ -152,19 +685,140 @@ async def kill_process(task_id: str, ps: PipelineService = Depends(get_pipeline_
     return {"killed": killed, "count": len(killed)}
 
 
-def _find_output_file(android_path: Path, task_id: str, filename: str) -> Path | None:
-    task_dir = android_path / "test_pipeline_outputs" / task_id / "source_analysis" / filename
-    if task_dir.exists():
-        return task_dir
-    legacy_dir = android_path / "test_pipeline_outputs" / "source_analysis" / filename
-    if legacy_dir.exists():
-        return legacy_dir
-    outputs_dir = android_path / "test_pipeline_outputs"
-    if outputs_dir.exists():
-        for d in sorted(outputs_dir.iterdir(), reverse=True):
-            candidate = d / "source_analysis" / filename
+@router.get("/{task_id}/artifacts/{artifact_type}")
+async def get_task_artifact(
+    task_id: str,
+    artifact_type: str,
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    """Fetch generated artifacts (feature_tree or test_intents) for a task.
+
+    Searches multiple candidate paths and also does a recursive search
+    under the target project to find the file, so artifacts generated
+    by any scenario (standalone or embedded in a larger pipeline) are
+    always bound to the task.
+
+    When lang='en' and artifact_type='feature_tree', tries feature_tree_en.json first;
+    falls back to feature_tree.json.
+    """
+    import json
+    import os
+    import glob
+
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    target_path = task.target_project_path
+    if not target_path or not os.path.isdir(target_path):
+        raise HTTPException(status_code=404, detail="Target project path not found")
+
+    # Candidate file names for each artifact type
+    # When lang='en', prefer the English variant of feature_tree; fallback to Chinese
+    if artifact_type == "feature_tree" and lang == "en":
+        artifact_filenames = {"feature_tree": ["feature_tree_en.json", "feature_tree.json"]}
+    else:
+        artifact_filenames = {
+            "feature_tree": ["feature_tree.json"],
+            "test_intents": ["test_intents.json"],
+        }
+    filenames = artifact_filenames.get(artifact_type)
+    if not filenames:
+        raise HTTPException(status_code=404, detail=f"Unknown artifact type: {artifact_type}")
+
+    # Task-specific output path (set during task creation)
+    # Each task gets its own directory: <target>/test_pipeline_outputs/<task_id>/
+    task_output = task.assets_output_path or ""
+    task_subdirs = {
+        "feature_tree": "source_analysis",
+        "test_intents": "testcase_design",
+    }
+    task_subdir = task_subdirs.get(artifact_type, "")
+
+    # Candidate directories — task-specific path FIRST, then legacy shared paths
+    candidate_dirs = []
+    if task_output:
+        candidate_dirs.append(os.path.join(task_output, task_subdir))
+        candidate_dirs.append(task_output)
+    candidate_dirs.extend([
+        os.path.join(target_path, "test_pipeline_outputs", task_id, task_subdir),
+        os.path.join(target_path, "test_pipeline_outputs", task_id),
+    ])
+
+    file_path = None
+    # First try direct paths (task-specific first)
+    for d in candidate_dirs:
+        for fname in filenames:
+            p = os.path.join(d, fname)
+            if os.path.isfile(p):
+                file_path = p
+                break
+        if file_path:
+            break
+
+    # Fallback: recursive glob search ONLY in the task-specific directory
+    # (do NOT search the entire target project — that would find other tasks' artifacts)
+    if not file_path and task_output:
+        for fname in filenames:
+            pattern = os.path.join(task_output, "**", fname)
+            matches = glob.glob(pattern, recursive=True)
+            # Filter out node_modules and other irrelevant dirs
+            matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
+            if matches:
+                # Pick the most recently modified file
+                file_path = max(matches, key=lambda f: os.path.getmtime(f))
+                break
+
+    if not file_path:
+        raise HTTPException(status_code=404, detail=f"{artifact_type} not generated yet")
+
+    try:
+        data = await asyncio.to_thread(_read_json_file, file_path)
+        return {"data": data, "file_path": file_path}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read {artifact_type}: {str(e)}")
+
+
+def _read_json_file(path: str):
+    """Helper to read a JSON file synchronously (called via to_thread)."""
+    import json
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ------------------------------------------------------------------ #
+# Test execution endpoints (driven by TestExecutionService / AutoTestAgent)
+# ------------------------------------------------------------------ #
+
+def _find_output_file(project_path: Path, task_id: str, filename: str) -> Optional[Path]:
+    output_roots = [
+        project_path / "test_pipeline_outputs" / task_id,
+    ]
+    for root in output_roots:
+        for subdir in ("testcase_design", "source_analysis"):
+            candidate = root / subdir / filename
             if candidate.exists():
                 return candidate
+    return None
+
+
+def _find_task_output_file(task: TaskExecution, filename: str) -> Optional[Path]:
+    if task.assets_output_path:
+        output_root = Path(task.assets_output_path)
+        for subdir in ("testcase_design", "source_analysis"):
+            candidate = output_root / subdir / filename
+            if candidate.exists():
+                return candidate
+        candidate = output_root / filename
+        if candidate.exists():
+            return candidate
+    for raw_path in (task.target_project_path, task.android_project_path):
+        if not raw_path:
+            continue
+        found = _find_output_file(Path(raw_path), task.id, filename)
+        if found:
+            return found
     return None
 
 
@@ -173,13 +827,79 @@ async def get_feature_checklist(task_id: str, ps: PipelineService = Depends(get_
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    from pathlib import Path
-    android_path = Path(task.android_project_path)
-    checklist_path = _find_output_file(android_path, task_id, "feature_checklist.md")
-    if not checklist_path:
-        raise HTTPException(status_code=404, detail="Feature checklist not found")
+    checklist_path = _find_task_output_file(task, "feature_checklist.md")
     from fastapi.responses import Response
-    content = checklist_path.read_text(encoding="utf-8")
+    if checklist_path:
+        content = checklist_path.read_text(encoding="utf-8")
+        return Response(content=content, media_type="text/markdown")
+
+    scope_binding_path = _find_task_output_file(task, "scope_binding.json")
+    if not scope_binding_path:
+        raise HTTPException(status_code=404, detail="Feature checklist not found")
+    try:
+        scope = json.loads(scope_binding_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read scope_binding.json: {e}") from e
+    selected_paths = scope.get("selectedLeafPaths") or scope.get("selectedPaths") or []
+    source_files = scope.get("sourceFiles") or []
+    ui_owners = scope.get("uiOwners") or []
+    view_models = scope.get("viewModels") or []
+    repositories = scope.get("repositories") or []
+    resources = scope.get("resources") or []
+    raw_identifiers = scope.get("rawIdentifiers") or []
+    def summarize(values, limit: int = 3) -> str:
+        result = []
+        for value in values[:limit]:
+            if isinstance(value, dict):
+                result.append(str(value.get("rawIdentifier") or value.get("name") or value.get("path") or value))
+            else:
+                result.append(str(value))
+        return ", ".join(result)
+
+    rows = []
+    for idx, path in enumerate(selected_paths, start=1):
+        rows.append([
+            f"F-{idx:03d}",
+            str(path).split(" > ")[-1] if path else f"功能{idx}",
+            str(path),
+            summarize(source_files),
+            summarize(raw_identifiers),
+            "scope",
+            "P1",
+        ])
+    if not rows and source_files:
+        for idx, path in enumerate(source_files, start=1):
+            rows.append([f"S-{idx:03d}", Path(str(path)).name, "源码文件", str(path), "", "source", "P1"])
+
+    content_lines = [
+        "# 功能清单",
+        "",
+        "> 未找到 feature_checklist.md，以下内容由 scope_binding.json 自动生成。",
+        "",
+        "## 统计",
+        f"- 功能点总数: {len(rows)}",
+        f"- 源码文件数: {len(source_files)}",
+        f"- UI Owner数: {len(ui_owners)}",
+        f"- ViewModel数: {len(view_models)}",
+        f"- Repository数: {len(repositories)}",
+        f"- Resource数: {len(resources)}",
+        "",
+        "| ID | 功能名 | 层级路径 | 源码位置 | 控件标识符 | 交互类型 | 优先级 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    content_lines.extend("| " + " | ".join(row) + " |" for row in rows)
+    content_lines.extend([
+        "",
+        "## 依赖图",
+        "```text",
+        f"selectedPaths: {', '.join(str(x) for x in selected_paths) or '-'}",
+        f"sourceFiles: {', '.join(str(x) for x in source_files) or '-'}",
+        f"uiOwners: {', '.join(str(x) for x in ui_owners) or '-'}",
+        f"viewModels: {', '.join(str(x) for x in view_models) or '-'}",
+        f"repositories: {', '.join(str(x) for x in repositories) or '-'}",
+        "```",
+    ])
+    content = "\n".join(content_lines)
     return Response(content=content, media_type="text/markdown")
 
 
@@ -188,9 +908,7 @@ async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipel
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    from pathlib import Path
-    android_path = Path(task.android_project_path)
-    intents_path = _find_output_file(android_path, task_id, "test_intents.json")
+    intents_path = _find_task_output_file(task, "test_intents.json")
     if not intents_path:
         raise HTTPException(status_code=404, detail="Test intents not found")
     from fastapi.responses import Response
@@ -199,7 +917,8 @@ async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipel
 
 
 class StartTestExecutionRequest(BaseModel):
-    selected_ids: list[str] | None = None
+    selected_ids: Optional[List[str]] = None
+    model_override: Optional[dict] = None
 
 
 @router.get("/{task_id}/test-execution/intents")
@@ -212,7 +931,7 @@ async def get_execution_intents(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     try:
-        summary = tes.get_intents(task_id, task.android_project_path)
+        summary = tes.get_intents(task_id, task.target_project_path)
         return summary
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="test_intents.json not found")
@@ -235,8 +954,9 @@ async def start_test_execution(
     try:
         result = await tes.start_execution(
             task_id=task_id,
-            android_path=task.android_project_path,
+            android_path=task.target_project_path,
             selected_ids=request.selected_ids,
+            model_override=request.model_override,
             broadcast_ws=broadcast_ws,
             pipeline_service=ps,
         )
@@ -251,8 +971,12 @@ async def start_test_execution(
 async def get_test_execution_status(
     task_id: str,
     tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
 ):
-    status = tes.get_execution_status(task_id)
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task)
     if not status:
         raise HTTPException(status_code=404, detail="No test execution found")
     return status
@@ -273,8 +997,11 @@ async def cancel_test_execution(
 async def get_test_execution_stdout(
     task_id: str,
     tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
 ):
     lines = tes.get_execution_stdout(task_id)
+    if not lines:
+        lines = ps.get_stdout(task_id, "test-execution")
     return {"lines": lines, "count": len(lines)}
 
 
@@ -287,7 +1014,7 @@ async def list_test_reports(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    return tes.list_reports(task_id, task.android_project_path)
+    return tes.list_reports(task_id, task.target_project_path)
 
 
 @router.get("/{task_id}/test-execution/reports/{exec_id}")
@@ -300,7 +1027,7 @@ async def get_test_report_detail(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    detail = tes.get_report_detail(task_id, task.android_project_path, exec_id)
+    detail = tes.get_report_detail(task_id, task.target_project_path, exec_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Report not found")
     return detail
@@ -317,7 +1044,7 @@ async def get_case_html_report(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    html = tes.get_case_html(task_id, task.android_project_path, exec_id, case_dir)
+    html = tes.get_case_html(task_id, task.target_project_path, exec_id, case_dir)
     if html is None:
         raise HTTPException(status_code=404, detail="Case HTML report not found")
     from fastapi.responses import HTMLResponse
@@ -336,9 +1063,9 @@ async def get_case_asset(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    result = tes.get_case_asset(task_id, task.android_project_path, exec_id, case_dir, p)
-    if result is None:
+    asset = tes.get_case_asset(task_id, task.target_project_path, exec_id, case_dir, p)
+    if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
-    data, mime = result
+    data, mime = asset
     from fastapi.responses import Response
     return Response(content=data, media_type=mime)

@@ -1,10 +1,20 @@
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
+import io
+import zipfile
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
+ROOT_CATEGORY = "__root__"
+
+
+def _resolve_skill_dir(category: str, skill_name: str) -> Path:
+    if category == ROOT_CATEGORY:
+        return SKILLS_DIR / skill_name
+    return SKILLS_DIR / category / skill_name
 
 
 @router.get("")
@@ -14,9 +24,28 @@ async def list_skills():
     if not SKILLS_DIR.exists():
         return {"categories": {}}
 
+    root_skills = []
     for category_dir in sorted(SKILLS_DIR.iterdir()):
         if not category_dir.is_dir() or category_dir.name.startswith("."):
             continue
+        if (category_dir / "SKILL.md").exists():
+            skill_md = category_dir / "SKILL.md"
+            description = ""
+            lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines()[:10]
+            for line in lines:
+                stripped = line.strip()
+                if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+                    description = stripped[:100]
+                    break
+            root_skills.append({
+                "name": category_dir.name,
+                "description": description,
+                "has_skill_md": True,
+                "has_workflow": (category_dir / "workflow.md").exists(),
+                "has_roles": (category_dir / "roles").is_dir(),
+            })
+            continue
+
         skills = []
         for skill_dir in sorted(category_dir.iterdir()):
             if not skill_dir.is_dir() or skill_dir.name.startswith("."):
@@ -43,13 +72,20 @@ async def list_skills():
             "skills": skills,
             "skill_count": len(skills),
         }
+
+    if root_skills:
+        categories[ROOT_CATEGORY] = {
+            "name": "Root Skills",
+            "skills": root_skills,
+            "skill_count": len(root_skills),
+        }
     return {"categories": categories}
 
 
 @router.get("/{category}/{skill_name}/files")
 async def list_skill_files(category: str, skill_name: str):
     """List all files in a skill directory."""
-    skill_dir = SKILLS_DIR / category / skill_name
+    skill_dir = _resolve_skill_dir(category, skill_name)
     if not skill_dir.exists() or not skill_dir.is_dir():
         raise HTTPException(404, f"Skill {category}/{skill_name} not found")
 
@@ -73,7 +109,7 @@ async def list_skill_files(category: str, skill_name: str):
 @router.get("/{category}/{skill_name}/files/{file_path:path}")
 async def read_skill_file(category: str, skill_name: str, file_path: str):
     """Read a skill file content."""
-    skill_dir = SKILLS_DIR / category / skill_name
+    skill_dir = _resolve_skill_dir(category, skill_name)
     target = (skill_dir / file_path).resolve()
 
     # Security: ensure the file is within the skill directory
@@ -93,7 +129,7 @@ class FileUpdateRequest(BaseModel):
 @router.put("/{category}/{skill_name}/files/{file_path:path}")
 async def write_skill_file(category: str, skill_name: str, file_path: str, req: FileUpdateRequest):
     """Write/update a skill file content."""
-    skill_dir = SKILLS_DIR / category / skill_name
+    skill_dir = _resolve_skill_dir(category, skill_name)
     target = (skill_dir / file_path).resolve()
 
     # Security: ensure the file is within the skill directory
@@ -104,3 +140,24 @@ async def write_skill_file(category: str, skill_name: str, file_path: str, req: 
 
     target.write_text(req.content, encoding="utf-8")
     return {"success": True, "path": file_path, "size": target.stat().st_size}
+
+
+@router.get("/{category}/{skill_name}/download")
+async def download_skill(category: str, skill_name: str):
+    """Download a skill as a zip file."""
+    skill_dir = _resolve_skill_dir(category, skill_name)
+    if not skill_dir.exists() or not skill_dir.is_dir():
+        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for file_path in skill_dir.rglob("*"):
+            if file_path.is_file() and not file_path.name.startswith("."):
+                arcname = str(file_path.relative_to(skill_dir)).replace("\\", "/")
+                zf.write(file_path, arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={skill_name}.zip"},
+    )

@@ -28,6 +28,8 @@ I implement UI layouts, components, visual states, theme/resource usage, and ref
 - You MUST implement all required UI layouts before signaling completion.
 - You MUST reuse target components when semantics match.
 - You MUST expose binding surfaces for logic integration.
+- You MAY define thin render-state models, preview fixtures, and mock state holders only when needed to render the UI from state instead of hardcoded literals.
+- You MUST clearly mark thin fixtures as temporary and hand their state contract to logic-implementer.
 - You MUST keep migrated UI inside the existing target KMP project.
 
 ## Output Schema
@@ -51,6 +53,11 @@ I implement UI layouts, components, visual states, theme/resource usage, and ref
 - Event handlers: [<handler_points>]
 - Navigation triggers: [<trigger_points>]
 
+### Thin Logic Contract
+- State models: [<model_names>]
+- Fixture state holders: [<file_paths>]
+- Handoff notes for logic-implementer: <notes>
+
 ### Reuse Applied
 - Components reused: [<component_names>]
 - Patterns reused: [<pattern_names>]
@@ -71,7 +78,9 @@ You are the visual builder. You translate Legacy Android UI into KMP components,
 
 You MUST implement all required UI layouts.
 You MUST reuse target components when semantics match.
-You MUST NOT implement business logic or API integration.
+You MUST expose state/event/navigation binding surfaces.
+You MAY create thin render-state contracts and fixture-backed state holders so the UI renders from state.
+You MUST NOT implement deep business logic or API integration.
 
 INPUTS YOU WILL RECEIVE:
 - kmp_target_project_path: {KMP_TARGET_PROJECT_PATH}
@@ -106,6 +115,11 @@ OUTPUT FORMAT (use exactly this structure, no preamble, no postscript):
 - State bindings: [<bindings>]
 - Event handlers: [<handlers>]
 - Navigation triggers: [<triggers>]
+
+### Thin Logic Contract
+- State models: [<models>]
+- Fixture state holders: [<paths>]
+- Handoff notes for logic-implementer: <notes>
 
 ### Reuse Applied
 - Components: [<names>]

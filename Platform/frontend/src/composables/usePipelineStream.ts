@@ -10,6 +10,7 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const nodeStatuses = ref<Record<string, string>>({})
   const nodeDurations = ref<Record<string, number | null>>({})
   const loopRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
+  const migrateValidateRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
   const taskStatus = ref<string | null>(null)
   const processes = ref<ProcessInfo[]>([])
   const directExecutionReady = ref(false)
@@ -40,6 +41,15 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         if (msg.nodes) {
           for (const n of msg.nodes) {
             nodeStatuses.value[n.id] = n.status
+            if (
+              (n.id === 'incremental-migrate' || n.id === 'validate')
+              && (n.current_round || 0) > 0
+            ) {
+              migrateValidateRounds.value[n.id] = {
+                round: n.current_round,
+                max_rounds: n.max_rounds || 3,
+              }
+            }
             if (n.is_loop) {
               for (const sn of n.sub_nodes || []) {
                 nodeStatuses.value[sn.id] = sn.status
@@ -60,6 +70,12 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'task_failed') {
         taskStatus.value = 'failed'
+        // Clear stale in_progress node statuses on failure too
+        for (const id of Object.keys(nodeStatuses.value)) {
+          if (nodeStatuses.value[id] === 'in_progress') {
+            nodeStatuses.value[id] = 'failed'
+          }
+        }
       }
       if (msg.type === 'node_status_changed' && msg.node_id && msg.status) {
         nodeStatuses.value[msg.node_id] = msg.status
@@ -74,23 +90,41 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       if (msg.type === 'loop_round_changed' && msg.node_id) {
         loopRounds.value[msg.node_id] = { round: msg.round || 1, max_rounds: msg.max_rounds || 2 }
       }
+      if (msg.type === 'migrate_validate_round_changed' && msg.node_ids) {
+        for (const nodeId of msg.node_ids) {
+          migrateValidateRounds.value[nodeId] = { round: msg.round || 1, max_rounds: msg.max_rounds || 3 }
+        }
+      }
       if (msg.type === 'task_cancelled') {
         taskStatus.value = 'cancelled'
+        // Clear any stale in_progress node statuses so the UI matches the backend
+        // (backend marks in_progress/pending nodes as failed on cancel)
+        for (const id of Object.keys(nodeStatuses.value)) {
+          if (nodeStatuses.value[id] === 'in_progress' || nodeStatuses.value[id] === 'pending') {
+            nodeStatuses.value[id] = 'failed'
+          }
+        }
       }
       if (msg.type === 'process_update' && msg.pid) {
-        const procInfo: ProcessInfo = {
-          pid: msg.pid,
-          task_id: msg.task_id,
-          agent_type: msg.agent_type || 'unknown',
-          status: (msg.status as ProcessInfo['status']) || 'running',
-          started_at: msg.started_at || new Date().toISOString(),
-        }
-        // Update existing process or add new one
-        const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
-        if (idx >= 0) {
-          processes.value[idx] = procInfo
+        const status = (msg.status as ProcessInfo['status']) || 'running'
+        // Terminal states: remove from list so it disappears immediately,
+        // matching the backend (which del's the entry after broadcasting).
+        if (status === 'terminated' || status === 'killed') {
+          processes.value = processes.value.filter(p => p.pid !== msg.pid)
         } else {
-          processes.value.push(procInfo)
+          const procInfo: ProcessInfo = {
+            pid: msg.pid,
+            task_id: msg.task_id,
+            agent_type: msg.agent_type || 'unknown',
+            status,
+            started_at: msg.started_at || new Date().toISOString(),
+          }
+          const idx = processes.value.findIndex(p => p.pid === procInfo.pid)
+          if (idx >= 0) {
+            processes.value.splice(idx, 1, procInfo)
+          } else {
+            processes.value = [...processes.value, procInfo]
+          }
         }
       }
       if (msg.type === 'direct_execution_ready' && msg.direct_nodes) {
@@ -126,5 +160,5 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
 }

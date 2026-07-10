@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from logger import logger
 from services.debug_service import DebugService
 # TASK-2 (RC-3 修复): 使用带缓存的路径查找函数，避免重复文件操作
-from utils.path_cache import find_case_dir_by_index, find_session_db
+from utils.path_cache import find_case_dir_by_index, find_session_db, find_case_bundle_name_by_index
 from constants import DASHBOARD_DIR, PROJECT_DIR
 
 
@@ -37,122 +37,125 @@ def _read_jsonl_items(jsonl_path: Path) -> list[dict]:
 def register_debug_routes(app: FastAPI, debug_service: DebugService, plans_store: dict, tasks_store: dict):
     """
     注册调试相关路由
-    
+
     Args:
         app: FastAPI 应用实例
         debug_service: 调试服务实例
         plans_store: 计划数据存储字典
         tasks_store: 任务数据存储字典
     """
-    
+
     # ============================================================================
     # 批量用例调试路由
     # ============================================================================
-    
+
     @app.get("/api/tasks/{task_id}/cases/{exec_index}/debug/session")
     async def check_task_case_debug_session(task_id: str, exec_index: int):
         """检查任务用例调试会话"""
         logger.info(f"API: 检查任务用例调试会话 - 任务：{task_id}，索引：{exec_index}")
-        
+
         if task_id not in tasks_store:
             raise HTTPException(status_code=404, detail="Task not found")
-        
+
         task_dir = tasks_store[task_id].get("task_dir")
         if not task_dir:
             return {"has_session": False, "active": False}
-        
+
         # TASK-2: 使用缓存版本，避免重复文件操作
         case_dir = find_case_dir_by_index(task_dir, exec_index)
         if not case_dir:
             return {"has_session": False, "active": False}
-        
+
         import debug_session
-        
+
         session_key = f"{task_id}_{exec_index}"
         return {
             "has_session": debug_session.has_session_file(case_dir),
             "active": debug_session.get_debug_session(session_key) is not None,
         }
-    
+
     @app.post("/api/tasks/{task_id}/cases/{exec_index}/debug/start")
     async def start_task_case_debug(task_id: str, exec_index: int):
         """启动任务用例调试"""
         logger.info(f"API: 启动任务用例调试 - 任务：{task_id}，索引：{exec_index}")
-        
+
         if task_id not in tasks_store:
             raise HTTPException(status_code=404, detail="Task not found")
-        
+
         task_dir = tasks_store[task_id].get("task_dir")
         if not task_dir:
             raise HTTPException(status_code=400, detail="No task directory")
-        
+
         # TASK-2: 使用缓存版本
         case_dir = find_case_dir_by_index(task_dir, exec_index)
         if not case_dir:
             raise HTTPException(status_code=400, detail="No case directory")
-        
+
         import debug_session
-        
+
         session_key = f"{task_id}_{exec_index}"
-        
+
         if debug_session.get_debug_session(session_key):
             return {"status": "already_active"}
-        
+
+        # 查询被测应用包名：reset() 时仅终止该应用，避免清理所有后台应用
+        app_package = find_case_bundle_name_by_index(task_dir, exec_index)
+
         try:
-            await debug_session.start_debug_session(session_key, case_dir)
+            await debug_session.start_debug_session(session_key, case_dir, app_package=app_package)
             return {"status": "started"}
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:
             logger.exception(f"API: 调试启动失败 - {e}")
             raise HTTPException(status_code=500, detail=str(e))
-    
+
     @app.get("/api/tasks/{task_id}/cases/{exec_index}/debug/history")
     async def get_task_case_debug_history(task_id: str, exec_index: int):
         """获取任务用例调试历史"""
         logger.info(f"API: 获取任务用例调试历史 - 任务：{task_id}，索引：{exec_index}")
-        
+
         if task_id not in tasks_store:
             raise HTTPException(status_code=404, detail="Task not found")
-        
+
         import debug_session
-        
+
         session_key = f"{task_id}_{exec_index}"
         history = await debug_session.get_history(session_key)
         return {"history": history}
-    
+
     @app.post("/api/tasks/{task_id}/cases/{exec_index}/debug/chat")
     async def task_case_debug_chat(task_id: str, exec_index: int, body: dict):
         """任务用例调试聊天"""
         logger.info(f"API: 任务用例调试聊天 - 任务：{task_id}，索引：{exec_index}")
-        
+
         if task_id not in tasks_store:
             raise HTTPException(status_code=404, detail="Task not found")
-        
+
         message = body.get("message", "")
         if not message:
             raise HTTPException(status_code=400, detail="Missing message")
-        
+
         import debug_session
-        
+
         session_key = f"{task_id}_{exec_index}"
-        
+
         return StreamingResponse(
             debug_session.chat_stream(session_key, message),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    
+
     @app.post("/api/tasks/{task_id}/cases/{exec_index}/debug/stop")
     async def stop_task_case_debug(task_id: str, exec_index: int):
         """停止任务用例调试"""
         logger.info(f"API: 停止任务用例调试 - 任务：{task_id}，索引：{exec_index}")
-        
+
         if task_id not in tasks_store:
             raise HTTPException(status_code=404, detail="Task not found")
-        
+
         import debug_session
-        
+
         session_key = f"{task_id}_{exec_index}"
         await debug_session.stop_debug_session(session_key)
         return {"status": "stopped"}

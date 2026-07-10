@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import yaml
 from pathlib import Path
 from models.models import Scenario, Pipeline, PipelineNode
@@ -7,7 +8,7 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 
 class ScenarioService:
-    _scenarios: dict[str, Scenario] = {}
+    _scenarios: Dict[str, Scenario] = {}
     _loaded: bool = False
 
     def load(self):
@@ -28,12 +29,24 @@ class ScenarioService:
             self._scenarios[scenario.id] = scenario
         self._loaded = True
 
-    def list_scenarios(self) -> list[Scenario]:
+    def list_groups(self) -> List[dict]:
+        """Return distinct groups with their scenarios."""
+        if not self._loaded:
+            self.load()
+        groups: Dict[str, dict] = {}
+        for s in self._scenarios.values():
+            g = s.group or s.category
+            if g not in groups:
+                groups[g] = {"group": g, "category": s.category, "scenarios": []}
+            groups[g]["scenarios"].append(s)
+        return list(groups.values())
+
+    def list_scenarios(self) -> List[Scenario]:
         if not self._loaded:
             self.load()
         return list(self._scenarios.values())
 
-    def get_scenario(self, scenario_id: str) -> Scenario | None:
+    def get_scenario(self, scenario_id: str) -> Optional[Scenario]:
         if not self._loaded:
             self.load()
         return self._scenarios.get(scenario_id)

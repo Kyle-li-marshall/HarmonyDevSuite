@@ -1,15 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
-import { ElSelect, ElOption, ElTag, ElEmpty } from 'element-plus'
+import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import { ElSelect, ElOption, ElTag, ElButton } from 'element-plus'
 import { getDevices, createScreencastWsUrl, type DeviceInfo } from '../api'
-
-const props = defineProps<{ expanded: boolean }>()
-const emit = defineEmits<{ (e: 'update:expanded', val: boolean): void }>()
-
-const expandedRef = computed({
-  get: () => props.expanded,
-  set: (v) => emit('update:expanded', v)
-})
 
 const devices = ref<DeviceInfo[]>([])
 const loading = ref(false)
@@ -23,20 +15,31 @@ const activeLayer = ref<'A' | 'B'>('A')
 const hasFrame = ref(false)
 const wsConnected = ref(false)
 const wsError = ref('')
+const wsStatus = ref('')
 const displayFps = ref(0)
 let ws: WebSocket | null = null
+let wsDeviceSn: string | null = null
 let currentBitmap: ImageBitmap | null = null
 let fpsFrameCount = 0
 let fpsStartTime = 0
 
-async function fetchDevices() {
-  loading.value = true
+let pendingBlob: Blob | null = null
+let rendering = false
+let rafId: number | null = null
+let refreshTimer: number | null = null
+
+async function fetchDevices(showLoading = true) {
+  if (showLoading) loading.value = true
   try {
     const res = await getDevices()
     devices.value = res.data.devices
     hdcAvailable.value = res.data.hdc_available
     hdcDetail.value = res.data.hdc_detail || ''
-    if (devices.value.length > 0 && !selectedDevice.value) {
+    const selectedExists = !!selectedDevice.value && devices.value.some((device) => device.device_sn === selectedDevice.value)
+    if (selectedDevice.value && !selectedExists) {
+      disconnectWs('设备已断开，请重新连接后点击重连')
+    }
+    if (devices.value.length > 0 && (!selectedDevice.value || !selectedExists)) {
       const first = devices.value[0]
       selectedDevice.value = first.device_sn
       nextTick(() => connectWs(first.device_sn))
@@ -44,7 +47,15 @@ async function fetchDevices() {
   } catch (e) {
     console.error(e)
   } finally {
-    loading.value = false
+    if (showLoading) loading.value = false
+  }
+}
+
+function clearCanvases() {
+  for (const canvas of [canvasARef.value, canvasBRef.value]) {
+    if (!canvas) continue
+    const ctx = canvas.getContext('2d')
+    ctx?.clearRect(0, 0, canvas.width, canvas.height)
   }
 }
 
@@ -63,6 +74,56 @@ function drawBitmapToLayer(bitmap: ImageBitmap, layer: 'A' | 'B') {
   }
 }
 
+async function renderFrame() {
+  const blob = pendingBlob
+  pendingBlob = null
+  if (!blob) {
+    rendering = false
+    return
+  }
+
+  try {
+    if (currentBitmap) {
+      currentBitmap.close()
+      currentBitmap = null
+    }
+    const bitmap = await createImageBitmap(blob)
+    currentBitmap = bitmap
+
+    const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
+    drawBitmapToLayer(bitmap, nextLayer)
+    activeLayer.value = nextLayer
+    if (!hasFrame.value) hasFrame.value = true
+    updateFps()
+  } catch {
+    try {
+      const url = URL.createObjectURL(blob)
+      const img = new Image()
+      img.onload = () => {
+        const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
+        const canvas = nextLayer === 'A' ? canvasARef.value : canvasBRef.value
+        if (canvas) {
+          canvas.width = img.naturalWidth
+          canvas.height = img.naturalHeight
+          const ctx = canvas.getContext('2d')
+          ctx?.drawImage(img, 0, 0)
+          activeLayer.value = nextLayer
+          if (!hasFrame.value) hasFrame.value = true
+          updateFps()
+        }
+        URL.revokeObjectURL(url)
+      }
+      img.src = url
+    } catch { }
+  }
+
+  if (pendingBlob) {
+    rafId = requestAnimationFrame(renderFrame)
+  } else {
+    rendering = false
+  }
+}
+
 function updateFps() {
   fpsFrameCount++
   const now = performance.now()
@@ -76,60 +137,37 @@ function updateFps() {
 }
 
 function connectWs(deviceSn: string) {
+  if (ws && wsDeviceSn === deviceSn && ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) {
+    return
+  }
   disconnectWs()
   wsError.value = ''
+  wsStatus.value = ''
   hasFrame.value = false
   wsConnected.value = false
   activeLayer.value = 'A'
   fpsFrameCount = 0
   fpsStartTime = 0
   displayFps.value = 0
+  pendingBlob = null
+  rendering = false
+  clearCanvases()
 
   const url = createScreencastWsUrl(deviceSn)
   ws = new WebSocket(url)
+  wsDeviceSn = deviceSn
   ws.binaryType = 'blob'
 
   ws.onopen = () => {
     wsConnected.value = true
   }
 
-  ws.onmessage = async (event) => {
+  ws.onmessage = (event) => {
     if (event.data instanceof Blob) {
-      try {
-        if (currentBitmap) {
-          currentBitmap.close()
-          currentBitmap = null
-        }
-        const bitmap = await createImageBitmap(event.data)
-        currentBitmap = bitmap
-
-        const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
-        drawBitmapToLayer(bitmap, nextLayer)
-        activeLayer.value = nextLayer
-        hasFrame.value = true
-        wsError.value = ''
-        updateFps()
-      } catch {
-        try {
-          const url = URL.createObjectURL(event.data)
-          const img = new Image()
-          img.onload = () => {
-            const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
-            const canvas = nextLayer === 'A' ? canvasARef.value : canvasBRef.value
-            if (canvas) {
-              canvas.width = img.naturalWidth
-              canvas.height = img.naturalHeight
-              const ctx = canvas.getContext('2d')
-              ctx?.drawImage(img, 0, 0)
-              activeLayer.value = nextLayer
-              hasFrame.value = true
-              updateFps()
-            }
-            URL.revokeObjectURL(url)
-          }
-          img.src = url
-          wsError.value = ''
-        } catch { }
+      pendingBlob = event.data
+      if (!rendering) {
+        rendering = true
+        rafId = requestAnimationFrame(renderFrame)
       }
     } else if (typeof event.data === 'string') {
       try {
@@ -138,7 +176,12 @@ function connectWs(deviceSn: string) {
           wsError.value = msg.message
         } else if (msg.type === 'fatal_error') {
           wsError.value = msg.message
-          disconnectWs()
+          disconnectWs(msg.message)
+        } else if (msg.type === 'device_disconnected') {
+          disconnectWs(msg.message || '设备已断开，请重新连接后点击重连')
+          fetchDevices(false)
+        } else if (msg.type === 'status') {
+          wsStatus.value = msg.message
         }
       } catch { }
     }
@@ -151,20 +194,34 @@ function connectWs(deviceSn: string) {
 
   ws.onclose = () => {
     wsConnected.value = false
+    if (wsDeviceSn === deviceSn && !wsError.value) {
+      wsStatus.value = hasFrame.value ? '连接已断开' : wsStatus.value
+    }
   }
 }
 
-function disconnectWs() {
+function disconnectWs(message = '') {
   if (ws) {
     ws.close()
     ws = null
   }
+  wsDeviceSn = null
   wsConnected.value = false
+  wsStatus.value = ''
+  if (message) wsError.value = message
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+  rendering = false
+  pendingBlob = null
   if (currentBitmap) {
     currentBitmap.close()
     currentBitmap = null
   }
   hasFrame.value = false
+  displayFps.value = 0
+  clearCanvases()
 }
 
 function onDeviceChange(sn: string) {
@@ -176,39 +233,54 @@ function onDeviceChange(sn: string) {
   }
 }
 
+async function reconnect() {
+  const sn = selectedDevice.value
+  disconnectWs()
+  await fetchDevices(true)
+  const target = sn && devices.value.some((device) => device.device_sn === sn) ? sn : devices.value[0]?.device_sn
+  if (target) {
+    selectedDevice.value = target
+    nextTick(() => connectWs(target))
+  } else {
+    wsError.value = '未检测到设备'
+  }
+}
+
 function displayModel(model: string | undefined, fallback: string): string {
   if (!model || model.includes('inaccessible') || model.includes('not found')) return fallback
   return model
 }
 
-watch(expandedRef, (val) => {
-  if (val) {
-    if (devices.value.length === 0 && !loading.value) {
-      fetchDevices()
-    } else if (selectedDevice.value && !wsConnected.value) {
-      nextTick(() => connectWs(selectedDevice.value!))
-    }
-  } else {
-    disconnectWs()
+watch(selectedDevice, (sn) => {
+  if (sn && !wsConnected.value && wsDeviceSn !== sn) {
+    nextTick(() => connectWs(sn))
   }
-}, { immediate: true })
+})
+
+// Fetch devices on mount
+fetchDevices(true)
+refreshTimer = window.setInterval(() => {
+  fetchDevices(false)
+}, 3000)
 
 onBeforeUnmount(() => {
   disconnectWs()
+  if (refreshTimer !== null) {
+    window.clearInterval(refreshTimer)
+    refreshTimer = null
+  }
 })
 </script>
 
 <template>
-  <div class="screencast-panel" :class="{ collapsed: !expandedRef }">
-    <div class="panel-header" @click="expandedRef = !expandedRef">
+  <div class="screencast-panel">
+    <div class="panel-header">
       <span class="panel-title">
         <span class="panel-icon">📱</span>
         远程真机投屏
       </span>
-      <span class="expand-icon">{{ expandedRef ? '▾' : '▸' }}</span>
     </div>
-
-    <div v-if="expandedRef" class="panel-body">
+    <div class="panel-body">
       <div v-if="loading" class="panel-loading">
         <span class="text-xs text-gray-500">正在检测设备...</span>
       </div>
@@ -219,6 +291,7 @@ onBeforeUnmount(() => {
       <div v-else-if="devices.length === 0" class="panel-empty">
         <p class="empty-text">未检测到设备</p>
         <p class="empty-sub">请确保鸿蒙手机已连接</p>
+        <el-button size="small" class="reconnect-btn" @click="reconnect">检查设备</el-button>
       </div>
       <div v-else class="screencast-content">
         <div class="device-selector">
@@ -242,6 +315,7 @@ onBeforeUnmount(() => {
           <el-tag v-if="selectedDevice" :type="wsConnected ? 'success' : 'danger'" size="small" effect="plain">
             {{ wsConnected ? '已连接' : '未连接' }}
           </el-tag>
+          <el-button size="small" class="reconnect-btn" @click="reconnect">重连</el-button>
         </div>
 
         <div v-if="selectedDevice" class="screencast-viewport">
@@ -254,7 +328,10 @@ onBeforeUnmount(() => {
             :class="['screencast-canvas', activeLayer === 'B' ? 'layer-active' : 'layer-hidden']"
           />
           <div v-if="!hasFrame" class="screencast-placeholder">
-            <span class="placeholder-text">{{ wsError || (wsConnected ? '初始化中...' : '正在连接...') }}</span>
+            <div class="placeholder-content">
+              <span class="placeholder-text">{{ wsError || wsStatus || (wsConnected ? '初始化中...' : '正在连接...') }}</span>
+              <el-button v-if="wsError" size="small" class="placeholder-action" @click="reconnect">重连</el-button>
+            </div>
           </div>
           <div v-if="hasFrame && displayFps > 0" class="fps-badge">{{ displayFps }} FPS</div>
         </div>
@@ -269,34 +346,21 @@ onBeforeUnmount(() => {
 <style scoped>
 .screencast-panel {
   background: var(--bg-card, #fff);
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
   display: flex;
   flex-direction: column;
   min-height: 0;
-}
-
-.screencast-panel.collapsed {
-  flex-shrink: 0;
-}
-
-.screencast-panel:not(.collapsed) {
+  overflow: hidden;
   flex: 1;
 }
 
 .panel-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 8px 12px;
-  cursor: pointer;
   user-select: none;
-  transition: background 0.15s;
   background: var(--bg-page, #f9fafb);
   border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-}
-
-.panel-header:hover {
-  background: rgba(79, 110, 255, 0.04);
+  flex-shrink: 0;
 }
 
 .panel-title {
@@ -310,11 +374,6 @@ onBeforeUnmount(() => {
 
 .panel-icon {
   font-size: 14px;
-}
-
-.expand-icon {
-  font-size: 11px;
-  color: var(--text-muted, #9ca3af);
 }
 
 .panel-body {
@@ -353,6 +412,14 @@ onBeforeUnmount(() => {
   color: var(--text-muted, #9ca3af);
 }
 
+.reconnect-btn {
+  flex-shrink: 0;
+}
+
+.panel-empty .reconnect-btn {
+  margin-top: 8px;
+}
+
 .screencast-content {
   display: flex;
   flex-direction: column;
@@ -376,7 +443,7 @@ onBeforeUnmount(() => {
   background: #1e1e2e;
   border-radius: 6px;
   overflow: hidden;
-  min-height: 280px;
+  min-height: 180px;
   flex: 1;
   display: flex;
   align-items: center;
@@ -410,11 +477,24 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: #1e1e2e;
+  z-index: 4;
+}
+
+.placeholder-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
 .placeholder-text {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.4);
+}
+
+.placeholder-action {
+  opacity: 0.9;
 }
 
 .fps-badge {

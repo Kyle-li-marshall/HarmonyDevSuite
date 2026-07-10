@@ -1,0 +1,197 @@
+{
+  "id": "task-3bf016ae",
+  "scenario_id": "android-to-kmp-e2e",
+  "scenario_name": "安卓逻辑 → KMP(包含功能E2E测试)",
+  "status": "failed",
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "analyze",
+        "name": "需求分析",
+        "skill": "android-project-analyst-team",
+        "subagent_type": null,
+        "description": "7角色并行分析Android项目",
+        "execution_mode": null,
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": "2026-06-18T19:52:14.926060",
+        "ended_at": "2026-06-18T19:52:59.151317",
+        "duration_seconds": 44.225257,
+        "stdout_lines": [
+          "[19:52:14] ═══ E2E PIPELINE START ═══",
+          "[19:52:14] Agent: opencode",
+          "[19:52:14] Agent path: C:\\Users\\14686\\AppData\\Roaming\\npm\\opencode.CMD",
+          "[19:52:14] Android: E:\\code\\kmp-migration\\demoPJ\\GoodWeather-master",
+          "[19:52:14] Target: E:\\code\\kmp-migration\\demoPJ\\kmpshell2",
+          "[19:52:14] Setting up skills in target project...",
+          "[19:52:58] ✓ 0 skills set up (.opencode/skills/ + .claude/commands/ + .claude/skills/ + CLAUDE.md)",
+          "[19:52:58] E2E prompt built (3009 chars, 72 lines)",
+          "",
+          "[19:52:59] Launching opencode (sync mode)...",
+          "[19:52:59] Prompt: 3009 chars, Model: openai-compatible/glm-5.1",
+          "",
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      },
+      {
+        "id": "migrate",
+        "name": "方案设计 & 迁移实现",
+        "skill": "android-to-kmp-migrator-team",
+        "subagent_type": null,
+        "description": "10角色流水线迁移实现",
+        "execution_mode": null,
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:52:59.152383",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      },
+      {
+        "id": "validate",
+        "name": "测试执行 & 验证",
+        "skill": "kmp-test-validator-team",
+        "subagent_type": null,
+        "description": "9角色验证管道",
+        "execution_mode": null,
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:52:59.153337",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-case-gen",
+        "name": "E2E用例生成",
+        "skill": null,
+        "subagent_type": null,
+        "description": "源码分析 → 测试用例设计",
+        "execution_mode": null,
+        "is_loop": true,
+        "max_rounds": 1,
+        "sub_nodes": [
+          {
+            "id": "e2e-source-analysis",
+            "name": "源码分析",
+            "skill": "android-source-analysis",
+            "subagent_type": null,
+            "description": "从 Android 源码推导功能树骨架",
+            "execution_mode": null,
+            "is_loop": false,
+            "max_rounds": 1,
+            "sub_nodes": [],
+            "status": "failed",
+            "started_at": null,
+            "ended_at": "2026-06-18T19:52:59.154298",
+            "duration_seconds": null,
+            "stdout_lines": [
+              "[ERROR] Task failed: name 'tempfile' is not defined"
+            ],
+            "error_message": "name 'tempfile' is not defined",
+            "current_round": 0
+          },
+          {
+            "id": "e2e-testcase-design",
+            "name": "测试用例设计",
+            "skill": "testcase-gen",
+            "subagent_type": null,
+            "description": "从功能清单生成测试意图",
+            "execution_mode": null,
+            "is_loop": false,
+            "max_rounds": 1,
+            "sub_nodes": [],
+            "status": "failed",
+            "started_at": null,
+            "ended_at": "2026-06-18T19:52:59.155199",
+            "duration_seconds": null,
+            "stdout_lines": [
+              "[ERROR] Task failed: name 'tempfile' is not defined"
+            ],
+            "error_message": "name 'tempfile' is not defined",
+            "current_round": 0
+          }
+        ],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:52:59.157866",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-case-run",
+        "name": "E2E用例执行",
+        "skill": null,
+        "subagent_type": "AutoTestAgent",
+        "description": "在目标设备上执行功能E2E集成测试",
+        "execution_mode": null,
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:52:59.156071",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      },
+      {
+        "id": "e2e-report",
+        "name": "E2E测试报告",
+        "skill": null,
+        "subagent_type": null,
+        "description": "汇总E2E测试结果，生成报告",
+        "execution_mode": null,
+        "is_loop": false,
+        "max_rounds": 1,
+        "sub_nodes": [],
+        "status": "failed",
+        "started_at": null,
+        "ended_at": "2026-06-18T19:52:59.156959",
+        "duration_seconds": null,
+        "stdout_lines": [
+          "[ERROR] Task failed: name 'tempfile' is not defined"
+        ],
+        "error_message": "name 'tempfile' is not defined",
+        "current_round": 0
+      }
+    ],
+    "custom": false,
+    "available_skills": [],
+    "available_subagents": []
+  },
+  "android_project_path": "E:\\code\\kmp-migration\\demoPJ\\GoodWeather-master",
+  "target_project_path": "E:\\code\\kmp-migration\\demoPJ\\kmpshell2",
+  "assets_output_path": null,
+  "max_rounds_review": 2,
+  "max_rounds_test": 2,
+  "skip_test": false,
+  "coding_agent_type": "opencode",
+  "custom_prompt": null,
+  "created_at": "2026-06-18T19:52:14.811982",
+  "started_at": "2026-06-18T19:52:14.815950",
+  "ended_at": "2026-06-18T19:52:59.157873"
+}

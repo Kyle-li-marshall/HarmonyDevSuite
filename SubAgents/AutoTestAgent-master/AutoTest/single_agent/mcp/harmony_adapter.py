@@ -20,8 +20,10 @@ import asyncio
 import base64
 import io
 import os
+import shutil
 import subprocess
 import sys
+from typing import Optional
 
 import httpx
 from mcp.shared.exceptions import McpError
@@ -163,7 +165,7 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
         流程：
         1. 构建环境变量（HDC参数 + MCP参数）
         2. 使用subprocess.Popen启动进程（cwd=项目根目录）
-        3. 等待服务就绪（最多10秒）
+        3. 等待服务就绪（最多60秒）
         
         Returns:
             MCP服务URL
@@ -213,17 +215,21 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
             self._close_log_file()
             raise RuntimeError(f"hypium_mcp启动失败: {e}")
         
-        # 步骤3：等待服务就绪（最多10秒）
+        # 步骤3：等待服务就绪
         server_url = self.get_default_server_url()
-        for attempt in range(10):
+        last_status = "not_running"
+        timeout_seconds = int(os.environ.get("HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS", "60"))
+        for attempt in range(timeout_seconds):
             await asyncio.sleep(1)
-            result, _ = await self.check_service_health(server_url)
+            result, last_status = await self.check_service_health(server_url)
             if result:
                 logger.info(f"[harmony] hypium_mcp服务就绪（{attempt + 1}秒）")
                 return server_url
+            if (attempt + 1) % 10 == 0:
+                logger.info(f"[harmony] 等待hypium_mcp服务启动中（{attempt + 1}/{timeout_seconds}秒，status={last_status}）")
         
         # 超时失败
-        raise RuntimeError(f"hypium_mcp服务启动超时（10秒），请检查端口{self.MCP_SERVICE_PORT}是否被占用")
+        raise RuntimeError(f"hypium_mcp服务启动超时（{timeout_seconds}秒，last_status={last_status}），请检查端口{self.MCP_SERVICE_PORT}是否被占用")
     
     async def get_screenshot(self) -> Screenshot:
         """获取屏幕截图
@@ -334,43 +340,95 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
             except:
                 pass
     
-    async def reset(self) -> None:
-        """重置应用状态（清理所有后台应用）
-        
-        HarmonyOS 的清理流程：
-        1. 先返回桌面（go_home）
-        2. 清理所有后台应用（stop_all_app）
-        
-        注意：stop_all_app 操作可能需要较长时间（打开最近任务界面并点击清理按钮），
-        MCP 服务端默认超时为5秒，超时不代表失败，操作可能已完成。
-        
+    async def reset(self, app_package: Optional[str] = None) -> None:
+        """重置应用状态（执行测试前清理）
+
+        传入 app_package 时仅终止被测应用，不影响其他后台应用；
+        为 None 时回退到默认清理逻辑（clear_recent_task 清空最近任务）。
+
+        Args:
+            app_package: 被测应用 bundle_name。传入时通过
+                `hdc shell aa force-stop {app_package}` 仅终止该应用。
+
         Raises:
             RuntimeError: MCPServer未初始化
         """
         if self._mcp_server is None:
             raise RuntimeError("MCPServer未初始化，请先调用async with adapter")
-        
+
+        if app_package:
+            logger.info(f"[harmony] 重置应用状态（仅终止被测应用 {app_package}）...")
+            try:
+                # 步骤1：返回桌面（避免停留在被测应用内导致 force-stop 误判）
+                logger.debug(f"[harmony] 返回桌面...")
+                await self.call_mcp_tool(self.GO_HOME)
+                # 步骤2：仅终止被测应用（hdc aa force-stop，不影响其他后台应用）
+                await asyncio.to_thread(self._force_stop_app, app_package)
+            except Exception as e:
+                logger.warning(f"[harmony] 终止被测应用失败：{e}")
+            return
+
         logger.info(f"[harmony] 重置应用状态（清理所有后台应用）...")
-        
+
         try:
             # 步骤1：返回桌面
             logger.debug(f"[harmony] 返回桌面...")
             await self.call_mcp_tool(self.GO_HOME)
-            
+
             # 步骤2：清理所有后台应用
             logger.debug(f"[harmony] 清理后台应用...")
             result = await self.call_mcp_tool(self.STOP_ALL_APP, timeout=15.0)
-            
+
             if result.content and len(result.content) > 0:
                 content = result.content[0]
                 if hasattr(content, 'text'):
                     logger.info(f"[harmony] {content.text}")
-        
+
         except (asyncio.TimeoutError, McpError) as e:
             # MCP 超时（5秒）不代表失败，操作可能已完成
             logger.warning(f"[harmony] 重置超时，但操作可能已完成: {str(e)[:100]}")
-        
+
         except Exception as e:
             logger.warning(f"[harmony] 重置失败：{e}")
 
+    @staticmethod
+    def _find_hdc_path() -> str:
+        """定位 hdc 可执行文件路径（与 single_agent.agent._find_hdc_path 保持一致）"""
+        env_path = os.environ.get("HDC_PATH")
+        if env_path and os.path.isfile(env_path):
+            return env_path
+        path_candidate = shutil.which("hdc")
+        if path_candidate and os.path.isfile(path_candidate):
+            return path_candidate
+        default_path = "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
+        if os.path.isfile(default_path):
+            return default_path
+        return ""
 
+    def _force_stop_app(self, bundle_name: str) -> None:
+        """通过 hdc aa force-stop 仅终止指定被测应用
+
+        与 batch_execute_cases.py 的清理方式一致，但显式指定设备序列号，
+        确保多设备场景下命中正确设备。
+        """
+        hdc_path = self._find_hdc_path()
+        if not hdc_path:
+            logger.warning(f"[harmony] 未找到 hdc，跳过 force-stop {bundle_name}")
+            return
+
+        cmd = [hdc_path]
+        if self._device_sn:
+            cmd.extend(["-t", self._device_sn])
+        cmd.extend(["shell", "aa", "force-stop", bundle_name])
+
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            output = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+            if result.returncode == 0:
+                logger.info(f"[harmony] 已终止被测应用 {bundle_name}{(' - ' + output) if output else ''}")
+            else:
+                logger.warning(f"[harmony] force-stop {bundle_name} 失败 returncode={result.returncode} output={output}")
+        except subprocess.TimeoutExpired:
+            logger.warning(f"[harmony] force-stop {bundle_name} 超时")
+        except Exception as e:
+            logger.warning(f"[harmony] force-stop {bundle_name} 异常：{e}")

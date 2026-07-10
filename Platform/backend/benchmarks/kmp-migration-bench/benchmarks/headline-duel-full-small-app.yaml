@@ -1,0 +1,69 @@
+id: headline-duel-full-small-app
+version: 1
+status: active
+layer: L1_SMALL_APP
+source:
+  repo: https://github.com/GemmaLaraSavill/headline-duel
+  default_branch: main
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/GemmaLaraSavill/headline-duel-kmp
+  default_branch: main
+  pin_policy: pin_before_run
+scope:
+  type: project
+  name: full_small_app
+  description: Migrate the full small Android app to a KMP/CMP Android+iOS app.
+  in_scope:
+    - Main Compose UI and game flow
+    - Headline category selection
+    - Hugging Face Space API client behavior
+    - Result comparison and score feedback
+    - Ktor and Koin migration into shared code
+    - Android and iOS app entry points
+  out_of_scope:
+    - Model training pipeline
+    - Hugging Face Space deployment
+    - New product features beyond source behavior
+  entry_points:
+    - app module main Activity
+    - headline duel Compose root
+    - API client for classifier inference
+  reference_paths:
+    - composeApp
+    - iosApp
+targets:
+  android: optional
+  ios: optional
+  desktop: not_applicable
+  web: not_applicable
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew :app:assembleDebug
+  source_tests: ./gradlew test
+  target_build_android: ./gradlew :composeApp:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew :composeApp:compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 10
+    dependency_migration: 10
+    api_and_logic_parity: 20
+    ui_parity: 25
+    reference_alignment: 10
+    code_quality: 5
+  evidence:
+    - ohosArm64 build logs; Android/iOS logs are optional reference signals
+    - Screenshots for initial, selected answer, loading, and result states
+    - Ktor mock tests for classifier success and failure
+    - Source-to-target mapping for UI, API, and DI layers
+hard_gates:
+  - required_targets_compile
+  - commonMain_contains_shared_ui_and_logic
+  - no_fake_classifier_results_for_in_scope_flow
+  - visual_evidence_for_ui_states
+known_risks:
+  - Live external API should be mocked for deterministic tests.

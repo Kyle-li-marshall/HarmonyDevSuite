@@ -32,22 +32,26 @@ ArkUI 是声明式 UI 框架，核心范式为 **UI = f(State)**——界面是�
 
 ## 按需加载参考文件
 
-| 场景 | 能力领域 | 参考文件 | 内容 |
-|------|---------|---------|------|
-| build() 报错或需要写法示例 | 组件基础 | `references/build-rules.md` | 禁止项速查 + Repeat/ForEach/if/@Builder 关键写法 |
-| 装饰器使用、V1/V2 对照、决策树、迁移、@Monitor/@Once/@Event | 状态管理 | `references/component-decorator.md` | V1/V2对照表、选择决策树、初始化规则、混用边界、V2限制速查 |
-| 渲染控制、@Computed 规则、!! 双向绑定、!!组件兼容性、生码模板 | 渲染控制 | `references/rendering-practice.md` | 渲染语法 + !!兼容性表 + V1/V2 生码完整模板 |
-| 查询组件能力概览、构造器签名陷阱、属性不存在、枚举值易错 | 组件基础 | `references/component-reference.md` | 组件选择决策 + 构造器陷阱 + 属性不存在速查 + 枚举值易错表 |
-| 布局选择或样式属性 | 布局与样式 | `references/styles-layout.md` | 布局决策树 + 通用属性 + @Styles/@Extend |
-| ArkTS 编译禁止项或 TS→ArkTS 行为差异 | 语言约束 | `references/arkts-language.md` | 行为差异 + Sendable 约束 |
-| 性能/稳定性防坑、列表性能、组件复用 | 性能与安全 | `references/stability-performance.md` | 空指针/循环/资源释放/列表性能/资源引用 |
-| 全局状态、持久化、V1/V2桥接、状态分层 | 状态管理 | `references/state-management.md` | AppStorageV2/PersistenceV2/LocalStorage/V1迁移/混用桥接 |
-| 导航路由、NavPathStack、路由表配置、param ArkTS约束 | 导航路由 | `references/navigation-routing.md` | Navigation操作速查、路由表、跨包导航、Tabs、param对象字面量约束 |
-| MVVM架构、目录结构、ViewModel模式 | 架构模式 | `references/mvvm-architecture.md` | 目录规范、Model/View/ViewModel模板、命名约定 |
-| 生命周期事件（UIAbility/页面/组件/NavDestination） | 生命周期 | `references/lifecycle-events.md` | 三层生命周期对照、V2装饰器、组件冻结 |
-| 并发编程（TaskPool/Worker/Sendable） | 并发 | `references/concurrency-patterns.md` | TaskPool vs Worker决策、@Concurrent规则、@Sendable |
+> **两级路由策略**:本表只列领域入口。component-catalog/ 和 behavior/ 有各自的 `_index.md` 提供详细文件导航。
 
-> **规则**：遇到上述场景时，Read 对应的参考文件获取详细信息。简单场景下本文件中的精炼规则清单已足够。
+| 场景 | 参考文件 |
+|------|---------|
+| build() 报错或需要写法示例 | `references/build-rules.md` |
+| 装饰器使用、V1/V2 对照、决策树 | `references/component-decorator.md` |
+| 渲染控制、@Computed、!! 双向绑定、生码模板 | `references/rendering-practice.md` |
+| 布局选择或样式属性 | `references/styles-layout.md` |
+| ArkTS 编译禁止项或 TS→ArkTS 行为差异 | `references/arkts-language.md` |
+| 性能/稳定性/列表性能/资源泄漏 | `references/stability-performance.md` |
+| 全局状态、持久化、V1/V2桥接 | `references/state-management.md` |
+| 导航路由、NavPathStack、路由表 | `references/navigation-routing.md` |
+| MVVM架构、目录结构 | `references/mvvm-architecture.md` |
+| 生命周期事件 | `references/lifecycle-events.md` |
+| 并发编程(TaskPool/Worker/Sendable) | `references/concurrency-patterns.md` |
+| 生码前自检/高频坑/ArkTS禁止项/效果速查 | `references/quick-reference.md` |
+| **写组件属性前查属性/枚举/默认值/组件选择/子节点约束/构造器陷阱** | `references/component-catalog/_index.md` → 导航到 overview/enums/layout/basic |
+| **涉及滚动/焦点/手势/溢出/渲染/动画/状态等行为效果** | `references/behavior/_index.md` → 导航到具体行为卡 |
+
+> **强制规则**：写任何组件的属性前，如果不确定属性名、枚举值或默认行为，**必须先 Read `references/component-catalog/_index.md`** 导航到对应卡片，不得凭记忆编写。涉及行为效果(滚动/焦点/手势等)时，**先 Read `references/behavior/_index.md`** 导航到对应行为卡。
 
 ---
 
@@ -57,11 +61,12 @@ ArkUI 声明式 UI 的生码核心流程：**确定版本 → 选择数据流方
 
 生成或修改 ArkUI 代码时，按以下步骤顺序执行：
 
+0. **组件属性查表**（强制）→ 写组件属性前，Read `references/component-catalog/` 对应卡片确认属性名、枚举值、默认值；不确定的枚举值查 `enums.md`。涉及滚动/焦点/手势的场景，Read `references/behavior/` 对应卡片了解写法→效果因果
 1. **版本判断**（Part V）→ V2 是新代码默认选择，状态管理更简洁；V1 用于兼容存量代码
 2. **装饰器选型** → 根据"数据在哪里使用"选择 @Local/@Param/@Event 等（见 S2 决策树）
 3. **布局选型** → 根据排列方向和数据类型选择 Row/Column/List/Grid 等（见 `references/styles-layout.md` I1 决策树）
 4. **声明式写 build()** → build() 只描述 UI 长什么样，不包含计算逻辑；遵守 S1 各项禁止项
-5. **坑点自检** → 检查 S5 高频坑 + S6 禁止项是否违反
+5. **坑点自检** → Read `references/quick-reference.md` 检查高频坑(P1-P6)、ArkTS禁止项、效果速查是否违反
 6. **混用检查** → 确认 struct 内无跨版本装饰器混用
 
 ---
@@ -89,38 +94,9 @@ ArkUI 有 V1 和 V2 两套状态管理体系，**同一 struct 内绝对禁止�
 
 ## S1 组件基础
 
-声明式 UI 的基石：定义组件结构、约束 build() 语法、控制子节点关系。
+生码前必须了解 build() 禁止项(A1-A8)、结构要求(B1-B3)、子节点约束(C1-C3)。
 
-### 组件声明
-
-- **D1** `@ComponentV2` / `@Component` 必须修饰 struct（非 class），struct 必须含 build()，禁止 export default
-
-### build() 方法体限制（最高频）
-
-build() 内只允许 **UI 描述语句**（组件声明 + 链式属性/事件 + 条件/循环渲染）。
-
-- **A1** 禁止声明局部变量 — 提升到类属性或 `aboutToAppear` 预计算；简单表达式可直接内联
-- **A2** 禁止 console.log — 移到生命周期或事件回调
-- **A3** 禁止 switch — 用 if/else if 替代
-- **A4** 禁止 for/while 循环 — 用 Repeat / Repeat.virtualScroll() 替代
-- **A5** 禁止调用普通函数 — 用 @Builder 装饰的方法替代
-- **A6** 禁止赋值状态变量 — 放到事件回调（如 onClick）
-- **A7** 禁止 return / async / await — 用 if 条件包裹 UI
-- **A8** 禁止本地作用域块 `{}` — 直接写组件
-
-### build() 结构要求
-
-- **B1** 只能有一个根组件
-- **B2** @Entry 组件的根必须是容器组件（Column/Row/Stack 等，不能是 Text/Image）
-- **B3** Repeat 不能作为根组件 — 必须包裹在 List/Column 等容器中
-
-### 组件子节点约束
-
-- **C1** 原子组件无子节点 — Text/Image/Blank/TextInput/TextArea/Divider/Progress/Toggle/Rating/Slider
-- **C2** 单子组件限制 — Button/Badge/MenuItem 只允许一个子组件，多内容需包裹 Row/Column
-- **C3** 特定子组件类型 — Tabs→TabContent, List→ListItem/ListItemGroup, Grid→GridItem
-
-> 详细示例见 `references/build-rules.md`（A/B）、`references/component-decorator.md`（C/D1）。
+> 完整规则和示例见 `references/build-rules.md`（A/B）、`references/component-catalog/_index.md`（C1-C3/构造器陷阱/组件选择）。
 
 ---
 
@@ -142,36 +118,7 @@ build() 内只允许 **UI 描述语句**（组件声明 + 链式属性/事件 + 
     └─ 持久化：PersistenceV2.connect() + @Local
 ```
 
-### V1/V2 装饰器对照
-
-| 用途 | V1（`@Component` struct 内） | V2（`@ComponentV2` struct 内） |
-|---|---|---|
-| 组件声明 | `@Component` | `@ComponentV2` |
-| 组件内部状态 | `@State` | `@Local` |
-| 父→子单向 | `@Prop` | `@Param` |
-| 父↔子双向 | `@Link` | `@Param` + `@Event` |
-| 深度观测类 | `@Observed` + `@ObjectLink` | `@ObservedV2` + `@Trace` |
-| 属性追踪 | `@Track` | `@Trace` |
-| 跨层注入/消费 | `@Provide` / `@Consume` | `@Provider` / `@Consumer` |
-| 属性变化监听 | `@Watch` | `@Monitor` |
-| 组件复用 | `@Reusable` | `@ReusableV2` |
-| 列表渲染 | `ForEach` / `LazyForEach` + IDataSource | `Repeat` / `Repeat.virtualScroll()` |
-| 双向绑定语法 | `$$` | `!!` |
-| 全局状态 | `AppStorage` / `@StorageLink` / `@StorageProp` | `AppStorageV2.connect()` |
-| 持久化 | `PersistentStorage` | `PersistenceV2.connect()` |
-| 局部共享存储 | `@LocalStorageLink` / `@LocalStorageProp` | `@ObservedV2` 单例 + `@Local` |
-
-### 装饰器核心规则
-
-- **D3** 一个属性只能有一个状态装饰器
-- **D4** @Local 必须本地初始化且禁止外部传入；@Param 可本地初始化也可外部传入
-- **D5** @Monitor 监听的属性必须是状态变量；IMonitorValue 字段是 `now`（不是 `after`）
-- **D10** @Once 与 @Param 连用 — 父组件更新后不再同步，用于"初始化一次"场景
-- **D11** @Event 统一 `$` 前缀命名（如 `$onChange`）— 异步：调用后本轮 @Param 仍为旧值
-- **D12** @Provider/@Consumer 就近匹配，Consumer 必须有本地默认值兜底
-- **F7** `!!` 双向绑定替代 V1 的 `$$`（仅限 @Local/@Param，禁止与 @Computed 连用）
-
-> 完整对照表、选择决策树、初始化规则、混用边界见 `references/component-decorator.md` D2-D5/D10-D12。
+> V1/V2 完整对照表、初始化规则、D3-D12 详细规则、混用边界见 `references/component-decorator.md`。
 > 全局状态、持久化、V1/V2 桥接见 `references/state-management.md`。
 
 ---
@@ -191,22 +138,8 @@ UI 的视觉呈现：选择正确的容器组件组合，复用样式避免重�
 | 网格布局 | Grid + GridItem |
 | 标签页 | Tabs + TabContent |
 
-### 渲染控制
-
-- **E1** 条件渲染用 if/else（禁止 switch/三元嵌套组件）
-- **E2** Repeat 必须提供 `.key()` 生成唯一标识，禁止用 index 做 key
-- **E3** 大数据量列表使用 `Repeat(...).virtualScroll()`，无需实现 IDataSource
-
-### 样式复用
-
-- **D6** @Builder 不能用箭头函数、不能 async
-- **D7** @Styles 无参数、只能用通用属性
-- **D8** @Extend 必须指定目标组件、全局作用域、仅支持内置组件
-- **D9** @Builder 按引用传参（修改影响调用方）；@LocalBuilder 按值传参（纯展示用）
-
-> 布局决策树、通用属性、样式属性见 `references/styles-layout.md`。
-> 渲染语法 + 完整生码模板见 `references/rendering-practice.md`。
-> @Builder/@Styles/@Extend 详细示例见 `references/component-decorator.md` D6-D9。
+> 渲染控制规则(E1-E3)、生码模板见 `references/rendering-practice.md`。
+> 样式复用规则(D6-D9)、布局决策树、通用属性见 `references/styles-layout.md`。
 
 ---
 
@@ -227,53 +160,22 @@ UI 的视觉呈现：选择正确的容器组件组合，复用样式避免重�
 
 ## S5 性能与防坑
 
-实际迁移和生产环境中的高频问题，生码前必须检查。
+生码前必须检查：UI API 用 `this.getUIContext()`（非 `this.context`）、async 函数必须标注返回类型、资源名仅允许 `[a-zA-Z0-9_]`、空指针防护用 `?.` + `??`、大列表必须 virtualScroll + cachedCount。
 
-### HarmonyOS 高频坑点
-
-| # | 错误模式 | 正确做法 |
-|---|---------|---------|
-| P1 | UI相关API用 `this.context`（ToastDialog/promptAction等报错） | `this.getUIContext()` 传入；非UI场景仍用 `this.context` |
-| P2 | `controller = new CustomDialogController({})` — builder参数造成循环依赖 | `controller?: CustomDialogController` + null guard调用 |
-| P3 | `async foo() {}` — ArkTS强制要求返回类型 | `async foo(): Promise<void> {}` |
-| P4 | `preferences.get()` 返回Promise<ValueType>误当string | 用同步API：`getPreferencesSync()` + `.getSync('key', default)` |
-| P5 | `router.pushUrl('pages/XXX')` 与main_pages.json注册路径不一致 | 路径必须与 `main_pages.json` 中注册值完全一致 |
-| P6 | `$r('app.media.icon_add_9.9')` — 资源名含点号 | 资源名仅允许 `[a-zA-Z0-9_]`，非法文件须先重命名 |
-
-### 性能与稳定性要点
-
-- 禁止直接访问可能为空的属性 → 用可选链 `?.` 和空值合并 `??`
-- build() 禁止耗时操作 → 移到 aboutToAppear 或异步处理
-- @Monitor/@Watch 监听回调内修改同一属性必须加条件守卫，防无限循环
-- aboutToDisappear 中释放定时器/订阅/Overlay；禁止 async/await、禁止修改 @Link
-- 大列表：virtualScroll + cachedCount(5) + @ReusableV2/@Reusable
-- 只 @Trace 需要观察的属性，不需要 UI 刷新的数据不加状态装饰器
-
-> 完整空指针防护、列表性能、资源释放、@ReusableV2 示例见 `references/stability-performance.md`。
+> 完整高频坑点表(P1-P6)和性能要点见 `references/quick-reference.md`；性能与稳定性详细规则见 `references/stability-performance.md`。
 
 ---
 
 ## S6 ArkTS 语言约束
 
-以下特性在 `.ets` 文件中**编译器强制禁止**，违反即编译失败：
+`.ets` 文件中编译器强制禁止：`any`/`unknown`、`var`、解构、动态属性访问、对象字面量作类型、`eval()`、`@ts-ignore`、尖括号断言等。
 
-| 禁止项 | 替代方案 |
-|-------|---------|
-| `any` / `unknown` | 明确类型或声明 interface |
-| `var` 声明 | `let` 或 `const` |
-| 对象字面量作为类型 `{ name: string }` | 声明 `interface` |
-| 解构声明 `const { a, b } = obj` | 逐字段赋值 `let a = obj.a` |
-| 动态属性访问 `obj[key]` | `Map<K,V>` 或点操作符 |
-| 缺失类型注解 | 函数参数/返回值/变量必须标注类型 |
-| 泛型省略类型参数 `Array` | `Array<string>` 或 `string[]` |
-| `eval()` / `with` | 重新设计逻辑 |
-| `globalThis` | 模块级变量或 AppStorageV2 |
-| `@ts-ignore` | 修复类型错误 |
-| `Proxy` / `Reflect`(部分) | 仅允许 Reflect.get/set/has/ownKeys |
-| 类表达式 `const C = class {}` | 命名类声明 |
-| `throw` 非 Error 对象 | `throw new Error('msg')` |
-| 尖括号断言 `<Type>value` | `value as Type` |
-| `@Concurrent` 函数访问闭包变量 | 通过参数传入 |
-| async 函数必须标注返回类型 | `async foo(): Promise<void> {}` |
+> 完整禁止项表(16项)和替代方案见 `references/quick-reference.md`；ArkTS 行为差异见 `references/arkts-language.md`。
 
-> ArkTS 行为差异（`as` 断言运行时校验、禁止动态添加属性、catch 无类型注解等）和 Sendable 并发约束见 `references/arkts-language.md`。
+---
+
+## S7 效果速查
+
+生码前后检查：嵌套滚动需 nestedScroll、长文本需 maxLines+textOverflow 配合、枚举不能写字符串、List 子组件必须用 ListItem、Image 必须设宽高。
+
+> 完整"我想要X效果→用Y"表和"我写了X→风险Y"警告表见 `references/quick-reference.md`。

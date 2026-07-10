@@ -1,6 +1,8 @@
-# 常用组件概览
+# 组件概览
 
-> **领域**：组件基础 | **何时加载**：需要查询组件能力或选择合适组件时
+> **领域**：组件基础 | **何时加载**：需要选择组件、查子节点约束、构造器陷阱、属性不存在速查、枚举易错时
+
+---
 
 ## 组件选择决策
 
@@ -26,58 +28,73 @@
 
 ---
 
-## 文本与排版
+## 子节点约束
 
-| 组件 | 说明 | 关键属性/用法 |
-|------|------|-------------|
-| **Text** | 文本显示 | `.fontSize/.fontColor/.fontWeight/.lineHeight/.maxLines/.textOverflow/.textAlign/.decoration`；内嵌 `Span`/`ImageSpan` 实现富文本 |
-| **Span** | Text内富文本片段 | `.fontSize/.fontColor/.fontWeight` |
-| **ImageSpan** | Text内嵌图片 | `.width/.height/.verticalAlign` |
+### 原子组件无子节点(C1)
 
-## 图片与媒体
+`Text`、`Image`、`Blank`、`TextInput`、`TextArea`、`Divider`、`Progress`、`Toggle`、`Rating`、`Slider` 等原子组件不接受子组件。
 
-| 组件 | 说明 | 关键属性/用法 |
-|------|------|-------------|
-| **Image** | 图片显示 | 网络URL或 `$r('app.media.xxx')`；`.objectFit(ImageFit.Cover/Contain/Fill/ScaleDown)`；`.alt(占位图)`；`.onComplete/.onError` |
-| **SymbolGlyph** | 系统图标 | `$r('sys.symbol.checkmark')`；`.fontSize/.fontColor/.renderingStrategy` |
+```ts
+// ❌
+Text('hello') {
+  Image($r('app.media.icon'))
+}
 
-## 输入与表单
+// ✅
+Column() {
+  Text('hello')
+  Image($r('app.media.icon'))
+}
+```
 
-| 组件 | 说明 | 关键属性/用法 |
-|------|------|-------------|
-| **TextInput** | 单行输入 | `{ placeholder, text: !!this.value }` 双向绑定；`.type(InputType.Normal/Password/Email/Number)`；`.maxLength/.onChange` |
-| **TextArea** | 多行输入 | `{ placeholder }`；`.height/.maxLength/.onChange` |
-| **Button** | 按钮（原子组件，单子节点） | `Button('文字')` 或 `Button({ type }) { Row(){...} }` 自定义内容；`.type(ButtonType.Capsule/Circle/Normal)` |
-| **Toggle** | 开关 | `{ type: ToggleType.Switch, isOn }`；`.onChange` |
-| **Checkbox** | 复选框 | `{ name, group }`；`.select/.onChange` |
-| **Radio** | 单选 | `{ value, group }`；`.checked/.onChange` |
-| **Slider** | 滑块 | `{ value, min, max }`；`.onChange` |
-| **Rating** | 评分 | `{ rating, indicator }`；`.stars/.onChange` |
-| **Select** | 下拉选择 | `[{ value, icon? }]`；`.selected/.onSelect` |
-| **DatePicker** | 日期选择 | `{ start, end, selected }`；`.onDateChange` |
-| **TimePicker** | 时间选择 | `{ selected }`；`.useMilitaryTime/.onChange` |
+### 单子组件限制(C2)
 
-## 容器（详见 `references/styles-layout.md`）
+`Button`、`Badge`、`MenuItem` 等只允许一个子组件。
 
-| 组件 | 说明 |
-|------|------|
-| **Row** | 水平排列 |
-| **Column** | 垂直排列 |
-| **Stack** | 层叠 |
-| **Flex** | 弹性布局（wrap/grow/shrink） |
-| **List** | 列表容器（配合Repeat/ForEach） |
-| **Grid** | 网格容器 |
-| **Tabs** | 标签页 |
-| **Swiper** | 轮播 |
+```ts
+// ❌
+Button() {
+  Text('OK')
+  Image($r('app.media.icon'))
+}
 
-## 进度与指示
+// ✅
+Button() {
+  Row() {
+    Image($r('app.media.icon'))
+    Text('OK')
+  }
+}
+```
 
-| 组件 | 说明 | 关键属性/用法 |
-|------|------|-------------|
-| **Progress** | 进度条 | `{ value, total, type: ProgressType.Linear/Ring }` |
-| **LoadingProgress** | 加载指示 | `.width/.height` |
-| **Divider** | 分割线 | `.strokeWidth/.color` |
-| **Blank** | 空白填充（配合Row两端对齐） | — |
+### 特定子组件类型(C3)
+
+```ts
+// Tabs 只接受 TabContent 子组件
+Tabs() {
+  TabContent() { ... }.tabBar('Tab1')
+  TabContent() { ... }.tabBar('Tab2')
+}
+
+// List 只接受 ListItem / ListItemGroup
+List() {
+  ListItem() { ... }
+  ListItemGroup() { ... }
+}
+
+// Grid 只接受 GridItem
+Grid() {
+  GridItem() { ... }
+}
+
+// Swiper 直接接受子组件
+Swiper() {
+  Text('Page1')
+  Text('Page2')
+}
+```
+
+---
 
 ## 构造器签名陷阱（高频编译错误）
 
@@ -90,6 +107,8 @@
 | **Badge** | `Badge({ count: 1, style: BadgeStyle.BadgeNumber })` — BadgeStyle 是类型不是值 | `Badge({ count: 1, style: { badgeSize: 16, badgeColor: '#FF0000' } })` |
 
 > **Badge 构造器规则**：BadgeStyle 是 interface（类型），不能作为值使用。style 参数必须用对象字面量 `{ badgeSize, badgeColor }`。
+
+---
 
 ## 属性不存在速查（高频编译错误）
 
@@ -105,6 +124,8 @@
 
 > **通用规则**：Row/Column/Flex 的 `space` 只能通过构造参数传入，不能作为链式属性方法调用。
 
+---
+
 ## 常见枚举值易错表
 
 | 组件 | ❌ 错误写法 | ✅ 正确写法 | 说明 |
@@ -114,8 +135,13 @@
 
 > **BadgePosition 正确枚举值**：RightTop、RightBottom、LeftTop（注意不是 TopRight）、LeftBottom。
 
-## 子节点约束（见 `references/component-decorator.md` C1-C3）
+---
 
-- 原子组件无子节点：Text/Image/Blank/TextInput/TextArea/Divider/Progress/Toggle/Rating/Slider
-- 单子组件：Button/Badge/MenuItem（多内容需包裹Row/Column）
-- 特定子组件：Tabs→TabContent, List→ListItem/ListItemGroup, Grid→GridItem
+## 使用规则
+
+1. **写属性前先查**:不确定属性名或枚举值时,先 Read 对应卡片,不要凭记忆猜
+2. **枚举值必查**:ArkUI 枚举不能写字符串(如 ❌ `'auto'`,必须 ✅ `BarState.Auto`),查 `enums.md` 确认
+3. **关注"行为要点"**:每个高频组件卡片里有"行为要点"段,描述关键属性的真机效果,违反会导致嵌套滚动卡死、焦点乱跳等问题
+4. **关注"易错值"**:卡片里标 ❌ 的是 Agent 常犯错误,标 ✅ 的是正确写法
+5. **子节点约束**:写容器组件前查 C1-C3,放错子组件类型会编译报错
+6. **构造器陷阱**:Badge/Marquee 等构造参数易错,查"构造器签名陷阱"段

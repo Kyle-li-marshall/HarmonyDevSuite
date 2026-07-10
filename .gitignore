@@ -1,0 +1,31 @@
+__pycache__/
+*.pyc
+*.pyo
+node_modules/
+dist/
+build/
+.venv/
+venv/
+*.log
+.DS_Store
+Thumbs.db
+
+# Test/debug scripts (local only)
+_*.py
+check_scenario.py
+
+# IDE configs
+.idea/
+
+# Platform runtime generated agent configs
+Platform/backend/.claude/
+Platform/backend/.opencode/
+
+# Task runtime data
+Platform/backend/data/
+
+# Build artifacts
+*.tsbuildinfo
+
+# Isolated local worktrees
+.worktrees/

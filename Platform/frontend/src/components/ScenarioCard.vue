@@ -12,49 +12,59 @@ const emit = defineEmits<{
 }>()
 
 const nodeCount = computed(() => props.scenario.pipeline.nodes.length)
-
-const categoryIcon: Record<string, string> = {
-  '前端转换': 'layout',
-  '逻辑转换': 'code',
-  '自主编排': 'merge',
-}
 </script>
 
 <template>
   <div
     @click="emit('click')"
     :class="[
-      'group relative rounded-lg p-3 cursor-pointer transition-all duration-200 border',
+      'group relative rounded-lg cursor-pointer transition-all duration-200 border bg-white',
       selected
-        ? 'border-[var(--accent-blue)] shadow-md bg-white'
-        : 'border-[var(--border-card)] bg-white hover:border-[var(--text-muted)] hover:shadow-sm',
+        ? 'border-[var(--accent-blue)] shadow-[0_0_0_1px_var(--accent-blue)]'
+        : 'border-[var(--border-card)] hover:border-[#c9cdd4] hover:shadow-[var(--shadow-sm)]',
     ]"
   >
-    <div class="h-8 px-1.5 rounded-lg flex items-center justify-center text-base shrink-0 mx-auto whitespace-nowrap"
-      :style="{ backgroundColor: scenario.color + '15', color: scenario.color }">
-      {{ scenario.icon }}
-    </div>
-    <h3 class="text-[13px] font-semibold text-[var(--text-primary)] mt-2 text-center truncate">{{ scenario.name }}</h3>
-    <p class="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed line-clamp-2 text-center h-[33px]">{{ scenario.description }}</p>
-    <div class="flex items-center justify-between mt-3 pt-2 border-t border-[var(--border-subtle)]">
-      <span class="text-[10px] text-[var(--text-muted)] flex items-center gap-1">
-        <span class="w-1.5 h-1.5 rounded-full" :style="{ backgroundColor: scenario.color }" />
-        {{ scenario.category }}
-      </span>
-      <span v-if="scenario.pipeline.custom" class="text-[10px] text-[var(--accent-purple)] font-medium">Custom</span>
-      <span v-else class="text-[10px] text-[var(--text-muted)]">{{ nodeCount }} nodes</span>
-    </div>
-    <div v-if="!scenario.pipeline.custom" class="flex gap-1 mt-2 justify-center">
-      <div v-for="node in scenario.pipeline.nodes.slice(0, 5)" :key="node.id"
-        :class="[
-          'w-4 h-4 rounded flex items-center justify-center text-[9px]',
-          node.is_loop ? 'bg-purple-50 text-purple-500' : 'bg-gray-50 text-gray-400',
-        ]"
-        :title="node.name"
-      >
-        {{ node.is_loop ? '↻' : '→' }}
+    <div class="p-4">
+      <!-- Icon + Name -->
+      <div class="flex items-center gap-3 mb-2.5">
+        <div
+          class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-base"
+          :style="{ background: scenario.color + '10', color: scenario.color }"
+        >
+          {{ scenario.icon }}
+        </div>
+        <div class="min-w-0 flex-1">
+          <h3 class="text-[13px] font-semibold text-[var(--text-primary)] truncate leading-tight">{{ scenario.name }}</h3>
+          <span class="text-[11px] text-[var(--text-muted)]">{{ scenario.category }}</span>
+        </div>
       </div>
-      <span v-if="nodeCount > 5" class="text-[9px] text-[var(--text-muted)] ml-0.5">+{{ nodeCount - 5 }}</span>
+
+      <!-- Description -->
+      <p class="text-[12px] text-[var(--text-secondary)] leading-relaxed line-clamp-2 mb-3">{{ scenario.description }}</p>
+
+      <!-- Pipeline indicator -->
+      <div class="flex items-center gap-1.5 pt-2.5 border-t border-[var(--border-subtle)]">
+        <span class="text-[11px] text-[var(--text-muted)]">
+          {{ nodeCount }} nodes
+        </span>
+        <span v-if="scenario.pipeline.custom" class="text-[10px] px-1.5 py-0.5 rounded bg-[#f7f8fa] text-[var(--accent-purple)] font-medium ml-auto">
+          Custom
+        </span>
+        <div v-else class="flex gap-0.5 ml-auto">
+          <div
+            v-for="node in scenario.pipeline.nodes.slice(0, 6)"
+            :key="node.id"
+            :class="[
+              'w-3 h-3 rounded-sm flex items-center justify-center text-[7px]',
+              node.is_loop ? 'bg-purple-50 text-purple-400' : 'bg-[#f2f3f5] text-[#c9cdd4]',
+            ]"
+            :title="node.name"
+          >
+            {{ node.is_loop ? '↻' : '·' }}
+          </div>
+          <span v-if="nodeCount > 6" class="text-[9px] text-[var(--text-muted)]">+{{ nodeCount - 6 }}</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>

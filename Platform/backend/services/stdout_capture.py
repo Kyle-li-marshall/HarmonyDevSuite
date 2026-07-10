@@ -1,10 +1,11 @@
 from __future__ import annotations
+from typing import Optional, List, Dict, Any
 import asyncio
 from datetime import datetime
 
 
 class StdoutCapture:
-    _active: dict[str, asyncio.subprocess.Process] = {}
+    _active: Dict[str, asyncio.subprocess.Process] = {}
 
     async def stream(self, proc: asyncio.subprocess.Process, task_id: str, node_id: str, callback):
         self._active[f"{task_id}:{node_id}"] = proc

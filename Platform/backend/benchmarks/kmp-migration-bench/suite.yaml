@@ -1,0 +1,71 @@
+id: kmp-migration-bench
+version: 1
+status: active
+description: Android-to-KMP migration benchmark suite for convert-evaluate-improve loops.
+default_target_template:
+  id: bifrosteco-kmp-shell
+  kind: zip
+  zip_path: templates/BiFrostEco-KMP-template-0.2.0-OH.zip
+  original_zip_path: templates/kmp-shell.original.zip
+  unpack_dir_name: kmp-shell
+  targets:
+    android: optional
+    ios: optional
+    harmonyos: optional
+    ohosArm64: required
+  preflight:
+    - ./gradlew projects
+    - ./gradlew :composeApp:tasks
+execution_order:
+  - sdk-newpipe-extractor-core
+  - headline-duel-full-small-app
+  - jetcaster-home-detail
+  - jetcaster-player-flow
+  - nia-topic-bookmark-slice
+  - goodweather-home-weather
+  - funnytranslation-basic-translate-settings
+phases:
+  discovery:
+    description: Clone repos, pin commits, and verify source/reference build commands.
+    required_outputs:
+      - source_commit.txt
+      - reference_commit.txt
+      - repository-inventory.json
+  conversion:
+    description: Run the migration pipeline using the benchmark scope.
+    required_outputs:
+      - migration_report.md
+      - source_to_target_mapping.json
+      - changed_files.json
+  evaluation:
+    description: Build, test, compare parity, and classify failures.
+    required_outputs:
+      - evaluation-report.json
+      - evaluation-summary.md
+      - failure-taxonomy.json
+  optimization:
+    description: Map failures to skill changes and rerun affected benchmarks.
+    required_outputs:
+      - skill-improvement-plan.md
+      - regression-delta.json
+first_pass_policy:
+  run_all: false
+  smoke_order:
+    - sdk-newpipe-extractor-core
+    - headline-duel-full-small-app
+    - jetcaster-home-detail
+  expand_after:
+    condition: all smoke benchmarks are PASS or have only accepted external blockers
+    next:
+      - jetcaster-player-flow
+      - nia-topic-bookmark-slice
+      - goodweather-home-weather
+      - funnytranslation-basic-translate-settings
+regression_policy:
+  rerun_on_skill_change:
+    - all benchmarks previously failing for the touched failure taxonomy group
+    - at least one previously passing smoke benchmark
+  accept_skill_change_only_if:
+    - no new blocker regressions
+    - score improves or an accepted structural blocker is removed
+    - required targets still compile for previously passing cases

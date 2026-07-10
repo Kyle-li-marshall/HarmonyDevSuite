@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getTestExecutionStatus, cancelTestExecution, listTestReports, getTestReportDetail, getCaseHtmlUrl } from '../api'
-import type { TestExecutionStatus, TestReportSummary, TestReportDetail, TestCaseResult } from '../types'
+import {
+  getTestExecutionStatus,
+  cancelTestExecution,
+  getTestExecutionStdout,
+  listTestReports,
+  getTestReportDetail,
+  getCaseHtmlUrl,
+} from '../api'
+import type {
+  TestExecutionStatus,
+  TestReportSummary,
+  TestReportDetail,
+  TestCaseResult,
+} from '../types'
 import { ElDialog, ElMessage } from 'element-plus'
+import { usePipelineStream } from '../composables/usePipelineStream'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void }>()
+
+const taskIdRef = computed(() => props.taskId)
+const { testExecutionLines: wsLines } = usePipelineStream(taskIdRef)
 
 const loading = ref(false)
 const reports = ref<TestReportSummary[]>([])
@@ -23,6 +39,11 @@ const htmlViewerVisible = ref(false)
 const htmlViewerUrl = ref('')
 const htmlViewerTitle = ref('')
 
+const execLines = ref<string[]>([])
+const logContentRef = ref<HTMLElement | null>(null)
+
+const showLogPanel = ref(false)
+
 const progressPercent = computed(() => {
   if (!currentStatus.value || currentStatus.value.total_cases === 0) return 0
   const p = currentStatus.value.progress
@@ -30,7 +51,7 @@ const progressPercent = computed(() => {
 })
 
 const selectedSummary = computed(() => {
-  return reports.value.find(r => r.exec_id === selectedExecId.value) || null
+  return reports.value.find((r) => r.exec_id === selectedExecId.value) || null
 })
 
 const passRateNum = computed(() => {
@@ -43,14 +64,27 @@ const strokeDashoffset = computed(() => {
   return circumference - (passRateNum.value / 100) * circumference
 })
 
-watch(() => props.modelValue, async (visible) => {
-  if (visible && props.taskId) {
-    await loadReports()
-    await checkRunningStatus()
-  } else {
-    stopPolling()
+watch(wsLines, () => {
+  if (isRunning.value) {
+    nextTick(() => {
+      if (logContentRef.value) {
+        logContentRef.value.scrollTop = logContentRef.value.scrollHeight
+      }
+    })
   }
-})
+}, { deep: true })
+
+watch(
+  () => props.modelValue,
+  async (visible) => {
+    if (visible && props.taskId) {
+      await loadReports()
+      await checkRunningStatus()
+    } else {
+      stopPolling()
+    }
+  },
+)
 
 async function loadReports() {
   loading.value = true
@@ -58,7 +92,7 @@ async function loadReports() {
     const res = await listTestReports(props.taskId)
     reports.value = res.data
     if (reports.value.length > 0 && !selectedExecId.value) {
-      const runningReport = reports.value.find(r => r.status === 'running')
+      const runningReport = reports.value.find((r) => r.status === 'running')
       const target = runningReport || reports.value[0]
       selectedExecId.value = target.exec_id
       await loadReportDetail(target.exec_id)
@@ -97,6 +131,7 @@ async function checkRunningStatus() {
     if (res.data.status === 'running') {
       isRunning.value = true
       currentStatus.value = res.data
+      showLogPanel.value = true
       startPolling()
     }
   } catch (e: any) {
@@ -131,6 +166,11 @@ function startPolling() {
         if (selectedExecId.value) {
           await loadReportDetail(selectedExecId.value)
         }
+        getTestExecutionStdout(props.taskId)
+          .then((res) => {
+            execLines.value = res.data.lines
+          })
+          .catch(() => {})
       }
     } catch (e) {
       console.error(e)
@@ -165,22 +205,28 @@ function formatDuration(seconds: number | undefined | null): string {
 
 function formatTimestamp(ts: string | null | undefined): string {
   if (!ts) return '-'
-  return ts.replace('_', ' ').replace(/-/g, (m, i) => i > 2 ? '-' : m)
+  return ts.replace('_', ' ').replace(/-/g, (m, i) => (i > 2 ? '-' : m))
 }
 
 function getStatusColor(status: string): string {
   switch (status) {
-    case 'PASS': return '#34c759'
-    case 'FAIL': return '#ef4444'
-    default: return '#9ca3af'
+    case 'PASS':
+      return '#34c759'
+    case 'FAIL':
+      return '#ef4444'
+    default:
+      return '#9ca3af'
   }
 }
 
 function getStatusLabel(status: string): string {
   switch (status) {
-    case 'PASS': return '通过'
-    case 'FAIL': return '失败'
-    default: return '未知'
+    case 'PASS':
+      return '通过'
+    case 'FAIL':
+      return '失败'
+    default:
+      return '未知'
   }
 }
 
@@ -209,6 +255,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
     class="test-report-dialog"
   >
     <div class="report-layout">
+      <!-- 左侧：执行历史 -->
       <div class="report-sidebar">
         <div class="sidebar-header">
           <span class="sidebar-title">执行历史</span>
@@ -229,11 +276,14 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
           >
             <div class="report-item-header">
               <span class="report-time">{{ formatTimestamp(report.timestamp) }}</span>
-              <span class="report-rate" :class="{
-                'rate-high': parseFloat(report.pass_rate) >= 80,
-                'rate-mid': parseFloat(report.pass_rate) >= 50 && parseFloat(report.pass_rate) < 80,
-                'rate-low': parseFloat(report.pass_rate) < 50
-              }">{{ report.pass_rate }}</span>
+              <span
+                class="report-rate"
+                :class="{
+                  'rate-high': parseFloat(report.pass_rate) >= 80,
+                  'rate-mid': parseFloat(report.pass_rate) >= 50 && parseFloat(report.pass_rate) < 80,
+                  'rate-low': parseFloat(report.pass_rate) < 50,
+                }"
+              >{{ report.pass_rate }}</span>
             </div>
             <div class="report-item-stats">
               <span class="mini-stat pass">✓{{ report.pass_count }}</span>
@@ -242,13 +292,17 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
               <span class="mini-stat total">/{{ report.total_cases }}</span>
               <span
                 class="report-status-badge"
-                :style="{ color: getReportStatusInfo(report.status).color, background: getReportStatusInfo(report.status).bg }"
+                :style="{
+                  color: getReportStatusInfo(report.status).color,
+                  background: getReportStatusInfo(report.status).bg,
+                }"
               >{{ getReportStatusInfo(report.status).label }}</span>
             </div>
           </div>
         </div>
       </div>
 
+      <!-- 右侧：报告详情 -->
       <div class="report-main">
         <div v-if="loading" class="main-loading">
           <div class="loading-spinner"></div>
@@ -262,19 +316,25 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
         </div>
 
         <div v-else class="report-content">
+          <!-- 报告头部 + 通过率环形图 -->
           <div class="report-header">
             <div class="report-meta">
               <h3 class="report-title-text">测试执行报告</h3>
               <p class="report-time-range">
                 {{ formatTimestamp(selectedSummary.start_time) }}
-                <span v-if="selectedSummary.end_time"> → {{ formatTimestamp(selectedSummary.end_time) }}</span>
+                <span v-if="selectedSummary.end_time">
+                  → {{ formatTimestamp(selectedSummary.end_time) }}
+                </span>
               </p>
             </div>
             <div class="pass-rate-ring">
               <svg width="120" height="120" viewBox="0 0 120 120">
                 <circle cx="60" cy="60" r="52" fill="none" stroke="#e5e7eb" stroke-width="8" />
                 <circle
-                  cx="60" cy="60" r="52" fill="none"
+                  cx="60"
+                  cy="60"
+                  r="52"
+                  fill="none"
                   :stroke="passRateNum >= 80 ? '#34c759' : passRateNum >= 50 ? '#f59e0b' : '#ef4444'"
                   stroke-width="8"
                   stroke-linecap="round"
@@ -291,6 +351,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             </div>
           </div>
 
+          <!-- 统计卡片 -->
           <div class="stat-cards">
             <div class="stat-card pass">
               <span class="stat-icon">✅</span>
@@ -314,11 +375,17 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             </div>
           </div>
 
-          <div v-if="isRunning && currentStatus && selectedSummary?.status === 'running'" class="running-banner">
+          <!-- 执行中进度条 -->
+          <div
+            v-if="isRunning && currentStatus && selectedSummary?.status === 'running'"
+            class="running-banner"
+          >
             <div class="running-info">
               <span class="running-pulse">●</span>
               <span class="running-text">正在执行中</span>
-              <span class="running-count">{{ currentStatus.progress.executed }} / {{ currentStatus.total_cases }}</span>
+              <span class="running-count">
+                {{ currentStatus.progress.executed }} / {{ currentStatus.total_cases }}
+              </span>
             </div>
             <div class="running-progress">
               <div class="running-progress-bar" :style="{ width: progressPercent + '%' }"></div>
@@ -326,6 +393,23 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             <button class="cancel-btn" @click="handleCancel">取消</button>
           </div>
 
+          <!-- 实时日志面板 -->
+          <div v-if="showLogPanel && (wsLines.length > 0 || execLines.length > 0)" class="exec-log">
+            <div class="log-header" @click="showLogPanel = !showLogPanel">
+              <span>{{ t('testExecution.executionLog') }}</span>
+              <span class="log-toggle">{{ showLogPanel ? '▼' : '▶' }}</span>
+            </div>
+            <div v-if="showLogPanel" class="log-content" ref="logContentRef">
+              <div
+                v-for="(line, idx) in (isRunning ? wsLines : execLines.slice(-100))"
+                :key="idx"
+                class="log-line"
+                :class="{ 'log-error': line.includes('[ERROR]') || line.includes('FAIL') }"
+              >{{ line }}</div>
+            </div>
+          </div>
+
+          <!-- 用例明细 -->
           <div class="cases-section">
             <div class="cases-header">
               <span class="cases-title">用例明细</span>
@@ -343,18 +427,33 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                 :key="caseResult.uuid || caseResult.exec_index"
                 class="case-item"
               >
-                <div class="case-status-bar" :style="{ background: getStatusColor(caseResult.status) }"></div>
+                <div
+                  class="case-status-bar"
+                  :style="{ background: getStatusColor(caseResult.status) }"
+                ></div>
                 <div class="case-info">
                   <div class="case-name-row">
                     <span class="case-index">#{{ caseResult.exec_index }}</span>
                     <span class="case-name">{{ caseResult.case_name || caseResult.uuid }}</span>
                   </div>
                   <div class="case-meta">
-                    <span class="case-badge" :style="{ background: getStatusColor(caseResult.status) + '20', color: getStatusColor(caseResult.status) }">
+                    <span
+                      class="case-badge"
+                      :style="{
+                        background: getStatusColor(caseResult.status) + '20',
+                        color: getStatusColor(caseResult.status),
+                      }"
+                    >
                       {{ getStatusLabel(caseResult.status) }}
                     </span>
-                    <span class="case-duration">⏱ {{ formatDuration(caseResult.duration_seconds) }}</span>
-                    <span v-if="caseResult.reason" class="case-reason" :title="caseResult.reason">{{ caseResult.reason }}</span>
+                    <span class="case-duration">
+                      ⏱ {{ formatDuration(caseResult.duration_seconds) }}
+                    </span>
+                    <span
+                      v-if="caseResult.reason"
+                      class="case-reason"
+                      :title="caseResult.reason"
+                    >{{ caseResult.reason }}</span>
                   </div>
                 </div>
                 <button class="view-report-btn" @click="viewCaseHtml(caseResult)">
@@ -371,6 +470,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
       </div>
     </div>
 
+    <!-- HTML 报告查看器 -->
     <ElDialog
       v-model="htmlViewerVisible"
       :title="htmlViewerTitle"
@@ -402,6 +502,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   overflow: hidden;
 }
 
+/* === 左侧侧边栏 === */
 .report-sidebar {
   width: 240px;
   flex-shrink: 0;
@@ -496,9 +597,17 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   font-family: 'JetBrains Mono', monospace;
 }
 
-.rate-high { color: #34c759; }
-.rate-mid { color: #f59e0b; }
-.rate-low { color: #ef4444; }
+.rate-high {
+  color: #34c759;
+}
+
+.rate-mid {
+  color: #f59e0b;
+}
+
+.rate-low {
+  color: #ef4444;
+}
 
 .report-item-stats {
   display: flex;
@@ -507,10 +616,21 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   font-family: 'JetBrains Mono', monospace;
 }
 
-.mini-stat.pass { color: #34c759; }
-.mini-stat.fail { color: #ef4444; }
-.mini-stat.unknown { color: #9ca3af; }
-.mini-stat.total { color: var(--text-muted, #9ca3af); }
+.mini-stat.pass {
+  color: #34c759;
+}
+
+.mini-stat.fail {
+  color: #ef4444;
+}
+
+.mini-stat.unknown {
+  color: #9ca3af;
+}
+
+.mini-stat.total {
+  color: var(--text-muted, #9ca3af);
+}
 
 .report-status-badge {
   margin-left: auto;
@@ -521,6 +641,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   white-space: nowrap;
 }
 
+/* === 右侧主区域 === */
 .report-main {
   flex: 1;
   overflow-y: auto;
@@ -553,7 +674,9 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-icon {
@@ -579,6 +702,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   gap: 16px;
 }
 
+/* === 报告头部 === */
 .report-header {
   display: flex;
   align-items: center;
@@ -634,6 +758,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   color: var(--text-muted, #9ca3af);
 }
 
+/* === 统计卡片 === */
 .stat-cards {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -655,10 +780,25 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   transform: translateY(-2px);
 }
 
-.stat-card.pass { border-color: rgba(52, 199, 89, 0.2); background: rgba(52, 199, 89, 0.03); }
-.stat-card.fail { border-color: rgba(239, 68, 68, 0.2); background: rgba(239, 68, 68, 0.03); }
-.stat-card.unknown { border-color: rgba(156, 163, 175, 0.2); background: rgba(156, 163, 175, 0.03); }
-.stat-card.total { border-color: rgba(79, 110, 255, 0.2); background: rgba(79, 110, 255, 0.03); }
+.stat-card.pass {
+  border-color: rgba(52, 199, 89, 0.2);
+  background: rgba(52, 199, 89, 0.03);
+}
+
+.stat-card.fail {
+  border-color: rgba(239, 68, 68, 0.2);
+  background: rgba(239, 68, 68, 0.03);
+}
+
+.stat-card.unknown {
+  border-color: rgba(156, 163, 175, 0.2);
+  background: rgba(156, 163, 175, 0.03);
+}
+
+.stat-card.total {
+  border-color: rgba(79, 110, 255, 0.2);
+  background: rgba(79, 110, 255, 0.03);
+}
 
 .stat-icon {
   font-size: 20px;
@@ -672,10 +812,21 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   line-height: 1;
 }
 
-.stat-card.pass .stat-num { color: #34c759; }
-.stat-card.fail .stat-num { color: #ef4444; }
-.stat-card.unknown .stat-num { color: #9ca3af; }
-.stat-card.total .stat-num { color: #4f6ef; }
+.stat-card.pass .stat-num {
+  color: #34c759;
+}
+
+.stat-card.fail .stat-num {
+  color: #ef4444;
+}
+
+.stat-card.unknown .stat-num {
+  color: #9ca3af;
+}
+
+.stat-card.total .stat-num {
+  color: #4f6ef;
+}
 
 .stat-label {
   font-size: 12px;
@@ -683,6 +834,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   margin-top: 4px;
 }
 
+/* === 执行中进度条 === */
 .running-banner {
   display: flex;
   align-items: center;
@@ -703,12 +855,17 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
 .running-pulse {
   color: #4f6ef;
   font-size: 10px;
-  animation: pulse 1.5s ease-in-out infinite;
+  animation: pulse-anim 1.5s ease-in-out infinite;
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
+@keyframes pulse-anim {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
 }
 
 .running-text {
@@ -755,6 +912,52 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   background: rgba(239, 68, 68, 0.2);
 }
 
+/* === 日志面板 === */
+.exec-log {
+  border: 1px solid var(--border-subtle, #e5e7eb);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #9ca3af);
+  background: var(--bg-page, #f9fafb);
+  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
+  cursor: pointer;
+  user-select: none;
+}
+
+.log-toggle {
+  font-size: 10px;
+}
+
+.log-content {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  background: #1e1e2e;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.log-line {
+  color: rgba(255, 255, 255, 0.7);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-error {
+  color: rgba(239, 68, 68, 0.9);
+}
+
+/* === 用例明细 === */
 .cases-section {
   background: var(--bg-card, #fff);
   border: 1px solid var(--border-subtle, #e5e7eb);

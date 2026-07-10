@@ -20,15 +20,21 @@ class DebugService:
             "active": debug_session.get_debug_session(task_id) is not None,
         }
     
-    async def start_debug(self, task_id: str, report_dir: str) -> dict:
-        """启动调试会话"""
+    async def start_debug(self, task_id: str, report_dir: str, app_package: str | None = None) -> dict:
+        """启动调试会话
+
+        Args:
+            task_id: 任务ID
+            report_dir: 报告目录
+            app_package: 被测应用包名，传入时 reset() 仅终止该应用（不清理其他后台应用）
+        """
         logger.info(f"启动调试会话：{task_id}")
         
         if debug_session.get_debug_session(task_id):
             return {"status": "already_active"}
         
         try:
-            await debug_session.start_debug_session(task_id, report_dir)
+            await debug_session.start_debug_session(task_id, report_dir, app_package=app_package)
             logger.info(f"调试会话启动成功：{task_id}")
             return {"status": "started"}
         except FileNotFoundError as e:

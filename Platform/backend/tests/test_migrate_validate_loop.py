@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from models.models import Pipeline, TaskExecution
+from services.migrate_validate_loop import (
+    MigrateValidateLoopService,
+    ValidationGapIssue,
+    ValidationGapReport,
+    ValidationGapReportInvalid,
+    ValidationGapReportMissing,
+)
+
+
+class MigrateValidateLoopServiceTests(unittest.TestCase):
+    def test_missing_gap_report_returns_missing_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = MigrateValidateLoopService()
+            with self.assertRaises(ValidationGapReportMissing):
+                service.load_gap_report(Path(tmp))
+
+    def test_invalid_gap_report_returns_invalid_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text("{not-json", encoding="utf-8")
+
+            with self.assertRaises(ValidationGapReportInvalid):
+                MigrateValidateLoopService().load_gap_report(round_root)
+
+    def test_loads_valid_gap_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "schemaVersion": 1,
+                    "taskId": "task-a",
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "blockingIssues": [
+                        {"id": "UI-001", "type": "ui_mismatch", "severity": "blocker"}
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual("NEEDS_MIGRATION_FIX", report.verdict)
+        self.assertEqual("UI-001", report.blockingIssues[0].id)
+
+    def test_loads_agent_gap_report_with_string_summary_and_extra_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "schemaVersion": "1.0",
+                    "taskId": "task-a",
+                    "round": 1,
+                    "verdict": "PASSED",
+                    "summary": "All feature leaves, build, tests, and HAP packaging pass.",
+                    "buildResults": {
+                        "commonMetadataCompile": "PASSED",
+                        "hapPackaging": "PASSED",
+                    },
+                    "featureParityChecks": [
+                        {"featureKey": "feed-show-watched", "status": "PASS"}
+                    ],
+                    "blockingIssues": [],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual("PASSED", report.verdict)
+        self.assertEqual("All feature leaves, build, tests, and HAP packaging pass.", report.summary)
+        dumped = report.model_dump()
+        self.assertEqual("PASSED", dumped["buildResults"]["hapPackaging"])
+        self.assertEqual("feed-show-watched", dumped["featureParityChecks"][0]["featureKey"])
+
+    def test_loads_agent_gap_report_with_string_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "scope": "设置 > 完成 (reCAPTCHA Done action / menu_item_done)",
+                    "verdict": "PASSED",
+                    "summary": "Scoped fast validation passed.",
+                    "blockingIssues": [],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual("PASSED", report.verdict)
+        self.assertEqual(
+            {"description": "设置 > 完成 (reCAPTCHA Done action / menu_item_done)"},
+            report.scope,
+        )
+
+    def test_write_gap_report_artifacts_writes_json_for_ai_and_markdown_for_humans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            report = ValidationGapReport(
+                taskId="task-a",
+                round=2,
+                verdict="NEEDS_MIGRATION_FIX",
+                summary="Scoped validation found one migration gap.",
+                blockingIssues=[
+                    ValidationGapIssue(
+                        id="UI-001",
+                        type="ui_mismatch",
+                        severity="blocker",
+                        targetRef="composeApp/src/commonMain/kotlin/SearchScreen.kt",
+                        evidence="Search toolbar does not strip rich text spans.",
+                        expected="Plain text query",
+                        actual="Annotated input retained",
+                        rerunRequired=["incremental-migrate", "validate"],
+                    )
+                ],
+            )
+            report = report.model_copy(update={
+                "buildResults": {
+                    "commonMetadataCompile": "PASSED",
+                    "hapPackaging": "PASSED",
+                },
+            })
+
+            json_path, md_path = MigrateValidateLoopService().write_gap_report_artifacts(report, round_root)
+
+            json_data = json.loads(json_path.read_text(encoding="utf-8"))
+            markdown = md_path.read_text(encoding="utf-8")
+
+        self.assertEqual("NEEDS_MIGRATION_FIX", json_data["verdict"])
+        self.assertIn("# Validation Gap Report", markdown)
+        self.assertIn("NEEDS_MIGRATION_FIX", markdown)
+        self.assertIn("Scoped validation found one migration gap.", markdown)
+        self.assertIn("UI-001", markdown)
+        self.assertIn("hapPackaging", markdown)
+
+    def test_decide_passed_continues(self):
+        report = ValidationGapReport(verdict="PASSED")
+        decision = MigrateValidateLoopService().decide(report, round_num=1, max_rounds=3)
+
+        self.assertEqual("continue", decision.action)
+
+    def test_needs_fix_before_max_round_reruns_migrate(self):
+        report = ValidationGapReport(
+            verdict="NEEDS_MIGRATION_FIX",
+            blockingIssues=[ValidationGapIssue(id="UI-001", type="ui_mismatch", severity="blocker")],
+        )
+        decision = MigrateValidateLoopService().decide(report, round_num=1, max_rounds=3)
+
+        self.assertEqual("rerun_migrate", decision.action)
+
+    def test_needs_fix_at_max_round_fails(self):
+        report = ValidationGapReport(
+            verdict="NEEDS_MIGRATION_FIX",
+            blockingIssues=[ValidationGapIssue(id="LOGIC-001", type="logic_mismatch", severity="blocker")],
+        )
+        decision = MigrateValidateLoopService().decide(report, round_num=3, max_rounds=3)
+
+        self.assertEqual("fail", decision.action)
+        self.assertIn("remediation_exhausted", decision.reason)
+
+    def test_missing_phase_contracts_become_blockers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            blockers = MigrateValidateLoopService().required_phase_artifact_blockers(Path(tmp))
+
+        ids = {issue.id for issue in blockers}
+        self.assertIn("missing-phase1-prd", ids)
+        self.assertIn("missing-phase1-logic-behavior-contract", ids)
+        self.assertIn("missing-phase2-logic-fill-status", ids)
+
+    def test_required_phase_contracts_pass_when_files_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_root = Path(tmp)
+            for candidates in MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS.values():
+                path = artifact_root / candidates[0]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}" if path.suffix == ".json" else "ok", encoding="utf-8")
+
+            blockers = MigrateValidateLoopService().required_phase_artifact_blockers(artifact_root)
+
+        self.assertEqual([], blockers)
+
+    def test_deterministic_blockers_detect_missing_artifact_refs_and_target_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+            )
+            report = ValidationGapReport(
+                verdict="PASSED",
+                artifactRefs={"uiTree": "missing-ui-tree.json"},
+                blockingIssues=[
+                    ValidationGapIssue(
+                        id="REPORT-001",
+                        type="report_target_mismatch",
+                        severity="blocker",
+                        targetRef="composeApp/src/commonMain/kotlin/Missing.kt",
+                    )
+                ],
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(task, artifact_root, report)
+
+        blocker_types = {issue.type for issue in blockers}
+        self.assertIn("missing_contract", blocker_types)
+        self.assertIn("report_target_mismatch", blocker_types)
+
+    def test_deterministic_blockers_detect_placeholder_logic_and_missing_resources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            source_file = target_root / "composeApp" / "src" / "commonMain" / "kotlin" / "FeedRepository.kt"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("class StubRepository { fun items() = emptyList<String>() }", encoding="utf-8")
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            phase2 = artifact_root / "nodes" / "phase2"
+            phase2.mkdir(parents=True)
+            (phase2 / "logic_fill_status.json").write_text('{"status":"PARTIAL"}', encoding="utf-8")
+            (phase2 / "resource_fill_status.json").write_text(
+                '{"missing_resources":[{"name":"ic_filter"}]}',
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        blocker_types = {issue.type for issue in blockers}
+        self.assertIn("placeholder_data", blocker_types)
+        self.assertIn("logic_incomplete", blocker_types)
+        self.assertIn("missing_resource", blocker_types)
+
+    def test_placeholder_blockers_respect_scope_binding_target_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            in_scope_file = target_root / "composeApp" / "src" / "commonMain" / "kotlin" / "SearchScreen.kt"
+            out_of_scope_file = target_root / "composeApp" / "src" / "commonMain" / "kotlin" / "channel" / "ChannelRepository.kt"
+            in_scope_file.parent.mkdir(parents=True)
+            out_of_scope_file.parent.mkdir(parents=True)
+            in_scope_file.write_text("class SearchScreen { fun query() = listOf(\"ok\") }", encoding="utf-8")
+            out_of_scope_file.write_text("class StubRepository { fun channels() = emptyList<String>() }", encoding="utf-8")
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            preflight = artifact_root / "nodes" / "preflight"
+            preflight.mkdir(parents=True)
+            (preflight / "scope_binding.json").write_text(
+                json.dumps({
+                    "targetProjectFiles": [
+                        {"path": "composeApp/src/commonMain/kotlin/SearchScreen.kt"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        blocker_types = {issue.type for issue in blockers}
+        self.assertNotIn("placeholder_data", blocker_types)
+
+    def test_placeholder_blockers_still_detect_in_scope_placeholder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            in_scope_file = target_root / "composeApp" / "src" / "commonMain" / "kotlin" / "SearchScreen.kt"
+            in_scope_file.parent.mkdir(parents=True)
+            in_scope_file.write_text("class StubRepository { fun results() = emptyList() }", encoding="utf-8")
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            preflight = artifact_root / "nodes" / "preflight"
+            preflight.mkdir(parents=True)
+            (preflight / "scope_binding.json").write_text(
+                json.dumps({
+                    "targetProjectFiles": [
+                        {"path": "composeApp/src/commonMain/kotlin/SearchScreen.kt"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        blocker_types = {issue.type for issue in blockers}
+        self.assertIn("placeholder_data", blocker_types)
+
+    def test_placeholder_blockers_do_not_flag_legitimate_empty_list_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            in_scope_file = target_root / "composeApp" / "src" / "commonMain" / "kotlin" / "SearchScreen.kt"
+            in_scope_file.parent.mkdir(parents=True)
+            in_scope_file.write_text(
+                "\n".join([
+                    "class SearchScreen {",
+                    "  var suggestions: List<String> = emptyList()",
+                    "  fun clearSuggestions() { suggestions = emptyList() }",
+                    "}",
+                ]),
+                encoding="utf-8",
+            )
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            preflight = artifact_root / "nodes" / "preflight"
+            preflight.mkdir(parents=True)
+            (preflight / "scope_binding.json").write_text(
+                json.dumps({
+                    "targetProjectFiles": [
+                        {"path": "composeApp/src/commonMain/kotlin/SearchScreen.kt"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        blocker_types = {issue.type for issue in blockers}
+        self.assertNotIn("placeholder_data", blocker_types)
+
+
+if __name__ == "__main__":
+    unittest.main()

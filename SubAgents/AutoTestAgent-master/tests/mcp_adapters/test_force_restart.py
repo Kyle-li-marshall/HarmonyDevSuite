@@ -28,7 +28,7 @@ def test_force_restart_false_uses_health_check():
         def get_mcp_service_port(self): return 8000
         async def check_service_health(self, url): return (True, "healthy")
         async def start_mcp_service(self): return ""
-        async def reset(self): pass
+        async def reset(self, app_package=None): pass
         async def get_screenshot(self):
             from AutoTest.devices.device_protocol import Screenshot
             return Screenshot(base64_data="", layout_data="", width=1080, height=1920, screenshot_path=None)
@@ -69,7 +69,7 @@ def test_force_restart_true_kills_and_restarts():
         def get_mcp_service_port(self): return 8000
         async def check_service_health(self, url): return (True, "healthy")
         async def start_mcp_service(self): return ""
-        async def reset(self): pass
+        async def reset(self, app_package=None): pass
         async def get_screenshot(self):
             from AutoTest.devices.device_protocol import Screenshot
             return Screenshot(base64_data="", layout_data="", width=1080, height=1920, screenshot_path=None)
@@ -120,7 +120,7 @@ def test_call_mcp_tool_uses_force_restart():
         def get_mcp_service_port(self): return 8000
         async def check_service_health(self, url): return (True, "healthy")
         async def start_mcp_service(self): return ""
-        async def reset(self): pass
+        async def reset(self, app_package=None): pass
         async def get_screenshot(self):
             from AutoTest.devices.device_protocol import Screenshot
             return Screenshot(base64_data="", layout_data="", width=1080, height=1920, screenshot_path=None)

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from typing import Optional, List, Dict, Any
 from models.models import Scenario
 from services.scenario_service import ScenarioService
 
@@ -10,9 +11,14 @@ def get_scenario_service():
     return scenario_service
 
 
-@router.get("", response_model=list[Scenario])
+@router.get("", response_model=List[Scenario])
 async def list_scenarios(service: ScenarioService = Depends(get_scenario_service)):
     return service.list_scenarios()
+
+
+@router.get("/groups")
+async def list_groups(service: ScenarioService = Depends(get_scenario_service)):
+    return service.list_groups()
 
 
 @router.get("/{scenario_id}", response_model=Scenario)

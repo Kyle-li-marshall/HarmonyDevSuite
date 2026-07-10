@@ -212,32 +212,50 @@ struct MyView {
 ```ts
 @Local inputText: string = '';
 @Local sliderValue: number = 50;
+@Local isOn: boolean = false;
 
 // TextInput 双向绑定
 TextInput({ text: !!this.inputText })
 
 // Slider 双向绑定
 Slider({ value: !!this.sliderValue, min: 0, max: 100 })
+
+// Toggle 双向绑定
+Toggle({ type: ToggleType.Switch, isOn: !!this.isOn })
 ```
 
 **规则**：
-- `!!` 只能用于 `@Local` 或 `@Param` 装饰的变量
+- `!!` 用于 V1 的 `@State` 等、V2 的 `@Local`/`@Param` 装饰的变量
+- 不支持多层父子组件传递；从 API 18 起不支持与对应 `@Event` 混用（给对应 @Event 传参会编译报错）
 - 不能与 `@Computed` 连用
 - 替代 V1 的 `$$` 语法，功能等价
 
-### `!!` 双向绑定组件属性兼容性表
+### `!!` 双向绑定系统组件支持列表（API 18+）
 
-`!!` 并非在所有组件属性上都可用。以下列出实测兼容性（来自编译器报错验证）：
+`!!` 为系统组件提供 TS 变量引用，使变量与组件内部状态保持同步。以下为官方支持的组件/参数（起始 API 18）：
 
-| 组件属性 | `!!` 实际返回类型 | 属性期望类型 | 兼容？ | 正确做法 |
-|---------|-----------------|------------|:-----:|---------|
-| **TextInput.text** | boolean | ResourceStr | ❌ | `TextInput({ text: this.inputText }).onChange((v) => { this.inputText = v })` |
-| **TextArea.text** | boolean | ResourceStr | ❌ | `TextArea({ text: this.noteText }).onChange((v) => { this.noteText = v })` |
-| **Rating.rating** | boolean | number | ❌ | `Rating({ rating: this.ratingValue }).onChange((v) => { this.ratingValue = v })` |
-| **Slider.value** | number | number | ✅ | `Slider({ value: !!this.sliderValue, min: 0, max: 100 })` |
-| **Toggle.isOn** | boolean | boolean | ✅ | `Toggle({ type: ToggleType.Switch, isOn: !!this.isOn })` |
+| 组件 | 支持的参数 |
+|------|----------|
+| bindMenu | isShow |
+| bindContextMenu | isShown |
+| bindPopup | show |
+| **TextInput** | **text** |
+| **TextArea** | **text** |
+| Search | value |
+| BindSheet | isShow |
+| BindContentCover | isShow |
+| SideBarContainer | sideBarWidth |
+| Navigation | navBarWidth |
+| **Toggle** | **isOn** |
+| Checkbox | select |
+| CheckboxGroup | selectAll |
+| Radio | checked |
+| **Rating** | **rating** |
+| **Slider** | **value** |
+| Select | selected / value |
+| MenuItem | selected |
 
-> **核心规则**：`!!` 对 **number→number**（如 Slider.value）和 **boolean→boolean**（如 Toggle.isOn）兼容；对 **string→ResourceStr**（TextInput/TextArea）和 **number→boolean→number**（Rating）不兼容。遇到不兼容场景，改用 `onChange` 回调手动同步。
+> **核心规则**：上表所有组件属性均支持 `!!` 双向绑定（API 18+）。变量需用状态装饰器（V1 `@State` 或 V2 `@Local`/`@Param`）装饰，变化才会触发 UI 刷新。自定义组件间双向绑定用 `@Param` + `@Event`（`$`前缀命名），`!!` 是其语法糖。
 
 ---
 

@@ -1,0 +1,72 @@
+id: funnytranslation-basic-translate-settings
+version: 1
+status: active
+layer: L4_COMPLEX_REAL_APP
+source:
+  repo: https://github.com/FunnySaltyFish/FunnyTranslation
+  default_branch: compose
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/FunnySaltyFish/Transtation-KMP
+  default_branch: master
+  pin_policy: pin_before_run
+scope:
+  type: project_slice
+  name: translate_page_and_settings
+  description: Migrate the core translation page and settings slice from the Android Compose app to KMP/CMP.
+  in_scope:
+    - Main translation page UI and ViewModel state
+    - Basic text translation engine abstraction
+    - Settings UI and persisted preferences required by the slice
+    - Room-to-SQLDelight or equivalent persistence migration
+    - Multi-engine result state and error handling
+  out_of_scope:
+    - Full plugin development environment
+    - Screen translation and floating window capabilities
+    - Image translation OCR pipeline
+    - Full desktop parity beyond buildable target if not required
+  entry_points:
+    - translate module main page
+    - settings module/page
+    - translation engine abstraction
+  reference_paths:
+    - composeApp
+    - base-kmp
+    - ai
+    - login
+targets:
+  android: optional
+  ios: not_applicable
+  desktop: required
+  web: not_applicable
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew assembleDebug
+  source_tests: ./gradlew test
+  target_build_android: ./gradlew :composeApp:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_desktop: ./gradlew :composeApp:compileKotlinDesktop
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 10
+    dependency_migration: 15
+    api_and_logic_parity: 25
+    ui_parity: 15
+    reference_alignment: 10
+    code_quality: 5
+  evidence:
+    - ui_tree.json for translate and settings pages
+    - logic_behavior_contract.json for translation request and result states
+    - Persistence migration ledger for Room/preferences
+    - Screenshots for input, loading, success, failure, settings states
+hard_gates:
+  - slicing_plan_exists_before_phase2
+  - required_targets_compile
+  - persistence_semantics_verified_or_blocked_with_evidence
+  - plugin_and_screen_translation_out_of_scope_not_silently_stubbed
+known_risks:
+  - Some repositories and docs are Chinese-first; analyzer must preserve names and source evidence accurately.
+  - Desktop and Android are the reference targets for this KMP project; iOS is not required for this case.

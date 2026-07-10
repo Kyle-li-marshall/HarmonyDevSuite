@@ -1,4 +1,4 @@
-export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'claude'
+export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder'
 
 export interface AgentStatus {
   agent_type: CodingAgentType
@@ -16,7 +16,17 @@ export interface Scenario {
   color: string
   description: string
   category: string
+  group: string
+  supported_agents: string[]
+  inputs: string[]
+  outputs: string[]
   pipeline: Pipeline
+}
+
+export interface ScenarioGroup {
+  group: string
+  category: string
+  scenarios: Scenario[]
 }
 
 export interface Pipeline {
@@ -35,6 +45,9 @@ export interface PipelineNode {
   is_loop: boolean
   max_rounds: number
   sub_nodes: PipelineNode[]
+  depends_on: string[]
+  loop_back_to: string | null
+  loop_label: string | null
   status: NodeStatus
   started_at: string | null
   ended_at: string | null
@@ -66,6 +79,7 @@ export type TaskStatus = 'created' | 'running' | 'paused' | 'completed' | 'faile
 
 export interface TaskSummary {
   id: string
+  scenario_id: string | null
   scenario_name: string | null
   status: TaskStatus
   created_at: string
@@ -78,6 +92,7 @@ export interface WsMessage {
   type: string
   task_id: string
   node_id?: string
+  node_ids?: string[]
   status?: string
   line?: string
   round?: number
@@ -100,6 +115,7 @@ export interface WsNodeInit {
   name: string
   status: NodeStatus
   is_loop: boolean
+  max_rounds?: number
   current_round: number
   sub_nodes: { id: string; name: string; status: NodeStatus }[]
 }
@@ -136,6 +152,28 @@ export interface ProcessInfo {
   agent_type: string
   status: 'running' | 'terminated' | 'killed'
   started_at: string
+}
+
+export interface TaskArtifact {
+  node_id: string
+  label: string
+  path: string
+  name: string
+  size: number
+  modified_at: number
+  type: 'apk' | 'aab' | 'hap' | 'har' | 'ipa' | 'so' | 'klib' | 'framework' | 'text' | 'data' | 'report' | 'image' | 'file'
+  platform: 'android' | 'harmony' | 'ios' | 'common'
+  is_text: boolean
+  is_directory: boolean
+  origin: 'current' | 'existing'
+  is_current: boolean
+}
+
+export interface TaskArtifactsResponse {
+  task_id: string
+  target_root: string
+  started_at: string | null
+  artifacts: Record<string, TaskArtifact[]>
 }
 
 export interface IntentItem {
@@ -187,12 +225,23 @@ export interface TestReportSummary {
   fail_count: number
   unknown_count: number
   pass_rate: string
-  start_time: string | null
-  end_time: string | null
-  avg_duration: number | null
+  start_time?: string | null
+  end_time?: string | null
+  avg_duration?: number | string | null
   category: string
   case_count: number
-  status: string
+  status: 'running' | 'completed' | 'failed'
+}
+
+export interface TestReportCase {
+  uuid?: string
+  case_name?: string
+  status?: 'PASS' | 'FAIL' | 'UNKNOWN' | string
+  duration?: number
+  report_dir?: string
+  html_report?: string
+  error?: string
+  [key: string]: any
 }
 
 export interface TestCaseResult {
@@ -215,4 +264,47 @@ export interface TestReportDetail {
   exec_id: string
   summary: any
   cases: TestCaseResult[]
+}
+
+export interface ModelRuntimeConfig {
+  enabled?: boolean
+  name: string
+  base_url: string
+  api_key: string
+  api_key_configured?: boolean
+  provider: string
+  max_steps?: number
+  temperature?: number
+  top_p?: number
+  frequency_penalty?: number
+  max_tokens?: number
+}
+
+export interface EnvironmentConfig {
+  platform: {
+    tools: {
+      hdc_path: string
+      deveco_path: string
+    }
+    autotest: {
+      hypium_mcp_startup_timeout_seconds: number
+    }
+    kmp_benchmark?: {
+      suite_path?: string
+      workspace_root?: string
+    }
+    ui_visual_alignment?: {
+      multimodal_model: ModelRuntimeConfig
+    }
+  }
+  autotest: {
+    agent_mode: 'single' | 'layered' | string
+    unified_model: ModelRuntimeConfig
+    decision_model: ModelRuntimeConfig
+    execute_model: ModelRuntimeConfig
+  }
+  paths?: {
+    runtime: string
+    autotest: string
+  }
 }

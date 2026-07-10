@@ -1,54 +1,514 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElCollapse, ElCollapseItem, ElTag } from 'element-plus'
-import { getScenarios, createTask, startTask, previewPrompt } from '../api'
-import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
-import ScenarioCard from '../components/ScenarioCard.vue'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
+import type { TableInstance } from 'element-plus'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig } from '../api'
+import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
+import TestDesignDialog from '../components/TestDesignDialog.vue'
+import { normalizeFeatureTree } from '../utils/featureTree'
+import type { FeatureTreeNode } from '../utils/featureTree'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const scenarios = ref<Scenario[]>([])
-const selectedScenario = ref<Scenario | null>(null)
+const groups = ref<ScenarioGroup[]>([])
+const selectedScenario = ref<any>(null)
 const showDialog = ref(false)
-const scenariosLoading = ref(true)
+const drawerFullscreen = ref(false)
+const showTestDesignDialog = ref(false)
+const loading = ref(true)
 const selectedAgent = ref<CodingAgentType>('opencode')
 const agentStatuses = ref<AgentStatus[]>([])
 const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
-const expandedPromptNodes = ref<string[]>([])
+const promptDialogVisible = ref(false)
+const currentPromptItem = ref<PromptPreviewItem | null>(null)
 const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
+const selectedNodeIds = ref<Set<string>>(new Set())
+const nodeTableRef = ref<TableInstance | null>(null)
+const featureTreeLoading = ref(false)
+const featureTreeError = ref('')
+const featureTreeSourcePath = ref('')
+const featureTreeAppName = ref('')
+const featureTreeModifiedTime = ref<string | null>(null)
+const featureTreeNodes = ref<FeatureTreeNode[]>([])
+const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
+const selectedFeatureKeys = ref<string[]>([])
+const defaultExpandedFeatureKeys = ref<string[]>([])
+const featureTreeFileInput = ref<HTMLInputElement | null>(null)
+const generatingFeatureTree = ref(false)
+const generatedTaskId = ref<string | null>(null)
+let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
+const featureTreePollStartTime = ref<number>(0)
 
 const isAgentReady = computed(() => {
   const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
   return status?.ready ?? false
 })
 
+const groupLabels = computed<Record<string, string>>(() => ({
+  'full-migration': t('groupLabels.full-migration'),
+  'incremental-migration': t('groupLabels.incremental-migration'),
+  'incremental-feature': t('groupLabels.incremental-feature'),
+  'd2c': t('groupLabels.d2c'),
+  'evaluation': t('groupLabels.evaluation'),
+  'e2e-test': t('groupLabels.e2e-test'),
+  'dfx': t('groupLabels.dfx'),
+  'custom': t('groupLabels.custom'),
+}))
+
+const agentLabels = computed<Record<string, string>>(() => ({
+  'opencode': t('agentLabels.opencode'),
+  'jiuwenswarm': t('agentLabels.jiuwenswarm'),
+  'deveco-coder': t('agentLabels.deveco-coder'),
+}))
+
+function scenarioName(s: any): string {
+  if (!s?.id) return s?.name || ''
+  return t(`scenarioData.${s.id}.name`, s.name || '')
+}
+
+function scenarioDesc(s: any): string {
+  if (!s?.id) return s?.description || ''
+  return t(`scenarioData.${s.id}.description`, s.description || '')
+}
+
+function nodeName(node: any): string {
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
+}
+
+function nodeDesc(node: any): string {
+  if (node?.description) return node.description
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.description`)
+}
+
 const form = ref({
   android_project_path: '',
+  android_source_project_path: '',
   target_project_path: '',
   assets_output_path: '',
   max_rounds_review: 2,
   max_rounds_test: 2,
   skip_test: false,
+  benchmark_id: 'headline-duel-full-small-app',
 })
+
+const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
+const benchmarkCases = [
+  { id: 'headline-duel-full-small-app', name: 'Headline Duel · full small app' },
+  { id: 'sdk-newpipe-extractor-core', name: 'NewPipeExtractor · SDK core' },
+  { id: 'jetcaster-home-detail', name: 'Jetcaster · home/detail' },
+  { id: 'jetcaster-player-flow', name: 'Jetcaster · player flow' },
+  { id: 'nia-topic-bookmark-slice', name: 'NowInAndroid · topic/bookmark' },
+  { id: 'goodweather-home-weather', name: 'GoodWeather · 首页' },
+  { id: 'funnytranslation-basic-translate-settings', name: 'FunnyTranslation · translate/settings' },
+]
+
+const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
+const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
+
+function benchmarkPendingBase() {
+  const root = benchmarkWorkspaceRoot.value.replace(/\/+$/, '')
+  return `${root}/${form.value.benchmark_id}/_pending`
+}
+
+function initSelectedNodes(scenario: any) {
+  selectedNodeIds.value = new Set()
+  nextTick(() => {
+    const table = nodeTableRef.value
+    if (!table) return
+    table.clearSelection()
+    table.toggleAllSelection()
+  })
+}
+
+function toggleNode(nodeId: string) {
+  const table = nodeTableRef.value
+  if (!table || !selectedScenario.value) return
+  const node = selectedScenario.value.pipeline.nodes.find((n: any) => n.id === nodeId)
+  if (!node) return
+  const isSelected = selectedNodeIds.value.has(nodeId)
+  table.toggleRowSelection(node, !isSelected)
+}
+
+function toggleAllNodes() {
+  const table = nodeTableRef.value
+  if (!table || !selectedScenario.value) return
+  const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
+  const allSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
+  if (allSelected) {
+    table.clearSelection()
+  } else {
+    table.toggleAllSelection()
+  }
+}
+
+function onTableSelectionChange(selection: any[]) {
+  selectedNodeIds.value = new Set(selection.map((row: any) => row.id))
+}
+
+function getPromptItem(nodeId: string): PromptPreviewItem | undefined {
+  return promptPreviewItems.value.find(item => item.node_id === nodeId)
+}
+
+function openPromptDialog(nodeId: string) {
+  const node = selectedScenario.value?.pipeline.nodes.find((n: any) => n.id === nodeId)
+  // 没有 skill 的节点禁用提示词详情
+  if (!node?.skill) return
+  const item = getPromptItem(nodeId)
+  if (item) {
+    currentPromptItem.value = item
+    promptDialogVisible.value = true
+  } else if (promptPreviewLoading.value) {
+    currentPromptItem.value = null
+    promptDialogVisible.value = true
+  }
+}
+
+function canOpenPrompt(row: any): boolean {
+  return Boolean(row.skill)
+}
+
+const allNodesSelected = computed(() => {
+  if (!selectedScenario.value) return false
+  return selectedScenario.value.pipeline.nodes.every((n: any) => selectedNodeIds.value.has(n.id))
+})
+
+const showFeatureTreePicker = computed(() => {
+  return selectedScenario.value?.id === 'incremental-android-to-kmp' && selectedNodeIds.value.has('scope-bind')
+})
+
+const featureTreeProps = { label: 'label', children: 'children' }
+
+const selectedFeatureNodes = computed(() => {
+  return selectedFeatureKeys.value
+    .map(id => featureNodeMap.value.get(id))
+    .filter((node): node is FeatureTreeNode => Boolean(node))
+})
+
+function collectLeafFeatures(node: FeatureTreeNode, out: Map<string, FeatureTreeNode>) {
+  if (!node.children?.length) {
+    out.set(node.id, node)
+    return
+  }
+  for (const child of node.children) collectLeafFeatures(child, out)
+}
+
+const selectedLeafFeatures = computed(() => {
+  const leaves = new Map<string, FeatureTreeNode>()
+  for (const node of selectedFeatureNodes.value) collectLeafFeatures(node, leaves)
+  return Array.from(leaves.values())
+})
+
+const selectedSourceFiles = computed(() => {
+  const files = new Set<string>()
+  for (const node of selectedLeafFeatures.value) {
+    if (node.sourceFile) files.add(node.sourceFile)
+    for (const f of node.sourceFiles || []) files.add(f)
+  }
+  return Array.from(files).sort()
+})
+
+const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length > 30)
 
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
-  const isIntentTest = selectedScenario.value.id === 'intent-test'
+  const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
   return {
-    android_project_path: form.value.android_project_path,
-    target_project_path: isIntentTest ? '' : form.value.target_project_path,
+    android_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/source` : form.value.android_project_path,
+    target_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/target` : form.value.target_project_path,
     assets_output_path: form.value.assets_output_path || undefined,
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
+}
+
+function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
+  const map = new Map<string, FeatureTreeNode>()
+  const visit = (node: FeatureTreeNode) => {
+    map.set(node.id, node)
+    for (const child of node.children || []) visit(child)
+  }
+  for (const node of nodes) visit(node)
+  featureNodeMap.value = map
+}
+
+function applyFeatureTreeData(data: any, sourcePath: string, modifiedTime?: string | null) {
+  const nodes = normalizeFeatureTree(data)
+  if (!nodes.length) {
+    throw new Error(t('scenarios.emptyNodes'))
+  }
+  featureTreeSourcePath.value = sourcePath
+  featureTreeAppName.value = String(data?.app_name || '')
+  featureTreeModifiedTime.value = modifiedTime ?? null
+  featureTreeNodes.value = nodes
+  selectedFeatureKeys.value = []
+  defaultExpandedFeatureKeys.value = nodes.map(node => node.id)
+  rebuildFeatureNodeMap(nodes)
+  featureTreeError.value = ''
+}
+
+async function loadFeatureTree(force = false) {
+  if (!showFeatureTreePicker.value) return
+  if (!force && featureTreeNodes.value.length) return
+  if (featureTreeLoading.value) return
+  featureTreeLoading.value = true
+  featureTreeError.value = ''
+  try {
+    // Prefer the Android project path if provided — search test_pipeline_outputs for the latest feature_tree.json
+    const androidPath = form.value.android_project_path?.trim()
+    if (androidPath) {
+      try {
+        const res = await getFeatureTreeFromProject(androidPath, locale.value)
+        applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
+        return
+      } catch (e: any) {
+        // 404 means no feature_tree.json yet under the project — fall through to runtime config
+        if (e.response?.status !== 404) {
+          throw e
+        }
+        // No feature_tree.json found under project; clear any stale data and show hint
+        featureTreeNodes.value = []
+        featureTreeModifiedTime.value = null
+        featureTreeSourcePath.value = ''
+        featureTreeAppName.value = ''
+        featureTreeError.value = t('scenarios.notFoundHint')
+        return
+      }
+    }
+    // Fallback: runtime-configured source
+    const res = await getFeatureTreeSource(locale.value)
+    applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
+  } catch (e: any) {
+    // Suppress the "not configured" / "not found" errors — just leave the panel empty
+    const detail = e.response?.data?.detail || ''
+    if (e.response?.status === 404 || detail.includes('not configured') || detail.includes('not found')) {
+      featureTreeError.value = ''
+    } else {
+      featureTreeError.value = detail || t('scenarios.loadFailed')
+    }
+  } finally {
+    featureTreeLoading.value = false
+  }
+}
+
+// Watch locale: reload feature tree when language switches (EN/ZH feature_tree.json)
+watch(locale, () => {
+  if (showFeatureTreePicker.value && form.value.android_project_path?.trim()) {
+    loadFeatureTree(true)
+  }
+})
+
+// Watch android_project_path: reload feature tree when the path changes (for incremental-android-to-kmp scenario)
+watch(() => form.value.android_project_path, (newPath) => {
+  if (!showFeatureTreePicker.value) return
+  if (!newPath?.trim()) {
+    // Path cleared — reset tree state
+    featureTreeNodes.value = []
+    featureTreeModifiedTime.value = null
+    featureTreeSourcePath.value = ''
+    featureTreeAppName.value = ''
+    featureTreeError.value = ''
+    return
+  }
+  loadFeatureTree(true)
+})
+
+function triggerFeatureTreeImport() {
+  featureTreeFileInput.value?.click()
+}
+
+async function onFeatureTreeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const text = await file.text()
+    const data = JSON.parse(text)
+    applyFeatureTreeData(data, `imported:${file.name}`, null)
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    featureTreeError.value = e?.message || t('scenarios.importFailed')
+    ElMessage.error(featureTreeError.value)
+  }
+}
+
+function formatModifiedTime(ts: string | null): string {
+  if (!ts) return ''
+  try {
+    const d = new Date(ts)
+    if (isNaN(d.getTime())) return ts
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  } catch {
+    return ts
+  }
+}
+
+async function autoGenerateFeatureTree() {
+  const androidPath = form.value.android_project_path?.trim()
+  if (!androidPath) {
+    ElMessage.warning('请先填写 Android 项目路径')
+    return
+  }
+  if (generatingFeatureTree.value) return
+  generatingFeatureTree.value = true
+  featureTreeError.value = ''
+  try {
+    // Create an e2e-test-design scenario task that only runs the feature-checklist-gen node
+    const res = await createTask({
+      scenario_id: 'e2e-test-design',
+      android_project_path: androidPath,
+      target_project_path: androidPath, // backend requires this field; reuse android path
+      coding_agent_type: selectedAgent.value,
+      selected_nodes: ['feature-checklist-gen'],
+    })
+    const taskId = res.data.id
+    generatedTaskId.value = taskId
+    ElMessage.success(`功能树生成任务已创建（${taskId}），正在后台执行...`)
+    // Start the task
+    startTask(taskId).catch(e => console.error('Failed to start feature tree generation task:', e))
+    // Start polling for task completion
+    startFeatureTreePolling(taskId)
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || '创建功能树生成任务失败')
+    generatingFeatureTree.value = false
+  }
+}
+
+function startFeatureTreePolling(taskId: string) {
+  // Clear any existing timer
+  if (featureTreePollTimer) {
+    clearInterval(featureTreePollTimer)
+    featureTreePollTimer = null
+  }
+  featureTreePollStartTime.value = Date.now()
+  const POLL_INTERVAL = 3000 // 3 seconds
+  const MAX_POLL_DURATION = 10 * 60 * 1000 // 10 minutes
+
+  featureTreePollTimer = setInterval(async () => {
+    const elapsed = Date.now() - featureTreePollStartTime.value
+    if (elapsed > MAX_POLL_DURATION) {
+      stopFeatureTreePolling()
+      ElMessage.warning('功能树生成任务执行时间较长，请稍后手动刷新')
+      generatingFeatureTree.value = false
+      return
+    }
+    try {
+      const res = await getTask(taskId)
+      const status = res.data.status
+      if (status === 'completed') {
+        stopFeatureTreePolling()
+        await loadFeatureTreeFromTask(taskId)
+      } else if (status === 'failed' || status === 'cancelled') {
+        stopFeatureTreePolling()
+        generatingFeatureTree.value = false
+        ElMessage.error(`功能树生成任务${status === 'failed' ? '失败' : '已取消'}`)
+      }
+    } catch (e) {
+      // Network error — keep polling
+      console.error('Failed to poll task status:', e)
+    }
+  }, POLL_INTERVAL)
+}
+
+function stopFeatureTreePolling() {
+  if (featureTreePollTimer) {
+    clearInterval(featureTreePollTimer)
+    featureTreePollTimer = null
+  }
+}
+
+async function loadFeatureTreeFromTask(taskId: string) {
+  try {
+    const res = await getTaskArtifact(taskId, 'feature_tree', locale.value)
+    applyFeatureTreeData(res.data.data || {}, res.data.file_path, null)
+    ElMessage.success(t('scenarios.autoLoaded'))
+  } catch (e: any) {
+    // Fallback: search the latest feature_tree.json under the android project path
+    try {
+      await loadFeatureTree(true)
+      if (featureTreeNodes.value.length) {
+        ElMessage.success(t('scenarios.autoLoaded'))
+      } else {
+        ElMessage.warning(t('scenarios.notGeneratedYet'))
+      }
+    } catch {
+      ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')
+    }
+  } finally {
+    generatingFeatureTree.value = false
+  }
+}
+
+function onFeatureCheck(_node: FeatureTreeNode, checked: any) {
+  selectedFeatureKeys.value = (checked?.checkedKeys || []) as string[]
+}
+
+function buildFeatureSelectionPrompt() {
+  if (!showFeatureTreePicker.value || selectedFeatureNodes.value.length === 0) return ''
+  const ancestorContext = Array.from(new Set(
+    selectedFeatureNodes.value.flatMap(node =>
+      node.path.slice(0, -1).map((_, index) => node.path.slice(0, index + 1).join(' > '))
+    )
+  ))
+  const contract = {
+    featureTreePath: featureTreeSourcePath.value || '',
+    selectedPaths: selectedFeatureNodes.value.map(node => node.path.join(' > ')),
+    selectedSubtrees: selectedFeatureNodes.value.map(node => ({
+      path: node.path.join(' > '),
+      includeAncestorContext: true,
+      includeDescendantLeaves: true,
+    })),
+    ancestorContext,
+    selectionMode: 'ui-multi-select',
+    expandedFeatures: selectedLeafFeatures.value.map(node => ({
+      path: node.path.join(' > '),
+      name: node.label,
+      raw_identifier: node.rawIdentifier,
+      source_file: node.sourceFile,
+      source_files: node.sourceFiles,
+      source_section: node.sourceSection,
+    })),
+    sourceFiles: selectedSourceFiles.value,
+    featureCount: selectedLeafFeatures.value.length,
+    notes: 'Generated by HarmonyAINativeSUITE feature tree picker. Use this as the authoritative incremental KMP migration scope.',
+  }
+  return [
+    '',
+    '',
+    'FEATURE TREE SELECTION (UI SELECTED SCOPE):',
+    '```json',
+    JSON.stringify(contract, null, 2),
+    '```',
+    '',
+    'Use selectedSubtrees as the migration intent: include ancestorContext as required page/navigation/container context, and implement/validate every descendant leaf listed in expandedFeatures. Do not migrate unrelated sibling leaves unless they are required shared dependencies.',
+  ].join('\n')
+}
+
+function buildSubmitPrompt() {
+  const benchmarkPrompt = isBenchmarkScenario.value ? `benchmark_id: ${form.value.benchmark_id}\n` : ''
+  const visualAlignPrompt = isUiVisualAlignScenario.value
+    ? [
+        'UI_VISUAL_ALIGN_INPUT:',
+        `android_reference_screenshot_path: ${form.value.android_project_path}`,
+        form.value.android_source_project_path ? `android_source_project_path: ${form.value.android_source_project_path}` : '',
+        `kmp_project_path: ${form.value.target_project_path}`,
+        form.value.assets_output_path ? `suite_output_path: ${form.value.assets_output_path}` : '',
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -60,11 +520,7 @@ function schedulePromptPreview() {
 
 async function doFetchPromptPreview() {
   const req = buildPreviewRequest()
-  if (!req) {
-    promptPreviewItems.value = []
-    e2ePrompt.value = ''
-    return
-  }
+  if (!req) { promptPreviewItems.value = []; e2ePrompt.value = ''; return }
   promptPreviewLoading.value = true
   try {
     const res = await previewPrompt({
@@ -77,100 +533,132 @@ async function doFetchPromptPreview() {
     promptPreviewItems.value = res.data.prompts
     agentAvailable.value = res.data.agent_available
     agentPath.value = res.data.agent_path
-    // Only update E2E prompt if user hasn't manually edited it
-    if (!e2ePromptEdited.value) {
-      e2ePrompt.value = res.data.e2e_prompt || ''
-    }
-  } catch (e) {
-    promptPreviewItems.value = []
-    e2ePrompt.value = ''
-  } finally {
-    promptPreviewLoading.value = false
-  }
+    if (!e2ePromptEdited.value) e2ePrompt.value = res.data.e2e_prompt || ''
+  } catch (e) { promptPreviewItems.value = []; e2ePrompt.value = '' }
+  finally { promptPreviewLoading.value = false }
 }
 
-function onE2ePromptInput() {
-  e2ePromptEdited.value = true
-}
+function onE2ePromptInput() { e2ePromptEdited.value = true }
+function resetE2ePrompt() { e2ePromptEdited.value = false; doFetchPromptPreview() }
 
-function resetE2ePrompt() {
-  e2ePromptEdited.value = false
-  doFetchPromptPreview()
-}
-
-watch([form, selectedAgent], () => {
-  if (showDialog.value) {
-    // Reset edit flag when form changes so we get fresh preview
-    e2ePromptEdited.value = false
-    schedulePromptPreview()
-  }
+watch([form, selectedAgent, selectedNodeIds], () => {
+  if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
 }, { deep: true })
 
+watch(showFeatureTreePicker, (visible) => {
+  if (visible) loadFeatureTree()
+})
+
 watch(showDialog, (v) => {
-  if (v) {
-    e2ePromptEdited.value = false
-    schedulePromptPreview()
-  } else {
-    promptPreviewItems.value = []
-    e2ePrompt.value = ''
-    e2ePromptEdited.value = false
-  }
+  if (v) { e2ePromptEdited.value = false; schedulePromptPreview() }
+  else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
+})
+
+onUnmounted(() => {
+  stopFeatureTreePolling()
 })
 
 onMounted(async () => {
   try {
-    const res = await getScenarios()
-    scenarios.value = res.data
+    const [scenarioRes, configRes] = await Promise.all([getScenarioGroups(), getEnvironmentConfig().catch(() => null)])
+    groups.value = scenarioRes.data
+    const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
+    if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
     const selectId = route.query.select as string
     if (selectId) {
-      const s = scenarios.value.find(sc => sc.id === selectId)
-      if (s) selectScenario(s)
+      for (const g of groups.value) {
+        const s = g.scenarios.find(sc => sc.id === selectId)
+        if (s) { selectScenario(s); break }
+      }
     }
   } catch (e) { console.error(e) }
-  finally { scenariosLoading.value = false }
+  finally { loading.value = false }
 })
 
-function selectScenario(s: Scenario) {
+// Disabled scenario ids — these cards are not clickable
+const disabledScenarioIds = new Set([
+  'kmp-ui-visual-align-debug',
+  'eval-functional-completeness',
+  'eval-ui-fidelity',
+  'eval-quality',
+  'incremental-feature-kmp',
+  'incremental-feature-arkts',
+  'd2c-figma-to-composeui',
+  'd2c-figma-to-arkui',
+  'e2e-test-execution',
+  'android-to-kmp-e2e',
+  'dfx-crash',
+  'dfx-freeze',
+  'dfx-oom',
+  'mixed',
+])
+
+function isScenarioDisabled(s: any): boolean {
+  return disabledScenarioIds.has(s.id)
+}
+
+function selectScenario(s: any) {
+  if (isScenarioDisabled(s)) return
   selectedScenario.value = s
-  if (s.pipeline.custom) {
-    router.push({ name: 'orchestrate' })
+  if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
+  if (s.id === 'e2e-test-design') {
+    showTestDesignDialog.value = true
     return
   }
+  // Stop any in-progress feature tree generation polling when switching scenarios
+  stopFeatureTreePolling()
+  generatingFeatureTree.value = false
+  generatedTaskId.value = null
+  initSelectedNodes(s)
+  selectedFeatureKeys.value = []
+  featureTreeNodes.value = []
+  featureTreeModifiedTime.value = null
+  featureTreeSourcePath.value = ''
+  featureTreeAppName.value = ''
+  featureTreeError.value = ''
+  if (s.id === 'incremental-android-to-kmp') loadFeatureTree()
   showDialog.value = true
 }
 
-function onAgentSelect(agentType: CodingAgentType) {
-  selectedAgent.value = agentType
-}
-
-function onStatusUpdated(statuses: AgentStatus[]) {
-  agentStatuses.value = statuses
-}
+function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
+function onStatusUpdated(statuses: AgentStatus[]) { agentStatuses.value = statuses }
 
 async function submitTask() {
   if (!selectedScenario.value) return
-  const isIntentTest = selectedScenario.value.id === 'intent-test'
-  if (!form.value.android_project_path || (!isIntentTest && !form.value.target_project_path)) {
-    ElMessage.warning(t('scenarios.fillPathsWarn'))
-    return
+  if (isBenchmarkScenario.value) {
+    const base = benchmarkPendingBase()
+    form.value.android_project_path = `${base}/source`
+    form.value.target_project_path = `${base}/target`
+    form.value.assets_output_path = ''
+  }
+  if (!form.value.android_project_path || !form.value.target_project_path) {
+    ElMessage.warning(t('scenarios.fillPathsWarn')); return
+  }
+  if (selectedNodeIds.value.size === 0) {
+    ElMessage.warning(t('scenarios.selectAtLeastOneNode')); return
+  }
+  if (showFeatureTreePicker.value && selectedFeatureKeys.value.length === 0) {
+    ElMessage.warning('请选择要增量迁移的页面或功能'); return
   }
   try {
+    const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
+    const isAllSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
+    const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
     const res = await createTask({
       scenario_id: selectedScenario.value.id,
       android_project_path: form.value.android_project_path,
-      target_project_path: isIntentTest ? '' : form.value.target_project_path,
+      target_project_path: form.value.target_project_path,
       assets_output_path: form.value.assets_output_path || undefined,
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
       coding_agent_type: selectedAgent.value,
-      custom_prompt: e2ePrompt.value || undefined,
+      custom_prompt: buildSubmitPrompt() || undefined,
+      selected_nodes,
     })
-    // Close dialog and navigate immediately for better UX
     showDialog.value = false
     ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
-    // Start task in background - pipeline view will show progress via WebSocket
     startTask(res.data.id).catch(e => console.error('Failed to start task:', e))
   } catch (e: any) {
     ElMessage.error(e.response?.data?.detail || t('scenarios.createFailed'))
@@ -179,59 +667,182 @@ async function submitTask() {
 </script>
 
 <template>
-  <div class="p-6 max-w-[1400px] mx-auto animate-fade-in">
-    <div class="mb-3">
-      <div class="flex items-center gap-4 mb-1">
-        <h2 class="text-lg font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
-      </div>
-      <p class="text-xs text-[var(--text-secondary)]">{{ t('scenarios.description') }}</p>
+  <div class="p-8 max-w-[1400px] mx-auto animate-fade-in">
+    <div class="mb-8">
+      <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
+      <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('scenarios.description') }}</p>
     </div>
+
     <AgentStatusBar :selected-agent="selectedAgent" @select="onAgentSelect" @status-updated="onStatusUpdated" />
-    <div v-if="scenariosLoading" class="text-center py-20 text-[var(--text-muted)]">{{ t('common.loading') }}</div>
-    <div v-else>
-      <h3 class="text-[14px] font-semibold text-[var(--text-primary)] mb-3 mt-4">{{ t('scenarios.scenarios') }}</h3>
-      <div class="grid grid-cols-5 gap-3">
-        <ScenarioCard v-for="s in scenarios" :key="s.id" :scenario="s"
-          :selected="selectedScenario?.id === s.id" @click="selectScenario(s)" />
+
+    <div v-if="loading" class="animate-pulse mt-8">
+      <!-- Skeleton scenario groups -->
+      <div class="mb-8">
+        <div class="flex items-center justify-between mb-4">
+          <div class="h-4 w-32 rounded bg-[#e8eaed]"></div>
+          <div class="h-3 w-20 rounded bg-[#eef0f2]"></div>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 8" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="mb-8">
+        <div class="flex items-center justify-between mb-4">
+          <div class="h-4 w-28 rounded bg-[#e8eaed]"></div>
+          <div class="h-3 w-20 rounded bg-[#eef0f2]"></div>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+              <div class="flex-1 space-y-1.5">
+                <div class="h-3 w-16 rounded bg-[#e8eaed]"></div>
+                <div class="h-2 w-10 rounded bg-[#eef0f2]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
-    <el-dialog v-model="showDialog" :title="t('scenarios.configure', { name: selectedScenario?.name || '' })" width="820px" :close-on-click-modal="false">
-      <el-form label-position="top">
-        <el-form-item :label="t('scenarios.androidPath')" required>
-          <el-input v-model="form.android_project_path" placeholder="/path/to/android" />
-        </el-form-item>
-        <el-form-item v-if="selectedScenario?.id !== 'intent-test'" :label="t('scenarios.targetPath')" required>
-          <el-input v-model="form.target_project_path" placeholder="/path/to/harmonyos" />
-        </el-form-item>
-        <el-form-item :label="t('scenarios.outputPath')">
-          <el-input v-model="form.assets_output_path" placeholder="/path/to/output (optional)" />
-        </el-form-item>
+    <div v-else>
+      <section v-for="g in groups" :key="g.group" class="mb-8 mt-8">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
+
+          <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>
+        </div>
+        <div class="grid grid-cols-4 gap-3">
+          <div
+            v-for="s in g.scenarios" :key="s.id"
+            @click="selectScenario(s)"
+            :class="['group relative rounded-lg transition-all duration-200 border bg-white overflow-visible', isScenarioDisabled(s) ? 'opacity-40 cursor-not-allowed border-[var(--border-card)]' : selectedScenario?.id === s.id ? 'border-[var(--accent-blue)] shadow-[0_0_0_1px_var(--accent-blue)] cursor-pointer' : 'border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)] cursor-pointer']"
+          >
+            <div class="p-3 flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">{{ s.icon }}</div>
+              <div class="min-w-0 flex-1">
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(s) }}</h4>
+                <div class="flex items-center gap-1">
+                  <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
+                  <div class="flex gap-0.5 ml-auto">
+                    <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
+                      class="w-1.5 h-1.5 rounded-full"
+                      :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
+                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
+                    <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
+              <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(s) }}</p>
+                <div class="flex flex-wrap gap-1 mb-1">
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ s.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ s.outputs.join(', ') || '-' }}</span>
+                </div>
+                <div class="flex flex-wrap gap-0.5 mt-1">
+                  <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
+
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
+      <template #header>
+        <div class="flex items-center justify-between w-full pr-2">
+          <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: scenarioName(selectedScenario) }) }}</span>
+          <el-button text size="small" @click="drawerFullscreen = !drawerFullscreen" class="!p-1 !h-7">
+            <svg
+              v-if="!drawerFullscreen"
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9.2 2.8h4v4" />
+              <path d="M13 3 9 7" />
+              <path d="M6.8 13.2h-4v-4" />
+              <path d="M3 13 7 9" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.45"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M13.2 6.8h-4v-4" />
+              <path d="M9.3 6.7 13 3" />
+              <path d="M2.8 9.2h4v4" />
+              <path d="M6.7 9.3 3 13" />
+            </svg>
+          </el-button>
+        </div>
+      </template>
+      <el-form label-width="180px">
+        <template v-if="isBenchmarkScenario">
+          <el-form-item :label="t('scenarios.benchmarkCase')" required>
+            <el-select v-model="form.benchmark_id" class="w-full" :placeholder="t('scenarios.benchmarkPlaceholder')">
+              <el-option v-for="item in benchmarkCases" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <div class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
+            <div class="text-[12px] font-medium text-[var(--text-primary)] mb-1">{{ t('scenarios.autoWorkspace') }}</div>
+            <div class="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              {{ benchmarkWorkspaceRoot }}/{{ form.benchmark_id }}/&lt;task-id&gt;
+            </div>
+            <div class="text-[11px] text-[var(--text-muted)] mt-1">
+              {{ t('scenarios.autoWorkspaceDesc') }}
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPath') : t('scenarios.androidPath')" required>
+            <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPlaceholder') : t('scenarios.androidPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item v-if="isUiVisualAlignScenario" :label="t('scenarios.androidSourcePath')">
+            <el-input v-model="form.android_source_project_path" :placeholder="t('scenarios.androidSourcePlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
+            <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.kmpProjectPlaceholder') : t('scenarios.targetPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('scenarios.outputPath')">
+            <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />
+          </el-form-item>
+        </template>
         <el-form-item :label="t('scenarios.agentType')">
-          <div class="flex gap-3">
-            <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'opencode' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
-            ]" @click="selectedAgent = 'opencode'">
-              <span class="text-[13px] font-medium">⚡ OpenCode</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'opencode')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
-            </div>
-            <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'jiuwenswarm' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
-            ]" @click="selectedAgent = 'jiuwenswarm'">
-              <span class="text-[13px] font-medium">🐝 JiuwenSwarm</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'jiuwenswarm')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
-            </div>
-            <div :class="[
-              'px-4 py-2 rounded-lg border-2 cursor-pointer transition-all',
-              selectedAgent === 'claude' ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)]/5' : 'border-[var(--border-card)]',
-            ]" @click="selectedAgent = 'claude'">
-              <span class="text-[13px] font-medium">🟣 Claude</span>
-              <span v-if="agentStatuses.find(s => s.agent_type === 'claude')?.ready" class="text-[10px] text-[var(--accent-green)] ml-1">✓</span>
+          <div class="flex gap-2">
+            <div v-for="agent in (selectedScenario?.supported_agents || ['opencode'])" :key="agent"
+              :class="['flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-all', selectedAgent === agent ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]']"
+              @click="selectedAgent = agent as CodingAgentType">
+              <span class="text-[12px] font-medium">{{ agentLabels[agent] || agent }}</span>
+              <span v-if="agentStatuses.find(s => s.agent_type === agent)?.ready" class="text-[9px] text-[var(--accent-green)]">●</span>
             </div>
           </div>
         </el-form-item>
-        <div v-if="selectedScenario?.id === 'android-to-arkts'" class="grid grid-cols-2 gap-4 mt-2">
+        <div v-if="selectedScenario?.id === 'full-migration-android-to-arkts'" class="grid grid-cols-2 gap-4 mt-2">
           <el-form-item :label="t('scenarios.reviewRounds')">
             <el-input v-model.number="form.max_rounds_review" type="number" :min="1" />
           </el-form-item>
@@ -241,14 +852,147 @@ async function submitTask() {
         </div>
       </el-form>
 
-      <!-- E2E Prompt Editor -->
+      <!-- 功能树选择面板（全宽，与执行节点表格同布局） -->
+      <Transition name="feature-tree-panel">
+      <div v-if="showFeatureTreePicker" class="mt-4">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectMigrationPages') }}</span>
+            <span class="text-[11px] text-[var(--text-muted)]">{{ t('scenarios.selectedCount', { selected: selectedFeatureNodes.length, leaves: selectedLeafFeatures.length }) }}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              ref="featureTreeFileInput"
+              type="file"
+              accept=".json,application/json"
+              class="hidden"
+              @change="onFeatureTreeFileChange"
+            >
+            <el-button size="small" :loading="generatingFeatureTree" @click="autoGenerateFeatureTree">{{ t('scenarios.autoGenerate') }}</el-button>
+            <el-button size="small" @click="triggerFeatureTreeImport">{{ t('scenarios.importFile') }}</el-button>
+          </div>
+        </div>
+        <div class="border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
+          <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb]">
+            <div class="flex items-center gap-2">
+              <span class="text-[13px] font-medium text-[var(--text-primary)] truncate">{{ featureTreeAppName || t('scenarios.featureTree') }}</span>
+              <el-tag v-if="featureTreeModifiedTime" size="small" type="info" class="text-[10px]">{{ t('scenarios.generatedAt', { time: formatModifiedTime(featureTreeModifiedTime) }) }}</el-tag>
+            </div>
+          </div>
+          <div v-if="generatingFeatureTree" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+            <div class="flex flex-col items-center gap-2">
+              <div class="w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin"></div>
+              <span>{{ t('scenarios.featureTreeRunning') }}</span>
+            </div>
+          </div>
+          <template v-else>
+          <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
+            {{ t('scenarios.scopeTooBroad', { count: selectedLeafFeatures.length }) }}
+          </div>
+          <div v-if="featureTreeLoading" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">{{ t('scenarios.loadingFeatureTree') }}</div>
+          <div v-else-if="featureTreeError && !featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-red-500">{{ featureTreeError }}</div>
+          <div v-else-if="!featureTreeNodes.length" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">{{ t('scenarios.fillAndroidHint') }}</div>
+          <div v-else class="grid grid-cols-[minmax(0,1fr)_280px] h-[360px] min-h-0 overflow-hidden">
+            <div class="min-h-0 overflow-y-auto overflow-x-hidden p-3 border-r border-[var(--border-subtle)]">
+              <el-tree
+                :data="featureTreeNodes"
+                :props="featureTreeProps"
+                node-key="id"
+                show-checkbox
+                :default-expanded-keys="defaultExpandedFeatureKeys"
+                :expand-on-click-node="false"
+                @check="onFeatureCheck"
+                class="feature-tree"
+              >
+                <template #default="{ data }">
+                  <div class="flex items-center gap-2 min-w-0 pr-2">
+                    <span class="text-[12px] text-[var(--text-primary)] truncate flex-1 min-w-0">{{ data.label }}</span>
+                    <el-tag v-if="!data.children?.length" size="small" type="success" class="text-[9px] shrink-0">{{ t('scenarios.leafTag') }}</el-tag>
+                    <span v-if="data.sourceFile" class="text-[10px] text-[var(--text-muted)] truncate shrink-0 max-w-[180px]" :title="data.sourceFile">{{ data.sourceFile }}</span>
+                  </div>
+                </template>
+              </el-tree>
+            </div>
+            <div class="min-h-0 overflow-y-auto p-3 bg-[#fbfcfd]">
+              <div class="text-[12px] font-medium text-[var(--text-primary)] mb-2">{{ t('scenarios.selectSummary') }}</div>
+              <div v-if="selectedFeatureNodes.length === 0" class="text-[12px] text-[var(--text-muted)] leading-relaxed">
+                {{ t('scenarios.selectFromLeft') }}
+              </div>
+              <div v-else class="space-y-3">
+                <div class="text-[11px] text-[var(--text-muted)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                  {{ t('scenarios.midLevelHint') }}
+                </div>
+                <div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">{{ t('scenarios.selectedPaths') }}</div>
+                  <div class="space-y-1">
+                    <div v-for="node in selectedFeatureNodes" :key="node.id" class="text-[11px] text-[var(--text-secondary)] leading-relaxed bg-white border border-[var(--border-subtle)] rounded px-2 py-1">
+                      {{ node.path.join(' > ') }}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-[var(--text-muted)] mb-1">{{ t('scenarios.sourceFiles') }} {{ selectedSourceFiles.length }}</div>
+                  <div class="space-y-1 max-h-[130px] overflow-auto">
+                    <div v-for="file in selectedSourceFiles" :key="file" class="text-[10px] text-[var(--text-secondary)] font-mono truncate bg-white border border-[var(--border-subtle)] rounded px-2 py-1" :title="file">
+                      {{ file }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          </template>
+        </div>
+      </div>
+      </Transition>
+
+      <!-- 执行节点表格 -->
+      <div v-if="selectedScenario?.pipeline.nodes?.length" class="mt-4">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectNodes') }}</span>
+          <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}</span>
+        </div>
+        <el-table ref="nodeTableRef" :data="selectedScenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
+          <el-table-column type="selection" width="40" :selectable="() => true" />
+          <el-table-column type="index" :label="t('scenarios.nodeIndex')" width="55" align="center" />
+          <el-table-column prop="name" :label="t('scenarios.nodeName')" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="text-[11px] text-[var(--text-muted)]">{{ nodeDesc(row) }}</span>
+              <template v-if="row.sub_nodes?.length">
+                <div v-for="sn in row.sub_nodes" :key="sn.id" class="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                  └ {{ nodeName(sn) }}
+                  <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
+                </div>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('scenarios.operation')" width="100" fixed="right">
+            <template #default="{ row }">
+              <span
+                :class="['text-[11px] whitespace-nowrap', canOpenPrompt(row) ? 'text-[var(--accent-blue)] hover:underline cursor-pointer' : 'text-[var(--text-muted)] cursor-not-allowed opacity-50']"
+                @click.stop="canOpenPrompt(row) && openPromptDialog(row.id)">
+                {{ t('scenarios.promptDetail') }}
+              </span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <div v-if="showDialog" class="mt-4 border border-[var(--border-subtle)] rounded-lg">
         <div class="px-3 py-2 bg-[#1e1e2e] text-white/80 text-[12px] flex items-center justify-between rounded-t-lg">
           <span class="flex items-center gap-2">
             <span class="text-white/60 font-medium">{{ t('scenarios.e2ePrompt') }}</span>
-            <span class="text-[10px] text-white/40 font-mono">
-              {{ selectedAgent }} {{ agentAvailable ? t('scenarios.available') : t('scenarios.notFound') }}
-            </span>
+            <span class="text-[10px] text-white/40 font-mono">{{ selectedAgent }} {{ agentAvailable ? t('scenarios.available') : t('scenarios.notFound') }}</span>
             <span v-if="agentPath" class="text-[10px] text-white/30 font-mono">{{ agentPath }}</span>
           </span>
           <span class="flex items-center gap-2">
@@ -260,80 +1004,69 @@ async function submitTask() {
             <span v-else-if="e2ePrompt" class="text-[10px] text-white/40 font-mono">{{ e2ePrompt.length }} chars · {{ e2ePrompt.split('\n').length }} lines</span>
           </span>
         </div>
-        <div v-if="!e2ePrompt && !promptPreviewLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">
-          {{ t('scenarios.fillPaths') }}
-        </div>
+        <div v-if="!e2ePrompt && !promptPreviewLoading" class="px-4 py-8 text-center text-[12px] text-[var(--text-muted)]">{{ t('scenarios.fillPaths') }}</div>
         <div v-else-if="e2ePrompt || promptPreviewLoading" class="p-0">
-          <textarea
-            v-model="e2ePrompt"
-            @input="onE2ePromptInput"
-            :disabled="promptPreviewLoading"
+          <textarea v-model="e2ePrompt" @input="onE2ePromptInput" :disabled="promptPreviewLoading"
             class="w-full bg-[#1a1a2e] text-[#e0e0e0] text-[11px] leading-[1.6] font-mono p-3 rounded-b-lg border-0 outline-none resize-y min-h-[200px] max-h-[400px] overflow-auto"
-            :placeholder="promptPreviewLoading ? t('scenarios.generating') : t('scenarios.editPrompt')"
-            spellcheck="false"
-          ></textarea>
+            :placeholder="promptPreviewLoading ? t('scenarios.generating') : t('scenarios.editPrompt')" spellcheck="false"></textarea>
         </div>
       </div>
 
-      <!-- Per-Node Prompt Details (collapsed) -->
-      <div v-if="promptPreviewItems.length > 0" class="mt-3 border border-[var(--border-subtle)] rounded-lg">
-        <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
-          <el-collapse-item :title="t('scenarios.perNodePrompt')" name="__header__">
-            <template #title>
-              <div class="flex items-center gap-2 text-[12px] text-[var(--text-muted)] px-1">
-                <span>{{ t('scenarios.perNodePrompt') }}</span>
-                <span class="text-[10px]">({{ promptPreviewItems.length }} {{ t('scenarios.nodes') }})</span>
-              </div>
-            </template>
-            <el-collapse v-model="expandedPromptNodes" class="prompt-collapse">
-              <el-collapse-item v-for="item in promptPreviewItems" :key="item.node_id" :name="item.node_id">
-                <template #title>
-                  <div class="flex items-center gap-2 text-[12px]">
-                    <span class="font-medium">{{ item.node_name }}</span>
-                    <el-tag v-if="item.skill" size="small" type="info" class="text-[10px]">{{ item.skill }}</el-tag>
-                    <el-tag v-if="item.subagent_type" size="small" type="warning" class="text-[10px]">{{ item.subagent_type }}</el-tag>
-                    <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ item.prompt.length }} chars</span>
-                  </div>
-                </template>
-                <pre class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[300px] overflow-y-auto">{{ item.prompt }}</pre>
-              </el-collapse-item>
-            </el-collapse>
-          </el-collapse-item>
-        </el-collapse>
+    <!-- 提示词详情弹窗 -->
+    <el-dialog v-model="promptDialogVisible" :title="currentPromptItem?.node_name || t('scenarios.promptDetail')" width="720px" :close-on-click-modal="true" append-to-body>
+      <div v-if="currentPromptItem" class="flex items-center gap-2 mb-2">
+        <el-tag v-if="currentPromptItem.skill" size="small" type="info" class="text-[10px]">{{ currentPromptItem.skill }}</el-tag>
+        <el-tag v-if="currentPromptItem.subagent_type" size="small" type="warning" class="text-[10px]">{{ currentPromptItem.subagent_type }}</el-tag>
+        <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ currentPromptItem.prompt.length }} chars</span>
       </div>
+      <pre v-if="currentPromptItem" class="text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-all bg-[#f8f9fa] p-3 rounded font-mono max-h-[500px] overflow-y-auto">{{ currentPromptItem.prompt }}</pre>
+      <div v-else class="px-4 py-12 text-center text-[12px] text-[var(--text-muted)]">
+        <div class="inline-block w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin mb-2 align-middle" />
+        <span>{{ t('scenarios.promptGenerating') }}</span>
+      </div>
+    </el-dialog>
 
       <template #footer>
         <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="submitTask">{{ t('scenarios.createStart') }}</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
+
+    <TestDesignDialog
+      v-model="showTestDesignDialog"
+      :scenario="selectedScenario"
+      :selected-agent="selectedAgent"
+      :agent-statuses="agentStatuses"
+      @update:selectedAgent="onAgentSelect"
+    />
   </div>
 </template>
 
 <style scoped>
-.prompt-collapse :deep(.el-collapse-item__header) {
-  height: auto !important;
-  line-height: 1.5 !important;
-  padding: 4px 0 !important;
+.scenario-config-drawer :deep(.el-drawer__body) { padding: 16px 20px; overflow-y: auto; }
+.scenario-config-drawer :deep(.el-drawer__footer) { border-top: 1px solid var(--border-subtle); padding: 12px 20px; }
+.node-table :deep(.el-table__row) { cursor: pointer; }
+.prompt-collapse :deep(.el-collapse-item__header) { height: auto !important; line-height: 1.5 !important; padding: 4px 0 !important; }
+.prompt-collapse :deep(.el-collapse-item__wrap) { border-bottom: none !important; }
+.prompt-collapse :deep(.el-collapse-item__content) { padding: 0 8px 8px !important; }
+.feature-tree :deep(.el-tree-node__content) {
+  height: 28px;
 }
-.prompt-collapse :deep(.el-collapse-item__wrap) {
-  border-bottom: none !important;
+/* 功能树面板显示/隐藏过渡动画 */
+.feature-tree-panel-enter-active,
+.feature-tree-panel-leave-active {
+  transition: opacity 0.3s ease, transform 0.3s ease, max-height 0.3s ease;
+  max-height: 500px;
+  overflow: hidden;
 }
-.prompt-collapse :deep(.el-collapse-item__content) {
-  padding: 0 8px 8px !important;
+.feature-tree-panel-enter-from,
+.feature-tree-panel-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+  max-height: 0;
 }
-textarea {
-  scrollbar-width: thin;
-  scrollbar-color: #444 #1a1a2e;
-}
-textarea::-webkit-scrollbar {
-  width: 6px;
-}
-textarea::-webkit-scrollbar-thumb {
-  background: #444;
-  border-radius: 3px;
-}
-textarea::-webkit-scrollbar-track {
-  background: #1a1a2e;
-}
+textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
+textarea::-webkit-scrollbar { width: 6px; }
+textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+textarea::-webkit-scrollbar-track { background: #1a1a2e; }
 </style>

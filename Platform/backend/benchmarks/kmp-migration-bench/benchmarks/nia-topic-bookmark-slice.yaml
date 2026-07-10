@@ -1,0 +1,85 @@
+id: nia-topic-bookmark-slice
+version: 1
+status: active
+layer: L3_MULTI_MODULE
+source:
+  repo: https://github.com/android/nowinandroid
+  default_branch: main
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/lihenggui/nowinkmp
+  default_branch: main
+  pin_policy: pin_before_run
+scope:
+  type: project_slice
+  name: topic_and_bookmark
+  description: Migrate the Now in Android topic screen and bookmark behavior as a bounded multi-module slice.
+  in_scope:
+    - Topic list/detail UI needed for selected slice
+    - Bookmark toggle and state persistence
+    - Required model, data, domain, datastore/database dependencies
+    - DI replacement or shared dependency graph for the slice
+    - Screenshot or component tests for the migrated UI states
+  out_of_scope:
+    - Full app migration
+    - Sync worker and production backend integration unless required by the slice
+    - App catalog and unrelated feature modules
+  entry_points:
+    - topic feature route
+    - bookmark action handler
+    - user data repository boundary
+  reference_paths:
+    - core
+    - feature
+    - app
+targets:
+  android: optional
+  ios: optional
+  desktop: optional
+  web: optional
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew :app:assembleDemoDebug
+  source_tests: ./gradlew testDemoDebug
+  target_build_android: ./gradlew :app:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew testDebugUnitTest testAndroidHostTest
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 15
+    dependency_migration: 15
+    api_and_logic_parity: 20
+    ui_parity: 15
+    reference_alignment: 10
+    code_quality: 5
+  evidence:
+    - scope-slicing-plan.json
+    - Dependency migration ledger for Hilt, Room, DataStore, Firebase, and AndroidX APIs
+    - Tests for bookmark state persistence and topic UI state changes
+    - Screenshots or Roborazzi-style evidence for selected screens
+visual_references:
+  - visual_id: topic_detail_wear_os_populated
+    screen: topic_detail
+    state: populated_not_following
+    path: references/screenshots/nia-topic-bookmark-slice/topic_detail_wear_os_populated.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
+  - visual_id: bookmarks_empty
+    screen: bookmarks
+    state: empty
+    path: references/screenshots/nia-topic-bookmark-slice/bookmarks_empty.png
+    viewport:
+      width_px: 1080
+      height_px: 2400
+hard_gates:
+  - slicing_plan_exists_before_phase2
+  - required_targets_compile
+  - hilt_room_android_only_dependencies_replaced_or_wrapped
+  - bookmark_state_persistence_verified
+known_risks:
+  - Reference fork is a work in progress; use it as structural oracle, not exact completeness oracle.
+  - Large repository must not be attempted as full project in one pass.

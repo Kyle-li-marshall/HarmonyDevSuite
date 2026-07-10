@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getSkills, getSkillFiles, readSkillFile, writeSkillFile } from '../api'
-import { ElMessage } from 'element-plus'
+import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill } from '../api'
+import { ElMessage, ElInput } from 'element-plus'
 
 const { t } = useI18n()
 
@@ -28,6 +28,7 @@ interface Category {
 }
 
 const categories = ref<Record<string, Category>>({})
+const categoryLoading = ref(true)
 const activeCategory = ref<string>('')
 const activeSkill = ref<string>('')
 const files = ref<SkillFile[]>([])
@@ -36,18 +37,35 @@ const fileContent = ref<string>('')
 const saving = ref(false)
 const loading = ref(false)
 const modified = ref(false)
+const searchText = ref('')
+
+// Predefined categories (from scenarios) — these can't be deleted
+const predefinedCategories = [
+  'android-source-analysis',
+  'testcase-gen',
+]
 
 const categoryList = computed(() => Object.values(categories.value))
-const currentSkills = computed(() => {
+
+const filteredSkills = computed(() => {
   const cat = categories.value[activeCategory.value]
-  return cat ? cat.skills : []
+  if (!cat) return []
+  if (!searchText.value) return cat.skills
+  const q = searchText.value.toLowerCase()
+  return cat.skills.filter(s =>
+    s.name.toLowerCase().includes(q) ||
+    s.description.toLowerCase().includes(q)
+  )
 })
+
+const isPredefined = computed(() => predefinedCategories.includes(activeCategory.value))
 
 onMounted(async () => {
   await loadCategories()
 })
 
 async function loadCategories() {
+  categoryLoading.value = true
   try {
     const res = await getSkills()
     categories.value = res.data.categories
@@ -57,6 +75,8 @@ async function loadCategories() {
     }
   } catch (e) {
     ElMessage.error(t('skills.loadFailed'))
+  } finally {
+    categoryLoading.value = false
   }
 }
 
@@ -65,8 +85,8 @@ watch(activeCategory, () => {
   activeFile.value = ''
   fileContent.value = ''
   files.value = []
-  if (currentSkills.value.length > 0) {
-    selectSkill(currentSkills.value[0].name)
+  if (filteredSkills.value.length > 0) {
+    selectSkill(filteredSkills.value[0].name)
   }
 })
 
@@ -78,7 +98,6 @@ async function selectSkill(skillName: string) {
   try {
     const res = await getSkillFiles(activeCategory.value, skillName)
     files.value = res.data.files
-    // Auto-select SKILL.md
     const skillMd = files.value.find(f => f.path === 'SKILL.md')
     if (skillMd) {
       await openFile(skillMd.path)
@@ -123,6 +142,23 @@ async function saveFile() {
   }
 }
 
+async function handleDownload() {
+  if (!activeSkill.value) return
+  try {
+    const res = await downloadSkill(activeCategory.value, activeSkill.value)
+    const blob = new Blob([res.data], { type: 'application/zip' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${activeSkill.value}.zip`
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success(t('skills.downloadSuccess') || '下载成功')
+  } catch (e) {
+    ElMessage.error(t('skills.downloadFailed') || '下载失败')
+  }
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
@@ -154,11 +190,57 @@ function fileIcon(name: string): string {
     </div>
 
     <div class="editor-body">
+      <!-- Skeleton loading -->
+      <div v-if="categoryLoading" class="skeleton-container">
+        <div class="skill-list">
+          <div class="panel-header"><span>{{ t('skills.skills') }}</span></div>
+          <div class="search-box">
+            <div class="skeleton-bar" style="height: 24px; margin-bottom: 0;"></div>
+          </div>
+          <div v-for="i in 5" :key="i" class="skill-item skeleton-item">
+            <div class="skeleton-bar" style="width: 60%; height: 13px; margin-bottom: 6px;"></div>
+            <div class="skeleton-bar" style="width: 90%; height: 11px;"></div>
+          </div>
+        </div>
+        <div class="file-tree">
+          <div class="panel-header">{{ t('skills.files') }}</div>
+          <div v-for="i in 4" :key="i" class="file-item skeleton-item">
+            <div class="skeleton-bar" style="width: 16px; height: 16px; flex-shrink: 0;"></div>
+            <div class="skeleton-bar" style="flex: 1; height: 12px;"></div>
+          </div>
+        </div>
+        <div class="editor-pane">
+          <div class="skeleton-bar" style="height: 28px; margin: 6px 16px;"></div>
+          <div class="skeleton-code-area">
+            <div v-for="i in 8" :key="i" class="skeleton-code-line">
+              <div class="skeleton-bar" :style="{ width: `${30 + (i * 7) % 60}%`, height: '13px' }"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <template v-else>
       <!-- Left: Skill List -->
       <div class="skill-list">
-        <div class="panel-header">{{ t('skills.skills') }}</div>
+        <div class="panel-header">
+          <span>{{ t('skills.skills') }}</span>
+          <button class="download-btn" :disabled="!activeSkill" @click="handleDownload" :title="t('skills.download') || '下载'">
+            ⬇
+          </button>
+        </div>
+        <!-- Search box -->
+        <div class="search-box">
+          <el-input
+            v-model="searchText"
+            :placeholder="t('skills.search') || '搜索技能...'"
+            size="small"
+            clearable
+          >
+            <template #prefix>🔍</template>
+          </el-input>
+        </div>
         <div
-          v-for="skill in currentSkills"
+          v-for="skill in filteredSkills"
           :key="skill.name"
           :class="['skill-item', { active: activeSkill === skill.name }]"
           @click="selectSkill(skill.name)"
@@ -170,7 +252,7 @@ function fileIcon(name: string): string {
             <span v-if="skill.has_roles" class="mini-badge">roles</span>
           </div>
         </div>
-        <div v-if="currentSkills.length === 0" class="empty-hint">{{ t('skills.noSkills') }}</div>
+        <div v-if="filteredSkills.length === 0" class="empty-hint">{{ t('skills.noSkills') }}</div>
       </div>
 
       <!-- Middle: File Tree -->
@@ -215,6 +297,7 @@ function fileIcon(name: string): string {
           <span v-else>{{ t('skills.selectSkill') }}</span>
         </div>
       </div>
+      </template>
     </div>
   </div>
 </template>
@@ -227,7 +310,6 @@ function fileIcon(name: string): string {
   background: var(--bg-page, #f5f5f5);
 }
 
-/* Category Tabs */
 .category-tabs {
   display: flex;
   gap: 0;
@@ -253,14 +335,8 @@ function fileIcon(name: string): string {
   transition: all 0.15s;
 }
 
-.cat-tab:hover {
-  color: var(--text-primary, #333);
-}
-
-.cat-tab.active {
-  color: var(--accent-blue, #0066ff);
-  border-bottom-color: var(--accent-blue, #0066ff);
-}
+.cat-tab:hover { color: var(--text-primary, #333); }
+.cat-tab.active { color: var(--accent-blue, #0066ff); border-bottom-color: var(--accent-blue, #0066ff); }
 
 .badge {
   font-size: 10px;
@@ -268,22 +344,39 @@ function fileIcon(name: string): string {
   padding: 1px 6px;
   border-radius: 8px;
 }
+.cat-tab.active .badge { background: rgba(0, 102, 255, 0.1); color: var(--accent-blue, #0066ff); }
 
-.cat-tab.active .badge {
-  background: rgba(0, 102, 255, 0.1);
-  color: var(--accent-blue, #0066ff);
+.editor-body { flex: 1; display: flex; overflow: hidden; }
+
+.skeleton-container { flex: 1; display: flex; overflow: hidden; }
+
+.skeleton-bar {
+  background: linear-gradient(90deg, #eceef1 25%, #f4f5f7 37%, #eceef1 63%);
+  background-size: 400% 100%;
+  border-radius: 4px;
+  animation: skeleton-loading 1.4s ease infinite;
 }
 
-/* Body */
-.editor-body {
+@keyframes skeleton-loading {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+.skeleton-item { pointer-events: none; }
+
+.skeleton-code-area {
   flex: 1;
+  padding: 16px;
   display: flex;
-  overflow: hidden;
+  flex-direction: column;
+  gap: 10px;
+  background: #1e1e2e;
 }
 
-/* Skill List */
+.skeleton-code-line { width: 100%; }
+
 .skill-list {
-  width: 240px;
+  width: 260px;
   border-right: 1px solid var(--border-subtle, #e5e5e5);
   background: white;
   overflow-y: auto;
@@ -298,7 +391,25 @@ function fileIcon(name: string): string {
   color: var(--text-muted, #888);
   letter-spacing: 0.5px;
   border-bottom: 1px solid var(--border-subtle, #e5e5e5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
+
+.download-btn {
+  background: none;
+  border: 1px solid var(--border-subtle, #e5e5e5);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-muted, #888);
+  transition: all 0.15s;
+}
+.download-btn:hover:not(:disabled) { color: var(--accent-blue, #0066ff); border-color: var(--accent-blue, #0066ff); }
+.download-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.search-box { padding: 8px 12px; border-bottom: 1px solid var(--border-subtle, #e5e5e5); }
 
 .skill-item {
   padding: 10px 12px;
@@ -306,46 +417,14 @@ function fileIcon(name: string): string {
   border-bottom: 1px solid rgba(0, 0, 0, 0.04);
   transition: background 0.1s;
 }
+.skill-item:hover { background: rgba(0, 0, 0, 0.02); }
+.skill-item.active { background: rgba(0, 102, 255, 0.06); border-left: 3px solid var(--accent-blue, #0066ff); }
 
-.skill-item:hover {
-  background: rgba(0, 0, 0, 0.02);
-}
+.skill-name { font-size: 13px; font-weight: 500; color: var(--text-primary, #333); margin-bottom: 2px; }
+.skill-desc { font-size: 11px; color: var(--text-muted, #888); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-badges { display: flex; gap: 4px; margin-top: 4px; }
+.mini-badge { font-size: 9px; background: rgba(0, 0, 0, 0.05); padding: 1px 5px; border-radius: 3px; color: var(--text-muted, #888); }
 
-.skill-item.active {
-  background: rgba(0, 102, 255, 0.06);
-  border-left: 3px solid var(--accent-blue, #0066ff);
-}
-
-.skill-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary, #333);
-  margin-bottom: 2px;
-}
-
-.skill-desc {
-  font-size: 11px;
-  color: var(--text-muted, #888);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.skill-badges {
-  display: flex;
-  gap: 4px;
-  margin-top: 4px;
-}
-
-.mini-badge {
-  font-size: 9px;
-  background: rgba(0, 0, 0, 0.05);
-  padding: 1px 5px;
-  border-radius: 3px;
-  color: var(--text-muted, #888);
-}
-
-/* File Tree */
 .file-tree {
   width: 220px;
   border-right: 1px solid var(--border-subtle, #e5e5e5);
@@ -363,41 +442,14 @@ function fileIcon(name: string): string {
   font-size: 12px;
   transition: background 0.1s;
 }
+.file-item:hover { background: rgba(0, 0, 0, 0.02); }
+.file-item.active { background: rgba(0, 102, 255, 0.06); color: var(--accent-blue, #0066ff); }
 
-.file-item:hover {
-  background: rgba(0, 0, 0, 0.02);
-}
+.file-icon { font-size: 14px; flex-shrink: 0; }
+.file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { font-size: 10px; color: var(--text-muted, #888); flex-shrink: 0; }
 
-.file-item.active {
-  background: rgba(0, 102, 255, 0.06);
-  color: var(--accent-blue, #0066ff);
-}
-
-.file-icon {
-  font-size: 14px;
-  flex-shrink: 0;
-}
-
-.file-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-size {
-  font-size: 10px;
-  color: var(--text-muted, #888);
-  flex-shrink: 0;
-}
-
-/* Editor Pane */
-.editor-pane {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
+.editor-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 .editor-toolbar {
   display: flex;
@@ -409,16 +461,8 @@ function fileIcon(name: string): string {
   font-size: 12px;
 }
 
-.editor-filename {
-  font-weight: 500;
-  font-family: monospace;
-  color: var(--text-primary, #333);
-}
-
-.modified-dot {
-  color: #f59e0b;
-  font-size: 16px;
-}
+.editor-filename { font-weight: 500; font-family: monospace; color: var(--text-primary, #333); }
+.modified-dot { color: #f59e0b; font-size: 16px; }
 
 .save-btn {
   margin-left: auto;
@@ -432,20 +476,10 @@ function fileIcon(name: string): string {
   cursor: pointer;
   transition: opacity 0.15s;
 }
+.save-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.save-btn:not(:disabled):hover { opacity: 0.85; }
 
-.save-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.save-btn:not(:disabled):hover {
-  opacity: 0.85;
-}
-
-.save-hint {
-  font-size: 10px;
-  color: var(--text-muted, #888);
-}
+.save-hint { font-size: 10px; color: var(--text-muted, #888); }
 
 .code-editor {
   flex: 1;
@@ -462,8 +496,7 @@ function fileIcon(name: string): string {
   tab-size: 2;
 }
 
-.editor-loading,
-.editor-empty {
+.editor-loading, .editor-empty {
   flex: 1;
   display: flex;
   align-items: center;
@@ -472,10 +505,5 @@ function fileIcon(name: string): string {
   font-size: 13px;
 }
 
-.empty-hint {
-  padding: 16px 12px;
-  font-size: 12px;
-  color: var(--text-muted, #888);
-  text-align: center;
-}
+.empty-hint { padding: 16px 12px; font-size: 12px; color: var(--text-muted, #888); text-align: center; }
 </style>

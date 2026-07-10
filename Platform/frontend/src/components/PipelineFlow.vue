@@ -1,45 +1,54 @@
 <script setup lang="ts">
+import { ref, watch, markRaw, computed, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { VueFlow, useVueFlow, type Node, type Edge, MarkerType, Position } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { Controls } from '@vue-flow/controls'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import dagre from 'dagre'
+import {
+  Check,
+  Coin,
+  Connection,
+  DataAnalysis,
+  Document,
+  Histogram,
+  Tickets,
+  VideoPlay,
+} from '@element-plus/icons-vue'
 import type { PipelineNode, NodeStatus } from '../types'
+import PipelineFlowNode from './PipelineFlowNode.vue'
+import LoopEdge from './LoopEdge.vue'
+
+const { t } = useI18n()
+const { fitView, getViewport, setViewport } = useVueFlow()
 
 const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
+  migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
+  fullscreen?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'node-click', nodeId: string): void
 }>()
 
+/* ── Helpers ── */
+
+function nodeName(node: PipelineNode | null | undefined): string {
+  if (node?.name) return node.name
+  if (!node?.id) return ''
+  return t(`nodeData.${node.id}.name`)
+}
+
 function getStatus(node: PipelineNode): NodeStatus {
   if (props.nodeStatuses[node.id]) return props.nodeStatuses[node.id] as NodeStatus
   return node.status
-}
-
-function nodeStyle(status: NodeStatus): Record<string, string> {
-  const map: Record<string, Record<string, string>> = {
-    in_progress: { bg: 'rgba(6,182,212,0.08)', border: 'var(--accent-cyan)', color: 'var(--accent-cyan)' },
-    completed: { bg: 'rgba(52,199,89,0.08)', border: 'var(--accent-green)', color: 'var(--accent-green)' },
-    failed: { bg: 'rgba(239,68,68,0.08)', border: 'var(--accent-red)', color: 'var(--accent-red)' },
-    skipped: { bg: 'rgba(160,166,180,0.06)', border: 'var(--border-card)', color: 'var(--text-muted)' },
-    pending: { bg: 'rgba(160,166,180,0.06)', border: 'var(--border-card)', color: 'var(--text-muted)' },
-    created: { bg: 'rgba(249,115,22,0.08)', border: 'var(--accent-orange)', color: 'var(--accent-orange)' },
-  }
-  return map[status] || { bg: 'rgba(160,166,180,0.06)', border: 'var(--border-card)', color: 'var(--text-muted)' }
-}
-
-function getIcon(status: NodeStatus): string {
-  const map: Record<string, string> = { completed: '✓', failed: '✗', in_progress: '⟳', skipped: '—', pending: '○', created: '○' }
-  return map[status] || '○'
-}
-
-function formatDuration(seconds: number | null): string {
-  if (!seconds) return ''
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
-  return `${Math.floor(seconds / 3600)}h${Math.round((seconds % 3600) / 60)}m`
 }
 
 function getDuration(node: PipelineNode): number | null {
@@ -47,75 +56,327 @@ function getDuration(node: PipelineNode): number | null {
   return node.duration_seconds
 }
 
-function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
-  const lr = props.loopRounds[parentId]
-  if (lr) return `${parentId}_round${lr.round}_${subNode.id}`
-  return subNode.id
+function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
+  return props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
 }
+
+const iconMap: Record<string, any> = {
+  'scope-bind': Check,
+  'diff-analyze': Histogram,
+  validate: Connection,
+  'incremental-migrate': Coin,
+  'test-design': Tickets,
+  'test-execution': VideoPlay,
+  report: Document,
+}
+
+const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
+  'scope-bind': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
+  'diff-analyze': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+  validate: { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
+  'incremental-migrate': { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
+  'test-design': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+  'test-execution': { key: 'cyan', color: '#1aa6b7', soft: 'rgba(26,166,183,0.10)', ring: 'rgba(26,166,183,0.18)' },
+  report: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+}
+
+const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' }
+
+/* ── DAG: build nodes & edges from depends_on ── */
+
+const NODE_WIDTH = 130
+const NODE_HEIGHT = 120
+
+function buildGraph(): { nodes: Node[]; edges: Edge[] } {
+  const nodeMap = new Map<string, PipelineNode>()
+  for (const n of props.nodes) {
+    nodeMap.set(n.id, n)
+  }
+
+  const edgeList: Edge[] = []
+  const hasAnyDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
+  const hasAnyLoop = props.nodes.some(n => n.loop_back_to)
+
+  function makeEdge(src: string, tgt: string): Edge {
+    return {
+      id: `e-${src}-${tgt}`,
+      source: src,
+      target: tgt,
+      type: 'default',
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
+      style: { stroke: '#6f7f95', strokeWidth: 2 },
+    }
+  }
+
+  function makeLoopEdge(src: string, tgt: string, label: string, route: 'top' | 'bottom'): Edge {
+    return {
+      id: `loop-${src}-${tgt}`,
+      source: src,
+      target: tgt,
+      type: 'loop',  // custom edge type
+      sourceHandle: route,
+      targetHandle: route,
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#f59e0b' },
+      data: { route },
+      label,
+      zIndex: 10,
+    } as Edge
+  }
+
+  if (hasAnyDeps) {
+    for (const n of props.nodes) {
+      for (const dep of (n.depends_on || [])) {
+        if (nodeMap.has(dep)) {
+          // test-design → test-execution: use smoothstep (折线) since they're on different rows
+          if (dep === 'test-design' && n.id === 'test-execution') {
+            edgeList.push({
+              id: `e-${dep}-${n.id}`,
+              source: dep,
+              target: n.id,
+              type: 'smoothstep',
+              sourceHandle: 'right',
+              targetHandle: 'top',
+              markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
+              style: { stroke: '#6f7f95', strokeWidth: 2 },
+              pathOptions: { borderRadius: 8 },
+            } as Edge)
+          } else if (dep === 'diff-analyze' && n.id === 'test-design') {
+            edgeList.push({
+              id: `e-${dep}-${n.id}`,
+              source: dep,
+              target: n.id,
+              type: 'smoothstep',
+              sourceHandle: 'top',
+              targetHandle: 'left',
+              markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
+              style: { stroke: '#6f7f95', strokeWidth: 2 },
+              pathOptions: { borderRadius: 8 },
+            } as Edge)
+          } else {
+            edgeList.push(makeEdge(dep, n.id))
+          }
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < props.nodes.length - 1; i++) {
+      edgeList.push(makeEdge(props.nodes[i].id, props.nodes[i + 1].id))
+    }
+  }
+
+  // Add loop-back edges — alternate top/bottom routing to avoid crossing
+  const loopLabelFallback: Record<string, string> = {
+    'validate': '代码验证循环（Agent Loop）',
+    'report': '测试反馈循环（Agent Loop）',
+  }
+  let loopIdx = 0
+  for (const n of props.nodes) {
+    if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
+      const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
+      const label = n.loop_label || loopLabelFallback[n.id] || 'retry'
+      edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
+      loopIdx++
+    }
+  }
+
+  const flowNodes: Node[] = props.nodes.map(n => {
+    const accent = accentMap[n.id] || defaultAccent
+    const status = getStatus(n)
+    return {
+      id: n.id,
+      type: 'pipeline',
+      position: { x: 0, y: 0 },
+      data: {
+        pipelineNode: n,
+        label: nodeName(n),
+        status,
+        duration: getDuration(n),
+        icon: markRaw(iconMap[n.id] || DataAnalysis),
+        accent,
+        isActive: props.activeNodeId === n.id,
+        loopRounds: getNodeRound(n.id) || null,
+      },
+      width: NODE_WIDTH,
+      height: NODE_HEIGHT,
+    }
+  })
+
+  return { nodes: flowNodes, edges: edgeList }
+}
+
+/* ── Manual layout: main row + test-design below ── */
+
+// Nodes on the main horizontal row (in order)
+const mainRowOrder = [
+  'scope-bind',
+  'diff-analyze',
+  'incremental-migrate',
+  'validate',
+  'test-execution',
+  'report',
+]
+
+function applyManualLayout(nodes: Node[]): Node[] {
+  const gapX = 220   // horizontal gap between nodes
+  const mainY = 0    // main row Y
+  const branchY = -180 // test-design row Y (above)
+
+  return nodes.map(node => {
+    const mainIdx = mainRowOrder.indexOf(node.id)
+    if (mainIdx !== -1) {
+      // Main row: place left to right
+      return { ...node, position: { x: mainIdx * gapX, y: mainY } }
+    }
+    // Branch nodes (test-design etc.): place below incremental-migrate
+    return { ...node, position: { x: 2 * gapX, y: branchY } }
+  })
+}
+
+function applyDagreLayout(nodes: Node[], edges: Edge[]): Node[] {
+  // Fallback: dagre for non-incremental scenarios without depends_on
+  const g = new dagre.graphlib.Graph()
+  g.setDefaultEdgeLabel(() => ({}))
+  g.setGraph({
+    rankdir: 'LR',
+    nodesep: 60,
+    ranksep: 80,
+    marginx: 20,
+    marginy: 60,
+  })
+
+  for (const node of nodes) {
+    g.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT })
+  }
+  for (const edge of edges) {
+    if (!edge.id.startsWith('loop-')) {
+      g.setEdge(edge.source, edge.target)
+    }
+  }
+
+  dagre.layout(g)
+
+  return nodes.map(node => {
+    const pos = g.node(node.id)
+    return {
+      ...node,
+      // Force source/target handles to Left/Right for horizontal flow
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+      position: {
+        x: pos.x - NODE_WIDTH / 2,
+        y: pos.y - NODE_HEIGHT / 2,
+      },
+    }
+  })
+}
+
+const flowNodes = ref<Node[]>([])
+const flowEdges = ref<Edge[]>([])
+let hasInitialZoom = false
+
+function refreshGraph() {
+  const { nodes, edges } = buildGraph()
+  // Use manual layout for DAG with depends_on, dagre fallback for simple serial
+  const hasDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
+  flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
+  flowEdges.value = edges
+
+  // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
+  if (props.fullscreen && !hasInitialZoom) {
+    hasInitialZoom = true
+    nextTick(() => {
+      setTimeout(() => {
+        fitView()
+        nextTick(() => {
+          const vp = getViewport()
+          setViewport({ x: vp.x, y: vp.y, zoom: 0.6 })
+        })
+      }, 50)
+    })
+  }
+}
+
+watch(
+  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.loopRounds, props.migrateValidateRounds, props.activeNodeId],
+  refreshGraph,
+  { deep: true, immediate: true },
+)
+
+/* ── Custom node type ── */
+const nodeTypes: Record<string, any> = {
+  pipeline: markRaw(PipelineFlowNode),
+}
+
+const edgeTypes: Record<string, any> = {
+  loop: markRaw(LoopEdge),
+}
+
+function onNodeClick(params: { node: Node }) {
+  emit('node-click', params.node.id)
+}
+
+/* ── Fit-view options: smaller initial zoom in fullscreen ── */
+const fitViewOptions = computed(() =>
+  props.fullscreen
+    ? { padding: 0.5, maxZoom: 0.7, minZoom: 0.2 }
+    : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
+)
 </script>
 
 <template>
-  <div class="overflow-x-auto py-2 px-6">
-    <div class="flex items-center gap-3 min-w-max">
-      <template v-for="(node, idx) in nodes" :key="node.id">
-        <div
-          v-if="!node.is_loop"
-          @click="emit('node-click', node.id)"
-          :class="[
-            'relative flex flex-col items-center gap-1.5 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200 min-w-[120px]',
-            activeNodeId === node.id ? 'scale-[1.03] shadow-md ring-2 ring-[var(--accent-blue)]/40' : '',
-          ]"
-          :style="{
-            backgroundColor: nodeStyle(getStatus(node)).bg,
-            borderWidth: '2px',
-            borderStyle: 'solid',
-            borderColor: activeNodeId === node.id ? 'var(--accent-blue)' : nodeStyle(getStatus(node)).border,
-            color: nodeStyle(getStatus(node)).color,
-          }"
-        >
-          <div class="text-[15px] font-bold">{{ getIcon(getStatus(node)) }}</div>
-          <div class="text-[12px] font-medium whitespace-nowrap">{{ node.name }}</div>
-          <div v-if="getDuration(node)" class="text-[11px] opacity-60">{{ formatDuration(getDuration(node)) }}</div>
-        </div>
-
-        <div
-          v-else
-          @click="emit('node-click', node.id)"
-          :class="[
-            'relative flex flex-col items-center gap-1 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200 min-w-[140px]',
-            activeNodeId === node.id ? 'scale-[1.03] shadow-md ring-2 ring-[var(--accent-purple)]/40' : '',
-          ]"
-          :style="{
-            backgroundColor: nodeStyle(getStatus(node)).bg,
-            borderWidth: '2px',
-            borderStyle: 'solid',
-            borderColor: activeNodeId === node.id ? 'var(--accent-purple)' : 'rgba(139,92,246,0.35)',
-            color: nodeStyle(getStatus(node)).color,
-          }"
-        >
-          <div class="flex items-center gap-1">
-            <span class="text-[15px] font-bold">↻</span>
-            <span v-if="loopRounds[node.id]" class="text-[11px] opacity-70">R{{ loopRounds[node.id].round }}/{{ loopRounds[node.id].max_rounds }}</span>
-          </div>
-          <div class="text-[12px] font-medium whitespace-nowrap">{{ node.name }}</div>
-          <div class="flex gap-1 mt-1">
-            <div v-for="sn in node.sub_nodes" :key="sn.id"
-              :style="{
-                backgroundColor: nodeStyle(getStatus(sn)).bg,
-                borderColor: nodeStyle(getStatus(sn)).border,
-                color: nodeStyle(getStatus(sn)).color,
-              }"
-              class="w-5 h-5 rounded text-[10px] flex items-center justify-center border"
-              :title="sn.name"
-            >{{ getIcon(getStatus(sn)) }}</div>
-          </div>
-          <div v-if="getDuration(node)" class="text-[11px] opacity-60">{{ formatDuration(getDuration(node)) }}</div>
-        </div>
-
-        <div v-if="idx < nodes.length - 1" class="flex items-center text-[var(--text-muted)]">
-          <svg class="w-5 h-3" viewBox="0 0 24 12"><path d="M2 6h16M14 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        </div>
-      </template>
-    </div>
+  <div class="pipeline-flow-shell" :class="{ 'is-fullscreen': fullscreen }">
+    <VueFlow
+      :nodes="flowNodes"
+      :edges="flowEdges"
+      :node-types="nodeTypes"
+      :edge-types="edgeTypes"
+      :nodes-draggable="false"
+      :nodes-connectable="false"
+      :elements-selectable="true"
+      :pan-on-drag="true"
+      :zoom-on-scroll="true"
+      :zoom-on-double-click="false"
+      :fit-view="true"
+      :fit-view-options="fitViewOptions"
+      @node-click="onNodeClick"
+    >
+      <Background :gap="12" :size="1" pattern-color="#e0e0e0" />
+      <Controls :show-interactive="false" />
+    </VueFlow>
   </div>
 </template>
+
+<style scoped>
+.pipeline-flow-shell {
+  width: 100%;
+  height: 300px;
+  min-height: 200px;
+}
+
+.pipeline-flow-shell.is-fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 400px;
+}
+
+.pipeline-flow-shell :deep(.vue-flow) {
+  background: transparent;
+}
+
+.pipeline-flow-shell :deep(.vue-flow__node) {
+  width: 130px;
+}
+
+.pipeline-flow-shell :deep(.vue-flow__edge-path) {
+  stroke-width: 2;
+}
+
+.pipeline-flow-shell :deep(.vue-flow__edge.selected .vue-flow__edge-path) {
+  stroke: var(--accent-blue);
+  stroke-width: 3;
+}
+
+.pipeline-flow-shell :deep(.vue-flow__node.selected) {
+  box-shadow: none;
+}
+</style>

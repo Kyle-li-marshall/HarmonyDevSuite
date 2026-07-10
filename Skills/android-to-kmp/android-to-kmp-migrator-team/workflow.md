@@ -98,11 +98,11 @@ This workflow implements a **C+B pattern** (Specialization Pipeline + Parallel D
 ### Step 5 — Resolve dependencies
 
 - **Executor**: dependency-resolver
-- **Input**: migration_alignment, target_project_understanding, [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) when HarmonyOS/OpenHarmony target is present
-- **Action**: Map capabilities to dependencies, check HarmonyOS-capable KMP foundation library coordinates before declaring unsupported libraries, enforce minimal-change gate, justify build changes
+- **Input**: migration_alignment, target_project_understanding, [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) and [references/foundation-api-knowledge/index.json](references/foundation-api-knowledge/index.json) when HarmonyOS/OpenHarmony target is present
+- **Action**: Inventory source Gradle dependencies and imports, map Android-only libraries to HarmonyOS-capable KMP foundation coordinates or explicit adapters/blockers, match selected coordinates against the fixed API knowledge base, enforce minimal-change gate, justify build changes
 - **Output**: dependency_resolution.json, dependency_resolution_report.md
 - **Serial / Parallel**: Serial
-- **Quality gate**: Minimal-change gate PASSED; HarmonyOS target dependencies are mapped to knowledge-base coordinates or explicit blockers; all build changes justified; Verdict in {READY_FOR_IMPLEMENTATION, NEEDS_JUSTIFICATION}
+- **Quality gate**: Minimal-change gate PASSED; every in-scope Android-only dependency has a `reuse_existing`, `replace_with_foundation_library`, `wrap_with_expect_actual`, `out_of_scope`, or `blocked` decision; selected foundation coordinates have fixed API knowledge or an `api_knowledge_missing` blocker; no final stub/fixture is approved when a production-capable foundation library exists without a concrete blocker; all build changes justified; Verdict in {READY_FOR_IMPLEMENTATION, NEEDS_JUSTIFICATION}
 
 ### Step 6 — Prepare migration foundation (parallel)
 
@@ -113,50 +113,50 @@ This workflow implements a **C+B pattern** (Specialization Pipeline + Parallel D
 - **Serial / Parallel**: Parallel (5 sub-tasks)
 - **Quality gate**: All 5 preparation tasks complete; no gaps blocking implementation; Verdict in {READY_FOR_IMPLEMENTATION, NEEDS_PREPARATION_FIX}
 
-### Step 7 — Implement UI
+### Step 7 — Implement Thin Logic + UI
 
-- **Executor**: ui-implementer
+- **Executor**: ui-implementer + logic-implementer
 - **Input**: preparation results, migration_alignment, dependency_resolution
-- **Action**: Implement UI layouts, components, visual states, theme/resource references; expose binding surfaces
-- **Output**: ui_impl_result.json, ui_implementation_notes.md, changed UI files
+- **Action**: Define screen state/events/navigation params/minimal render models; implement UI layouts/components/visual states together with fixture-backed state holder or mock repository so UI renders from state, not hardcoded literals
+- **Output**: thin_ui_logic_contract.json, ui_impl_result.json, ui_implementation_notes.md, thin_logic_impl_notes.md, changed UI/state files
 - **Serial / Parallel**: Serial
-- **Quality gate**: All required UI layouts implemented; binding surfaces exposed; Verdict in {READY_FOR_LOGIC, NEEDS_UI_FIX}
+- **Quality gate**: UI renders from state contract; fixture logic is clearly marked; all binding surfaces exposed; Verdict in {READY_FOR_COMPILE_GATE, NEEDS_UI_FIX, BLOCKED}
 
-### Step 8 — Review UI implementation
+### Step 8 — Early compile and review thin slice
 
-- **Executor**: review-fixer
-- **Input**: ui_impl_result, changed_files, migration_scope
-- **Action**: Review UI slice for contract compliance, source parity, target conventions; apply fixes if needed
-- **Output**: module_node_migration_review.*, module_node_migration_fix.* (if needed)
+- **Executor**: validation-gate + review-fixer
+- **Input**: thin_ui_logic_contract, ui_impl_result, changed_files, migration_scope
+- **Action**: Run narrow source-set/module compile check; review thin UI+logic slice for contract compliance, source parity, target conventions; apply fixes if needed
+- **Output**: thin_slice_compile_check.*, module_node_migration_review.*, module_node_migration_fix.* (if needed)
 - **Serial / Parallel**: Serial
-- **Quality gate**: Verdict in {PASSED, NEEDS_FIX}; if NEEDS_FIX, apply fixes and re-review (max 3 iterations)
+- **Quality gate**: Compile passes and review verdict in {PASSED, NEEDS_FIX}; if NEEDS_FIX, apply fixes and re-review (max 3 iterations)
 
-### Step 9 — Implement logic
+### Step 9 — Optional screenshot UI alignment
 
-- **Executor**: logic-implementer
-- **Input**: ui_impl_result, preparation results, migration_alignment
-- **Action**: Implement state holders, data flow, API integration, navigation effects, business logic
-- **Output**: dataflow_logic_impl_result.json, dataflow_logic_implementation_notes.md, changed logic files
+- **Executor**: ui-implementer + validation-gate
+- **Input**: thin_ui_logic_contract, Android reference screenshots when supplied, KMP render path
+- **Action**: If reference screenshots exist, generate KMP screenshots, run deterministic score and semantic visual inspection, apply focused UI fixes, and rerun up to 3 loops. If screenshots are absent, record skip status.
+- **Output**: visual_alignment_status.json, score reports/heatmaps/side-by-side images when available, visual fix notes
 - **Serial / Parallel**: Serial
-- **Quality gate**: All UI binding surfaces bound; no Android-only APIs in shared; Verdict in {READY_FOR_REVIEW, NEEDS_LOGIC_FIX}
+- **Quality gate**: Verdict in {PASSED, SKIPPED_NO_REFERENCE_SCREENSHOT, NEEDS_UI_FIX, BLOCKED}
 
-### Step 10 — Review logic implementation
+### Step 10 — Fill full logic
 
-- **Executor**: review-fixer
-- **Input**: logic_impl_result, changed_files, migration_scope
-- **Action**: Review logic slice for contract compliance, source parity, target conventions; apply fixes if needed
-- **Output**: module_node_migration_review.*, module_node_migration_fix.* (if needed)
+- **Executor**: logic-implementer + review-fixer
+- **Input**: thin_ui_logic_contract, visual_alignment_status, preparation results, migration_alignment
+- **Action**: Replace fixture/mock repositories with source-backed state holders, data flow, API/cache/persistence/platform adapters, navigation effects, and business logic while preserving the UI state contract. Follow dependency resolver's foundation-library plan and fixed API knowledge for Ktor, SQLDelight/Room3, DataStore/settings, Koin/Kodein, Coil3, Kermit, paging, protobuf, and tests. Review and fix if needed.
+- **Output**: dataflow_logic_impl_result.json, dataflow_logic_implementation_notes.md, module_node_migration_review.*, module_node_migration_fix.* (if needed), changed logic files
 - **Serial / Parallel**: Serial
-- **Quality gate**: Verdict in {PASSED, NEEDS_FIX}; if NEEDS_FIX, apply fixes and re-review (max 3 iterations)
+- **Quality gate**: All UI binding surfaces bound; no Android-only APIs in shared; no fixture data remains unless explicitly blocked; Verdict in {READY_FOR_VALIDATION, NEEDS_LOGIC_FIX, BLOCKED}
 
 ### Step 11 — Run validation gate
 
 - **Executor**: validation-gate
 - **Input**: all implementation outputs, changed_files
-- **Action**: Run 4 validations: source-set placement, API contract parity, UI render fidelity, incremental build
-- **Output**: source_set_placement_guard.*, api_contract_parity.*, ui_render_fidelity_check.*, incremental_build_check.*
+- **Action**: Run validations: source-set placement, API contract parity, UI render fidelity, visual regression when screenshots exist, foundation-library compliance, incremental build
+- **Output**: source_set_placement_guard.*, api_contract_parity.*, ui_render_fidelity_check.*, foundation_library_compliance.*, incremental_build_check.*
 - **Serial / Parallel**: Serial
-- **Quality gate**: All 4 validations PASS; if FAIL, route to responsible node and re-run (max 3 iterations per validation)
+- **Quality gate**: All validations PASS; if FAIL, route to responsible node and re-run (max 3 iterations per validation)
 
 ### Step 12 — Check completion
 

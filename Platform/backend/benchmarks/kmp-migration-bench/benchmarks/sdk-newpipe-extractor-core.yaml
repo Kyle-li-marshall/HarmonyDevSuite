@@ -1,0 +1,68 @@
+id: sdk-newpipe-extractor-core
+version: 1
+status: active
+layer: L0_SDK
+source:
+  repo: https://github.com/teamnewpipe/newpipeextractor
+  default_branch: dev
+  pin_policy: pin_before_run
+reference:
+  repo: https://github.com/yushosei/NewPipeExtractor-KMP
+  default_branch: main
+  pin_policy: pin_before_run
+scope:
+  type: sdk
+  name: extractor_search_suggestions_stream_info
+  description: Migrate the core extractor APIs for search, suggestions, and stream info to Kotlin Multiplatform.
+  in_scope:
+    - NewPipe initialization and downloader boundary
+    - searchFor and getMoreSearchItems API behavior
+    - suggestionsFor API behavior
+    - getStreamInfo API behavior for supported sample URLs
+    - Java-only API replacement in shared logic
+    - JSON parsing and serialization compatibility
+  out_of_scope:
+    - Full site coverage across every upstream extractor service
+    - Video playback UI
+    - Compose sample app polish
+  entry_points:
+    - org.schabi.newpipe.extractor.NewPipe
+    - org.schabi.newpipe.extractor.ExtractorHelper
+  reference_paths:
+    - newpipe-KMP
+targets:
+  android: optional
+  ios: optional
+  desktop: optional
+  web: optional
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew build
+  source_tests: ./gradlew test
+  target_build_android: ./gradlew :newpipe-KMP:compileDebugKotlinAndroid
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew :newpipe-KMP:compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 25
+    source_set_correctness: 15
+    dependency_migration: 15
+    api_and_logic_parity: 30
+    ui_parity: 0
+    reference_alignment: 10
+    code_quality: 5
+  evidence:
+    - Compile logs for ohosArm64 KMP target; Android/iOS logs are optional reference signals
+    - Golden API tests for search, suggestions, and stream info
+    - Source-to-target mapping for extractor packages
+    - Scan report for Java/JVM-only APIs in commonMain
+hard_gates:
+  - required_targets_compile
+  - no_platform_api_in_commonMain
+  - no_unexplained_fake_downloader_or_mock_network
+  - public_api_compatibility_checked
+known_risks:
+  - Network-backed tests may be flaky unless recorded fixtures are used.
+  - Upstream NewPipeExtractor and KMP fork may be based on different upstream versions.
