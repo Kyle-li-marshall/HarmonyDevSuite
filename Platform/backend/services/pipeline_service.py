@@ -1850,10 +1850,18 @@ class PipelineService:
         artifact_root = self._task_kmp_artifact_root(task)
         request_path = artifact_root / "loops" / "artifact-repair" / node.id / "artifact_fix_request.json"
         request_path.parent.mkdir(parents=True, exist_ok=True)
+        request_missing = [
+            {
+                **item,
+                "acceptedPaths": [str((artifact_root / path).resolve()) for path in item["acceptedPaths"]],
+            }
+            for item in missing
+        ]
         request_path.write_text(json.dumps({
             "nodeId": node.id,
             "attempt": 1,
-            "missingOrInvalidArtifacts": missing,
+            "artifactRoot": str(artifact_root.resolve()),
+            "missingOrInvalidArtifacts": request_missing,
             "constraint": "Only repair listed artifacts; do not execute later pipeline nodes.",
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         await self.write_node_stdout(

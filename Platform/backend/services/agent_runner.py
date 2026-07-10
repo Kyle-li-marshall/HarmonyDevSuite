@@ -1465,6 +1465,31 @@ class AgentRunner:
                     f"  - {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
                 ])
             prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
+            node_outputs: list[str] = []
+            if current.id == "diff-analyze":
+                node_outputs = [
+                    f"{kmp_artifact_root}/spec/prd.md",
+                    f"{kmp_artifact_root}/spec/design.md",
+                    f"{kmp_artifact_root}/spec/verification.md",
+                    f"{kmp_artifact_root}/spec/migration-plan.md",
+                    f"{kmp_artifact_root}/nodes/phase1/ui_tree.json",
+                    f"{kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
+                    f"{kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
+                    f"{kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
+                    f"{kmp_artifact_root}/nodes/phase1/source_analysis_report.md",
+                ]
+            elif current.id == "incremental-migrate":
+                node_outputs = [
+                    f"{kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
+                    f"{kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
+                    f"{kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
+                    f"{kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
+                    f"{kmp_artifact_root}/reports/migration-report.md",
+                ]
+            if node_outputs:
+                prompt_parts.append("Required outputs for this node (absolute canonical paths):")
+                prompt_parts.extend(f"  - {path}" for path in node_outputs)
+                prompt_parts.append("Skill-default node-results/ files are scratch evidence only and do not satisfy the artifact gate; write every canonical file above before stopping.")
             prompt_parts.append("")
 
         if is_ui_visual_align:
