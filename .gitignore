@@ -26,3 +26,6 @@ Platform/backend/data/
 
 # Build artifacts
 *.tsbuildinfo
+
+# Isolated local worktrees
+.worktrees/
