@@ -11,10 +11,38 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
+from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
 
 
 class IntentToTestcaseTests(unittest.TestCase):
+    def test_harmony_manifest_overrides_android_package_for_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "harmonyApp/AppScope/app.json5"
+            module = root / "harmonyApp/entry/src/main/module.json5"
+            app.parent.mkdir(parents=True)
+            module.parent.mkdir(parents=True)
+            app.write_text('{"app":{"bundleName":"com.example.harmonyapp"}}', encoding="utf-8")
+            module.write_text('{"module":{"mainElement":"EntryAbility"}}', encoding="utf-8")
+            intents = root / "test_intents.json"
+            cases = root / "testcases.jsonl"
+            intents.write_text(json.dumps({
+                "app_package_name": "org.schabi.newpipe",
+                "intents": [{"id": "TC001", "steps": ["打开订阅源"]}],
+            }), encoding="utf-8")
+
+            launch = resolve_harmony_launch_config(root)
+            convert_intents_to_testcases(
+                intents, cases,
+                app_package_override=launch["bundle_name"],
+                ability_name=launch["ability_name"],
+            )
+            testcase = json.loads(cases.read_text(encoding="utf-8").strip())
+
+        self.assertEqual("com.example.harmonyapp", testcase["app_package"])
+        self.assertEqual("EntryAbility", testcase["ability_name"])
+        self.assertEqual("org.schabi.newpipe", testcase["intent_metadata"]["source_app_package"])
+        self.assertIn("com.example.harmonyapp", testcase["test_steps"])
     def test_summary_reads_intents_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             intents_path = Path(tmp) / "test_intents.json"

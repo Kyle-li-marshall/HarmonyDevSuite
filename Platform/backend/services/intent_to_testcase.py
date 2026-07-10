@@ -1,10 +1,29 @@
 from __future__ import annotations
 from typing import Optional, List, Dict, Any
 import json
+import re
 from pathlib import Path
 
 
 DEFAULT_HARMONY_APP_PACKAGE = "com.example.harmonyapp"
+
+
+def resolve_harmony_launch_config(target_project: str | Path) -> dict:
+    """Resolve the installed Harmony app identity from project manifests."""
+    root = Path(target_project).expanduser()
+    app_manifest = root / "harmonyApp" / "AppScope" / "app.json5"
+    module_manifest = root / "harmonyApp" / "entry" / "src" / "main" / "module.json5"
+    bundle_name = ""
+    ability_name = "EntryAbility"
+    if app_manifest.is_file():
+        match = re.search(r'["\']bundleName["\']\s*:\s*["\']([^"\']+)', app_manifest.read_text(encoding="utf-8"))
+        if match:
+            bundle_name = match.group(1).strip()
+    if module_manifest.is_file():
+        match = re.search(r'["\']mainElement["\']\s*:\s*["\']([^"\']+)', module_manifest.read_text(encoding="utf-8"))
+        if match:
+            ability_name = match.group(1).strip() or ability_name
+    return {"bundle_name": bundle_name, "ability_name": ability_name}
 
 
 def _intent_id(intent: dict) -> str:
@@ -28,11 +47,14 @@ def convert_intents_to_testcases(
     intents_path: str | Path,
     output_path: str | Path,
     selected_ids: Optional[List[str]] = None,
+    app_package_override: Optional[str] = None,
+    ability_name: str = "EntryAbility",
 ) -> dict:
     with open(intents_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    app_package = data.get("app_package_name") or data.get("appPackageName") or DEFAULT_HARMONY_APP_PACKAGE
+    source_app_package = data.get("app_package_name") or data.get("appPackageName") or ""
+    app_package = app_package_override or source_app_package or DEFAULT_HARMONY_APP_PACKAGE
     independent = data.get("independent_intents") or data.get("independentIntents") or []
     if not independent:
         independent = _flat_intents(data)
@@ -52,7 +74,7 @@ def convert_intents_to_testcases(
         iid = _intent_id(intent)
         if selected_ids and iid not in selected_ids:
             continue
-        tc = _build_testcase(intent, app_package, setup_steps="")
+        tc = _build_testcase(intent, app_package, setup_steps="", ability_name=ability_name, source_app_package=source_app_package)
         testcases.append(tc)
         stats["independent"] += 1
         stats["total"] += 1
@@ -68,7 +90,7 @@ def convert_intents_to_testcases(
             if s:
                 setup_steps_parts.append(s["steps"])
         combined_setup = "，".join(setup_steps_parts) if setup_steps_parts else ""
-        tc = _build_testcase(intent, app_package, setup_steps=combined_setup)
+        tc = _build_testcase(intent, app_package, setup_steps=combined_setup, ability_name=ability_name, source_app_package=source_app_package)
         testcases.append(tc)
         stats["setup_dependent"] += 1
         stats["total"] += 1
@@ -82,14 +104,21 @@ def convert_intents_to_testcases(
     return stats
 
 
-def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
+def _build_testcase(
+    intent: dict,
+    app_package: str,
+    setup_steps: str,
+    ability_name: str = "EntryAbility",
+    source_app_package: str = "",
+) -> dict:
     description = intent.get("description") or intent.get("feature_path") or intent.get("featurePath", "")
     steps = intent.get("steps", "")
     if isinstance(steps, list):
         steps = "，".join(str(step) for step in steps)
     open_app_step = (
-        f"目标应用已由系统预启动，目标包名为{app_package}，默认Ability为EntryAbility；"
-        "未启动目标应用的情况下不要调用start_app进行启动应用，在桌面寻找KMP Harmony名称启动应用"
+        f"目标应用已由系统预启动，鸿蒙Bundle Name为{app_package}，默认Ability为{ability_name}；"
+        "不要使用Android包名查询或启动应用；若目标应用未启动，不要调用start_app，"
+        "请在桌面寻找KMP Harmony应用图标启动"
     )
     steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")
@@ -101,6 +130,7 @@ def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
         "case_name": intent.get("title") or intent.get("name") or intent.get("feature_path") or intent.get("featurePath") or _intent_id(intent),
         "description": description,
         "app_package": app_package,
+        "ability_name": ability_name,
         "setup": setup_steps,
         "test_steps": steps,
         "intent_metadata": {
@@ -108,6 +138,7 @@ def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
             "raw_identifier": intent.get("raw_identifier") or intent.get("rawIdentifier", ""),
             "feature_path": intent.get("feature_path") or intent.get("featurePath", ""),
             "domain": intent.get("domain", ""),
+            "source_app_package": source_app_package,
         },
     }
 

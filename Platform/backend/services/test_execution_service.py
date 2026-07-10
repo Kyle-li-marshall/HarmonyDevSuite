@@ -14,7 +14,7 @@ import yaml
 from services.environment_config_service import get_platform_config
 from services.environment_config_service import get_autotest_config
 from services.hdc_service import resolve_hdc
-from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
+from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 
 
@@ -211,7 +211,14 @@ class TestExecutionService:
         reports_dir = testcases_dir / "reports" / timestamp
         reports_dir.mkdir(parents=True, exist_ok=True)
 
-        stats = convert_intents_to_testcases(intents_path, testcases_file, selected_ids)
+        launch_config = resolve_harmony_launch_config(android_path)
+        stats = convert_intents_to_testcases(
+            intents_path,
+            testcases_file,
+            selected_ids,
+            app_package_override=launch_config.get("bundle_name") or None,
+            ability_name=launch_config.get("ability_name") or "EntryAbility",
+        )
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
         device_sn = self._detect_hdc_device()
@@ -231,6 +238,8 @@ class TestExecutionService:
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
             "device_sn": device_sn,
+            "bundle_name": launch_config.get("bundle_name") or "",
+            "ability_name": launch_config.get("ability_name") or "EntryAbility",
         }
         self._executions[task_id] = exec_record
         self._completion_events[task_id] = asyncio.Event()
