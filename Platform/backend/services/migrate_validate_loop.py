@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from models.models import TaskExecution
 
@@ -45,6 +45,15 @@ class ValidationGapReport(BaseModel):
     blockingIssues: list[ValidationGapIssue] = Field(default_factory=list)
     acceptedDifferences: list[dict[str, Any]] = Field(default_factory=list)
     artifactRefs: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("scope", mode="before")
+    @classmethod
+    def normalize_scope(cls, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if isinstance(value, str):
+            return {"description": value}
+        return value
 
 
 class MigrationFixRequest(BaseModel):

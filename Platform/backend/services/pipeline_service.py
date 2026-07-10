@@ -758,6 +758,52 @@ class PipelineService:
             return None
         return migrate_index, validate_index
 
+    @classmethod
+    def _depends_on_any_node(
+        cls,
+        node: PipelineNode,
+        dependency_map: Dict[str, PipelineNode],
+        target_ids: set[str],
+    ) -> bool:
+        pending = list(getattr(node, "depends_on", None) or [])
+        seen: set[str] = set()
+        while pending:
+            dep_id = pending.pop()
+            if dep_id in target_ids:
+                return True
+            if dep_id in seen:
+                continue
+            seen.add(dep_id)
+            dep_node = dependency_map.get(dep_id)
+            if dep_node:
+                pending.extend(getattr(dep_node, "depends_on", None) or [])
+        return False
+
+    @classmethod
+    def _split_migrate_validate_loop_nodes(
+        cls,
+        execution_nodes: List[PipelineNode],
+        nodes_to_execute: List[PipelineNode],
+        migrate_index: int,
+        validate_index: int,
+    ) -> tuple[List[PipelineNode], PipelineNode, PipelineNode, List[PipelineNode]]:
+        migrate_node = nodes_to_execute[migrate_index]
+        validate_node = nodes_to_execute[validate_index]
+        loop_ids = {migrate_node.id, validate_node.id}
+        dependency_map = {node.id: node for node in execution_nodes}
+        pre_loop_nodes: List[PipelineNode] = []
+        post_loop_nodes: List[PipelineNode] = []
+
+        for node in nodes_to_execute:
+            if node.id in loop_ids:
+                continue
+            if cls._depends_on_any_node(node, dependency_map, loop_ids):
+                post_loop_nodes.append(node)
+            else:
+                pre_loop_nodes.append(node)
+
+        return pre_loop_nodes, migrate_node, validate_node, post_loop_nodes
+
     async def _run_migrate_validate_edge_loop(
         self,
         task_id: str,
@@ -1006,10 +1052,12 @@ class PipelineService:
             )
             if edge_indices:
                 migrate_index, validate_index = edge_indices
-                pre_loop_nodes = nodes_to_execute[:migrate_index]
-                migrate_node = nodes_to_execute[migrate_index]
-                validate_node = nodes_to_execute[validate_index]
-                post_loop_nodes = nodes_to_execute[validate_index + 1:]
+                pre_loop_nodes, migrate_node, validate_node, post_loop_nodes = self._split_migrate_validate_loop_nodes(
+                    execution_nodes,
+                    nodes_to_execute,
+                    migrate_index,
+                    validate_index,
+                )
 
                 if pre_loop_nodes:
                     pre_loop_completed = await run_nodes_by_stage(pre_loop_nodes)

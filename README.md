@@ -231,7 +231,7 @@ cd HarmonyAINativeSUITE/Skills/android-to-kmp
 | 场景 | ID | 状态 | 说明 |
 |------|----|------|------|
 | 安卓增量转 KMP | `incremental-android-to-kmp` | 🔴 | Pipeline 已定义，Skill 未接入 |
-| 安卓增量转 ArkTS | `incremental-android-to-arkts` | 🔴 | Pipeline 已定义，Skill 未接入 |
+| 安卓增量转 ArkTS | `incremental-android-to-arkts` | ✅ | 已开放入口，使用 ArkTS 转换与构建修复 pipeline |
 
 #### 3. 增量功能生成
 

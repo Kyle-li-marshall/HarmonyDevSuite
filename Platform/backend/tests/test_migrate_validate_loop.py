@@ -87,6 +87,28 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         self.assertEqual("PASSED", dumped["buildResults"]["hapPackaging"])
         self.assertEqual("feed-show-watched", dumped["featureParityChecks"][0]["featureKey"])
 
+    def test_loads_agent_gap_report_with_string_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "scope": "设置 > 完成 (reCAPTCHA Done action / menu_item_done)",
+                    "verdict": "PASSED",
+                    "summary": "Scoped fast validation passed.",
+                    "blockingIssues": [],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual("PASSED", report.verdict)
+        self.assertEqual(
+            {"description": "设置 > 完成 (reCAPTCHA Done action / menu_item_done)"},
+            report.scope,
+        )
+
     def test_write_gap_report_artifacts_writes_json_for_ai_and_markdown_for_humans(self):
         with tempfile.TemporaryDirectory() as tmp:
             round_root = Path(tmp)

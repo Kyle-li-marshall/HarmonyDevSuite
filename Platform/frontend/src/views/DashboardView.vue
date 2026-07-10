@@ -38,12 +38,10 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
 // Disabled scenario ids — keep in sync with ScenarioSelectView.vue
 const disabledScenarioIds = new Set([
-  'full-migration-android-to-arkts',
   'kmp-ui-visual-align-debug',
   'eval-functional-completeness',
   'eval-ui-fidelity',
   'eval-quality',
-  'incremental-android-to-arkts',
   'incremental-feature-kmp',
   'incremental-feature-arkts',
   'd2c-figma-to-composeui',
