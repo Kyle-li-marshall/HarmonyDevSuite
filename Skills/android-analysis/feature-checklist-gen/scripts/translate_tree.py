@@ -20,6 +20,8 @@ import sys
 import urllib.request
 import urllib.error
 
+DEFAULT_LLM_REQUEST_TIMEOUT_SECONDS = 600
+
 if sys.platform == "win32":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -94,7 +96,7 @@ def _call_llm(config, messages):
     req.add_header("Authorization", f"Bearer {config['api_key']}")
 
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=DEFAULT_LLM_REQUEST_TIMEOUT_SECONDS) as resp:
             result = json.loads(resp.read().decode("utf-8"))
         return result["choices"][0]["message"]["content"]
     except urllib.error.HTTPError as e:
