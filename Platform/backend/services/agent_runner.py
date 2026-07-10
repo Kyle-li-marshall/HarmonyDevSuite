@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,38 @@ class AgentRunner:
         if sys.platform == "win32":
             return {}
         return {"start_new_session": True}
+
+    @staticmethod
+    def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
+        """Kill a process and its entire child tree (cross-platform)."""
+        try:
+            pid = proc.pid
+            if sys.platform == "win32":
+                # Windows: taskkill /F /T kills process + all children
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+            else:
+                # Unix: kill the process group (created via start_new_session)
+                try:
+                    pgid = os.getpgid(pid)
+                    os.killpg(pgid, signal.SIGTERM)
+                    import time as _time
+                    _time.sleep(1)
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def _agent_available(self) -> tuple[bool, Optional[str]]:
         if self.coding_agent_type == CodingAgentType.OPENCODE:
@@ -2242,7 +2275,15 @@ class AgentRunner:
         cmd_args = self._build_agent_cmd(run_args)
 
         MAX_RETRIES = 2
-        TRANSIENT_ERROR_PATTERNS = ["UnknownError", "Unexpected server error", "server error", "connection refused"]
+        TRANSIENT_ERROR_PATTERNS = [
+            "UnknownError",
+            "Unexpected server error",
+            "server error",
+            "connection refused",
+            "InternalError.Algo",
+            "STOP_ENGINE_ABORT",
+            "Inference engine abort",
+        ]
 
         for attempt in range(MAX_RETRIES + 1):
             if attempt > 0:
@@ -2302,7 +2343,15 @@ class AgentRunner:
                         await proc.wait()
                     returncode = 0
             else:
-                returncode = await proc.wait()
+                try:
+                    returncode = await asyncio.wait_for(proc.wait(), timeout=30)
+                except asyncio.TimeoutError:
+                    yield f"[{ts()}] Agent process did not exit within 30s after stream ended; killing process tree"
+                    self._kill_process_tree(proc)
+                    try:
+                        returncode = await asyncio.wait_for(proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        returncode = -1
 
             yield ""
             yield f"[{ts()}] Agent process exited with code {returncode}"
