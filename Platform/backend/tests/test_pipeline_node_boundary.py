@@ -102,6 +102,15 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("/output/.a2c/kmp-migration/nodes/phase2/logic_fill_status.json", prompt)
         self.assertNotIn("kmp-migration-orchestrator", prompt)
 
+    def test_testcase_agent_generates_chinese_and_english_artifacts_in_one_run(self):
+        node = PipelineNode(id="test-design", name="测试用例生成", skill="testcase-gen")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("/output/testcase_design/test_intents.json", prompt)
+        self.assertIn("/output/testcase_design/test_intents_en.json", prompt)
+        self.assertIn("same agent execution", prompt)
+
     def _run_diff(self, root: Path, runner: MutatingRunner):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
         task = TaskExecution(

@@ -1772,7 +1772,9 @@ class AgentRunner:
             elif node.skill == "android-source-analysis":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
             elif node.skill == "testcase-gen":
-                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/testcase_design/test_intents.json")
+                prompt_parts.append(f"    Step {i} [{marker}]:")
+                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents.json")
+                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents_en.json")
             elif node.id == "e2e-case-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
                 prompt_parts.append(f"      - {output_path}/source_analysis/feature_tree.json")
@@ -1807,12 +1809,15 @@ class AgentRunner:
             prompt_parts.append("")
             output_item_no += 1
         if needs_test_intents_output:
-            prompt_parts.append(f"  {output_item_no}. test_intents.json MUST be saved at:")
-            prompt_parts.append(f"     {output_path}/testcase_design/test_intents.json")
+            prompt_parts.append(f"  {output_item_no}. Generate both test intent artifacts during the same agent execution:")
+            prompt_parts.append(f"     Chinese: {output_path}/testcase_design/test_intents.json")
+            prompt_parts.append(f"     English: {output_path}/testcase_design/test_intents_en.json")
             prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
+            prompt_parts.append("     Both files MUST have identical IDs, grouping, ordering, source references, and technical fields.")
+            prompt_parts.append("     Translate only natural-language values in the English file; do not invoke a separate translation model or defer translation to the platform.")
             prompt_parts.append("")
             output_item_no += 1
-            prompt_parts.append(f"  {output_item_no}. All test intents (test_intents.json) MUST be written in Chinese (中文).")
+            prompt_parts.append(f"  {output_item_no}. test_intents.json MUST be Chinese and test_intents_en.json MUST be English.")
             prompt_parts.append("")
         prompt_parts.append("")
         prompt_parts.append("⚠ CRITICAL — DO NOT READ OLD ARTIFACTS:")
