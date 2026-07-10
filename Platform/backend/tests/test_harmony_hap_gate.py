@@ -18,6 +18,32 @@ from services.pipeline_service import PipelineService
 
 
 class HarmonyHapGateTests(unittest.TestCase):
+    def test_hap_gate_installs_existing_current_hap(self):
+        installed = []
+
+        class InstallingPipelineService(PipelineService):
+            async def _install_current_harmony_hap(self, task_id, task, validate_node):
+                installed.extend(self._current_harmony_haps(Path(task.target_project_path), task.started_at.timestamp()))
+                return True, "installed"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap.parent.mkdir(parents=True)
+            hap.write_bytes(b"hap")
+            validate_node = PipelineNode(id="validate", name="代码验证", skill="kmp-test-validator-team", description="")
+            task = TaskExecution(
+                id="task-test", scenario_id="incremental-android-to-kmp", status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[validate_node]), android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root), started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = InstallingPipelineService(Path(tmp) / "data")
+            service._tasks[task.id] = task
+            result = asyncio.run(service._enforce_harmony_hap_packaging_gate(task.id, task))
+
+        self.assertTrue(result)
+        self.assertEqual([hap], installed)
+
     def test_incremental_kmp_validate_requires_current_hap_when_harmony_app_exists(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)
@@ -92,6 +118,9 @@ class HarmonyHapGateTests(unittest.TestCase):
                 hap_path.write_bytes(b"generated hap")
                 return True, str(hap_path)
 
+            async def _install_current_harmony_hap(self, task_id, task, validate_node):
+                return True, "mock installed"
+
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)
             (target_root / "harmonyApp").mkdir()
@@ -156,6 +185,31 @@ class HarmonyHapGateTests(unittest.TestCase):
         self.assertEqual(NodeStatus.FAILED, validate_node.status)
         self.assertEqual(TaskStatus.FAILED, task.status)
         self.assertTrue(any("[hap-gate]" in line for line in validate_node.stdout_lines))
+
+    def test_hap_gate_fails_task_when_installation_fails(self):
+        class FailingInstallPipelineService(PipelineService):
+            async def _install_current_harmony_hap(self, task_id, task, validate_node):
+                return False, "no online HarmonyOS device is connected"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap.parent.mkdir(parents=True)
+            hap.write_bytes(b"hap")
+            validate_node = PipelineNode(id="validate", name="代码验证", skill="kmp-test-validator-team", description="")
+            task = TaskExecution(
+                id="task-test", scenario_id="incremental-android-to-kmp", status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[validate_node]), android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root), started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = FailingInstallPipelineService(Path(tmp) / "data")
+            service._tasks[task.id] = task
+            result = asyncio.run(service._enforce_harmony_hap_packaging_gate(task.id, task))
+
+        self.assertFalse(result)
+        self.assertEqual(NodeStatus.FAILED, validate_node.status)
+        self.assertEqual(TaskStatus.FAILED, task.status)
+        self.assertIn("no online HarmonyOS device", validate_node.error_message)
 
 
 if __name__ == "__main__":

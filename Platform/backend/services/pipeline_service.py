@@ -18,6 +18,7 @@ from models.models import (
 from services.agent_runner import AgentRunner
 from services.benchmark_score_service import BenchmarkScoreService
 from services.environment_config_service import get_config_paths, get_platform_config
+from services.hdc_service import HdcError, install_hap, list_targets, resolve_hdc, select_device
 from services.migrate_validate_loop import (
     MigrateValidateLoopService,
     ValidationGapReportInvalid,
@@ -1863,20 +1864,35 @@ class PipelineService:
         await self.write_node_stdout(task_id, nodes_to_execute[-1].id, f"[artifact-gate] {message}")
 
     async def _enforce_harmony_hap_packaging_gate(self, task_id: str, task: TaskExecution) -> bool:
-        failure = self._harmony_hap_packaging_gate_failure(task)
-        if not failure:
+        target_root = Path(task.target_project_path).expanduser()
+        if (
+            not task.scenario_id
+            or "kmp" not in task.scenario_id
+            or self._find_validate_node(task.pipeline.nodes) is None
+            or not (target_root / "harmonyApp").is_dir()
+        ):
             return True
 
+        failure = self._harmony_hap_packaging_gate_failure(task)
         validate_node = self._find_validate_node(task.pipeline.nodes)
-        if validate_node:
+        if failure and validate_node:
             if validate_node.started_at is None:
                 validate_node.started_at = datetime.now()
             await self.write_node_stdout(task_id, validate_node.id, "[hap-gate] No current HAP found; attempting HarmonyOS packaging generation")
             generated, generation_detail = await self._generate_harmony_hap_package(task_id, task, validate_node)
             if generated and not self._harmony_hap_packaging_gate_failure(task):
                 await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] Generated current HAP: {generation_detail}")
+                failure = None
+            else:
+                failure = f"{failure} Packaging generation attempted but did not produce a current HAP. {generation_detail}"
+
+        if not failure and validate_node:
+            await self.write_node_stdout(task_id, validate_node.id, "[hap-gate] Installing current HAP on connected device")
+            installed, install_detail = await self._install_current_harmony_hap(task_id, task, validate_node)
+            if installed:
+                await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] Installed current HAP: {install_detail}")
                 return True
-            failure = f"{failure} Packaging generation attempted but did not produce a current HAP. {generation_detail}"
+            failure = f"HarmonyOS HAP installation gate failed: {install_detail}"
 
         if validate_node:
             await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] {failure}")
@@ -1892,6 +1908,42 @@ class PipelineService:
             "status": task.status.value,
         })
         return False
+
+    async def _install_current_harmony_hap(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        validate_node: Optional[PipelineNode],
+    ) -> tuple[bool, str]:
+        target_root = Path(task.target_project_path).expanduser()
+        task_started_at = task.started_at.timestamp() if task.started_at else task.created_at.timestamp()
+        current_haps = self._current_harmony_haps(target_root, task_started_at)
+        if not current_haps:
+            return False, "no current HAP is available for installation"
+        hap_path = max(current_haps, key=lambda path: path.stat().st_mtime)
+
+        resolution = resolve_hdc()
+        if resolution.path is None:
+            return False, resolution.detail
+
+        try:
+            targets = await asyncio.to_thread(list_targets, resolution.path)
+            device_sn = select_device(targets)
+            result = await asyncio.to_thread(install_hap, resolution.path, device_sn, hap_path)
+        except HdcError as exc:
+            return False, str(exc)
+
+        output_root = Path(task.assets_output_path).expanduser() if task.assets_output_path else target_root / "test_pipeline_outputs" / task_id
+        log_path = output_root / "hap_packaging" / "hap-packaging.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        relative_hap = hap_path.relative_to(target_root).as_posix()
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write(f"\n[HDC install] source={resolution.source} device={device_sn} hap={relative_hap}\n")
+            if result.stdout:
+                log.write(result.stdout + "\n")
+            if result.stderr:
+                log.write(result.stderr + "\n")
+        return True, f"{relative_hap} -> {device_sn} (HDC source: {resolution.source})"
 
     async def _generate_harmony_hap_package(
         self,

@@ -284,6 +284,7 @@ export interface EnvironmentConfig {
   platform: {
     tools: {
       hdc_path: string
+      deveco_path: string
     }
     autotest: {
       hypium_mcp_startup_timeout_seconds: number

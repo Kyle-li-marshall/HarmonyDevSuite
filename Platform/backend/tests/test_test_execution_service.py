@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -13,9 +14,15 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from routes.tasks import cancel_task as cancel_task_route
 from services.test_execution_service import TestExecutionService, resolve_autotest_python
+from services.hdc_service import HdcResolution
 
 
 class TestExecutionServicePythonTests(unittest.TestCase):
+    @patch("services.test_execution_service.resolve_hdc")
+    def test_find_hdc_path_uses_shared_resolver(self, resolver):
+        resolver.return_value = HdcResolution(Path("/deveco/sdk/hdc"), "deveco")
+        self.assertEqual("/deveco/sdk/hdc", TestExecutionService()._find_hdc_path())
+
     def test_resolve_autotest_python_prefers_local_venv(self):
         with tempfile.TemporaryDirectory() as tmp:
             autotest_dir = Path(tmp) / "AutoTestAgent-master"

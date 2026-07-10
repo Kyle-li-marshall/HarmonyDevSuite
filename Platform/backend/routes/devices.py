@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import os
-import shutil
 import threading
 import time
 from collections import deque
@@ -22,6 +21,7 @@ from PIL import Image
 import io
 
 from services.environment_config_service import get_platform_config
+from services.hdc_service import resolve_hdc
 
 logger = logging.getLogger("devices")
 
@@ -46,27 +46,8 @@ def _get_hos_scrcpy_libs_dir() -> str:
 
 
 def _find_hdc_path() -> str:
-    env_path = os.environ.get("HDC_PATH")
-    if env_path and os.path.isfile(env_path):
-        return env_path
-    configured_path = str(get_platform_config().get("tools", {}).get("hdc_path", ""))
-    if configured_path and os.path.isfile(configured_path):
-        return configured_path
-    path_candidate = shutil.which("hdc")
-    if path_candidate and os.path.isfile(path_candidate):
-        return path_candidate
-    try:
-        result = subprocess.run(
-            ["where", "hdc"], capture_output=True, text=True, timeout=5,
-            creationflags=WIN_FLAGS
-        )
-        if result.returncode == 0:
-            first_line = result.stdout.strip().splitlines()[0].strip()
-            if os.path.isfile(first_line):
-                return first_line
-    except Exception:
-        pass
-    return ""
+    resolution = resolve_hdc()
+    return str(resolution.path) if resolution.path else ""
 
 
 def _ensure_jvm():

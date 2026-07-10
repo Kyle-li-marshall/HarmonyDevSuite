@@ -15,6 +15,7 @@ AUTOTEST_CONFIG_PATH = PROJECT_ROOT / "SubAgents" / "AutoTestAgent-master" / "Au
 DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
     "tools": {
         "hdc_path": "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc",
+        "deveco_path": "/Applications/DevEco-Studio.app",
     },
     "autotest": {
         "hypium_mcp_startup_timeout_seconds": 60,
@@ -95,7 +96,7 @@ def _write_yaml(path: Path, data: Dict[str, Any]) -> None:
 def get_runtime_config() -> Dict[str, Any]:
     config = _deep_merge(DEFAULT_RUNTIME_CONFIG, _read_yaml(RUNTIME_CONFIG_PATH))
     tools = config.get("tools", {})
-    for key in ("hdc_path",):
+    for key in ("hdc_path", "deveco_path"):
         value = tools.get(key)
         if isinstance(value, str) and value and not Path(value).is_absolute():
             tools[key] = str((PROJECT_ROOT / value).resolve())

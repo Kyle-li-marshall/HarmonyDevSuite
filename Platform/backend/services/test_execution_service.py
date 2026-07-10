@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import signal
-import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -14,6 +13,7 @@ import yaml
 
 from services.environment_config_service import get_platform_config
 from services.environment_config_service import get_autotest_config
+from services.hdc_service import resolve_hdc
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
 
 
@@ -147,16 +147,8 @@ class TestExecutionService:
         return get_intents_summary(intents_path)
 
     def _find_hdc_path(self) -> str:
-        env_path = os.environ.get("HDC_PATH")
-        if env_path and os.path.isfile(env_path):
-            return env_path
-        configured_path = str(get_platform_config().get("tools", {}).get("hdc_path", ""))
-        if configured_path and os.path.isfile(configured_path):
-            return configured_path
-        path_candidate = shutil.which("hdc")
-        if path_candidate and os.path.isfile(path_candidate):
-            return path_candidate
-        return ""
+        resolution = resolve_hdc()
+        return str(resolution.path) if resolution.path else ""
 
     def _detect_hdc_device(self) -> str:
         hdc_path = self._find_hdc_path()

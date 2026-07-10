@@ -13,6 +13,7 @@ const form = reactive<EnvironmentConfig>({
   platform: {
     tools: {
       hdc_path: '',
+      deveco_path: '',
     },
     autotest: {
       hypium_mcp_startup_timeout_seconds: 60,
@@ -146,6 +147,10 @@ onMounted(loadConfig)
           <el-form label-position="top">
             <el-form-item :label="t('envConfig.hdcPath')">
               <el-input v-model="form.platform.tools.hdc_path" :placeholder="t('envConfig.hdcPathPlaceholder')" />
+            </el-form-item>
+            <el-form-item :label="t('envConfig.devecoPath')">
+              <el-input v-model="form.platform.tools.deveco_path" :placeholder="t('envConfig.devecoPathPlaceholder')" />
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.devecoPathHelp') }}</p>
             </el-form-item>
             <el-form-item :label="t('envConfig.hypiumTimeout')">
               <el-input-number v-model="form.platform.autotest.hypium_mcp_startup_timeout_seconds" :min="5" :max="180" :step="5" />
