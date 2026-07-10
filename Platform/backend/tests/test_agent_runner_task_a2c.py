@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,59 @@ from services.agent_runner import AgentRunner
 
 
 class AgentRunnerTaskA2CTests(unittest.TestCase):
+    def test_scope_bind_materializes_selection_and_finishes_without_agent(self):
+        custom_prompt = '''
+FEATURE TREE SELECTION (UI SELECTED SCOPE):
+```json
+{"selectedPaths":["Home > Feed"],"expandedFeatures":[{"path":"Home > Feed","source_file":"app/src/main/java/Feed.kt"}]}
+```
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android = root / "android"
+            source = android / "app/src/main/java/Feed.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text("class Feed", encoding="utf-8")
+            target = root / "target"
+            target.mkdir()
+            output = target / "test_pipeline_outputs/task-a"
+            runner = AgentRunner()
+            runner._agent_available = lambda: (True, "/unused/agent")
+
+            async def collect():
+                return [line async for line in runner.run_e2e(
+                    [PipelineNode(id="scope-bind", name="Scope bind")],
+                    str(android), str(target), str(output), custom_prompt,
+                )]
+
+            lines = asyncio.run(collect())
+
+            preflight = output / ".a2c/kmp-migration/nodes/preflight"
+            self.assertTrue((preflight / "feature_scope_selection.json").is_file())
+            self.assertTrue((preflight / "scope_binding.json").is_file())
+            self.assertTrue((output / "source_analysis/scope_binding.json").is_file())
+            self.assertFalse(any("Launching:" in line for line in lines))
+            self.assertIn("platform-only pre-flight completed", "\n".join(lines))
+
+    def test_scope_bind_fails_fast_when_feature_selection_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android = root / "android"
+            target = root / "target"
+            android.mkdir()
+            target.mkdir()
+            runner = AgentRunner()
+            runner._agent_available = lambda: (True, "/unused/agent")
+
+            async def collect():
+                return [line async for line in runner.run_e2e(
+                    [PipelineNode(id="scope-bind", name="Scope bind")],
+                    str(android), str(target), str(target / "outputs/task-a"), "",
+                )]
+
+            with self.assertRaisesRegex(RuntimeError, "Feature scope selection is missing"):
+                asyncio.run(collect())
+
     def test_kmp_prompt_uses_task_private_a2c_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

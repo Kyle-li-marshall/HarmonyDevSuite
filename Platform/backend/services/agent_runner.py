@@ -2413,7 +2413,16 @@ class AgentRunner:
 
         has_scope_bind_node = any(node.id == "scope-bind" for node in nodes)
         if has_scope_bind_node:
+            # A pipeline may start directly at scope-bind without a visible
+            # feature-scope node. Persist the UI selection first so deterministic
+            # binding never falls back to an LLM scan.
             try:
+                await asyncio.to_thread(
+                    self._materialize_feature_scope_selection,
+                    target_path,
+                    output_path,
+                    custom_prompt,
+                )
                 scope_bound = await asyncio.to_thread(
                     self._materialize_scope_binding,
                     effective_android_path,
@@ -2436,6 +2445,16 @@ class AgentRunner:
                     yield f"[{ts()}]   wrote: {path}"
                 agent_nodes = [node for node in agent_nodes if node.id != "scope-bind"]
                 yield f"[{ts()}] Skipping LLM execution for scope-bind; next agent phase starts at diff/analyze"
+            else:
+                message = "Feature scope selection is missing or invalid; scope-bind requires a UI-selected scope"
+                yield "__SKILL__:scope-bind"
+                yield f"[{ts()}] [ERROR] {message}"
+                raise RuntimeError(message)
+
+        if not agent_nodes:
+            yield f"[{ts()}] platform-only pre-flight completed; no coding agent started"
+            yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
+            return
 
         # Setup skills in target project — guarded against parallel stage
         # races: two nodes in the same stage call run_e2e concurrently, both
