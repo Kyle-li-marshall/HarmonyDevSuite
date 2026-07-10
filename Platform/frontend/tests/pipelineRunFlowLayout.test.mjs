@@ -62,6 +62,16 @@ test('renders view actions directly in the task header without a dropdown', asyn
   const reportIndex = headerSource.indexOf('@click="showReportDialog = true"')
   const executionIndex = headerSource.indexOf('@click="showExecutionDialog = true"')
 
+  for (const [label, index] of [
+    ['refresh', refreshIndex],
+    ['checklist', checklistIndex],
+    ['test cases', intentsIndex],
+    ['report', reportIndex],
+    ['execution', executionIndex],
+  ]) {
+    assert.ok(index >= 0, `${label} action should exist in the task header`)
+  }
+
   assert.ok(refreshIndex < checklistIndex)
   assert.ok(checklistIndex < intentsIndex)
   assert.ok(intentsIndex < reportIndex)
