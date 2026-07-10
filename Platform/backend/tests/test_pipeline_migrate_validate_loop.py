@@ -74,6 +74,61 @@ class FakePipelineRunner:
             yield f"{node.id} done"
 
 
+class ConcurrentPipelineRunner(FakePipelineRunner):
+    def __init__(self):
+        super().__init__()
+        self.test_design_active = False
+        self.test_design_started = asyncio.Event()
+        self.loop_started = asyncio.Event()
+        self.branches_overlapped = False
+        self.loop_round = 0
+
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        node_ids = [node.id for node in nodes]
+        if node_ids == ["test-design"]:
+            self.test_design_active = True
+            self.test_design_started.set()
+            try:
+                await asyncio.wait_for(self.loop_started.wait(), timeout=0.05)
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                self.test_design_active = False
+        elif "validate" in node_ids:
+            await asyncio.wait_for(self.test_design_started.wait(), timeout=0.05)
+            self.branches_overlapped = self.branches_overlapped or self.test_design_active
+            self.loop_started.set()
+
+            self.calls.append(node_ids)
+            self.loop_round += 1
+            verdict = "NEEDS_MIGRATION_FIX" if self.loop_round == 1 else "PASSED"
+            artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
+            round_root = MigrateValidateLoopService.round_root(artifact_root, self.loop_round)
+            round_root.mkdir(parents=True, exist_ok=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": self.loop_round,
+                    "verdict": verdict,
+                    "blockingIssues": (
+                        [{"id": "UI-001", "type": "ui_mismatch", "severity": "blocker"}]
+                        if verdict != "PASSED"
+                        else []
+                    ),
+                }),
+                encoding="utf-8",
+            )
+            yield "__PID__:1:e2e"
+            for node in nodes:
+                yield f"__SKILL__:{node.skill or node.id}"
+                yield f"{node.id} done"
+            return
+
+        async for output in super().run_e2e(
+            nodes, android_path, target_path, output_path, custom_prompt
+        ):
+            yield output
+
+
 class PipelineMigrateValidateLoopTests(unittest.TestCase):
     def _write_required_artifacts(self, artifact_root: Path):
         for candidates in MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS.values():
@@ -183,7 +238,7 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         self.assertEqual(TaskStatus.FAILED, task.status)
         self.assertIn("remediation_exhausted", validate_node.error_message or "")
 
-    def test_test_design_runs_before_validate_loop_blocks_post_nodes(self):
+    def test_test_design_runs_concurrently_with_migrate_validate_loop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output_root = root / "target" / "test_pipeline_outputs" / "task-loop"
@@ -237,7 +292,7 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
 
             service._enforce_harmony_hap_packaging_gate = pass_gate
             service._enforce_benchmark_artifact_gate = noop
-            fake_runner = FakePipelineRunner()
+            fake_runner = ConcurrentPipelineRunner()
             original_runner = pipeline_service_module.AgentRunner
             pipeline_service_module.AgentRunner = lambda *args, **kwargs: fake_runner
             try:
@@ -248,10 +303,9 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
             call_ids = fake_runner.calls
 
         self.assertIn(["test-design"], call_ids)
-        self.assertLess(
-            call_ids.index(["test-design"]),
-            call_ids.index(["incremental-migrate", "validate"]),
-        )
+        self.assertTrue(fake_runner.branches_overlapped, call_ids)
+        self.assertEqual(1, call_ids.count(["test-design"]))
+        self.assertEqual(2, call_ids.count(["incremental-migrate", "validate"]))
 
 
 if __name__ == "__main__":

@@ -812,12 +812,19 @@ class PipelineService:
         nodes_to_execute: List[PipelineNode],
         migrate_index: int,
         validate_index: int,
-    ) -> tuple[List[PipelineNode], PipelineNode, PipelineNode, List[PipelineNode]]:
+    ) -> tuple[
+        List[PipelineNode],
+        PipelineNode,
+        PipelineNode,
+        List[PipelineNode],
+        List[PipelineNode],
+    ]:
         migrate_node = nodes_to_execute[migrate_index]
         validate_node = nodes_to_execute[validate_index]
         loop_ids = {migrate_node.id, validate_node.id}
         dependency_map = {node.id: node for node in execution_nodes}
         pre_loop_nodes: List[PipelineNode] = []
+        parallel_loop_nodes: List[PipelineNode] = []
         post_loop_nodes: List[PipelineNode] = []
 
         for node in nodes_to_execute:
@@ -825,10 +832,21 @@ class PipelineService:
                 continue
             if cls._depends_on_any_node(node, dependency_map, loop_ids):
                 post_loop_nodes.append(node)
-            else:
+            elif any(
+                cls._depends_on_any_node(loop_node, dependency_map, {node.id})
+                for loop_node in (migrate_node, validate_node)
+            ):
                 pre_loop_nodes.append(node)
+            else:
+                parallel_loop_nodes.append(node)
 
-        return pre_loop_nodes, migrate_node, validate_node, post_loop_nodes
+        return (
+            pre_loop_nodes,
+            migrate_node,
+            validate_node,
+            parallel_loop_nodes,
+            post_loop_nodes,
+        )
 
     async def _run_migrate_validate_edge_loop(
         self,
@@ -1127,7 +1145,13 @@ class PipelineService:
             )
             if edge_indices:
                 migrate_index, validate_index = edge_indices
-                pre_loop_nodes, migrate_node, validate_node, post_loop_nodes = self._split_migrate_validate_loop_nodes(
+                (
+                    pre_loop_nodes,
+                    migrate_node,
+                    validate_node,
+                    parallel_loop_nodes,
+                    post_loop_nodes,
+                ) = self._split_migrate_validate_loop_nodes(
                     execution_nodes,
                     nodes_to_execute,
                     migrate_index,
@@ -1140,16 +1164,38 @@ class PipelineService:
                         await self._cleanup_processes(task_id, "terminated")
                         return
 
-                loop_passed = await self._run_migrate_validate_edge_loop(
-                    task_id,
-                    task,
-                    migrate_node,
-                    validate_node,
-                    runner,
-                    max_rounds=3,
-                    prompt_override=prompt_override,
+                loop_task = asyncio.create_task(self._run_migrate_validate_edge_loop(
+                    task_id, task, migrate_node, validate_node, runner,
+                    max_rounds=3, prompt_override=prompt_override,
+                ))
+                parallel_task = (
+                    asyncio.create_task(run_nodes_by_stage(parallel_loop_nodes))
+                    if parallel_loop_nodes
+                    else None
                 )
-                if not loop_passed:
+                branch_tasks = [loop_task] + ([parallel_task] if parallel_task else [])
+                pending_branches = set(branch_tasks)
+                branches_passed = True
+                try:
+                    while pending_branches:
+                        done, pending_branches = await asyncio.wait(
+                            pending_branches,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if not all(completed.result() for completed in done):
+                            branches_passed = False
+                            for pending in pending_branches:
+                                pending.cancel()
+                            await asyncio.gather(*pending_branches, return_exceptions=True)
+                            break
+                except BaseException:
+                    for branch_task in branch_tasks:
+                        if not branch_task.done():
+                            branch_task.cancel()
+                    await asyncio.gather(*branch_tasks, return_exceptions=True)
+                    raise
+
+                if not branches_passed:
                     await self._cleanup_processes(task_id, "terminated")
                     return
 
