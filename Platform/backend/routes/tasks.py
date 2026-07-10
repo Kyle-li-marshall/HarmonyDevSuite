@@ -426,6 +426,34 @@ def _get_file_modified_time(path: Path) -> str | None:
         return None
 
 
+def _find_latest_feature_tree(search_root: Path, preferred_names: list[str]) -> Path | None:
+    """Find a feature tree in known task artifact locations without recursive traversal.
+
+    Task workspaces can contain symlinks back to the source project. Restricting the
+    lookup to the two locations produced by our pipelines avoids following those
+    links (and avoids scanning large build/output directories).
+    """
+    artifact_dirs = (
+        Path("source_analysis"),
+        Path(".a2c/kmp-migration/nodes/preflight"),
+    )
+    try:
+        task_dirs = [entry for entry in search_root.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    except OSError:
+        return None
+
+    for filename in preferred_names:
+        candidates: list[Path] = []
+        for task_dir in task_dirs:
+            for artifact_dir in artifact_dirs:
+                candidate = task_dir / artifact_dir / filename
+                if candidate.is_file() and not candidate.is_symlink():
+                    candidates.append(candidate)
+        if candidates:
+            return max(candidates, key=lambda path: path.stat().st_mtime)
+    return None
+
+
 @router.get("/feature-tree-from-project")
 async def get_feature_tree_from_project(
     android_path: str = Query(..., description="Absolute path to the Android project"),
@@ -434,11 +462,9 @@ async def get_feature_tree_from_project(
     """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
 
     When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
-    Checks known feature-tree artifact locations for each task output, picks the
-    most recently modified one, and returns parsed content plus source metadata.
+    Checks the known task artifact locations, picks the most recently modified
+    file, and returns its content along with source path and modification time.
     """
-    import os
-
     if not android_path:
         raise HTTPException(status_code=400, detail="android_path is required")
     android_root = Path(android_path)
@@ -458,25 +484,7 @@ async def get_feature_tree_from_project(
     else:
         preferred_names = ["feature_tree.json"]
 
-    candidate_dirs: list[Path] = []
-    for task_dir in search_root.iterdir():
-        if not task_dir.is_dir():
-            continue
-        candidate_dirs.extend([
-            task_dir / "source_analysis",
-            task_dir / ".a2c" / "kmp-migration" / "nodes" / "preflight",
-        ])
-
-    latest_path = None
-    for fname in preferred_names:
-        matches: list[Path] = []
-        for candidate_dir in candidate_dirs:
-            candidate = candidate_dir / fname
-            if candidate.is_file():
-                matches.append(candidate)
-        if matches:
-            latest_path = max(matches, key=lambda p: os.path.getmtime(str(p)))
-            break
+    latest_path = await asyncio.to_thread(_find_latest_feature_tree, search_root, preferred_names)
 
     if not latest_path:
         raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
