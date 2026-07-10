@@ -1202,11 +1202,13 @@ class AgentRunner:
             "android_source": Path(android_path).expanduser(),
             "target_project": Path(target_path).expanduser(),
         }
+        resolved_aliases: dict[str, Path] = {}
         for alias_name, real_path in aliases.items():
             alias_path = workspace_root / alias_name
             if alias_path.is_symlink() or alias_path.exists():
                 try:
                     if alias_path.resolve() == real_path.resolve():
+                        resolved_aliases[alias_name] = alias_path
                         continue
                 except Exception:
                     pass
@@ -1214,12 +1216,38 @@ class AgentRunner:
                     shutil.rmtree(alias_path)
                 else:
                     alias_path.unlink()
-            os.symlink(real_path, alias_path, target_is_directory=True)
+            linked = False
+            # 1. Try symlink (requires admin / developer mode on Windows)
+            try:
+                os.symlink(real_path, alias_path, target_is_directory=True)
+                linked = True
+            except OSError:
+                pass
+            # 2. Fallback: Windows junction point (no admin privilege needed)
+            if not linked and sys.platform == "win32":
+                try:
+                    import ctypes
+                    CreateSymbolicLinkW = ctypes.windll.kernel32.CreateSymbolicLinkW
+                    # SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+                    flags = 0x1 | 0x2
+                    result = CreateSymbolicLinkW(str(alias_path), str(real_path), flags)
+                    if result:
+                        linked = True
+                except Exception:
+                    pass
+            # 3. Fallback: copy directory (works everywhere, but uses disk space)
+            if not linked:
+                try:
+                    shutil.copytree(str(real_path), str(alias_path))
+                    linked = True
+                except Exception:
+                    pass
+            resolved_aliases[alias_name] = alias_path if linked else real_path
 
         return AgentWorkspace(
             execution_dir=str(workspace_root),
-            android_path=str(workspace_root / "android_source"),
-            target_path=str(workspace_root / "target_project"),
+            android_path=str(resolved_aliases["android_source"]),
+            target_path=str(resolved_aliases["target_project"]),
         )
 
     @staticmethod

@@ -294,7 +294,10 @@ def _collect_build_outputs(
             and suffix in DIR_ARTIFACT_SUFFIXES
             and ("/build/bin/" in f"/{rel_text}" or "/build/xcode-frameworks/" in f"/{rel_text}")
         )
-        is_current = task_started_at is None or path.stat().st_mtime >= task_started_at - 1
+        try:
+            is_current = task_started_at is None or path.stat().st_mtime >= task_started_at - 1
+        except (FileNotFoundError, OSError):
+            continue
         if not include_existing and not is_current:
             continue
         if (is_build_file or is_build_dir) and _is_inside(path, target_root):
