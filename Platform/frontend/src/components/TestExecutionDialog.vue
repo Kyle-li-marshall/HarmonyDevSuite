@@ -5,7 +5,7 @@ import { getExecutionIntents, startTestExecution } from '../api'
 import type { IntentsSummary } from '../types'
 import { ElDialog, ElMessage } from 'element-plus'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void }>()
 
@@ -32,29 +32,41 @@ const selectedCount = computed(() => selectedIds.value.size)
 const totalCount = computed(() => allIds.value.length)
 const allSelected = computed(() => selectedCount.value === totalCount.value && totalCount.value > 0)
 
+async function loadIntents() {
+  if (!props.taskId) return
+  loading.value = true
+  errorMsg.value = ''
+  summary.value = null
+  selectedIds.value = new Set()
+  try {
+    const res = await getExecutionIntents(props.taskId, locale.value)
+    summary.value = res.data
+    for (const d of res.data.domains) {
+      expandedDomains.value.add(d.domain)
+      for (const i of d.independent) selectedIds.value.add(i.id)
+      for (const i of d.dependent) selectedIds.value.add(i.id)
+    }
+  } catch (e: any) {
+    if (e.response?.status === 404) {
+      errorMsg.value = t('testExecution.intentsNotFound')
+    } else {
+      errorMsg.value = t('testExecution.loadFailed')
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
 watch(() => props.modelValue, async (visible) => {
   if (visible && props.taskId) {
-    loading.value = true
-    errorMsg.value = ''
-    summary.value = null
-    selectedIds.value = new Set()
-    try {
-      const res = await getExecutionIntents(props.taskId)
-      summary.value = res.data
-      for (const d of res.data.domains) {
-        expandedDomains.value.add(d.domain)
-        for (const i of d.independent) selectedIds.value.add(i.id)
-        for (const i of d.dependent) selectedIds.value.add(i.id)
-      }
-    } catch (e: any) {
-      if (e.response?.status === 404) {
-        errorMsg.value = t('testExecution.intentsNotFound')
-      } else {
-        errorMsg.value = t('testExecution.loadFailed')
-      }
-    } finally {
-      loading.value = false
-    }
+    await loadIntents()
+  }
+})
+
+// Reload intents when locale changes while the dialog is visible
+watch(locale, async () => {
+  if (props.modelValue && props.taskId) {
+    await loadIntents()
   }
 })
 
@@ -125,7 +137,7 @@ async function handleStart() {
     return
   }
   try {
-    await startTestExecution(props.taskId, Array.from(selectedIds.value), modelOverride)
+    await startTestExecution(props.taskId, Array.from(selectedIds.value), modelOverride, locale.value)
     emit('update:modelValue', false)
   } catch (e: any) {
     errorMsg.value = e.response?.data?.detail || t('testExecution.startFailed')

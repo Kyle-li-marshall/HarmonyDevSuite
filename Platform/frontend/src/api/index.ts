@@ -83,7 +83,7 @@ export const downloadSkill = (category: string, skillName: string) =>
 // Test execution APIs (driven by TestExecutionService / AutoTestAgent)
 export const getFeatureChecklist = (taskId: string) => api.get<string>(`/tasks/${taskId}/feature-checklist`, { responseType: 'text' })
 export const getTestIntents = (taskId: string) => api.get(`/tasks/${taskId}/test-intents`)
-export const getExecutionIntents = (taskId: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`)
+export const getExecutionIntents = (taskId: string, lang?: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`, { params: lang ? { lang } : {} })
 export interface TestExecutionModelOverride {
   name: string
   base_url: string
@@ -94,11 +94,11 @@ export interface TestExecutionModelOverride {
   frequency_penalty?: number
 }
 
-export const startTestExecution = (taskId: string, selectedIds?: string[], modelOverride?: TestExecutionModelOverride) =>
+export const startTestExecution = (taskId: string, selectedIds?: string[], modelOverride?: TestExecutionModelOverride, lang?: string) =>
   api.post<{ status: string; total_cases: number; stats: any }>(`/tasks/${taskId}/test-execution/start`, {
     selected_ids: selectedIds,
     model_override: modelOverride ? { unified_model: modelOverride } : undefined,
-  })
+  }, { params: lang ? { lang } : {} })
 export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
 export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
 export const getTestExecutionStdout = (taskId: string) => api.get<{ lines: string[]; count: number }>(`/tasks/${taskId}/test-execution/stdout`)

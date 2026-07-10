@@ -44,9 +44,14 @@ def resolve_autotest_python(autotest_dir: Path = AUTOTEST_DIR) -> Path:
 
 class TestExecutionService:
     _executions: Dict[str, dict] = {}
+    _completion_events: Dict[str, asyncio.Event] = {}
 
     def __init__(self):
         pass
+
+    def get_completion_event(self, task_id: str) -> Optional[asyncio.Event]:
+        """Return the asyncio.Event that is set when _run_batch finishes, or None."""
+        return self._completion_events.get(task_id)
 
     @staticmethod
     def _subprocess_session_kwargs() -> dict:
@@ -140,8 +145,8 @@ class TestExecutionService:
             except (ProcessLookupError, PermissionError, OSError):
                 pass
 
-    def get_intents(self, task_id: str, android_path: str) -> dict:
-        intents_path = self._find_intents_file(task_id, android_path)
+    def get_intents(self, task_id: str, android_path: str, lang: str = "zh") -> dict:
+        intents_path = self._find_intents_file(task_id, android_path, lang)
         if not intents_path:
             raise FileNotFoundError("test_intents.json not found")
         return get_intents_summary(intents_path)
@@ -179,11 +184,12 @@ class TestExecutionService:
         model_override: Optional[dict] = None,
         broadcast_ws=None,
         pipeline_service=None,
+        lang: str = "zh",
     ) -> dict:
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
             raise RuntimeError(f"Task {task_id} already has a running execution")
 
-        intents_path = self._find_intents_file(task_id, android_path)
+        intents_path = self._find_intents_file(task_id, android_path, lang)
         if not intents_path:
             raise FileNotFoundError("test_intents.json not found")
 
@@ -217,12 +223,14 @@ class TestExecutionService:
             "device_sn": device_sn,
         }
         self._executions[task_id] = exec_record
+        self._completion_events[task_id] = asyncio.Event()
 
         if pipeline_service:
             try:
                 await pipeline_service.activate_node_by_id(task_id, "test-execution")
             except Exception:
                 self._executions.pop(task_id, None)
+                self._completion_events.pop(task_id, None)
                 raise
 
         asyncio.create_task(
@@ -249,164 +257,169 @@ class TestExecutionService:
     ):
         exec_record = self._executions[task_id]
 
-        if not AUTOTEST_WORK_DIR.exists():
-            exec_record["status"] = "failed"
-            exec_record["ended_at"] = datetime.now().isoformat()
-            err = f"AutoTest work directory not found: {AUTOTEST_WORK_DIR}"
-            exec_record["stdout_lines"].append(f"[ERROR] {err}")
-            if pipeline_service:
-                await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {err}")
-                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", err)
-            if broadcast_ws:
-                await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": err})
-            return
-
-        autotest_python = resolve_autotest_python()
-        cmd = [
-            str(autotest_python),
-            str(AUTOTEST_WORK_DIR / "batch.py"),
-            "--task-dir", str(reports_dir),
-            "--testcases", str(testcases_file),
-            "--category", "intent-test",
-            "--work-dir", str(AUTOTEST_DIR),
-        ]
-        if exec_record.get("device_sn"):
-            cmd.extend(["--device", exec_record["device_sn"]])
-        if override_config_file:
-            cmd.extend(["--config", str(override_config_file)])
-
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUTF8"] = "1"
-        venv_bin = str(autotest_python.parent)
-        env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
-        timeout_seconds = str(get_platform_config().get("autotest", {}).get("hypium_mcp_startup_timeout_seconds", 60))
-        env["HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS"] = timeout_seconds
-        hdc_path = self._find_hdc_path()
-        if hdc_path:
-            env["HDC_PATH"] = hdc_path
-            env["PATH"] = str(Path(hdc_path).parent) + os.pathsep + env.get("PATH", "")
-
-        if exec_record.get("device_sn"):
-            msg = f"[INFO] Using HDC device: {exec_record['device_sn']}"
-        else:
-            msg = "[WARN] No HDC device detected; AutoTest will use its default device config"
-        exec_record["stdout_lines"].append(msg)
-        if pipeline_service:
-            await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
-
-        python_msg = f"[INFO] Using AutoTest Python: {autotest_python}"
-        exec_record["stdout_lines"].append(python_msg)
-        if pipeline_service:
-            await pipeline_service.write_node_stdout(task_id, "test-execution", python_msg)
-
-        if override_config_file:
-            override_msg = f"[INFO] Using test execution model override: {override_config_file}"
-            exec_record["stdout_lines"].append(override_msg)
-            if pipeline_service:
-                await pipeline_service.write_node_stdout(task_id, "test-execution", override_msg)
-
-        proc = None
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=str(AUTOTEST_DIR),
-                env=env,
-                **self._subprocess_session_kwargs(),
-            )
-            exec_record["process"] = proc
-            exec_record["pid"] = proc.pid
+            if not AUTOTEST_WORK_DIR.exists():
+                exec_record["status"] = "failed"
+                exec_record["ended_at"] = datetime.now().isoformat()
+                err = f"AutoTest work directory not found: {AUTOTEST_WORK_DIR}"
+                exec_record["stdout_lines"].append(f"[ERROR] {err}")
+                if pipeline_service:
+                    await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {err}")
+                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", err)
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": err})
+                return
 
-            if broadcast_ws:
-                await broadcast_ws(task_id, {
-                    "type": "test_execution_started",
-                    "task_id": task_id,
-                    "pid": proc.pid,
-                    "total_cases": exec_record["total_cases"],
-                })
+            autotest_python = resolve_autotest_python()
+            cmd = [
+                str(autotest_python),
+                str(AUTOTEST_WORK_DIR / "batch.py"),
+                "--task-dir", str(reports_dir),
+                "--testcases", str(testcases_file),
+                "--category", "intent-test",
+                "--work-dir", str(AUTOTEST_DIR),
+            ]
+            if exec_record.get("device_sn"):
+                cmd.extend(["--device", exec_record["device_sn"]])
+            if override_config_file:
+                cmd.extend(["--config", str(override_config_file)])
 
-            stdout_task = asyncio.create_task(
-                self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service)
-            )
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUTF8"] = "1"
+            venv_bin = str(autotest_python.parent)
+            env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
+            timeout_seconds = str(get_platform_config().get("autotest", {}).get("hypium_mcp_startup_timeout_seconds", 60))
+            env["HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS"] = timeout_seconds
+            hdc_path = self._find_hdc_path()
+            if hdc_path:
+                env["HDC_PATH"] = hdc_path
+                env["PATH"] = str(Path(hdc_path).parent) + os.pathsep + env.get("PATH", "")
 
-            returncode = await proc.wait()
+            if exec_record.get("device_sn"):
+                msg = f"[INFO] Using HDC device: {exec_record['device_sn']}"
+            else:
+                msg = "[WARN] No HDC device detected; AutoTest will use its default device config"
+            exec_record["stdout_lines"].append(msg)
+            if pipeline_service:
+                await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
 
+            python_msg = f"[INFO] Using AutoTest Python: {autotest_python}"
+            exec_record["stdout_lines"].append(python_msg)
+            if pipeline_service:
+                await pipeline_service.write_node_stdout(task_id, "test-execution", python_msg)
+
+            if override_config_file:
+                override_msg = f"[INFO] Using test execution model override: {override_config_file}"
+                exec_record["stdout_lines"].append(override_msg)
+                if pipeline_service:
+                    await pipeline_service.write_node_stdout(task_id, "test-execution", override_msg)
+
+            proc = None
             try:
-                await asyncio.wait_for(stdout_task, timeout=5.0)
-            except asyncio.TimeoutError:
-                stdout_task.cancel()
-                try:
-                    await stdout_task
-                except asyncio.CancelledError:
-                    pass
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    cwd=str(AUTOTEST_DIR),
+                    env=env,
+                    **self._subprocess_session_kwargs(),
+                )
+                exec_record["process"] = proc
+                exec_record["pid"] = proc.pid
 
-            if sys.platform == "win32":
-                try:
-                    await asyncio.create_subprocess_exec(
-                        "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                        stdout=asyncio.subprocess.DEVNULL,
-                        stderr=asyncio.subprocess.DEVNULL,
-                    )
-                except Exception:
-                    pass
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {
+                        "type": "test_execution_started",
+                        "task_id": task_id,
+                        "pid": proc.pid,
+                        "total_cases": exec_record["total_cases"],
+                    })
 
-            if exec_record.get("cancel_requested") or exec_record.get("status") == "cancelled":
-                exec_record["status"] = "cancelled"
-                exec_record["ended_at"] = exec_record.get("ended_at") or datetime.now().isoformat()
+                stdout_task = asyncio.create_task(
+                    self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service)
+                )
+
+                returncode = await proc.wait()
+
+                try:
+                    await asyncio.wait_for(stdout_task, timeout=5.0)
+                except asyncio.TimeoutError:
+                    stdout_task.cancel()
+                    try:
+                        await stdout_task
+                    except asyncio.CancelledError:
+                        pass
+
+                if sys.platform == "win32":
+                    try:
+                        await asyncio.create_subprocess_exec(
+                            "taskkill", "/F", "/T", "/PID", str(proc.pid),
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.DEVNULL,
+                        )
+                    except Exception:
+                        pass
+
+                if exec_record.get("cancel_requested") or exec_record.get("status") == "cancelled":
+                    exec_record["status"] = "cancelled"
+                    exec_record["ended_at"] = exec_record.get("ended_at") or datetime.now().isoformat()
+                    exec_record["return_code"] = returncode
+                    if pipeline_service:
+                        await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
+                    if broadcast_ws:
+                        await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
+                    return
+
+                self._refresh_progress_from_results(exec_record, reports_dir)
+
+                exec_record["status"] = "completed" if returncode == 0 else "failed"
+                exec_record["ended_at"] = datetime.now().isoformat()
                 exec_record["return_code"] = returncode
+
+                summary = self._load_summary(reports_dir)
+                exec_record["summary"] = summary
+
+                if pipeline_service:
+                    node_status = "completed" if returncode == 0 else "failed"
+                    await pipeline_service.complete_node_by_id(task_id, "test-execution", node_status)
+
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {
+                        "type": "test_execution_completed",
+                        "task_id": task_id,
+                        "status": exec_record["status"],
+                        "progress": exec_record["progress"],
+                        "summary": summary,
+                    })
+
+            except asyncio.CancelledError:
+                exec_record["status"] = "cancelled"
+                exec_record["ended_at"] = datetime.now().isoformat()
+                if proc:
+                    try:
+                        await self._terminate_process_tree(proc)
+                    except Exception:
+                        pass
                 if pipeline_service:
                     await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
                 if broadcast_ws:
                     await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
-                return
 
-            self._refresh_progress_from_results(exec_record, reports_dir)
-
-            exec_record["status"] = "completed" if returncode == 0 else "failed"
-            exec_record["ended_at"] = datetime.now().isoformat()
-            exec_record["return_code"] = returncode
-
-            summary = self._load_summary(reports_dir)
-            exec_record["summary"] = summary
-
-            if pipeline_service:
-                node_status = "completed" if returncode == 0 else "failed"
-                await pipeline_service.complete_node_by_id(task_id, "test-execution", node_status)
-
-            if broadcast_ws:
-                await broadcast_ws(task_id, {
-                    "type": "test_execution_completed",
-                    "task_id": task_id,
-                    "status": exec_record["status"],
-                    "progress": exec_record["progress"],
-                    "summary": summary,
-                })
-
-        except asyncio.CancelledError:
-            exec_record["status"] = "cancelled"
-            exec_record["ended_at"] = datetime.now().isoformat()
-            if proc:
-                try:
-                    await self._terminate_process_tree(proc)
-                except Exception:
-                    pass
-            if pipeline_service:
-                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
-            if broadcast_ws:
-                await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
-
-        except Exception as e:
-            exec_record["status"] = "failed"
-            exec_record["ended_at"] = datetime.now().isoformat()
-            exec_record["stdout_lines"].append(f"[ERROR] {str(e)}")
-            if pipeline_service:
-                await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {str(e)}")
-                await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", str(e))
-            if broadcast_ws:
-                await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": str(e)})
+            except Exception as e:
+                exec_record["status"] = "failed"
+                exec_record["ended_at"] = datetime.now().isoformat()
+                exec_record["stdout_lines"].append(f"[ERROR] {str(e)}")
+                if pipeline_service:
+                    await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {str(e)}")
+                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", str(e))
+                if broadcast_ws:
+                    await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": str(e)})
+        finally:
+            event = self._completion_events.pop(task_id, None)
+            if event:
+                event.set()
 
     async def _read_stdout(self, proc, exec_record, task_id, broadcast_ws, pipeline_service):
         while True:
@@ -537,16 +550,20 @@ class TestExecutionService:
             return []
         return exec_record["stdout_lines"]
 
-    def _find_intents_file(self, task_id: str, android_path: str) -> Optional[Path]:
+    def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh") -> Optional[Path]:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
         legacy_base = android / "test_pipeline_outputs"
-        candidates = [
-            task_base / "testcase_design" / "test_intents.json",
-            task_base / "source_analysis" / "test_intents.json",
-            legacy_base / "testcase_design" / "test_intents.json",
-            legacy_base / "source_analysis" / "test_intents.json",
-        ]
+        # When lang='en', prefer test_intents_en.json; fall back to test_intents.json
+        filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
+        candidates = []
+        for fname in filenames:
+            candidates.extend([
+                task_base / "testcase_design" / fname,
+                task_base / "source_analysis" / fname,
+                legacy_base / "testcase_design" / fname,
+                legacy_base / "source_analysis" / fname,
+            ])
         for p in candidates:
             if p.exists():
                 return p
@@ -554,9 +571,10 @@ class TestExecutionService:
         if outputs_dir.exists():
             for d in sorted(outputs_dir.iterdir(), reverse=True):
                 for subdir in ("testcase_design", "source_analysis"):
-                    candidate = d / subdir / "test_intents.json"
-                    if candidate.exists():
-                        return candidate
+                    for fname in filenames:
+                        candidate = d / subdir / fname
+                        if candidate.exists():
+                            return candidate
         return None
 
     def _parse_progress(self, line: str, exec_record: dict):
