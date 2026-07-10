@@ -34,3 +34,27 @@ test('renders the pipeline execution flow inline without floating controls', asy
   assert.doesNotMatch(source, /flow-floating-panel/)
   assert.doesNotMatch(source, /mini-node-chip/)
 })
+
+test('renders view actions directly in the task header without a dropdown', async () => {
+  const source = await readFile(new URL('../src/views/PipelineRunView.vue', import.meta.url), 'utf8')
+
+  assert.doesNotMatch(source, /viewDropdownOpen/)
+  assert.doesNotMatch(source, /view-dropdown-wrapper/)
+  assert.doesNotMatch(source, /view-dropdown-menu/)
+  assert.doesNotMatch(source, /view-dropdown-item/)
+  assert.ok(source.includes('showChecklistDialog = true'))
+  assert.ok(source.includes('showIntentsDialog = true'))
+  assert.ok(source.includes('showReportDialog = true'))
+
+  const refreshIndex = source.indexOf('@click="refreshTask"')
+  const checklistIndex = source.indexOf('showChecklistDialog = true')
+  const intentsIndex = source.indexOf('showIntentsDialog = true')
+  const reportIndex = source.indexOf('showReportDialog = true')
+  const executionIndex = source.indexOf('showExecutionDialog = true')
+
+  assert.ok(refreshIndex < checklistIndex)
+  assert.ok(checklistIndex < intentsIndex)
+  assert.ok(intentsIndex < reportIndex)
+  assert.ok(reportIndex < executionIndex)
+  assert.ok(source.includes('class="header-right flex items-center gap-2 min-w-0 overflow-x-auto"'))
+})

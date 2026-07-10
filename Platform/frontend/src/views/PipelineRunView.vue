@@ -48,7 +48,6 @@ const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRou
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
-const viewDropdownOpen = ref(false)
 const unreadLogCount = ref(0)
 const sidebarCollapsed = ref(false)
 const sidebarWidth = ref(340)
@@ -686,14 +685,6 @@ function refreshTask() {
 }
 
 onMounted(async () => {
-  // Close view dropdown on outside click
-  window.addEventListener('click', (e: MouseEvent) => {
-    const target = e.target as HTMLElement
-    if (!target?.closest('.view-dropdown-wrapper')) {
-      viewDropdownOpen.value = false
-    }
-  })
-
   const id = route.params.taskId as string
   try {
     const res = await getTask(id)
@@ -882,21 +873,14 @@ watch(stdoutLines, () => {
         </span>
         <span v-else class="text-[11px] text-[var(--text-muted)] flex-shrink-0">{{ t('common.offline') }}</span>
       </div>
-      <div class="header-right flex items-center gap-2">
+      <div class="header-right flex items-center gap-2 min-w-0 overflow-x-auto">
         <el-button size="small" text @click="refreshTask" :title="t('common.refresh')">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </el-button>
-        <!-- View dropdown: low-frequency viewing actions -->
-        <div v-if="hasScenarioTestControls" class="view-dropdown-wrapper relative">
-          <el-button size="small" @click="viewDropdownOpen = !viewDropdownOpen">
-            {{ t('common.view') }}
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" class="ml-1"><path d="M2.5 4l2.5 2.5L7.5 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </el-button>
-          <div v-if="viewDropdownOpen" class="view-dropdown-menu" @click.stop>
-            <button class="view-dropdown-item" @click="showChecklistDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.featureChecklist') }}</button>
-            <button class="view-dropdown-item" @click="showIntentsDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.testCases') }}</button>
-            <button class="view-dropdown-item" @click="showReportDialog = true; viewDropdownOpen = false">{{ t('testReport.title') }}</button>
-          </div>
+        <div v-if="hasScenarioTestControls" class="header-view-actions flex items-center gap-2 flex-shrink-0">
+          <el-button size="small" @click="showChecklistDialog = true">{{ t('pipelineRun.featureChecklist') }}</el-button>
+          <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
+          <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
         </div>
         <!-- Primary state-driven actions -->
         <el-button
@@ -1430,41 +1414,9 @@ watch(stdoutLines, () => {
 .execution-flow-body :deep(.pipeline-flow-shell),
 .execution-flow-body :deep(.pipeline-flow-shell.is-fullscreen) { height: 100%; min-height: 0; }
 
-/* ===== View dropdown ===== */
-.view-dropdown-wrapper {
-  position: relative;
-}
-
-.view-dropdown-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 4px;
-  background: #fff;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-  z-index: 100;
-  min-width: 160px;
-  padding: 4px 0;
-}
-
-.view-dropdown-item {
-  display: block;
-  width: 100%;
-  padding: 8px 16px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.view-dropdown-item:hover {
-  background: rgba(79, 110, 247, 0.06);
-}
+.header-right { scrollbar-width: none; }
+.header-right::-webkit-scrollbar { display: none; }
+.header-view-actions { white-space: nowrap; }
 
 /* ===== Tab badges ===== */
 .tab-btn {
