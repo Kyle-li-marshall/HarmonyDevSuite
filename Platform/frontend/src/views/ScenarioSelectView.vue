@@ -45,6 +45,8 @@ const featureTreeFileInput = ref<HTMLInputElement | null>(null)
 const generatingFeatureTree = ref(false)
 const generatedTaskId = ref<string | null>(null)
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
+let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
+let featureTreeLoadSeq = 0
 const featureTreePollStartTime = ref<number>(0)
 
 const isAgentReady = computed(() => {
@@ -257,10 +259,30 @@ function applyFeatureTreeData(data: any, sourcePath: string, modifiedTime?: stri
   featureTreeError.value = ''
 }
 
-async function loadFeatureTree(force = false) {
+function resetFeatureTreeState() {
+  featureTreeNodes.value = []
+  featureTreeModifiedTime.value = null
+  featureTreeSourcePath.value = ''
+  featureTreeAppName.value = ''
+  featureTreeError.value = ''
+}
+
+function scheduleFeatureTreeLoad(force = false, delay = 500) {
+  const scheduledSeq = ++featureTreeLoadSeq
+  if (featureTreeLoadTimer) {
+    clearTimeout(featureTreeLoadTimer)
+    featureTreeLoadTimer = null
+  }
+  featureTreeLoadTimer = setTimeout(() => {
+    featureTreeLoadTimer = null
+    loadFeatureTree(force, scheduledSeq)
+  }, delay)
+}
+
+async function loadFeatureTree(force = false, requestedSeq?: number) {
   if (!showFeatureTreePicker.value) return
   if (!force && featureTreeNodes.value.length) return
-  if (featureTreeLoading.value) return
+  const loadSeq = requestedSeq ?? ++featureTreeLoadSeq
   featureTreeLoading.value = true
   featureTreeError.value = ''
   try {
@@ -269,26 +291,27 @@ async function loadFeatureTree(force = false) {
     if (androidPath) {
       try {
         const res = await getFeatureTreeFromProject(androidPath, locale.value)
+        if (loadSeq !== featureTreeLoadSeq) return
         applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
         return
       } catch (e: any) {
+        if (loadSeq !== featureTreeLoadSeq) return
         // 404 means no feature_tree.json yet under the project — fall through to runtime config
         if (e.response?.status !== 404) {
           throw e
         }
         // No feature_tree.json found under project; clear any stale data and show hint
-        featureTreeNodes.value = []
-        featureTreeModifiedTime.value = null
-        featureTreeSourcePath.value = ''
-        featureTreeAppName.value = ''
+        resetFeatureTreeState()
         featureTreeError.value = t('scenarios.notFoundHint')
         return
       }
     }
     // Fallback: runtime-configured source
     const res = await getFeatureTreeSource(locale.value)
+    if (loadSeq !== featureTreeLoadSeq) return
     applyFeatureTreeData(res.data.data || {}, res.data.source_path, res.data.modified_time)
   } catch (e: any) {
+    if (loadSeq !== featureTreeLoadSeq) return
     // Suppress the "not configured" / "not found" errors — just leave the panel empty
     const detail = e.response?.data?.detail || ''
     if (e.response?.status === 404 || detail.includes('not configured') || detail.includes('not found')) {
@@ -297,14 +320,14 @@ async function loadFeatureTree(force = false) {
       featureTreeError.value = detail || t('scenarios.loadFailed')
     }
   } finally {
-    featureTreeLoading.value = false
+    if (loadSeq === featureTreeLoadSeq) featureTreeLoading.value = false
   }
 }
 
 // Watch locale: reload feature tree when language switches (EN/ZH feature_tree.json)
 watch(locale, () => {
   if (showFeatureTreePicker.value && form.value.android_project_path?.trim()) {
-    loadFeatureTree(true)
+    scheduleFeatureTreeLoad(true, 0)
   }
 })
 
@@ -313,14 +336,12 @@ watch(() => form.value.android_project_path, (newPath) => {
   if (!showFeatureTreePicker.value) return
   if (!newPath?.trim()) {
     // Path cleared — reset tree state
-    featureTreeNodes.value = []
-    featureTreeModifiedTime.value = null
-    featureTreeSourcePath.value = ''
-    featureTreeAppName.value = ''
-    featureTreeError.value = ''
+    featureTreeLoadSeq++
+    resetFeatureTreeState()
+    featureTreeLoading.value = false
     return
   }
-  loadFeatureTree(true)
+  scheduleFeatureTreeLoad(true)
 })
 
 function triggerFeatureTreeImport() {
@@ -426,6 +447,13 @@ function stopFeatureTreePolling() {
   if (featureTreePollTimer) {
     clearInterval(featureTreePollTimer)
     featureTreePollTimer = null
+  }
+}
+
+function stopFeatureTreeLoadingTimer() {
+  if (featureTreeLoadTimer) {
+    clearTimeout(featureTreeLoadTimer)
+    featureTreeLoadTimer = null
   }
 }
 
@@ -556,6 +584,8 @@ watch(showDialog, (v) => {
 
 onUnmounted(() => {
   stopFeatureTreePolling()
+  stopFeatureTreeLoadingTimer()
+  featureTreeLoadSeq++
 })
 
 onMounted(async () => {
@@ -607,16 +637,15 @@ function selectScenario(s: any) {
   }
   // Stop any in-progress feature tree generation polling when switching scenarios
   stopFeatureTreePolling()
+  stopFeatureTreeLoadingTimer()
+  featureTreeLoadSeq++
   generatingFeatureTree.value = false
   generatedTaskId.value = null
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
-  featureTreeNodes.value = []
-  featureTreeModifiedTime.value = null
-  featureTreeSourcePath.value = ''
-  featureTreeAppName.value = ''
-  featureTreeError.value = ''
-  if (s.id === 'incremental-android-to-kmp') loadFeatureTree()
+  resetFeatureTreeState()
+  featureTreeLoading.value = false
+  if (s.id === 'incremental-android-to-kmp') scheduleFeatureTreeLoad(false, 0)
   showDialog.value = true
 }
 

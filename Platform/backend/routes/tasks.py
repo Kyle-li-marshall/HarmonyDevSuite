@@ -434,10 +434,9 @@ async def get_feature_tree_from_project(
     """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
 
     When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
-    Recursively finds all matching files, picks the most recently modified one,
-    and returns its parsed content along with source path and modification time.
+    Checks known feature-tree artifact locations for each task output, picks the
+    most recently modified one, and returns parsed content plus source metadata.
     """
-    import glob
     import os
 
     if not android_path:
@@ -450,19 +449,33 @@ async def get_feature_tree_from_project(
     if not search_root.is_dir():
         raise HTTPException(status_code=404, detail=f"test_pipeline_outputs directory not found under: {android_path}")
 
-    # Determine preferred filename based on lang, with fallback
+    # Determine preferred filename based on lang, with fallback.
+    # Keep this scan bounded: task output folders often contain agent workspaces,
+    # node_modules, and copied projects. A recursive glob here can monopolize the
+    # single uvicorn event loop and make the page appear frozen.
     if lang == "en":
         preferred_names = ["feature_tree_en.json", "feature_tree.json"]
     else:
         preferred_names = ["feature_tree.json"]
 
+    candidate_dirs: list[Path] = []
+    for task_dir in search_root.iterdir():
+        if not task_dir.is_dir():
+            continue
+        candidate_dirs.extend([
+            task_dir / "source_analysis",
+            task_dir / ".a2c" / "kmp-migration" / "nodes" / "preflight",
+        ])
+
     latest_path = None
     for fname in preferred_names:
-        pattern = str(search_root / "**" / fname)
-        matches = glob.glob(pattern, recursive=True)
-        matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
+        matches: list[Path] = []
+        for candidate_dir in candidate_dirs:
+            candidate = candidate_dir / fname
+            if candidate.is_file():
+                matches.append(candidate)
         if matches:
-            latest_path = Path(max(matches, key=lambda f: os.path.getmtime(f)))
+            latest_path = max(matches, key=lambda p: os.path.getmtime(str(p)))
             break
 
     if not latest_path:
