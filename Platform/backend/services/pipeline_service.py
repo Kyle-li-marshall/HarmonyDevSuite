@@ -25,6 +25,7 @@ from services.migrate_validate_loop import (
     ValidationGapReportInvalid,
     ValidationGapReportMissing,
 )
+from services.node_boundary_service import NodeBoundaryService
 from services.stdout_capture import StdoutCapture
 
 
@@ -1216,7 +1217,7 @@ class PipelineService:
             async def run_nodes_by_stage(stage_nodes_source: List[PipelineNode]) -> bool:
                 stages = self._compute_stages(stage_nodes_source)
                 for stage_nodes in stages:
-                    if task.status == TaskStatus.CANCELLED:
+                    if task.status != TaskStatus.RUNNING:
                         return False
 
                     pending_in_stage = [
@@ -1249,7 +1250,7 @@ class PipelineService:
                             all_active_nodes,
                         )
 
-                return task.status != TaskStatus.CANCELLED
+                return task.status == TaskStatus.RUNNING
 
             edge_indices = (
                 self._migrate_validate_edge_indices(nodes_to_execute)
@@ -1538,9 +1539,27 @@ class PipelineService:
         # a single-step prompt, and only carry over the user's feature
         # selection block if present.
         effective_prompt_override = prompt_override
-        if task.scenario_id == "e2e-test-design":
+        if task.scenario_id == "incremental-android-to-kmp":
+            effective_prompt_override = self._build_node_scoped_prompt(
+                runner,
+                node,
+                task.android_project_path,
+                task.target_project_path,
+                task.assets_output_path or "",
+                prompt_override,
+            )
+        elif task.scenario_id == "e2e-test-design":
             selection_block = runner._feature_selection_block(prompt_override or "")
             effective_prompt_override = selection_block if selection_block else None
+
+        boundary_service = NodeBoundaryService()
+        enforce_analysis_boundary = node.id == "diff-analyze"
+        source_snapshot = (
+            boundary_service.snapshot_target_sources(Path(task.target_project_path))
+            if enforce_analysis_boundary
+            else None
+        )
+        command_violation: Optional[str] = None
 
         local_skill_map: Dict[str, PipelineNode] = {}
         if node.is_loop and node.sub_nodes:
@@ -1570,6 +1589,14 @@ class PipelineService:
         async for line in agent_gen:
             if task.status == TaskStatus.CANCELLED:
                 break
+
+            if enforce_analysis_boundary and (
+                "tool=bash" in line or '"tool":"bash"' in line
+            ):
+                command_violation = boundary_service.forbidden_analysis_command(line)
+                if command_violation:
+                    await self._kill_all_processes(task_id)
+                    break
 
             # PID marker
             if line.startswith("__PID__:"):
@@ -1701,6 +1728,28 @@ class PipelineService:
                 await self._broadcast_process_update(task_id, proc_info)
                 del self._running_processes[key]
 
+        if enforce_analysis_boundary:
+            changed_files = boundary_service.changed_files(
+                source_snapshot or {},
+                boundary_service.snapshot_target_sources(Path(task.target_project_path)),
+            )
+            if command_violation or changed_files:
+                details = []
+                if command_violation:
+                    details.append(f"analysis_phase_command_violation: {command_violation}")
+                if changed_files:
+                    details.append("analysis_phase_source_mutation: " + ", ".join(changed_files[:50]))
+                error = "; ".join(details)
+                await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
+                await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
+                task.status = TaskStatus.FAILED
+                task.ended_at = datetime.now()
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {
+                    "type": "task_failed", "task_id": task_id, "error": error,
+                })
+                return
+
         # Complete remaining active nodes for this stage
         for node_to_complete in list(active_nodes):
             if node_to_complete.status == NodeStatus.IN_PROGRESS:
@@ -1712,6 +1761,60 @@ class PipelineService:
                     all_active_nodes.remove(node_to_complete)
                 except ValueError:
                     pass
+
+    @staticmethod
+    def _build_node_scoped_prompt(
+        runner: AgentRunner,
+        node: PipelineNode,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        full_prompt: Optional[str],
+    ) -> str:
+        generated = runner.build_e2e_prompt(
+            [node], android_path, target_path, output_path
+        )
+        if node.id == "diff-analyze":
+            generated = PipelineService._remove_prompt_sections(generated, {
+                "KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT:",
+                "KMP INCREMENTAL IMPLEMENTATION ORDER:",
+                "HARMONYOS HAP PACKAGING GATE:",
+            })
+        selection = runner._feature_selection_block(full_prompt or "")
+        boundary_lines = [
+            "CURRENT NODE EXECUTION BOUNDARY",
+            "----------------------------------------",
+            f"Current node: {node.id}",
+            f"Current skill: {node.skill or node.id}",
+            "Execute only this node. Do not activate or perform later pipeline phases.",
+            "Stop immediately after the current node artifacts are complete.",
+        ]
+        if node.id == "diff-analyze":
+            boundary_lines.extend([
+                "本节点只执行 Phase 1 差异分析和契约产物生成。",
+                "不得修改目标工程源码、资源、Gradle 或 HarmonyOS 工程配置。",
+                "不得运行 Gradle compile/build/assemble/publish/test。",
+                "不得运行 ohpm、hvigor、HAP 签名、安装或设备测试。",
+            ])
+        parts = [generated, "\n".join(boundary_lines)]
+        if selection:
+            parts.append(selection)
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _remove_prompt_sections(prompt: str, headings: set[str]) -> str:
+        lines: List[str] = []
+        skipping = False
+        for line in prompt.splitlines():
+            stripped = line.strip()
+            if stripped in headings:
+                skipping = True
+                continue
+            if skipping and re.fullmatch(r"[A-Z][A-Z0-9 /_()\-]+:", stripped):
+                skipping = False
+            if not skipping:
+                lines.append(line)
+        return "\n".join(lines)
 
     async def _run_parallel_e2e_stage(
         self,

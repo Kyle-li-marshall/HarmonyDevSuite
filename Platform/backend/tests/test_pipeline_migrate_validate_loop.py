@@ -53,6 +53,12 @@ class FakePipelineRunner:
     def __init__(self, *args, **kwargs):
         self.calls: list[list[str]] = []
 
+    def build_e2e_prompt(self, nodes, android_path, target_path, output_path):
+        return f"single node: {nodes[0].id}"
+
+    def _feature_selection_block(self, prompt):
+        return ""
+
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls.append([node.id for node in nodes])
         if any(node.id == "validate" for node in nodes):
