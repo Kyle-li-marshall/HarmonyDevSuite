@@ -43,6 +43,29 @@ class MutatingRunner(PromptRunner):
         yield "analysis completed"
 
 
+class ArtifactRepairRunner(PromptRunner):
+    def __init__(self, output_root: Path):
+        self.output_root = output_root
+        self.calls = 0
+
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        self.calls += 1
+        yield "__SKILL__:android-project-analyst-team"
+        if self.calls == 2:
+            root = self.output_root / ".a2c/kmp-migration"
+            files = [
+                "spec/prd.md", "spec/design.md", "spec/verification.md", "spec/migration-plan.md",
+                "nodes/phase1/ui_tree.json", "nodes/phase1/ui_parity_matrix.json",
+                "nodes/phase1/resource_parity_matrix.json", "nodes/phase1/logic_behavior_contract.json",
+                "nodes/phase1/source_analysis_report.md",
+            ]
+            for rel in files:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}" if path.suffix == ".json" else "complete", encoding="utf-8")
+        yield "analysis artifacts done"
+
+
 class PipelineNodeBoundaryTests(unittest.TestCase):
     def test_diff_prompt_is_single_node_scoped_and_keeps_selection(self):
         service = PipelineService(Path(tempfile.gettempdir()) / "boundary-data")
@@ -148,6 +171,16 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             task, node, _ = self._run_diff(root, runner)
         self.assertEqual(NodeStatus.FAILED, node.status)
         self.assertIn("analysis_phase_command_violation", node.error_message or "")
+
+    def test_diff_repairs_missing_artifacts_once_before_completing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = ArtifactRepairRunner(root / "output")
+            task, node, _ = self._run_diff(root, runner)
+        self.assertEqual(2, runner.calls)
+        self.assertEqual(NodeStatus.COMPLETED, node.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertTrue(any("artifact-gate" in line for line in node.stdout_lines))
 
 
 if __name__ == "__main__":

@@ -884,18 +884,20 @@ class PipelineService:
                 f"[migrate-validate-loop] round {round_num} (attempt {attempt_num}/{max_rounds})",
             )
 
-            skill_to_node, flat_nodes = self._build_skill_node_map(loop_nodes)
-            await self._run_agent_nodes_once(
-                task_id,
-                task,
-                runner,
-                loop_nodes,
-                task.android_project_path,
-                task.target_project_path,
-                task.assets_output_path or "",
-                prompt_override,
-                skill_to_node,
-                flat_nodes,
+            # Keep migrate and validate as isolated node agents so the Phase 2
+            # artifact gate can complete (including one repair attempt) before
+            # validation starts.
+            skill_to_node, _ = self._build_skill_node_map(loop_nodes)
+            active_nodes: List[PipelineNode] = []
+            await self._run_single_e2e_node(
+                task_id, task, runner, migrate_node,
+                skill_to_node, prompt_override, active_nodes,
+            )
+            if task.status != TaskStatus.RUNNING:
+                return False
+            await self._run_single_e2e_node(
+                task_id, task, runner, validate_node,
+                skill_to_node, prompt_override, active_nodes,
             )
 
             if task.status == TaskStatus.CANCELLED:
@@ -1750,6 +1752,13 @@ class PipelineService:
                 })
                 return
 
+        if node.id in {"diff-analyze", "incremental-migrate", "validate", "test-design"}:
+            gate_ok = await self._ensure_node_artifacts(
+                task_id, task, runner, node, effective_prompt_override
+            )
+            if not gate_ok:
+                return
+
         # Complete remaining active nodes for this stage
         for node_to_complete in list(active_nodes):
             if node_to_complete.status == NodeStatus.IN_PROGRESS:
@@ -1761,6 +1770,125 @@ class PipelineService:
                     all_active_nodes.remove(node_to_complete)
                 except ValueError:
                     pass
+
+    @staticmethod
+    def _node_artifact_requirements(node_id: str) -> dict[str, list[str]]:
+        if node_id == "diff-analyze":
+            return {
+                "prd": ["spec/prd.md"],
+                "design": ["spec/design.md"],
+                "verification": ["spec/verification.md"],
+                "migration-plan": ["spec/migration-plan.md"],
+                "ui-tree": ["nodes/phase1/ui_tree.json"],
+                "ui-parity": ["nodes/phase1/ui_parity_matrix.json"],
+                "resource-parity": ["nodes/phase1/resource_parity_matrix.json"],
+                "logic-contract": ["nodes/phase1/logic_behavior_contract.json"],
+                "analysis-report": [
+                    "nodes/phase1/source_analysis_report.md",
+                    "nodes/phase1-analysis/report.md",
+                ],
+            }
+        if node_id == "incremental-migrate":
+            return {
+                "dependency-resolution": ["nodes/phase2/dependency_resolution.json"],
+                "logic-fill": ["nodes/phase2/logic_fill_status.json"],
+                "resource-fill": ["nodes/phase2/resource_fill_status.json"],
+                "post-visual-report": ["nodes/phase2/post_visual_logic_fill_report.md"],
+                "migration-report": ["reports/migration-report.md", "nodes/phase2-migration/report.md"],
+            }
+        if node_id == "test-design":
+            return {
+                "test-intents-zh": ["../../testcase_design/test_intents.json"],
+                "test-intents-en": ["../../testcase_design/test_intents_en.json"],
+            }
+        return {}
+
+    def _missing_node_artifacts(self, task: TaskExecution, node_id: str) -> list[dict]:
+        root = self._task_kmp_artifact_root(task)
+        if node_id == "validate":
+            validate_node = next((n for n in task.pipeline.nodes if n.id == "validate"), None)
+            round_num = max(1, int(getattr(validate_node, "current_round", 1) or 1))
+            round_rel = f"loops/migrate-validate/round-{round_num}"
+            requirements = {
+                "validation-gap-json": [f"{round_rel}/validation_gap_report.json"],
+                "validation-gap-report": [f"{round_rel}/validation_gap_report.md"],
+                "validation-evidence": [f"{round_rel}/validation_report.json"],
+            }
+        else:
+            requirements = self._node_artifact_requirements(node_id)
+        missing: list[dict] = []
+        for name, candidates in requirements.items():
+            valid = False
+            for relative in candidates:
+                path = root / relative
+                if not path.is_file() or path.stat().st_size == 0:
+                    continue
+                if path.suffix == ".json":
+                    try:
+                        json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                valid = True
+                break
+            if not valid:
+                missing.append({"name": name, "acceptedPaths": candidates})
+        return missing
+
+    async def _ensure_node_artifacts(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        runner: AgentRunner,
+        node: PipelineNode,
+        base_prompt: Optional[str],
+    ) -> bool:
+        missing = self._missing_node_artifacts(task, node.id)
+        if not missing:
+            await self.write_node_stdout(task_id, node.id, "[artifact-gate] passed")
+            return True
+
+        artifact_root = self._task_kmp_artifact_root(task)
+        request_path = artifact_root / "loops" / "artifact-repair" / node.id / "artifact_fix_request.json"
+        request_path.parent.mkdir(parents=True, exist_ok=True)
+        request_path.write_text(json.dumps({
+            "nodeId": node.id,
+            "attempt": 1,
+            "missingOrInvalidArtifacts": missing,
+            "constraint": "Only repair listed artifacts; do not execute later pipeline nodes.",
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        await self.write_node_stdout(
+            task_id, node.id,
+            f"[artifact-gate] missing {', '.join(item['name'] for item in missing)}; repair attempt 1/1",
+        )
+        repair_prompt = (
+            f"{base_prompt or ''}\n\nARTIFACT GATE REPAIR MODE\n"
+            f"Read {request_path}. Use only {node.skill or node.id}. "
+            "Create or repair only the listed current-node artifacts, verify their contents, then stop."
+        )
+        async for line in runner.run_e2e(
+            nodes=[node],
+            android_path=task.android_project_path,
+            target_path=task.target_project_path,
+            output_path=task.assets_output_path or "",
+            custom_prompt=repair_prompt,
+        ):
+            if line.startswith("__PID__:") or line.startswith("__SKILL__:"):
+                continue
+            await self.write_node_stdout(task_id, node.id, line)
+
+        remaining = self._missing_node_artifacts(task, node.id)
+        if not remaining:
+            await self.write_node_stdout(task_id, node.id, "[artifact-gate] passed after repair attempt 1/1")
+            return True
+
+        error = "artifact_gate_failed: " + ", ".join(item["name"] for item in remaining)
+        await self.write_node_stdout(task_id, node.id, f"[artifact-gate] {error}")
+        await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
+        task.status = TaskStatus.FAILED
+        task.ended_at = datetime.now()
+        await self._persist_task_async(task)
+        await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+        return False
 
     @staticmethod
     def _build_node_scoped_prompt(

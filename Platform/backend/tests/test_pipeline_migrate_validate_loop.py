@@ -22,27 +22,31 @@ class FakeLoopRunner:
     def __init__(self, verdicts: list[str]):
         self.verdicts = verdicts
         self.calls: list[list[str]] = []
+        self.validation_round = 0
+
+    def build_e2e_prompt(self, nodes, android_path, target_path, output_path):
+        return f"single node: {nodes[0].id}"
+
+    def _feature_selection_block(self, prompt):
+        return ""
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls.append([node.id for node in nodes])
         artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
-        round_num = len(self.calls)
-        round_root = MigrateValidateLoopService.round_root(artifact_root, round_num)
-        round_root.mkdir(parents=True, exist_ok=True)
-        verdict = self.verdicts[min(round_num - 1, len(self.verdicts) - 1)]
-        issues = []
-        if verdict == "NEEDS_MIGRATION_FIX":
-            issues.append({"id": "UI-001", "type": "ui_mismatch", "severity": "blocker"})
-        (round_root / "validation_gap_report.json").write_text(
-            json.dumps({
-                "schemaVersion": 1,
-                "taskId": "task-loop",
-                "round": round_num,
-                "verdict": verdict,
-                "blockingIssues": issues,
-            }),
-            encoding="utf-8",
-        )
+        if nodes[0].id == "validate":
+            self.validation_round += 1
+            round_num = self.validation_round
+            round_root = MigrateValidateLoopService.round_root(artifact_root, round_num)
+            round_root.mkdir(parents=True, exist_ok=True)
+            verdict = self.verdicts[min(round_num - 1, len(self.verdicts) - 1)]
+            issues = []
+            if verdict == "NEEDS_MIGRATION_FIX":
+                issues.append({"id": "UI-001", "type": "ui_mismatch", "severity": "blocker"})
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({"schemaVersion": 1, "taskId": "task-loop", "round": round_num,
+                            "verdict": verdict, "blockingIssues": issues}), encoding="utf-8")
+            (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
+            (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
         yield "__PID__:1:e2e"
         for node in nodes:
             yield f"__SKILL__:{node.skill or node.id}"
@@ -61,6 +65,12 @@ class FakePipelineRunner:
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls.append([node.id for node in nodes])
+        if any(node.id == "test-design" for node in nodes):
+            design = Path(output_path) / "testcase_design"
+            design.mkdir(parents=True, exist_ok=True)
+            payload = '{"independent_intents":[]}'
+            (design / "test_intents.json").write_text(payload, encoding="utf-8")
+            (design / "test_intents_en.json").write_text(payload, encoding="utf-8")
         if any(node.id == "validate" for node in nodes):
             artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
             round_root = MigrateValidateLoopService.round_root(artifact_root, 1)
@@ -74,6 +84,8 @@ class FakePipelineRunner:
                 }),
                 encoding="utf-8",
             )
+            (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
+            (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
         yield "__PID__:1:e2e"
         for node in nodes:
             yield f"__SKILL__:{node.skill or node.id}"
@@ -123,6 +135,8 @@ class ConcurrentPipelineRunner(FakePipelineRunner):
                 }),
                 encoding="utf-8",
             )
+            (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
+            (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
             yield "__PID__:1:e2e"
             for node in nodes:
                 yield f"__SKILL__:{node.skill or node.id}"
@@ -139,6 +153,14 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
     def _write_required_artifacts(self, artifact_root: Path):
         for candidates in MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS.values():
             path = artifact_root / candidates[0]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}" if path.suffix == ".json" else "ok", encoding="utf-8")
+        for relative in [
+            "nodes/phase1/source_analysis_report.md",
+            "nodes/phase2/dependency_resolution.json",
+            "reports/migration-report.md",
+        ]:
+            path = artifact_root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}" if path.suffix == ".json" else "ok", encoding="utf-8")
 
@@ -193,7 +215,7 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
 
         self.assertTrue(result)
         self.assertEqual(
-            [["incremental-migrate", "validate"], ["incremental-migrate", "validate"]],
+            [["incremental-migrate"], ["validate"], ["incremental-migrate"], ["validate"]],
             runner.calls,
         )
         self.assertEqual(NodeStatus.COMPLETED, migrate_node.status)
@@ -311,7 +333,8 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         self.assertIn(["test-design"], call_ids)
         self.assertTrue(fake_runner.branches_overlapped, call_ids)
         self.assertEqual(1, call_ids.count(["test-design"]))
-        self.assertEqual(2, call_ids.count(["incremental-migrate", "validate"]))
+        self.assertEqual(2, call_ids.count(["incremental-migrate"]))
+        self.assertEqual(2, call_ids.count(["validate"]))
 
 
 if __name__ == "__main__":
