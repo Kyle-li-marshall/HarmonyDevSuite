@@ -48,7 +48,6 @@ const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRou
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
-const viewDropdownOpen = ref(false)
 const unreadLogCount = ref(0)
 const sidebarCollapsed = ref(false)
 const sidebarWidth = ref(340)
@@ -138,7 +137,6 @@ const showChecklistDialog = ref(false)
 const showIntentsDialog = ref(false)
 const showExecutionDialog = ref(false)
 const showReportDialog = ref(false)
-const flowPanelOpen = ref(true)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution') || false)
@@ -687,14 +685,6 @@ function refreshTask() {
 }
 
 onMounted(async () => {
-  // Close view dropdown on outside click
-  window.addEventListener('click', (e: MouseEvent) => {
-    const target = e.target as HTMLElement
-    if (!target?.closest('.view-dropdown-wrapper')) {
-      viewDropdownOpen.value = false
-    }
-  })
-
   const id = route.params.taskId as string
   try {
     const res = await getTask(id)
@@ -883,21 +873,14 @@ watch(stdoutLines, () => {
         </span>
         <span v-else class="text-[11px] text-[var(--text-muted)] flex-shrink-0">{{ t('common.offline') }}</span>
       </div>
-      <div class="header-right flex items-center gap-2">
+      <div class="header-right flex items-center gap-2 min-w-0 overflow-x-auto">
         <el-button size="small" text @click="refreshTask" :title="t('common.refresh')">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </el-button>
-        <!-- View dropdown: low-frequency viewing actions -->
-        <div v-if="hasScenarioTestControls" class="view-dropdown-wrapper relative">
-          <el-button size="small" @click="viewDropdownOpen = !viewDropdownOpen">
-            {{ t('common.view') }}
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" class="ml-1"><path d="M2.5 4l2.5 2.5L7.5 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </el-button>
-          <div v-if="viewDropdownOpen" class="view-dropdown-menu" @click.stop>
-            <button class="view-dropdown-item" @click="showChecklistDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.featureChecklist') }}</button>
-            <button class="view-dropdown-item" @click="showIntentsDialog = true; viewDropdownOpen = false">{{ t('pipelineRun.testCases') }}</button>
-            <button class="view-dropdown-item" @click="showReportDialog = true; viewDropdownOpen = false">{{ t('testReport.title') }}</button>
-          </div>
+        <div v-if="hasScenarioTestControls" class="header-view-actions flex items-center gap-2 flex-shrink-0">
+          <el-button size="small" @click="showChecklistDialog = true">{{ t('pipelineRun.featureChecklist') }}</el-button>
+          <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
+          <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
         </div>
         <!-- Primary state-driven actions -->
         <el-button
@@ -927,62 +910,23 @@ watch(stdoutLines, () => {
       {{ t('pipelineRun.disconnectWarn') }}
     </div>
 
-    <!-- Mini progress strip — click to toggle floating DAG panel -->
-    <section class="bg-white border-b border-[var(--border-subtle)] px-4 py-1.5 flex items-center gap-3 cursor-pointer hover:bg-[var(--bg-hover, #f8f9fa)] transition-colors" @click="flowPanelOpen = !flowPanelOpen">
-      <div class="flex items-center gap-2 flex-1 min-w-0 overflow-x-auto">
-        <template v-for="(n, idx) in task.pipeline.nodes" :key="n.id">
-          <div
-            class="mini-node-chip flex items-center gap-1.5 flex-shrink-0"
-            :class="{ 'is-active': activeNodeId === n.id }"
-            @click.stop="selectNode(n.id)"
-          >
-            <span
-              class="mini-node-dot"
-              :class="{
-                'is-running': (nodeStatuses[n.id] || n.status) === 'in_progress',
-                'is-success': (nodeStatuses[n.id] || n.status) === 'completed',
-                'is-failed': (nodeStatuses[n.id] || n.status) === 'failed' || (nodeStatuses[n.id] || n.status) === 'error',
-                'is-active': activeNodeId === n.id,
-              }"
-              :title="nodeName(n)"
-            ></span>
-            <span class="mini-node-label text-[11px] text-[var(--text-secondary)] whitespace-nowrap hidden md:inline">{{ nodeName(n) }}</span>
-          </div>
-        </template>
+    <section class="execution-flow-panel bg-white border-b border-[var(--border-subtle)] flex-shrink-0">
+      <div class="execution-flow-header">
+        <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ t('pipelineRun.flowTitle') }}</span>
       </div>
-      <button class="flex-shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors" :title="flowPanelOpen ? t('pipelineRun.flowCollapse') : t('pipelineRun.flowExpand')">
-        <!-- Collapse: X icon -->
-        <svg v-if="flowPanelOpen" width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <!-- Expand: maximize/expand icon (arrows pointing outward) -->
-        <svg v-else width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2.5 5.5V2.5h3M11.5 5.5V2.5h-3M2.5 8.5v3h3M11.5 8.5v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
+      <div class="execution-flow-body">
+        <PipelineFlow
+          fullscreen
+          :nodes="task.pipeline.nodes"
+          :node-statuses="nodeStatuses"
+          :node-durations="nodeDurations"
+          :loop-rounds="loopRounds"
+          :migrate-validate-rounds="migrateValidateRounds"
+          :active-node-id="activeNodeId"
+          @node-click="selectNode"
+        />
+      </div>
     </section>
-
-    <!-- Floating DAG panel (top-right corner) -->
-    <Teleport to="body">
-      <div v-if="flowPanelOpen" class="flow-floating-panel">
-        <div class="flow-floating-header">
-          <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ t('pipelineRun.flowTitle') }}</span>
-          <div class="flex items-center gap-1">
-            <button class="flow-floating-btn" :title="t('pipelineRun.flowCollapse')" @click="flowPanelOpen = false">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="flow-floating-body">
-          <PipelineFlow
-            fullscreen
-            :nodes="task.pipeline.nodes"
-            :node-statuses="nodeStatuses"
-            :node-durations="nodeDurations"
-            :loop-rounds="loopRounds"
-            :migrate-validate-rounds="migrateValidateRounds"
-            :active-node-id="activeNodeId"
-            @node-click="selectNode"
-          />
-        </div>
-      </div>
-    </Teleport>
 
     <!-- Process Monitor Strip -->
     <section v-if="processes.length > 0" class="bg-[#1a1a2e] border-b border-white/5">
@@ -1382,7 +1326,7 @@ watch(stdoutLines, () => {
 }
 
 .pipeline-workspace {
-  min-height: 360px;
+  min-height: 0;
   position: relative;
 }
 
@@ -1463,146 +1407,16 @@ watch(stdoutLines, () => {
   flex-shrink: 0;
 }
 
-/* ===== Mini progress strip ===== */
-.mini-node-chip {
-  padding: 3px 8px;
-  border: 1px solid var(--border-subtle, #e5e7eb);
-  border-radius: 6px;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-.mini-node-chip:hover {
-  border-color: var(--border-strong, #d1d5db);
-  background: var(--bg-hover, #f8f9fa);
-}
-.mini-node-chip.is-active {
-  border-color: rgba(44, 123, 229, 0.5);
-  background: rgba(44, 123, 229, 0.08);
-  box-shadow: 0 0 0 1px rgba(44, 123, 229, 0.3);
-}
-.mini-node-chip.is-active .mini-node-label {
-  color: var(--text-primary, #111827);
-  font-weight: 500;
-}
-.mini-node-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #d1d5db;
-  border: 2px solid #e5e7eb;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-}
+/* ===== Execution flow ===== */
+.execution-flow-panel { background: #fff; }
+.execution-flow-header { display: flex; align-items: center; min-height: 34px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle, #e5e7eb); }
+.execution-flow-body { height: clamp(220px, 28vh, 280px); min-height: 220px; overflow: hidden; }
+.execution-flow-body :deep(.pipeline-flow-shell),
+.execution-flow-body :deep(.pipeline-flow-shell.is-fullscreen) { height: 100%; min-height: 0; }
 
-.mini-node-dot.is-running {
-  background: #f59e0b;
-  border-color: #fbbf24;
-  animation: mini-dot-pulse 1.5s ease-in-out infinite;
-}
-
-.mini-node-dot.is-success {
-  background: #25b878;
-  border-color: rgba(37, 184, 120, 0.3);
-}
-
-.mini-node-dot.is-failed {
-  background: #ef4444;
-  border-color: rgba(239, 68, 68, 0.3);
-}
-
-.mini-node-dot.is-active {
-  box-shadow: 0 0 0 3px rgba(44, 123, 229, 0.2);
-}
-
-@keyframes mini-dot-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
-  50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0); }
-}
-
-/* ===== Floating DAG panel (top-right corner) ===== */
-.flow-floating-panel {
-  position: fixed;
-  top: 56px;
-  right: 16px;
-  width: min(640px, 42vw);
-  height: min(480px, 60vh);
-  background: #fff;
-  border: 1px solid var(--border-subtle, #e5e7eb);
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
-  z-index: 2000;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.flow-floating-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: #fff;
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-  flex-shrink: 0;
-  cursor: default;
-}
-
-.flow-floating-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  color: var(--text-muted, #9ca3af);
-  transition: all 0.15s ease;
-}
-
-.flow-floating-btn:hover {
-  background: #f3f4f6;
-  color: var(--text-primary, #1f2937);
-}
-
-.flow-floating-body {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-
-/* ===== View dropdown ===== */
-.view-dropdown-wrapper {
-  position: relative;
-}
-
-.view-dropdown-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 4px;
-  background: #fff;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-  z-index: 100;
-  min-width: 160px;
-  padding: 4px 0;
-}
-
-.view-dropdown-item {
-  display: block;
-  width: 100%;
-  padding: 8px 16px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.view-dropdown-item:hover {
-  background: rgba(79, 110, 247, 0.06);
-}
+.header-right { scrollbar-width: none; }
+.header-right::-webkit-scrollbar { display: none; }
+.header-view-actions { white-space: nowrap; }
 
 /* ===== Tab badges ===== */
 .tab-btn {
