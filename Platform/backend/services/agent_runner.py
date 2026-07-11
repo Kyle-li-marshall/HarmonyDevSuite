@@ -370,6 +370,9 @@ class AgentRunner:
 
         yield f"[{ts()}] === Parallel task: {task_id} ({len(domain_names)} domains, concurrency={max_concurrency}) ==="
 
+        # Pre-authorize Android source tree in external_directory permission
+        self._ensure_opencode_permission_config(Path(target_path), android_path)
+
         semaphore = asyncio.Semaphore(max_concurrency)
         queue: asyncio.Queue = asyncio.Queue()
         failures: List[str] = []
@@ -506,6 +509,8 @@ class AgentRunner:
                     f"Skill instructions (partial — serial segment):\n{content}"
                 )
                 yield f"[{ts()}] Prompt sent to agent ({len(prompt)} chars)"
+                # Pre-authorize Android source tree in external_directory permission
+                self._ensure_opencode_permission_config(Path(target_path), android_path)
                 cmd_args = self._build_agent_cmd([
                     "run", "--format", "json", "--dir", target_path,
                     "--dangerously-skip-permissions",
@@ -618,6 +623,9 @@ class AgentRunner:
 
         yield f"[{ts()}] Running: {self.coding_agent_type.value} run --format json --dir {target_path}"
 
+        # Pre-authorize Android source tree in external_directory permission
+        self._ensure_opencode_permission_config(Path(target_path), android_path)
+
         cmd_args = self._build_agent_cmd([
             "run",
             "--format", "json",
@@ -673,6 +681,9 @@ class AgentRunner:
             yield f"[{ts()}]   {line}"
 
         yield f"[{ts()}] Running: {self.coding_agent_type.value} run --format json --dir {target_path}"
+
+        # Pre-authorize Android source tree in external_directory permission
+        self._ensure_opencode_permission_config(Path(target_path), android_path)
 
         cmd_args = self._build_agent_cmd([
             "run",
@@ -1110,13 +1121,66 @@ class AgentRunner:
                             skills[skill_dir.name] = skill_dir
         return skills
 
-    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None) -> int:
+    @staticmethod
+    def _ensure_opencode_permission_config(root: Path, android_path: str):
+        """Create or update .opencode/opencode.json with external_directory permission.
+
+        OpenCode defaults external_directory to "ask", which blocks non-interactive
+        pipeline runs when the agent needs to access the Android source project
+        (which is outside --dir). This writes a permission rule that pre-authorizes
+        the Android source directory tree so the agent never pauses for approval.
+        """
+        android_root = Path(android_path).expanduser().resolve()
+        # Normalize to forward-slash glob pattern with ** wildcard
+        android_pattern = str(android_root).replace("\\", "/") + "/**"
+
+        opencode_dir = root / ".opencode"
+        opencode_dir.mkdir(parents=True, exist_ok=True)
+        config_path = opencode_dir / "opencode.json"
+
+        existing = {}
+        if config_path.exists():
+            try:
+                existing = json.loads(config_path.read_text(encoding="utf-8"))
+                if not isinstance(existing, dict):
+                    existing = {}
+            except Exception:
+                existing = {}
+
+        permission = existing.get("permission")
+        if not isinstance(permission, dict):
+            permission = {}
+        ext_dir = permission.get("external_directory")
+        if not isinstance(ext_dir, dict):
+            ext_dir = {}
+
+        if ext_dir.get(android_pattern) == "allow":
+            return  # Already configured
+
+        ext_dir[android_pattern] = "allow"
+        permission["external_directory"] = ext_dir
+        existing["permission"] = permission
+        if "$schema" not in existing:
+            existing["$schema"] = "https://opencode.ai/config.json"
+
+        try:
+            config_path.write_text(
+                json.dumps(existing, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None) -> int:
         """Setup skills in target project for OpenCode and DevEco Code.
 
         OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
         execution roots.
         DevEco Code: symlinks in .deveco/skills/{name}/ for target and optional
         execution roots.
+
+        If android_path is provided, also writes .opencode/opencode.json with
+        external_directory permission to pre-authorize the Android source tree.
         """
         target = Path(target_path)
         all_skills = self._get_all_skills()
@@ -1135,6 +1199,9 @@ class AgentRunner:
             opencode_dir = root / ".opencode" / "skills"
             opencode_dir.mkdir(parents=True, exist_ok=True)
             opencode_dirs.append(opencode_dir)
+            # Pre-authorize Android source tree in external_directory permission
+            if android_path:
+                self._ensure_opencode_permission_config(root, android_path)
 
         deveco_dirs = []
         for root in opencode_roots:
@@ -2401,9 +2468,10 @@ class AgentRunner:
         async with self._skills_lock:
             if skills_key not in self._skills_setup_done:
                 yield f"[{ts()}] Setting up skills in target and execution directories..."
-                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir])
+                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path)
                 self._skills_setup_done.add(skills_key)
                 yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.deveco + execution-dir .opencode/.deveco skills)"
+                yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path}"
             else:
                 yield f"[{ts()}] Skills already set up for this target — skipping (parallel-safe)"
 
