@@ -8,7 +8,7 @@ from pathlib import Path
 
 class NodeBoundaryService:
     IGNORED_DIRS = {
-        ".git", ".gradle", ".idea", ".kotlin", ".a2c", "build",
+        ".git", ".gradle", ".idea", ".kotlin", ".a2c", ".deveco", ".opencode", "build",
         "node_modules", "oh_modules", "test_pipeline_outputs",
     }
     SOURCE_SUFFIXES = {

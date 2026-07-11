@@ -34,6 +34,14 @@ class NodeBoundaryServiceTests(unittest.TestCase):
             output = root / "test_pipeline_outputs/task/source_analysis/report.md"
             output.parent.mkdir(parents=True)
             output.write_text("ignored", encoding="utf-8")
+            deveco_package = root / ".deveco/package.json"
+            deveco_package.parent.mkdir(parents=True)
+            deveco_package.write_text('{"ignored":true}', encoding="utf-8")
+            deveco_lock = root / ".deveco/package-lock.json"
+            deveco_lock.write_text('{"ignored":true}', encoding="utf-8")
+            opencode_package = root / ".opencode/package.json"
+            opencode_package.parent.mkdir(parents=True)
+            opencode_package.write_text('{"ignored":true}', encoding="utf-8")
 
             changed = service.changed_files(before, service.snapshot_target_sources(root))
 
