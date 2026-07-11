@@ -1013,3 +1013,131 @@ async def get_case_asset(
     data, mime = asset
     from fastapi.responses import Response
     return Response(content=data, media_type=mime)
+
+
+# ── Vibe Coding (opencode web embed) ──
+
+import subprocess
+import shutil
+from pathlib import Path as _Path
+
+_vibe_processes: dict[str, subprocess.Popen] = {}
+
+class VibeStartRequest(BaseModel):
+    port: int = 21300
+    target_path: str = ""
+
+@router.post("/{task_id}/vibe-coding/start")
+async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    # Stop existing if any
+    if task_id in _vibe_processes:
+        proc = _vibe_processes.pop(task_id)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    target = req.target_path or task.target_project_path or task.android_project_path
+    if not target or not _Path(target).exists():
+        raise HTTPException(status_code=400, detail=f"Target path not found: {target}")
+
+    opencode_exe = shutil.which("opencode") or shutil.which("opencode.CMD") or shutil.which("opencode.exe")
+    if not opencode_exe:
+        raise HTTPException(status_code=500, detail="opencode CLI not found in PATH")
+
+    import socket
+    def is_port_free(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return True
+            except OSError:
+                return False
+
+    # Find a free port starting from req.port
+    actual_port = req.port
+    for _ in range(20):
+        if is_port_free(actual_port):
+            break
+        actual_port += 1
+    else:
+        raise HTTPException(status_code=500, detail="No free port available for opencode web")
+
+    try:
+        import os as _os
+        env = dict(_os.environ)
+        # Remove password env to avoid auth popup - local use doesn't need auth
+        env.pop("OPENCODE_SERVER_PASSWORD", None)
+        env.pop("OPENCODE_SERVER_USERNAME", None)
+
+        proc = subprocess.Popen(
+            [opencode_exe, "serve", "--pure", "--port", str(actual_port), "--hostname", "127.0.0.1"],
+            cwd=target,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+        )
+        _vibe_processes[task_id] = proc
+        # Wait briefly to check if process stays alive
+        import time
+        time.sleep(5)
+        if proc.poll() is not None:
+            stderr_out = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+            # Check if it's a Bun crash (known issue on Windows)
+            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
+                raise HTTPException(status_code=500, detail="opencode web 不支持当前 Windows 环境（Bun 运行时崩溃），请使用 opencode TUI 或桌面版")
+            raise HTTPException(status_code=500, detail=f"opencode web exited immediately: {stderr_out[:500]}")
+
+        _vibe_ports[task_id] = actual_port
+        return {"status": "ok", "port": actual_port, "url": f"http://127.0.0.1:{actual_port}", "pid": proc.pid}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start opencode web: {e}")
+
+
+@router.post("/{task_id}/vibe-coding/stop")
+async def stop_vibe_coding(task_id: str):
+    _vibe_ports.pop(task_id, None)
+    if task_id in _vibe_processes:
+        proc = _vibe_processes.pop(task_id)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    return {"status": "ok"}
+
+
+@router.get("/{task_id}/vibe-coding/status")
+async def vibe_coding_status(task_id: str):
+    if task_id not in _vibe_processes:
+        return {"status": "stopped"}
+    proc = _vibe_processes[task_id]
+    if proc.poll() is not None:
+        _vibe_processes.pop(task_id, None)
+        return {"status": "stopped"}
+    return {"status": "running", "pid": proc.pid}
+
+
+# Track vibe port per task
+_vibe_ports: dict[str, int] = {}
+
+@router.get("/{task_id}/vibe-coding/port")
+async def get_vibe_port(task_id: str):
+    port = _vibe_ports.get(task_id)
+    if port:
+        return {"port": port}
+    raise HTTPException(status_code=404, detail="Vibe coding not started")

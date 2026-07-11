@@ -11,6 +11,7 @@ import bashLang from 'highlight.js/lib/languages/bash'
 import markdownLang from 'highlight.js/lib/languages/markdown'
 import 'highlight.js/styles/github.css'
 import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
+import axios from 'axios'
 import { usePipelineStream } from '../composables/usePipelineStream'
 import type { TaskExecution, NodeStatus, TaskArtifact, PipelineNode } from '../types'
 import PipelineFlow from '../components/PipelineFlow.vue'
@@ -47,7 +48,7 @@ function nodeName(node: any): string {
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
-const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
+const activeBottomTab = ref<'log' | 'skill' | 'artifact' | 'vibe'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const unreadLogCount = ref(0)
 const sidebarCollapsed = ref(false)
@@ -684,6 +685,50 @@ function openArtifactTab() {
   }
 }
 
+// ── Vibe Coding (opencode web embed) ──
+const VIBE_PORT = 21300
+const vibeStarting = ref(false)
+const vibeReady = ref(false)
+const vibeError = ref('')
+const vibeActualPort = ref(VIBE_PORT)
+const vibeWebUrl = computed(() => `http://127.0.0.1:${vibeActualPort.value}`)
+const vibeTargetPath = computed(() => task.value?.target_project_path || task.value?.android_project_path || '')
+
+function openVibeTab() {
+  activeBottomTab.value = 'vibe'
+  if (!vibeReady.value && !vibeStarting.value && vibeTargetPath.value) {
+    startVibeCoding()
+  }
+}
+
+async function startVibeCoding() {
+  if (vibeStarting.value || vibeReady.value) return
+  vibeStarting.value = true
+  vibeError.value = ''
+  try {
+    const res = await axios.post(`/api/tasks/${task.value!.id}/vibe-coding/start`, {
+      port: VIBE_PORT,
+      target_path: vibeTargetPath.value,
+    })
+    if (res.data.status === 'ok') {
+      vibeActualPort.value = res.data.port || VIBE_PORT
+      vibeReady.value = true
+    } else {
+      vibeError.value = res.data.detail || '启动失败'
+    }
+  } catch (e: any) {
+    vibeError.value = e?.response?.data?.detail || e?.message || '启动失败'
+  } finally {
+    vibeStarting.value = false
+  }
+}
+
+onUnmounted(() => {
+  if (vibeReady.value && task.value) {
+    axios.post(`/api/tasks/${task.value.id}/vibe-coding/stop`, {}).catch(() => {})
+  }
+})
+
 function refreshTask() {
   if (!task.value) return
   getTask(task.value.id).then(res => {
@@ -866,7 +911,7 @@ watch(stdoutLines, () => {
 </script>
 
 <template>
-  <div class="pipeline-run-page flex flex-col h-full min-h-0" v-if="task">
+  <div class="pipeline-run-page flex flex-col min-h-0" v-if="task">
     <header class="page-header" :class="{ 'is-running': connected && liveStatus === 'running' }">
       <div class="header-left flex items-center gap-3">
         <h3 class="text-[15px] font-semibold text-[var(--text-primary)] truncate">{{ scenarioNameByObj(task) }}</h3>
@@ -998,7 +1043,7 @@ watch(stdoutLines, () => {
     </section>
 
     <!-- Bottom section with tabs: Log Output | Artifacts -->
-    <section class="pipeline-workspace flex flex-1 min-h-0 overflow-hidden">
+    <section class="pipeline-workspace flex flex-row min-h-0" style="height: 100vh;">
       <div class="flex-1 flex flex-col min-w-0">
         <!-- Tab bar -->
         <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
@@ -1031,6 +1076,16 @@ watch(stdoutLines, () => {
             >
               {{ t('pipelineRun.artifacts') }}
             </button>
+            <button
+              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2 flex items-center gap-1.5"
+              :class="activeBottomTab === 'vibe'
+                ? 'text-[#00d2ff] border-[#00d2ff]'
+                : 'text-white/40 border-transparent hover:text-white/70'"
+              @click="openVibeTab"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6m0 8v6M2 12h6m8 0h6M4.93 4.93l4.24 4.24m5.66 5.66l4.24 4.24M4.93 19.07l4.24-4.24m5.66-5.66l4.24-4.24"/></svg>
+              Vibe Coding
+            </button>
           </div>
           <div class="flex items-center gap-3 pr-4">
             <!-- Log controls (only visible on log tab) -->
@@ -1045,7 +1100,7 @@ watch(stdoutLines, () => {
         </div>
 
         <!-- Tab content: Log -->
-        <div v-show="activeBottomTab === 'log'" class="flex-1 flex overflow-hidden">
+        <div v-show="activeBottomTab === 'log'" class="flex-1 flex" style="min-height: 0;">
           <StdoutTerminal
             :lines="getStdoutForNode(activeNodeId || '')"
             :auto-scroll="autoScroll"
@@ -1254,6 +1309,79 @@ watch(stdoutLines, () => {
             </section>
           </div>
         </div>
+
+        <!-- Tab content: Vibe Coding (opencode web embedded) -->
+        <div v-show="activeBottomTab === 'vibe'" class="flex-1 flex flex-col overflow-hidden bg-[#1a1a2e]">
+          <!-- Vibe Coding toolbar -->
+          <div class="flex items-center justify-between px-3 py-1.5 bg-[#1e1e2e] border-b border-white/5">
+            <div class="flex items-center gap-2">
+              <span class="text-white/60 text-[11px]">Agent:</span>
+              <span class="text-[#00d2ff] text-[11px] font-medium">{{ task.coding_agent || 'opencode' }}</span>
+              <span class="text-white/20 text-[11px]">|</span>
+              <span class="text-white/60 text-[11px]">Target:</span>
+              <span class="text-white/80 text-[11px] font-mono truncate max-w-[300px]">{{ vibeTargetPath }}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span v-if="vibeStarting" class="text-amber-400 text-[11px] flex items-center gap-1">
+                <svg class="animate-spin" width="11" height="11" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+                启动中...
+              </span>
+              <span v-else-if="vibeReady" class="text-green-400 text-[11px]">已连接</span>
+              <span v-else-if="vibeError" class="text-red-400 text-[11px]">{{ vibeError }}</span>
+              <button
+                v-if="!vibeReady && !vibeStarting"
+                class="px-2.5 py-1 text-[11px] rounded bg-[#00d2ff]/20 text-[#00d2ff] hover:bg-[#00d2ff]/30 transition-colors"
+                @click="startVibeCoding"
+              >
+                启动 Vibe Coding
+              </button>
+              <a
+                v-if="vibeReady"
+                :href="vibeWebUrl"
+                target="_blank"
+                class="px-2.5 py-1 text-[11px] rounded bg-white/10 text-white/70 hover:bg-white/20 transition-colors"
+              >
+                新窗口打开
+              </a>
+            </div>
+          </div>
+          <!-- iframe container -->
+          <div class="flex-1 relative">
+            <!-- Error state -->
+            <div v-if="vibeError" class="absolute inset-0 flex flex-col items-center justify-center text-white/40 px-8">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-4 text-red-400/60"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <p class="text-sm mb-2 text-red-400/80">Vibe Coding 暂不可用</p>
+              <p class="text-xs text-white/30 mb-4 text-center max-w-md">{{ vibeError }}</p>
+              <div class="flex gap-2">
+                <button
+                  class="px-3 py-1.5 text-[11px] rounded bg-[#00d2ff]/20 text-[#00d2ff] hover:bg-[#00d2ff]/30 transition-colors"
+                  @click="startVibeCoding"
+                >
+                  重试
+                </button>
+                <a
+                  href="https://opencode.ai/docs/desktop"
+                  target="_blank"
+                  class="px-3 py-1.5 text-[11px] rounded bg-white/10 text-white/60 hover:bg-white/20 transition-colors"
+                >
+                  下载桌面版
+                </a>
+              </div>
+            </div>
+            <!-- Default placeholder -->
+            <div v-else-if="!vibeReady" class="absolute inset-0 flex flex-col items-center justify-center text-white/30">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-3"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <p class="text-sm mb-1">Vibe Coding</p>
+              <p class="text-xs text-white/20">点击"启动 Vibe Coding"开始交互式编码</p>
+            </div>
+            <iframe
+              v-if="vibeReady"
+              :src="vibeWebUrl"
+              class="w-full h-full border-0"
+              allow="clipboard-read; clipboard-write; fullscreen"
+            ></iframe>
+          </div>
+        </div>
       </div>
 
       <!-- Right sidebar: collapsible + resizable -->
@@ -1336,13 +1464,12 @@ watch(stdoutLines, () => {
 
 <style scoped>
 .pipeline-run-page {
-  height: 100%;
-  max-height: 100vh;
-  overflow: hidden;
+  min-height: 100%;
+  overflow-y: visible;
 }
 
 .pipeline-workspace {
-  min-height: 0;
+  min-height: 600px;
   position: relative;
 }
 
@@ -1448,7 +1575,8 @@ watch(stdoutLines, () => {
   height: 15px;
 }
 .execution-flow-body {
-  min-height: 180px;
+  height: clamp(280px, 38vh, 380px);
+  min-height: 280px;
   overflow: hidden;
   transition: height 0.24s ease, opacity 0.18s ease;
 }

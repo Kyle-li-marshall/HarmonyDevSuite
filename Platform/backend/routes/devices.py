@@ -9,12 +9,18 @@ import time
 from collections import deque
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-import jpype
+try:
+    import jpype
+except ModuleNotFoundError:
+    jpype = None
 try:
     import av
 except ModuleNotFoundError:
     av = None
-from PIL import Image
+try:
+    from PIL import Image
+except ModuleNotFoundError:
+    Image = None
 
 import io
 
@@ -56,6 +62,8 @@ def _find_hdc_path() -> str:
 
 
 def _ensure_jvm():
+    if jpype is None:
+        return False
     if jpype.isJVMStarted():
         return True
     hos_scrcpy_jar = _get_hos_scrcpy_jar()

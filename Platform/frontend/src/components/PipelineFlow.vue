@@ -341,7 +341,15 @@ function refreshGraph() {
   // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
   if (props.fullscreen && !hasInitialZoom) {
     hasInitialZoom = true
-    scheduleFitView()
+    nextTick(() => {
+      setTimeout(() => {
+        fitView({ padding: 0.25, maxZoom: 1.0, minZoom: 0.3 })
+        nextTick(() => {
+          const vp = getViewport()
+          setViewport({ x: vp.x - 50, y: vp.y - 35, zoom: 0.8 })
+        })
+      }, 50)
+    })
   }
 }
 
@@ -367,7 +375,7 @@ function onNodeClick(params: { node: Node }) {
 /* ── Fit-view options: smaller initial zoom in fullscreen ── */
 const fitViewOptions = computed(() =>
   props.fullscreen
-    ? { padding: 0.5, maxZoom: 0.7, minZoom: 0.2 }
+    ? { padding: 0.15, maxZoom: 1.0, minZoom: 0.3 }
     : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
 )
 
