@@ -43,9 +43,16 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
             nodeStatuses.value[n.id] = n.status
             if (
               (n.id === 'incremental-migrate' || n.id === 'validate')
-              && (n.current_round || 0) > 0
+              && (n.display_round || n.current_round || 0) > 0
             ) {
+              const displayRound = n.display_round || n.current_round
               migrateValidateRounds.value[n.id] = {
+                round: displayRound,
+                max_rounds: Math.max(displayRound, n.max_rounds || 3),
+              }
+            }
+            if (n.id === 'test-execution' && (n.current_round || 0) > 0) {
+              loopRounds.value[n.id] = {
                 round: n.current_round,
                 max_rounds: n.max_rounds || 3,
               }
@@ -91,8 +98,18 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         loopRounds.value[msg.node_id] = { round: msg.round || 1, max_rounds: msg.max_rounds || 2 }
       }
       if (msg.type === 'migrate_validate_round_changed' && msg.node_ids) {
+        const round = msg.round || 1
         for (const nodeId of msg.node_ids) {
-          migrateValidateRounds.value[nodeId] = { round: msg.round || 1, max_rounds: msg.max_rounds || 3 }
+          migrateValidateRounds.value[nodeId] = {
+            round,
+            max_rounds: Math.max(round, msg.max_rounds || 3),
+          }
+        }
+      }
+      if (msg.type === 'functional_test_round_changed' && msg.node_id) {
+        loopRounds.value[msg.node_id] = {
+          round: msg.round || 1,
+          max_rounds: msg.max_rounds || 3,
         }
       }
       if (msg.type === 'task_cancelled') {

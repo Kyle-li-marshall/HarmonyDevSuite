@@ -173,6 +173,12 @@ export default {
     actions: 'Actions',
     view: 'View',
     noTasks: 'No tasks yet',
+    delete: 'Delete',
+    deleteTitle: 'Delete Task History',
+    deleteConfirm: 'Delete “{name}” ({id})? The task record and its task output will be permanently removed.',
+    deleteRunning: 'Running tasks cannot be deleted. Cancel the task first.',
+    deleteSuccess: 'Task deleted',
+    deleteFailed: 'Failed to delete task',
   },
   agents: {
     status: 'Agent Status',

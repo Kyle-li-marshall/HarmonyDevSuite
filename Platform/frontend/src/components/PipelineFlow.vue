@@ -174,7 +174,18 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   for (const n of props.nodes) {
     if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
-      const label = loopLabelFallback[n.id] || n.loop_label || 'retry'
+      let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
+      if (n.id === 'validate') {
+        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(n.loop_back_to)
+        if (migrateValidateRound) {
+          label = `${label} ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
+        }
+      } else if (n.id === 'report') {
+        const functionalRound = getNodeRound('test-execution')
+        if (functionalRound) {
+          label = `${label} ${functionalRound.round}/${functionalRound.max_rounds}`
+        }
+      }
       edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
       loopIdx++
     }

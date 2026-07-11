@@ -49,6 +49,7 @@ class PipelineNode(BaseModel):
     stdout_lines: List[str] = Field(default_factory=list)
     error_message: Optional[str] = None
     current_round: int = 0
+    display_round: int = 0
 
 
 class Pipeline(BaseModel):

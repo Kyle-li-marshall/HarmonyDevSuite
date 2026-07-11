@@ -78,3 +78,13 @@ test('renders view actions directly in the task header without a dropdown', asyn
   assert.ok(reportIndex < executionIndex)
   assert.ok(source.includes('class="header-right flex items-center gap-2 min-w-0 overflow-x-auto"'))
 })
+
+test('renders migrate-validation rounds on the loop edge instead of its nodes', async () => {
+  const flowSource = await readFile(new URL('../src/components/PipelineFlow.vue', import.meta.url), 'utf8')
+  const nodeSource = await readFile(new URL('../src/components/PipelineFlowNode.vue', import.meta.url), 'utf8')
+
+  assert.ok(flowSource.includes("n.id === 'validate'"))
+  assert.ok(flowSource.includes('getNodeRound(n.id) || getNodeRound(n.loop_back_to)'))
+  assert.ok(flowSource.includes('migrateValidateRound.round}/${migrateValidateRound.max_rounds}'))
+  assert.ok(nodeSource.includes("!['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"))
+})

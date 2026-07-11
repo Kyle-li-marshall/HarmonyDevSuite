@@ -2,7 +2,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getTasks } from '../api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete } from '@element-plus/icons-vue'
+import { getTasks, deleteTask as deleteTaskApi } from '../api'
 import type { TaskSummary, TaskStatus } from '../types'
 
 const { t } = useI18n()
@@ -10,6 +12,7 @@ const router = useRouter()
 const tasks = ref<TaskSummary[]>([])
 const loading = ref(true)
 const filterStatus = ref<string>('all')
+const deletingTaskId = ref<string | null>(null)
 
 const filteredTasks = computed(() => {
   if (filterStatus.value === 'all') return tasks.value
@@ -25,6 +28,33 @@ onMounted(async () => {
 })
 
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
+
+async function removeTask(task: TaskSummary) {
+  if (task.status === 'running') {
+    ElMessage.warning(t('history.deleteRunning'))
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      t('history.deleteConfirm', { name: scenarioName(task), id: task.id }),
+      t('history.deleteTitle'),
+      {
+        confirmButtonText: t('history.delete'),
+        cancelButtonText: t('common.cancel'),
+        type: 'warning',
+      },
+    )
+    deletingTaskId.value = task.id
+    await deleteTaskApi(task.id)
+    tasks.value = tasks.value.filter(item => item.id !== task.id)
+    ElMessage.success(t('history.deleteSuccess'))
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error?.response?.data?.detail || t('history.deleteFailed'))
+  } finally {
+    deletingTaskId.value = null
+  }
+}
 
 function statusLabel(s: TaskStatus): string {
   const map: Record<string, string> = {
@@ -116,6 +146,15 @@ const filterOptions = ['all', 'completed', 'running', 'failed'] as const
             <span class="font-mono">{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
             <span v-if="task.duration_seconds">{{ Math.round(task.duration_seconds / 60) }}min</span>
             <span>{{ new Date(task.created_at).toLocaleString() }}</span>
+            <el-button
+              text
+              type="danger"
+              :icon="Delete"
+              :loading="deletingTaskId === task.id"
+              :disabled="task.status === 'running'"
+              :title="task.status === 'running' ? t('history.deleteRunning') : t('history.delete')"
+              @click.stop="removeTask(task)"
+            />
           </div>
         </div>
       </div>

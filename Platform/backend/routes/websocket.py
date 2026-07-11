@@ -42,6 +42,7 @@ async def task_ws(websocket: WebSocket, task_id: str):
                     "is_loop": n.is_loop,
                     "max_rounds": n.max_rounds,
                     "current_round": n.current_round,
+                    "display_round": n.display_round,
                     "sub_nodes": [
                         {"id": sn.id, "name": sn.name, "status": sn.status.value}
                         for sn in n.sub_nodes

@@ -577,6 +577,17 @@ async def get_task(task_id: str, ps: PipelineService = Depends(get_pipeline_serv
     return task
 
 
+@router.delete("/{task_id}")
+async def delete_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    try:
+        ps.delete_task(task_id)
+        return {"status": "deleted", "task_id": task_id}
+    except ValueError as e:
+        detail = str(e)
+        status_code = 404 if "not found" in detail else 409
+        raise HTTPException(status_code=status_code, detail=detail)
+
+
 @router.post("/{task_id}/start")
 async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:

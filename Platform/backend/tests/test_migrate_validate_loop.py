@@ -109,6 +109,29 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             report.scope,
         )
 
+    def test_normalizes_string_accepted_differences_from_agent_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "acceptedDifferences": [
+                        "OHOS applyAppLocale is a documented no-op",
+                        {"description": "Player reset is out of scope", "status": "accepted"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual(
+            {"description": "OHOS applyAppLocale is a documented no-op"},
+            report.acceptedDifferences[0],
+        )
+        self.assertEqual("accepted", report.acceptedDifferences[1]["status"])
+
     def test_loads_agent_gap_report_with_scalar_issue_array_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             round_root = Path(tmp)

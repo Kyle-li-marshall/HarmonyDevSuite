@@ -39,6 +39,10 @@ class RecordingPipelineService(PipelineService):
     def __init__(self, data_dir):
         super().__init__(data_dir)
         self.small_loop_prompts = []
+        self.broadcasts = []
+
+    async def _broadcast_ws(self, task_id, message):
+        self.broadcasts.append(message)
 
     async def _run_migrate_validate_edge_loop(
         self, task_id, task, migrate_node, validate_node, runner, max_rounds, prompt_override,
@@ -90,6 +94,15 @@ class PipelineFunctionalTestLoopTests(unittest.TestCase):
         self.assertIn("functional_fix_request.json", service.small_loop_prompts[0])
         self.assertIn("functional-test-failure-analyzer/SKILL.md", service.small_loop_prompts[0])
         self.assertIn("functional_failure_analysis.json", service.small_loop_prompts[0])
+        self.assertEqual(1, nodes[2].current_round)
+        self.assertEqual(3, nodes[2].max_rounds)
+        self.assertTrue(any(
+            event.get("type") == "functional_test_round_changed"
+            and event.get("round") == 1
+            and event.get("max_rounds") == 3
+            for event in service.broadcasts
+        ))
+        self.assertTrue(any("[functional-test-loop] round 1/3" in line for line in nodes[2].stdout_lines))
 
 
 if __name__ == "__main__":

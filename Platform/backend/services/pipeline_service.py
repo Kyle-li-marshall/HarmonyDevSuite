@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import time
@@ -870,11 +871,14 @@ class PipelineService:
             for node in loop_nodes:
                 self._reset_node_for_resume(task_id, node)
                 node.current_round = round_num
+                node.display_round = attempt_num
+                node.max_rounds = max_rounds
 
             await self._broadcast_ws(task_id, {
                 "type": "migrate_validate_round_changed",
                 "task_id": task_id,
-                "round": round_num,
+                "round": attempt_num,
+                "artifact_round": round_num,
                 "max_rounds": max_rounds,
                 "node_ids": [node.id for node in loop_nodes],
             })
@@ -971,10 +975,30 @@ class PipelineService:
         selected_ids: Optional[List[str]] = None
         remediation_round = 0
 
+        async def publish_round(test_node: Optional[PipelineNode]) -> None:
+            if not test_node or remediation_round <= 0:
+                return
+            test_node.current_round = remediation_round
+            test_node.max_rounds = max_rounds
+            await self.write_node_stdout(
+                task_id,
+                test_node.id,
+                f"[functional-test-loop] round {remediation_round}/{max_rounds}",
+            )
+            await self._persist_task_async(task)
+            await self._broadcast_ws(task_id, {
+                "type": "functional_test_round_changed",
+                "node_id": test_node.id,
+                "round": remediation_round,
+                "max_rounds": max_rounds,
+            })
+
         while True:
             test_node = next((node for node in task.pipeline.nodes if node.id == "test-execution"), None)
             if test_node:
                 self._reset_node_for_resume(task_id, test_node)
+                test_node.max_rounds = max_rounds
+                await publish_round(test_node)
             await test_execution_service.start_execution(
                 task_id=task_id,
                 android_path=task.target_project_path,
@@ -1008,6 +1032,7 @@ class PipelineService:
                 return await self._fail_functional_test_loop(
                     task_id, task, test_node, "functional_remediation_exhausted"
                 )
+            await publish_round(test_node)
             round_root = loop_service.write_round_artifacts(
                 artifact_root, remediation_round, result
             )
@@ -2821,6 +2846,30 @@ class PipelineService:
                 completed_nodes=completed, total_nodes=total,
             ))
         return sorted(result, key=lambda x: x.created_at, reverse=True)
+
+    def delete_task(self, task_id: str) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task.status == TaskStatus.RUNNING or task_id in self._running_async_tasks:
+            raise ValueError(f"Task {task_id} is running; cancel it before deletion")
+
+        output_path = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+        if output_path and output_path.exists():
+            is_managed_output = (
+                output_path.name == task_id
+                and output_path.parent.name in {"test_pipeline_outputs", "opencode_test_pipeline"}
+            )
+            if not is_managed_output:
+                raise ValueError(f"Refusing to delete unmanaged task output path: {output_path}")
+            shutil.rmtree(output_path)
+
+        task_file = self._data_dir / f"{task_id}.json"
+        task_file.unlink(missing_ok=True)
+        self._tasks.pop(task_id, None)
+        self._stdout_buffers.pop(task_id, None)
+        self._sse_queues.pop(task_id, None)
+        self._ws_subscribers.pop(task_id, None)
 
     def get_stdout(self, task_id: str, node_id: str) -> List[str]:
         """Get stdout lines for a node.

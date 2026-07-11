@@ -1705,6 +1705,7 @@ class AgentRunner:
             prompt_parts.append("Use NEEDS_MIGRATION_FIX when UI parity, logic behavior, resources, target files, or placeholder-data checks are partial/missing/different but can be repaired by the migration agent.")
             prompt_parts.append("Use BLOCKED for missing source evidence or missing environment prerequisites. Use FAILED for non-repairable validation/build failures.")
             prompt_parts.append("Each blockingIssues item MUST include id, type, severity, contractRef, sourceRef, targetRef, evidence, expected, actual, suggestedFixScope, and rerunRequired when known.")
+            prompt_parts.append("acceptedDifferences MUST be an array of objects, not strings. Each item should include at least description; include reason/status/sourceRef/targetRef when known.")
             prompt_parts.append("blockingIssues[].suggestedFixScope MUST be a JSON string array, e.g. [\"Update PlaylistScreen.kt\"]. blockingIssues[].rerunRequired MUST be a JSON string array of node ids, e.g. [\"incremental-migrate\", \"validate\"], or [] for non-code/environment-only blockers.")
             prompt_parts.append("")
 

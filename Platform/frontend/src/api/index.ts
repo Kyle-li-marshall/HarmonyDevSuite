@@ -28,6 +28,7 @@ export const createCustomTask = (data: {
 }) => api.post<TaskExecution>('/tasks/custom', data)
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
+export const deleteTask = (id: string) => api.delete<{ status: string; task_id: string }>(`/tasks/${id}`)
 export const startTask = (id: string) => api.post(`/tasks/${id}/start`)
 export const resumeTaskFromFailed = (id: string) => api.post(`/tasks/${id}/resume-from-failed`)
 export const cancelTask = (id: string) => api.post(`/tasks/${id}/cancel`)

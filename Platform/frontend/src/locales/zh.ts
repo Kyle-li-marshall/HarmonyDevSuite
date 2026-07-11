@@ -173,6 +173,12 @@ export default {
     actions: '操作',
     view: '查看',
     noTasks: '暂无任务',
+    delete: '删除',
+    deleteTitle: '删除历史任务',
+    deleteConfirm: '确定删除“{name}”（{id}）吗？任务记录和该任务输出将一并删除，此操作无法撤销。',
+    deleteRunning: '运行中的任务不能删除，请先终止任务',
+    deleteSuccess: '任务已删除',
+    deleteFailed: '删除任务失败',
   },
   agents: {
     status: '代理状态',
