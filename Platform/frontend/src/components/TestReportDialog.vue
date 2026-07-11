@@ -131,7 +131,7 @@ async function handleCancel() {
     await cancelTestExecution(props.taskId)
     stopPolling()
     isRunning.value = false
-    ElMessage.success('已取消执行')
+    ElMessage.success(t('testReport.cancelled'))
     await loadReports()
   } catch (e) {
     console.error(e)
@@ -171,7 +171,7 @@ function viewCaseHtml(caseResult: TestCaseResult) {
   const caseDir = reportDir.split(/[\\/]/).pop() || ''
   if (!caseDir) return
   htmlViewerUrl.value = getCaseHtmlUrl(props.taskId, selectedExecId.value, caseDir)
-  htmlViewerTitle.value = caseResult.case_name || caseResult.uuid || '测试报告'
+  htmlViewerTitle.value = caseResult.case_name || caseResult.uuid || t('testReport.title')
   htmlViewerVisible.value = true
 }
 
@@ -202,24 +202,24 @@ function getStatusColor(status: string): string {
 function getStatusLabel(status: string): string {
   switch (status) {
     case 'PASS':
-      return '通过'
+      return t('testExecution.passed')
     case 'FAIL':
-      return '失败'
+      return t('testExecution.failed')
     default:
-      return '未知'
+      return t('testExecution.unknown')
   }
 }
 
 function getReportStatusInfo(status: string): { label: string; color: string; bg: string } {
   switch (status) {
     case 'running':
-      return { label: '执行中', color: '#4f6ef', bg: 'rgba(79, 110, 255, 0.12)' }
+      return { label: t('testReport.running'), color: '#4f6ef', bg: 'rgba(79, 110, 255, 0.12)' }
     case 'completed':
-      return { label: '已完成', color: '#34c759', bg: 'rgba(52, 199, 89, 0.12)' }
+      return { label: t('pipeline.completed'), color: '#34c759', bg: 'rgba(52, 199, 89, 0.12)' }
     case 'failed':
-      return { label: '失败', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)' }
+      return { label: t('pipeline.failed'), color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)' }
     default:
-      return { label: '未知', color: '#9ca3af', bg: 'rgba(156, 163, 175, 0.12)' }
+      return { label: t('testExecution.unknown'), color: '#9ca3af', bg: 'rgba(156, 163, 175, 0.12)' }
   }
 }
 </script>
@@ -238,14 +238,14 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
       <!-- 左侧：执行历史 -->
       <div class="report-sidebar">
         <div class="sidebar-header">
-          <span class="sidebar-title">执行历史</span>
+          <span class="sidebar-title">{{ t('testReport.executionHistory') }}</span>
           <button class="refresh-btn" @click="loadReports" :disabled="loading">
             {{ loading ? '...' : '↻' }}
           </button>
         </div>
         <div class="sidebar-list">
           <div v-if="reports.length === 0 && !loading" class="sidebar-empty">
-            暂无执行记录
+            {{ t('testReport.noExecutionRecords') }}
           </div>
           <div
             v-for="report in reports"
@@ -286,20 +286,20 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
       <div class="report-main">
         <div v-if="loading" class="main-loading">
           <div class="loading-spinner"></div>
-          <span class="ml-3 text-[var(--text-muted)]">加载中...</span>
+          <span class="ml-3 text-[var(--text-muted)]">{{ t('common.loading') }}</span>
         </div>
 
         <div v-else-if="!selectedSummary" class="main-empty">
           <div class="empty-icon">📋</div>
-          <p class="empty-text">暂无测试报告</p>
-          <p class="empty-sub">执行测试后将在此展示报告</p>
+          <p class="empty-text">{{ t('testReport.noReportTitle') }}</p>
+          <p class="empty-sub">{{ t('testReport.noReportDesc') }}</p>
         </div>
 
         <div v-else class="report-content">
           <!-- 报告头部 + 通过率环形图 -->
           <div class="report-header">
             <div class="report-meta">
-              <h3 class="report-title-text">测试执行报告</h3>
+              <h3 class="report-title-text">{{ t('testReport.executionReport') }}</h3>
               <p class="report-time-range">
                 {{ formatTimestamp(selectedSummary.start_time) }}
                 <span v-if="selectedSummary.end_time">
@@ -326,7 +326,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
               </svg>
               <div class="ring-center">
                 <span class="ring-num">{{ passRateNum }}%</span>
-                <span class="ring-label">通过率</span>
+                <span class="ring-label">{{ t('testReport.passRate') }}</span>
               </div>
             </div>
           </div>
@@ -336,22 +336,22 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             <div class="stat-card pass">
               <span class="stat-icon">✅</span>
               <span class="stat-num">{{ selectedSummary.pass_count }}</span>
-              <span class="stat-label">通过</span>
+              <span class="stat-label">{{ t('testExecution.passed') }}</span>
             </div>
             <div class="stat-card fail">
               <span class="stat-icon">❌</span>
               <span class="stat-num">{{ selectedSummary.fail_count }}</span>
-              <span class="stat-label">失败</span>
+              <span class="stat-label">{{ t('testExecution.failed') }}</span>
             </div>
             <div class="stat-card unknown">
               <span class="stat-icon">❓</span>
               <span class="stat-num">{{ selectedSummary.unknown_count }}</span>
-              <span class="stat-label">未知</span>
+              <span class="stat-label">{{ t('testExecution.unknown') }}</span>
             </div>
             <div class="stat-card total">
               <span class="stat-icon">📊</span>
               <span class="stat-num">{{ selectedSummary.total_cases }}</span>
-              <span class="stat-label">总计</span>
+              <span class="stat-label">{{ t('testReport.total') }}</span>
             </div>
           </div>
 
@@ -362,7 +362,7 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
           >
             <div class="running-info">
               <span class="running-pulse">●</span>
-              <span class="running-text">正在执行中</span>
+              <span class="running-text">{{ t('testReport.running') }}</span>
               <span class="running-count">
                 {{ currentStatus.progress.executed }} / {{ currentStatus.total_cases }}
               </span>
@@ -370,19 +370,19 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             <div class="running-progress">
               <div class="running-progress-bar" :style="{ width: progressPercent + '%' }"></div>
             </div>
-            <button class="cancel-btn" @click="handleCancel">取消</button>
+            <button class="cancel-btn" @click="handleCancel">{{ t('common.cancel') }}</button>
           </div>
 
           <!-- 用例明细 -->
           <div class="cases-section">
             <div class="cases-header">
-              <span class="cases-title">用例明细</span>
-              <span class="cases-count">{{ reportDetail?.cases.length || 0 }} 条</span>
+              <span class="cases-title">{{ t('testReport.caseDetails') }}</span>
+              <span class="cases-count">{{ t('testReport.caseCount', { count: reportDetail?.cases.length || 0 }) }}</span>
             </div>
 
             <div v-if="detailLoading" class="cases-loading">
               <div class="loading-spinner small"></div>
-              <span class="ml-2 text-[var(--text-muted)] text-sm">加载用例...</span>
+              <span class="ml-2 text-[var(--text-muted)] text-sm">{{ t('testReport.loadingCases') }}</span>
             </div>
 
             <div v-else-if="reportDetail && reportDetail.cases.length > 0" class="cases-list">
@@ -416,13 +416,13 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                   </div>
                 </div>
                 <button class="view-report-btn" @click="viewCaseHtml(caseResult)">
-                  查看报告
+                  {{ t('testReport.viewReport') }}
                 </button>
               </div>
             </div>
 
             <div v-else class="cases-empty">
-              <span class="text-[var(--text-muted)] text-sm">暂无用例数据</span>
+              <span class="text-[var(--text-muted)] text-sm">{{ t('testReport.noCaseData') }}</span>
             </div>
           </div>
         </div>

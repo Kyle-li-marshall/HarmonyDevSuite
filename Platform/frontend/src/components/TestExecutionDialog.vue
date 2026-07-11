@@ -133,7 +133,7 @@ async function handleStart() {
       }
     : undefined
   if (useOpenAiExample.value && !modelOverride?.api_key) {
-    ElMessage.warning('请输入 OpenAI API Key')
+    ElMessage.warning(t('testExecution.openAiApiKeyRequired'))
     return
   }
   try {
@@ -197,7 +197,7 @@ function getDomainColor(domain: string): string {
       <div class="model-override">
         <label class="model-toggle">
           <input v-model="useOpenAiExample" type="checkbox" />
-          <span>OpenAI 多模态示例</span>
+          <span>{{ t('testExecution.openAiMultimodalExample') }}</span>
         </label>
         <div v-if="useOpenAiExample" class="model-fields">
           <input
@@ -233,7 +233,7 @@ function getDomainColor(domain: string): string {
               <span class="domain-count">
                 {{ domainGroup.independent.length + domainGroup.dependent.length }} {{ t('testExecution.intents') }}
                 <span v-if="domainGroup.blocked.length > 0" class="blocked-count">
-                  (+{{ domainGroup.blocked.length }} blocked)
+                  (+{{ domainGroup.blocked.length }} {{ t('testExecution.blocked') }})
                 </span>
               </span>
             </div>

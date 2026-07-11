@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { getTestIntents } from '../api'
 import { ElDialog, ElTabs, ElTabPane, ElMessage } from 'element-plus'
 
+const { t, locale } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void }>()
 
@@ -105,14 +107,30 @@ watch(() => props.modelValue, async (visible) => {
     errorMsg.value = ''
     data.value = null
     try {
-      const res = await getTestIntents(props.taskId)
+      const res = await getTestIntents(props.taskId, locale.value)
       data.value = normalizeIntentData(res.data)
     } catch (e: any) {
       if (e.response?.status === 404) {
-        errorMsg.value = '测试意图文件尚未生成，请等待"功能清单 & 意图推导"节点执行完成。'
+        errorMsg.value = t('testIntents.notGenerated')
       } else {
-        errorMsg.value = '获取测试意图失败'
+        errorMsg.value = t('testIntents.loadFailed')
       }
+    } finally {
+      loading.value = false
+    }
+  }
+})
+
+watch(locale, async () => {
+  if (props.modelValue && props.taskId) {
+    loading.value = true
+    errorMsg.value = ''
+    data.value = null
+    try {
+      const res = await getTestIntents(props.taskId, locale.value)
+      data.value = normalizeIntentData(res.data)
+    } catch (e: any) {
+      errorMsg.value = e.response?.status === 404 ? t('testIntents.notGenerated') : t('testIntents.loadFailed')
     } finally {
       loading.value = false
     }
@@ -129,10 +147,10 @@ function toggleExpand(id: string) {
 
 function getTabLabel(tab: string): string {
   switch (tab) {
-    case 'independent': return `独立意图 (${stats.value.independent})`
-    case 'setup': return `前置Setup (${stats.value.setup})`
-    case 'dependent': return `依赖意图 (${stats.value.dependent})`
-    case 'blocked': return `阻塞意图 (${stats.value.blocked})`
+    case 'independent': return `${t('testIntents.independent')} (${stats.value.independent})`
+    case 'setup': return `${t('testIntents.setup')} (${stats.value.setup})`
+    case 'dependent': return `${t('testIntents.dependent')} (${stats.value.dependent})`
+    case 'blocked': return `${t('testIntents.blocked')} (${stats.value.blocked})`
     default: return tab
   }
 }
@@ -163,7 +181,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
   <ElDialog
     :model-value="modelValue"
     @update:model-value="emit('update:modelValue', $event)"
-    title="测试用例"
+    :title="t('pipelineRun.testCases')"
     width="80%"
     top="5vh"
     :close-on-click-modal="true"
@@ -171,7 +189,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
   >
     <div v-if="loading" class="flex items-center justify-center py-12">
       <div class="loading-spinner"></div>
-      <span class="ml-3 text-[var(--text-muted)]">加载中...</span>
+      <span class="ml-3 text-[var(--text-muted)]">{{ t('common.loading') }}</span>
     </div>
 
     <div v-else-if="errorMsg" class="empty-state">
@@ -184,27 +202,27 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
         <div class="stats-grid">
           <div class="stat-card stat-total">
             <div class="stat-number">{{ stats.total }}</div>
-            <div class="stat-label">总意图数</div>
+            <div class="stat-label">{{ t('testIntents.totalIntents') }}</div>
           </div>
           <div class="stat-card stat-independent">
             <div class="stat-number">{{ stats.independent }}</div>
-            <div class="stat-label">独立意图</div>
+            <div class="stat-label">{{ t('testIntents.independent') }}</div>
           </div>
           <div class="stat-card stat-setup">
             <div class="stat-number">{{ stats.setup }}</div>
-            <div class="stat-label">前置Setup</div>
+            <div class="stat-label">{{ t('testIntents.setup') }}</div>
           </div>
           <div class="stat-card stat-dependent">
             <div class="stat-number">{{ stats.dependent }}</div>
-            <div class="stat-label">依赖意图</div>
+            <div class="stat-label">{{ t('testIntents.dependent') }}</div>
           </div>
           <div class="stat-card stat-blocked">
             <div class="stat-number">{{ stats.blocked }}</div>
-            <div class="stat-label">阻塞意图</div>
+            <div class="stat-label">{{ t('testIntents.blocked') }}</div>
           </div>
           <div class="stat-card stat-fp">
             <div class="stat-number">{{ stats.function_points }}</div>
-            <div class="stat-label">功能点</div>
+            <div class="stat-label">{{ t('testIntents.functionPoints') }}</div>
           </div>
         </div>
       </div>
@@ -213,7 +231,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="搜索意图ID、步骤、功能路径或域..."
+          :placeholder="t('testIntents.searchPlaceholder')"
           class="search-input"
         />
       </div>
@@ -227,7 +245,7 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
 
       <div class="intents-list">
         <div v-if="filteredIntents.length === 0" class="no-results">
-          暂无匹配的测试意图
+          {{ t('testIntents.noMatches') }}
         </div>
         <div
           v-for="item in filteredIntents"
@@ -251,55 +269,55 @@ function getIntentTypeColor(id: string): { bg: string; text: string } {
             </span>
             <span v-if="item.feature_path" class="feature-path">{{ item.feature_path }}</span>
             <span v-else-if="item.title" class="feature-path">{{ item.title }}</span>
-            <span v-if="item.destructive" class="destructive-badge">破坏性</span>
+            <span v-if="item.destructive" class="destructive-badge">{{ t('testIntents.destructive') }}</span>
             <span class="expand-icon">{{ expandedItems.has(item.id) ? '▾' : '▸' }}</span>
           </div>
 
           <div v-if="expandedItems.has(item.id)" class="intent-detail">
             <div v-if="item.steps" class="detail-section">
-              <div class="detail-label">测试步骤</div>
+              <div class="detail-label">{{ t('testIntents.steps') }}</div>
               <div class="detail-content steps-content">{{ item.steps }}</div>
             </div>
 
             <div v-if="item.description" class="detail-section">
-              <div class="detail-label">描述</div>
+              <div class="detail-label">{{ t('testIntents.description') }}</div>
               <div class="detail-content">{{ item.description }}</div>
             </div>
 
             <div v-if="item.preconditions?.length" class="detail-section">
-              <div class="detail-label">前置条件</div>
+              <div class="detail-label">{{ t('testIntents.preconditions') }}</div>
               <div class="detail-content steps-content">{{ item.preconditions.join('，') }}</div>
             </div>
 
             <div v-if="item.expected_results.length" class="detail-section">
-              <div class="detail-label">预期结果</div>
+              <div class="detail-label">{{ t('testIntents.expectedResults') }}</div>
               <div class="detail-content steps-content">{{ item.expected_results.join('，') }}</div>
             </div>
 
             <div v-if="item.reason" class="detail-section">
-              <div class="detail-label">阻塞原因</div>
+              <div class="detail-label">{{ t('testIntents.blockReason') }}</div>
               <div class="detail-content reason-content">{{ item.reason }}</div>
             </div>
 
             <div v-if="item.depends_on_setup.length" class="detail-section">
-              <div class="detail-label">依赖前置</div>
+              <div class="detail-label">{{ t('testIntents.dependsOnSetup') }}</div>
               <div class="detail-meta">
                 <span v-for="dep in item.depends_on_setup" :key="dep" class="dep-tag">{{ dep }}</span>
               </div>
             </div>
 
             <div v-if="item.setup_type" class="detail-section">
-              <div class="detail-label">Setup类型</div>
+              <div class="detail-label">{{ t('testIntents.setupType') }}</div>
               <span class="setup-type-badge">{{ item.setup_type }}</span>
             </div>
 
             <div class="detail-section detail-source">
               <div v-if="item.source_file" class="source-info">
-                <span class="detail-label">源文件</span>
+                <span class="detail-label">{{ t('testIntents.sourceFile') }}</span>
                 <span class="font-mono text-[11px] text-[var(--text-muted)]">{{ item.source_file }}</span>
               </div>
               <div v-if="item.raw_identifier" class="source-info">
-                <span class="detail-label">标识符</span>
+                <span class="detail-label">{{ t('testIntents.identifier') }}</span>
                 <span class="font-mono text-[11px] text-[var(--text-muted)]">{{ item.raw_identifier }}</span>
               </div>
             </div>

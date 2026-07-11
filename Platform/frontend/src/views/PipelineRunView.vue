@@ -23,7 +23,7 @@ import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const taskIdRef = computed(() => route.params.taskId as string)
@@ -38,9 +38,10 @@ function scenarioNameByObj(s: any): string {
 }
 
 function nodeName(node: any): string {
-  if (node?.name) return node.name
   if (!node?.id) return ''
-  return t(`nodeData.${node.id}.name`)
+  const key = `nodeData.${node.id}.name`
+  if (te(key)) return t(key)
+  return node?.name || node.id
 }
 
 const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
