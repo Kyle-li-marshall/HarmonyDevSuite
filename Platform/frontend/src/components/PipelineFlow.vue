@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, markRaw, computed, nextTick } from 'vue'
+import { ref, watch, markRaw, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueFlow, useVueFlow, type Node, type Edge, MarkerType, Position } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -22,7 +22,7 @@ import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
 const { t } = useI18n()
-const { fitView, getViewport, setViewport } = useVueFlow()
+const { fitView, setViewport } = useVueFlow()
 
 const props = defineProps<{
   nodes: PipelineNode[]
@@ -272,7 +272,63 @@ function applyDagreLayout(nodes: Node[], edges: Edge[]): Node[] {
 
 const flowNodes = ref<Node[]>([])
 const flowEdges = ref<Edge[]>([])
+const shellRef = ref<HTMLElement | null>(null)
 let hasInitialZoom = false
+let resizeObserver: ResizeObserver | null = null
+
+function fitLeftCenter() {
+  const shell = shellRef.value
+  if (!shell || flowNodes.value.length === 0) return
+
+  const padding = 24
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+
+  for (const node of flowNodes.value) {
+    const width = Number(node.width || NODE_WIDTH)
+    const height = Number(node.height || NODE_HEIGHT)
+    minX = Math.min(minX, node.position.x)
+    minY = Math.min(minY, node.position.y)
+    maxX = Math.max(maxX, node.position.x + width)
+    maxY = Math.max(maxY, node.position.y + height)
+  }
+
+  for (const edge of flowEdges.value) {
+    if (!String(edge.id).startsWith('loop-')) continue
+    const route = (edge.data as { route?: 'top' | 'bottom' } | undefined)?.route
+    if (route === 'top') minY -= 70
+    if (route === 'bottom') maxY += 90
+  }
+
+  const graphWidth = Math.max(1, maxX - minX)
+  const graphHeight = Math.max(1, maxY - minY)
+  const availableWidth = Math.max(1, shell.clientWidth - padding * 2)
+  const availableHeight = Math.max(1, shell.clientHeight - padding * 2)
+  const options = fitViewOptions.value
+  const minZoom = options.minZoom ?? 0.2
+  const maxZoom = options.maxZoom ?? 1
+  const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
+
+  setViewport({
+    x: padding - minX * zoom,
+    y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom,
+    zoom,
+  })
+}
+
+function scheduleFitView(delay = 50) {
+  nextTick(() => {
+    setTimeout(() => {
+      if (props.fullscreen) {
+        fitLeftCenter()
+      } else {
+        fitView(fitViewOptions.value)
+      }
+    }, delay)
+  })
+}
 
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
@@ -284,15 +340,7 @@ function refreshGraph() {
   // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
   if (props.fullscreen && !hasInitialZoom) {
     hasInitialZoom = true
-    nextTick(() => {
-      setTimeout(() => {
-        fitView()
-        nextTick(() => {
-          const vp = getViewport()
-          setViewport({ x: vp.x, y: vp.y, zoom: 0.6 })
-        })
-      }, 50)
-    })
+    scheduleFitView()
   }
 }
 
@@ -321,10 +369,22 @@ const fitViewOptions = computed(() =>
     ? { padding: 0.5, maxZoom: 0.7, minZoom: 0.2 }
     : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
 )
+
+onMounted(() => {
+  resizeObserver = new ResizeObserver(() => {
+    if (props.fullscreen) scheduleFitView(80)
+  })
+  if (shellRef.value) resizeObserver.observe(shellRef.value)
+})
+
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 </script>
 
 <template>
-  <div class="pipeline-flow-shell" :class="{ 'is-fullscreen': fullscreen }">
+  <div ref="shellRef" class="pipeline-flow-shell" :class="{ 'is-fullscreen': fullscreen }">
     <VueFlow
       :nodes="flowNodes"
       :edges="flowEdges"
@@ -356,7 +416,7 @@ const fitViewOptions = computed(() =>
 .pipeline-flow-shell.is-fullscreen {
   width: 100%;
   height: 100%;
-  min-height: 400px;
+  min-height: 0;
 }
 
 .pipeline-flow-shell :deep(.vue-flow) {

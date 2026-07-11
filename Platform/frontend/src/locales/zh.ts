@@ -373,7 +373,6 @@ export default {
     skillLoadFailed: 'Skill 内容加载失败',
     fileReadFailed: '文件读取失败',
     previewFailed: '预览失败',
-    featureChecklist: '功能清单',
     testCases: '测试用例',
     flowTitle: '执行流程',
     flowExpand: '展开流程图',

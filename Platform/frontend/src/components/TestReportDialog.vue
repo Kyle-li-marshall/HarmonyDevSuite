@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   getTestExecutionStatus,
   cancelTestExecution,
-  getTestExecutionStdout,
   listTestReports,
   getTestReportDetail,
   getCaseHtmlUrl,
@@ -16,14 +15,10 @@ import type {
   TestCaseResult,
 } from '../types'
 import { ElDialog, ElMessage } from 'element-plus'
-import { usePipelineStream } from '../composables/usePipelineStream'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', val: boolean): void }>()
-
-const taskIdRef = computed(() => props.taskId)
-const { testExecutionLines: wsLines } = usePipelineStream(taskIdRef)
 
 const loading = ref(false)
 const reports = ref<TestReportSummary[]>([])
@@ -38,11 +33,6 @@ const pollTimer = ref<ReturnType<typeof setInterval> | null>(null)
 const htmlViewerVisible = ref(false)
 const htmlViewerUrl = ref('')
 const htmlViewerTitle = ref('')
-
-const execLines = ref<string[]>([])
-const logContentRef = ref<HTMLElement | null>(null)
-
-const showLogPanel = ref(false)
 
 const progressPercent = computed(() => {
   if (!currentStatus.value || currentStatus.value.total_cases === 0) return 0
@@ -64,16 +54,6 @@ const strokeDashoffset = computed(() => {
   return circumference - (passRateNum.value / 100) * circumference
 })
 
-watch(wsLines, () => {
-  if (isRunning.value) {
-    nextTick(() => {
-      if (logContentRef.value) {
-        logContentRef.value.scrollTop = logContentRef.value.scrollHeight
-      }
-    })
-  }
-}, { deep: true })
-
 watch(
   () => props.modelValue,
   async (visible) => {
@@ -91,17 +71,23 @@ async function loadReports() {
   try {
     const res = await listTestReports(props.taskId)
     reports.value = res.data
-    if (reports.value.length > 0 && !selectedExecId.value) {
+    if (reports.value.length > 0) {
       const runningReport = reports.value.find((r) => r.status === 'running')
-      const target = runningReport || reports.value[0]
+      const selectedReport = reports.value.find((r) => r.exec_id === selectedExecId.value)
+      const target = runningReport || selectedReport || reports.value[0]
       selectedExecId.value = target.exec_id
       await loadReportDetail(target.exec_id)
+    } else {
+      selectedExecId.value = null
+      reportDetail.value = null
     }
   } catch (e: any) {
     if (e.response?.status !== 404) {
       console.error(e)
     }
     reports.value = []
+    selectedExecId.value = null
+    reportDetail.value = null
   } finally {
     loading.value = false
   }
@@ -131,7 +117,6 @@ async function checkRunningStatus() {
     if (res.data.status === 'running') {
       isRunning.value = true
       currentStatus.value = res.data
-      showLogPanel.value = true
       startPolling()
     }
   } catch (e: any) {
@@ -166,11 +151,6 @@ function startPolling() {
         if (selectedExecId.value) {
           await loadReportDetail(selectedExecId.value)
         }
-        getTestExecutionStdout(props.taskId)
-          .then((res) => {
-            execLines.value = res.data.lines
-          })
-          .catch(() => {})
       }
     } catch (e) {
       console.error(e)
@@ -393,22 +373,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
             <button class="cancel-btn" @click="handleCancel">取消</button>
           </div>
 
-          <!-- 实时日志面板 -->
-          <div v-if="showLogPanel && (wsLines.length > 0 || execLines.length > 0)" class="exec-log">
-            <div class="log-header" @click="showLogPanel = !showLogPanel">
-              <span>{{ t('testExecution.executionLog') }}</span>
-              <span class="log-toggle">{{ showLogPanel ? '▼' : '▶' }}</span>
-            </div>
-            <div v-if="showLogPanel" class="log-content" ref="logContentRef">
-              <div
-                v-for="(line, idx) in (isRunning ? wsLines : execLines.slice(-100))"
-                :key="idx"
-                class="log-line"
-                :class="{ 'log-error': line.includes('[ERROR]') || line.includes('FAIL') }"
-              >{{ line }}</div>
-            </div>
-          </div>
-
           <!-- 用例明细 -->
           <div class="cases-section">
             <div class="cases-header">
@@ -449,11 +413,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                     <span class="case-duration">
                       ⏱ {{ formatDuration(caseResult.duration_seconds) }}
                     </span>
-                    <span
-                      v-if="caseResult.reason"
-                      class="case-reason"
-                      :title="caseResult.reason"
-                    >{{ caseResult.reason }}</span>
                   </div>
                 </div>
                 <button class="view-report-btn" @click="viewCaseHtml(caseResult)">
@@ -912,51 +871,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   background: rgba(239, 68, 68, 0.2);
 }
 
-/* === 日志面板 === */
-.exec-log {
-  border: 1px solid var(--border-subtle, #e5e7eb);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.log-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted, #9ca3af);
-  background: var(--bg-page, #f9fafb);
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-  cursor: pointer;
-  user-select: none;
-}
-
-.log-toggle {
-  font-size: 10px;
-}
-
-.log-content {
-  max-height: 300px;
-  overflow-y: auto;
-  padding: 8px 12px;
-  background: #1e1e2e;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.log-line {
-  color: rgba(255, 255, 255, 0.7);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.log-error {
-  color: rgba(239, 68, 68, 0.9);
-}
-
 /* === 用例明细 === */
 .cases-section {
   background: var(--bg-card, #fff);
@@ -1067,15 +981,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   font-size: 11px;
   color: var(--text-muted, #9ca3af);
   font-family: 'JetBrains Mono', monospace;
-}
-
-.case-reason {
-  font-size: 11px;
-  color: #ef4444;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 300px;
 }
 
 .view-report-btn {

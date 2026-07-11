@@ -373,7 +373,6 @@ export default {
     skillLoadFailed: 'Failed to load Skill content',
     fileReadFailed: 'Failed to read file',
     previewFailed: 'Preview failed',
-    featureChecklist: 'Feature Checklist',
     testCases: 'Test Cases',
     flowTitle: 'Pipeline Flow',
     flowExpand: 'Expand Flow',
