@@ -89,7 +89,7 @@ def _build_testcase(intent: dict, app_package: str, setup_steps: str) -> dict:
         steps = "，".join(str(step) for step in steps)
     open_app_step = (
         f"目标应用已由系统预启动，目标包名为{app_package}，默认Ability为EntryAbility；"
-        "不要调用start_app，不要按KMP Harmony名称查询或启动应用"
+        "未启动目标应用的情况下不要调用start_app进行启动应用，在桌面寻找KMP Harmony名称启动应用"
     )
     steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")

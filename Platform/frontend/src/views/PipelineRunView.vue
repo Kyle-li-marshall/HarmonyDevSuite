@@ -16,12 +16,12 @@ import type { TaskExecution, NodeStatus, TaskArtifact, PipelineNode } from '../t
 import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
-import FeatureChecklistDialog from '../components/FeatureChecklistDialog.vue'
 import TestIntentsDialog from '../components/TestIntentsDialog.vue'
 import TestExecutionDialog from '../components/TestExecutionDialog.vue'
 import TestReportDialog from '../components/TestReportDialog.vue'
 import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -133,15 +133,22 @@ const markdownRenderer = new MarkdownIt({
   },
 })
 
-const showChecklistDialog = ref(false)
 const showIntentsDialog = ref(false)
 const showExecutionDialog = ref(false)
 const showReportDialog = ref(false)
+const flowCollapsed = ref(false)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution') || false)
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
+const executionFlowHeight = computed(() => {
+  const nodes = task.value?.pipeline.nodes || []
+  if (nodes.some(node => node.loop_back_to)) return 'clamp(360px, 38vh, 460px)'
+  if (nodes.length <= 2) return 'clamp(180px, 22vh, 240px)'
+  if (nodes.some(node => node.depends_on?.length)) return 'clamp(300px, 34vh, 380px)'
+  return 'clamp(220px, 28vh, 300px)'
+})
 const artifactFileTitle = computed(() => {
   if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')
   const nodeId = activeNodeId.value
@@ -877,20 +884,18 @@ watch(stdoutLines, () => {
         <el-button size="small" text @click="refreshTask" :title="t('common.refresh')">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </el-button>
-        <div v-if="hasScenarioTestControls" class="header-view-actions flex items-center gap-2 flex-shrink-0">
-          <el-button size="small" @click="showChecklistDialog = true">{{ t('pipelineRun.featureChecklist') }}</el-button>
+        <div v-if="hasScenarioTestControls" class="header-view-actions flex items-center flex-shrink-0">
           <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
           <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
+          <el-button
+            v-if="hasTestExecutionNode"
+            size="small"
+            type="primary"
+            @click="showExecutionDialog = true"
+          >
+            {{ t('testExecution.title') }}
+          </el-button>
         </div>
-        <!-- Primary state-driven actions -->
-        <el-button
-          v-if="hasScenarioTestControls && hasTestExecutionNode"
-          size="small"
-          type="primary"
-          @click="showExecutionDialog = true"
-        >
-          {{ t('testExecution.title') }}
-        </el-button>
         <el-button
           v-if="canResumeFromFailed"
           size="small"
@@ -913,8 +918,19 @@ watch(stdoutLines, () => {
     <section class="execution-flow-panel bg-white border-b border-[var(--border-subtle)] flex-shrink-0">
       <div class="execution-flow-header">
         <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ t('pipelineRun.flowTitle') }}</span>
+        <button
+          class="flow-collapse-btn"
+          :title="flowCollapsed ? t('pipelineRun.flowExpand') : t('pipelineRun.flowCollapse')"
+          @click="flowCollapsed = !flowCollapsed"
+        >
+          <component :is="flowCollapsed ? ArrowDown : ArrowUp" />
+        </button>
       </div>
-      <div class="execution-flow-body">
+      <div
+        class="execution-flow-body"
+        :class="{ 'is-collapsed': flowCollapsed }"
+        :style="{ height: flowCollapsed ? '0px' : executionFlowHeight }"
+      >
         <PipelineFlow
           fullscreen
           :nodes="task.pipeline.nodes"
@@ -1300,10 +1316,6 @@ watch(stdoutLines, () => {
     </div>
   </div>
 
-  <FeatureChecklistDialog
-    v-model="showChecklistDialog"
-    :task-id="task?.id || ''"
-  />
   <TestIntentsDialog
     v-model="showIntentsDialog"
     :task-id="task?.id || ''"
@@ -1409,14 +1421,58 @@ watch(stdoutLines, () => {
 
 /* ===== Execution flow ===== */
 .execution-flow-panel { background: #fff; }
-.execution-flow-header { display: flex; align-items: center; min-height: 34px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle, #e5e7eb); }
-.execution-flow-body { height: clamp(220px, 28vh, 280px); min-height: 220px; overflow: hidden; }
+.execution-flow-header { display: flex; align-items: center; justify-content: space-between; min-height: 34px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle, #e5e7eb); }
+.flow-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-muted);
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.flow-collapse-btn:hover {
+  background: rgba(44, 123, 229, 0.08);
+  border-color: rgba(44, 123, 229, 0.16);
+  color: var(--accent-blue);
+  transform: translateY(-1px);
+}
+.flow-collapse-btn :deep(svg) {
+  width: 15px;
+  height: 15px;
+}
+.execution-flow-body {
+  min-height: 180px;
+  overflow: hidden;
+  transition: height 0.24s ease, opacity 0.18s ease;
+}
+.execution-flow-body.is-collapsed {
+  min-height: 0;
+  opacity: 0;
+}
 .execution-flow-body :deep(.pipeline-flow-shell),
-.execution-flow-body :deep(.pipeline-flow-shell.is-fullscreen) { height: 100%; min-height: 0; }
+.execution-flow-body :deep(.pipeline-flow-shell.is-fullscreen) {
+  height: 100%;
+  min-height: 0;
+  transition: transform 0.24s ease, opacity 0.18s ease;
+}
+.execution-flow-body.is-collapsed :deep(.pipeline-flow-shell) {
+  transform: translateY(-8px);
+  opacity: 0;
+}
 
 .header-right { scrollbar-width: none; }
 .header-right::-webkit-scrollbar { display: none; }
-.header-view-actions { white-space: nowrap; }
+.header-view-actions {
+  gap: 8px;
+  white-space: nowrap;
+}
+.header-view-actions :deep(.el-button) {
+  min-width: 76px;
+  margin-left: 0;
+}
 
 /* ===== Tab badges ===== */
 .tab-btn {

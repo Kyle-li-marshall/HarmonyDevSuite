@@ -544,12 +544,6 @@ class TestExecutionService:
             "reports_dir": reports_dir,
         }
 
-    def get_execution_stdout(self, task_id: str) -> List[str]:
-        exec_record = self._executions.get(task_id)
-        if not exec_record:
-            return []
-        return exec_record["stdout_lines"]
-
     def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh") -> Optional[Path]:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
