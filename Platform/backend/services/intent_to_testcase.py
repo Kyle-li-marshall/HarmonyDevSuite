@@ -118,7 +118,9 @@ def _build_testcase(
     open_app_step = (
         f"目标应用已由系统预启动，鸿蒙Bundle Name为{app_package}，默认Ability为{ability_name}；"
         "不要使用Android包名查询或启动应用；"
-        "未启动目标应用的情况下不要调用start_app进行启动应用，在桌面寻找KMP Harmony名称启动应用"
+        "KMP Harmony本身可以是视频播放应用，Live页面、视频列表和搜索图标均可属于目标应用；"
+        "不得仅因界面类似YouTube或NewPipe而返回桌面，也不要通过桌面图标坐标反复寻找或启动其他应用；"
+        "若目标页面已显示则直接执行测试步骤"
     )
     steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")

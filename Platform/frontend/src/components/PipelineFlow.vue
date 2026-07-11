@@ -176,10 +176,11 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
       let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
       if (n.id === 'validate') {
-        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(n.loop_back_to)
-        if (migrateValidateRound) {
-          label = `${label} ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
+        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(n.loop_back_to) || {
+          round: 0,
+          max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(n.loop_back_to)?.max_rounds || 0),
         }
+        label = `${label} ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
       } else if (n.id === 'report') {
         const functionalRound = getNodeRound('test-execution')
         if (functionalRound) {
@@ -322,9 +323,10 @@ function fitLeftCenter() {
   const minZoom = options.minZoom ?? 0.2
   const maxZoom = options.maxZoom ?? 1
   const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
+  const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
 
   setViewport({
-    x: padding - minX * zoom,
+    x: centeredX,
     y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom,
     zoom,
   })
@@ -355,10 +357,6 @@ function refreshGraph() {
     nextTick(() => {
       setTimeout(() => {
         fitView({ padding: 0.25, maxZoom: 1.0, minZoom: 0.3 })
-        nextTick(() => {
-          const vp = getViewport()
-          setViewport({ x: vp.x - 50, y: vp.y - 35, zoom: 0.8 })
-        })
       }, 50)
     })
   }

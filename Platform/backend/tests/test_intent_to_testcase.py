@@ -103,8 +103,10 @@ class IntentToTestcaseTests(unittest.TestCase):
         testcase = json.loads(lines[0])
         self.assertEqual("TC001", testcase["uuid"])
         self.assertEqual("打开显示已看过滤对话框", testcase["case_name"])
-        self.assertIn("未启动目标应用的情况下不要调用start_app进行启动应用", testcase["test_steps"])
-        self.assertIn("在桌面寻找KMP Harmony名称启动应用", testcase["test_steps"])
+        self.assertIn("KMP Harmony本身可以是视频播放应用", testcase["test_steps"])
+        self.assertIn("Live页面、视频列表和搜索图标均可属于目标应用", testcase["test_steps"])
+        self.assertIn("不得仅因界面类似YouTube或NewPipe而返回桌面", testcase["test_steps"])
+        self.assertNotIn("在桌面寻找KMP Harmony名称启动应用", testcase["test_steps"])
         self.assertNotIn("不要按KMP Harmony名称查询或启动应用", testcase["test_steps"])
 
     def test_summary_and_convert_use_intent_id_field_for_selection(self):

@@ -53,6 +53,45 @@ class RecordingPipelineService(PipelineService):
 
 
 class PipelineFunctionalTestLoopTests(unittest.TestCase):
+    def test_existing_full_result_enters_fix_loop_without_rerunning_full_suite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nodes = [
+                PipelineNode(id="incremental-migrate", name="增量迁移实现"),
+                PipelineNode(id="validate", name="代码验证"),
+                PipelineNode(id="test-execution", name="自动化测试执行", execution_mode="direct"),
+            ]
+            task = TaskExecution(
+                id="task-test",
+                scenario_id="incremental-android-to-kmp",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=nodes),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(root / "output"),
+            )
+            service = RecordingPipelineService(root / "data")
+            service._tasks[task.id] = task
+            tests = FakeTestExecutionService([
+                {"status": "PASSED", "failed_case_ids": [], "cases": []},
+                {"status": "PASSED", "failed_case_ids": [], "cases": []},
+            ])
+            existing = {
+                "status": "FUNCTIONAL_FAILURE",
+                "failed_case_ids": ["INT004"],
+                "cases": [{"uuid": "INT004", "status": "FAIL", "reason": "页面错误"}],
+                "reports_dir": str(root / "historical-report"),
+            }
+
+            result = asyncio.run(service._run_functional_test_remediation_loop(
+                task.id, task, tests, object(), nodes[0], nodes[1], max_rounds=3,
+                prompt_override="global contract", initial_result=existing,
+            ))
+
+        self.assertTrue(result)
+        self.assertEqual([["INT004"], None], tests.selected_ids_calls)
+        self.assertEqual(1, len(service.small_loop_prompts))
+
     def test_full_failure_runs_fix_loop_selected_regression_then_final_full(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

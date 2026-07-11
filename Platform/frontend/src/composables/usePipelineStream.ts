@@ -38,17 +38,19 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       messages.value.push(msg)
       if (msg.type === 'init' && msg.status) {
         taskStatus.value = msg.status
+        loopRounds.value = {}
+        migrateValidateRounds.value = {}
         if (msg.nodes) {
           for (const n of msg.nodes) {
             nodeStatuses.value[n.id] = n.status
+            const reportedDisplayRound = n.display_round ?? n.current_round ?? 0
             if (
               (n.id === 'incremental-migrate' || n.id === 'validate')
-              && (n.display_round || n.current_round || 0) > 0
+              && reportedDisplayRound > 0
             ) {
-              const displayRound = n.display_round || n.current_round
               migrateValidateRounds.value[n.id] = {
-                round: displayRound,
-                max_rounds: Math.max(displayRound, n.max_rounds || 3),
+                round: reportedDisplayRound,
+                max_rounds: Math.max(reportedDisplayRound, n.max_rounds || 3),
               }
             }
             if (n.id === 'test-execution' && (n.current_round || 0) > 0) {
@@ -98,7 +100,7 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         loopRounds.value[msg.node_id] = { round: msg.round || 1, max_rounds: msg.max_rounds || 2 }
       }
       if (msg.type === 'migrate_validate_round_changed' && msg.node_ids) {
-        const round = msg.round || 1
+        const round = msg.round ?? 0
         for (const nodeId of msg.node_ids) {
           migrateValidateRounds.value[nodeId] = {
             round,

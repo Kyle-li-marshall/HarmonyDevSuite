@@ -692,8 +692,11 @@ class TestExecutionService:
             unknown_count = (summary or {}).get("unknown_count", sum(1 for c in cases if c.get("status") not in ("PASS", "FAIL")))
             pass_rate = (summary or {}).get("pass_rate", f"{round(pass_count / total * 100, 2)}%" if total > 0 else "0%")
 
+            explicit_status = str((summary or {}).get("status") or "").lower()
             if running_reports_dir and Path(running_reports_dir).name == d.name:
                 status = "running"
+            elif explicit_status in {"completed", "failed", "cancelled"}:
+                status = explicit_status
             elif summary:
                 status = "completed"
             else:

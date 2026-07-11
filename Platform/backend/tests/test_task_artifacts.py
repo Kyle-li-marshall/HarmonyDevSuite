@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +17,50 @@ from routes.tasks import _build_task_artifacts
 
 
 class TaskArtifactTests(unittest.TestCase):
+    def test_failed_validate_node_does_not_scan_project_for_build_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            task = TaskExecution(
+                id="task-failed",
+                pipeline=Pipeline(nodes=[PipelineNode(
+                    id="validate",
+                    name="代码验证",
+                    status="failed",
+                )]),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                started_at=datetime.now(),
+            )
+
+            with patch("routes.tasks._collect_build_outputs") as collect_build_outputs:
+                _build_task_artifacts(task)
+
+        collect_build_outputs.assert_not_called()
+
+    def test_completed_validate_node_collects_build_output_from_known_output_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            hap = target_root / "harmonyApp" / "build" / "default" / "outputs" / "default" / "entry-signed.hap"
+            hap.parent.mkdir(parents=True)
+            hap.write_text("hap", encoding="utf-8")
+            task = TaskExecution(
+                id="task-completed",
+                pipeline=Pipeline(nodes=[PipelineNode(
+                    id="validate",
+                    name="代码验证",
+                    status="completed",
+                )]),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                started_at=datetime.now() - timedelta(minutes=1),
+            )
+
+            artifacts = _build_task_artifacts(task)["artifacts"]["validate"]
+
+        self.assertIn("harmonyApp/build/default/outputs/default/entry-signed.hap", {
+            artifact["path"] for artifact in artifacts
+        })
+
     def test_validate_artifacts_include_canonical_validation_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)

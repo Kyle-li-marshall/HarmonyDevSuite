@@ -275,7 +275,25 @@ def _collect_build_outputs(
     include_existing: bool = True,
 ) -> List[dict]:
     items = []
-    for path in sorted(target_root.rglob("*")):
+    # Build artifacts only live below a small set of conventional output roots.
+    # Walking the entire project is particularly expensive for KMP repositories
+    # containing Gradle, OHPM and generated source trees.
+    output_roots: set[Path] = set()
+    for pattern in (
+        "build/outputs",
+        "build/default/outputs",
+        "build/bin",
+        "*/build/outputs",
+        "*/build/default/outputs",
+        "*/build/bin",
+        "*/*/build/outputs",
+        "*/*/build/default/outputs",
+        "*/*/build/bin",
+    ):
+        output_roots.update(path for path in target_root.glob(pattern) if path.is_dir())
+
+    paths = (path for root in output_roots for path in root.rglob("*"))
+    for path in sorted(paths):
         if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
             continue
         rel_text = path.relative_to(target_root).as_posix()
@@ -358,7 +376,8 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"validate", "phase3-validate"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id, task_output_root))
-            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
+            if node.status == "completed":
+                result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
         if node.id in {"benchmark-artifact-normalize"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
@@ -885,6 +904,26 @@ class StartTestExecutionRequest(BaseModel):
     model_override: Optional[dict] = None
 
 
+class ContinueFunctionalLoopRequest(BaseModel):
+    reports_dir: str
+
+
+@router.post("/{task_id}/functional-loop/continue-from-report")
+async def continue_functional_loop_from_report(
+    task_id: str,
+    request: ContinueFunctionalLoopRequest,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    try:
+        await ps.continue_functional_loop_from_report(
+            task_id, Path(request.reports_dir), tes,
+        )
+        return {"status": "started", "task_id": task_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.get("/{task_id}/test-execution/intents")
 async def get_execution_intents(
     task_id: str,
@@ -1038,6 +1077,31 @@ class VibeStartRequest(BaseModel):
     port: int = 21300
     target_path: str = ""
 
+
+def _build_vibe_agent_command(agent_type: CodingAgentType, port: int) -> tuple[list[str], str]:
+    if agent_type == CodingAgentType.OPENCODE:
+        executable = shutil.which("opencode") or shutil.which("opencode.CMD") or shutil.which("opencode.exe")
+        label = "OpenCode"
+    elif agent_type == CodingAgentType.DEVECO_CODER:
+        executable = shutil.which("deveco") or shutil.which("deveco.CMD") or shutil.which("deveco.exe")
+        label = "DevEco Coder"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="JiuwenSwarm 当前不提供可嵌入的 serve/Web 模式，Vibe Coding 不会回退到 OpenCode",
+        )
+    if not executable:
+        raise HTTPException(status_code=500, detail=f"{label} CLI not found in PATH")
+    return [
+        executable,
+        "serve",
+        "--pure",
+        "--port",
+        str(port),
+        "--hostname",
+        "127.0.0.1",
+    ], label
+
 @router.post("/{task_id}/vibe-coding/start")
 async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineService = Depends(get_pipeline_service)):
     task = ps.get_task(task_id)
@@ -1060,10 +1124,6 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
     if not target or not _Path(target).exists():
         raise HTTPException(status_code=400, detail=f"Target path not found: {target}")
 
-    opencode_exe = shutil.which("opencode") or shutil.which("opencode.CMD") or shutil.which("opencode.exe")
-    if not opencode_exe:
-        raise HTTPException(status_code=500, detail="opencode CLI not found in PATH")
-
     import socket
     def is_port_free(port: int) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -1080,7 +1140,9 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
             break
         actual_port += 1
     else:
-        raise HTTPException(status_code=500, detail="No free port available for opencode web")
+        raise HTTPException(status_code=500, detail="No free port available for Vibe Coding")
+
+    command, agent_label = _build_vibe_agent_command(task.coding_agent_type, actual_port)
 
     try:
         import os as _os
@@ -1090,7 +1152,7 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
         env.pop("OPENCODE_SERVER_USERNAME", None)
 
         proc = subprocess.Popen(
-            [opencode_exe, "serve", "--pure", "--port", str(actual_port), "--hostname", "127.0.0.1"],
+            command,
             cwd=target,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1106,10 +1168,17 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
             # Check if it's a Bun crash (known issue on Windows)
             if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
                 raise HTTPException(status_code=500, detail="opencode web 不支持当前 Windows 环境（Bun 运行时崩溃），请使用 opencode TUI 或桌面版")
-            raise HTTPException(status_code=500, detail=f"opencode web exited immediately: {stderr_out[:500]}")
+            raise HTTPException(status_code=500, detail=f"{agent_label} web exited immediately: {stderr_out[:500]}")
 
         _vibe_ports[task_id] = actual_port
-        return {"status": "ok", "port": actual_port, "url": f"http://127.0.0.1:{actual_port}", "pid": proc.pid}
+        return {
+            "status": "ok",
+            "port": actual_port,
+            "url": f"http://127.0.0.1:{actual_port}",
+            "pid": proc.pid,
+            "agent_type": task.coding_agent_type.value,
+            "agent_label": agent_label,
+        }
     except HTTPException:
         raise
     except Exception as e:

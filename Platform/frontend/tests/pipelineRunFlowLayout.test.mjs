@@ -85,6 +85,7 @@ test('renders migrate-validation rounds on the loop edge instead of its nodes', 
 
   assert.ok(flowSource.includes("n.id === 'validate'"))
   assert.ok(flowSource.includes('getNodeRound(n.id) || getNodeRound(n.loop_back_to)'))
+  assert.ok(flowSource.includes('round: 0'), 'shows 0/max before the migrate-validation loop starts')
   assert.ok(flowSource.includes('migrateValidateRound.round}/${migrateValidateRound.max_rounds}'))
   assert.ok(nodeSource.includes("!['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"))
 })

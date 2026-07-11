@@ -23,6 +23,7 @@ from services.hdc_service import HdcError, install_hap, list_targets, resolve_hd
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 from services.migrate_validate_loop import (
     MigrateValidateLoopService,
+    ValidationGapIssue,
     ValidationGapReportInvalid,
     ValidationGapReportMissing,
 )
@@ -343,15 +344,53 @@ class PipelineService:
             return []
         return nodes[failed_index:]
 
+    def _recover_one_round_ahead_validation_report(self, task: TaskExecution) -> bool:
+        validate_node = self._find_validate_node(task.pipeline.nodes)
+        if (
+            validate_node is None
+            or validate_node.status != NodeStatus.FAILED
+            or "validation_gap_report_invalid" not in (validate_node.error_message or "")
+        ):
+            return False
+        match = re.search(r"round-(\d+)/validation_gap_report\.json", validate_node.error_message or "")
+        if not match:
+            return False
+        expected_round = int(match.group(1))
+        artifact_root = self._task_kmp_artifact_root(task)
+        loop_service = MigrateValidateLoopService()
+        expected_root = loop_service.round_root(artifact_root, expected_round)
+        candidate_root = loop_service.round_root(artifact_root, expected_round + 1)
+        if (expected_root / "validation_gap_report.json").exists():
+            return False
+        try:
+            report = loop_service.load_gap_report(candidate_root)
+        except (ValidationGapReportMissing, ValidationGapReportInvalid):
+            return False
+        if report.verdict.strip().upper() != "PASSED" or report.blockingIssues:
+            return False
+        validation_report = candidate_root / "validation_report.json"
+        if not validation_report.is_file():
+            return False
+
+        normalized = report.model_copy(update={"round": expected_round})
+        loop_service.write_gap_report_artifacts(normalized, expected_root)
+        shutil.copy2(validation_report, expected_root / "validation_report.json")
+        validate_node.status = NodeStatus.COMPLETED
+        validate_node.error_message = None
+        validate_node.ended_at = datetime.now()
+        validate_node.display_round = max(0, expected_round - 1)
+        return True
+
     async def resume_from_failed(self, task_id: str):
         task = self._tasks.get(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
         if task.status == TaskStatus.RUNNING:
             raise ValueError("Task is already running")
-        if task.status != TaskStatus.FAILED:
-            raise ValueError("Only failed tasks can resume from a failed node")
+        if task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+            raise ValueError("Only failed or cancelled tasks can resume from an incomplete node")
 
+        self._recover_one_round_ahead_validation_report(task)
         resume_nodes = self._top_level_resume_nodes(task)
         if not resume_nodes:
             raise ValueError("No failed node to resume from")
@@ -387,6 +426,64 @@ class PipelineService:
                     })
 
         async_task = asyncio.create_task(self._run_pipeline_e2e(task_id, resume_nodes=resume_nodes))
+        self._running_async_tasks[task_id] = async_task
+
+    async def continue_functional_loop_from_report(
+        self, task_id: str, reports_dir: Path, test_execution_service,
+    ) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        reports_dir = reports_dir.resolve()
+        task_root = (Path(task.target_project_path) / "test_pipeline_outputs" / task_id).resolve()
+        if task_root not in reports_dir.parents:
+            raise ValueError("Historical report must belong to this task")
+        result = FunctionalTestLoopService().evaluate_execution(reports_dir, 0)
+        if result.status != "FUNCTIONAL_FAILURE":
+            raise ValueError(f"Historical report cannot enter remediation loop: {result.status}")
+        _, flat_nodes = self._build_skill_node_map(task.pipeline.nodes)
+        migrate_node = next((node for node in flat_nodes if node.id == "incremental-migrate"), None)
+        validate_node = self._find_validate_node(flat_nodes)
+        test_node = next((node for node in flat_nodes if node.id == "test-execution"), None)
+        if not migrate_node or not validate_node or not test_node:
+            raise ValueError("Functional remediation nodes are missing")
+
+        task.status = TaskStatus.RUNNING
+        task.ended_at = None
+        self._reset_node_for_resume(task_id, test_node)
+        passed_count = sum(
+            1 for case in result.cases if str(case.get("status") or "").upper() == "PASS"
+        )
+        unknown_count = len(result.cases) - passed_count - len(result.failed_case_ids)
+        historical_lines = [
+            f"[INFO] 使用历史测试报告继续功能修复循环: {reports_dir.name.replace('_', ' ')}",
+            f"[INFO] 已加载 {len(result.cases)} 条结果：{passed_count} PASS / "
+            f"{len(result.failed_case_ids)} FAIL / {unknown_count} UNKNOWN",
+            f"[INFO] 失败用例: {', '.join(result.failed_case_ids)}",
+            "[INFO] 历史测试结论：FAILED，进入功能修复循环",
+        ]
+        test_node.stdout_lines.extend(historical_lines)
+        self._stdout_buffers[task_id][test_node.id].extend(historical_lines)
+        await self._persist_task_async(task)
+        runner = AgentRunner(coding_agent_type=task.coding_agent_type)
+
+        async def run() -> None:
+            passed = await self._run_functional_test_remediation_loop(
+                task_id, task, test_execution_service, runner, migrate_node, validate_node,
+                max_rounds=3, prompt_override=task.custom_prompt,
+                initial_result=result.model_dump(),
+            )
+            if not passed:
+                return
+            report_node = next((node for node in flat_nodes if node.id == "report"), None)
+            if report_node and report_node.status != NodeStatus.COMPLETED:
+                await self._complete_node(task_id, task, report_node, NodeStatus.COMPLETED)
+            task.status = TaskStatus.COMPLETED
+            task.ended_at = datetime.now()
+            await self._persist_task_async(task)
+            await self._broadcast_ws(task_id, {"type": "task_completed", "task_id": task_id})
+
+        async_task = asyncio.create_task(run())
         self._running_async_tasks[task_id] = async_task
 
     # ------------------------------------------------------------------ #
@@ -868,16 +965,29 @@ class PipelineService:
 
         for attempt_num in range(1, max_rounds + 1):
             round_num = round_offset + attempt_num
+            round_root = loop_service.round_root(artifact_root, round_num)
+            round_contract = "\n".join([
+                "MIGRATE_VALIDATE_ROUND_CONTRACT_BEGIN",
+                f"Current artifact round: {round_num} (artifact round {round_num}).",
+                f"Current round directory: {round_root}",
+                f"Validation JSON MUST be written to: {round_root / 'validation_gap_report.json'}",
+                f"Validation Markdown MUST be written to: {round_root / 'validation_gap_report.md'}",
+                f"Validation evidence MUST be written to: {round_root / 'validation_report.json'}",
+                "Use this exact round directory even when migration_fix_request.json or migration_fix_report.json already exists there.",
+                "You must not increment the artifact round or write validation outputs to the next round directory.",
+                "MIGRATE_VALIDATE_ROUND_CONTRACT_END",
+            ])
+            loop_prompt = f"{prompt_override or ''}\n\n{round_contract}".strip()
             for node in loop_nodes:
                 self._reset_node_for_resume(task_id, node)
                 node.current_round = round_num
-                node.display_round = attempt_num
+                node.display_round = attempt_num - 1
                 node.max_rounds = max_rounds
 
             await self._broadcast_ws(task_id, {
                 "type": "migrate_validate_round_changed",
                 "task_id": task_id,
-                "round": attempt_num,
+                "round": attempt_num - 1,
                 "artifact_round": round_num,
                 "max_rounds": max_rounds,
                 "node_ids": [node.id for node in loop_nodes],
@@ -895,19 +1005,18 @@ class PipelineService:
             active_nodes: List[PipelineNode] = []
             await self._run_single_e2e_node(
                 task_id, task, runner, migrate_node,
-                skill_to_node, prompt_override, active_nodes,
+                skill_to_node, loop_prompt, active_nodes,
             )
             if task.status != TaskStatus.RUNNING:
                 return False
             await self._run_single_e2e_node(
                 task_id, task, runner, validate_node,
-                skill_to_node, prompt_override, active_nodes,
+                skill_to_node, loop_prompt, active_nodes,
             )
 
             if task.status == TaskStatus.CANCELLED:
                 return False
 
-            round_root = loop_service.round_root(artifact_root, round_num)
             try:
                 report = loop_service.load_gap_report(round_root)
             except (ValidationGapReportMissing, ValidationGapReportInvalid) as exc:
@@ -921,6 +1030,31 @@ class PipelineService:
                 return False
 
             report = loop_service.with_deterministic_blockers(task, artifact_root, report)
+            if (Path(task.target_project_path).expanduser() / "harmonyApp").is_dir():
+                await self.write_node_stdout(
+                    task_id,
+                    validate_node.id,
+                    "[migrate-validate-loop] Running HarmonyOS compile/HAP packaging gate",
+                )
+                generated, generation_detail = await self._generate_harmony_hap_package(
+                    task_id, task, validate_node
+                )
+                if not generated:
+                    packaging_issue = ValidationGapIssue(
+                        id=f"hap-packaging-round-{round_num}",
+                        type="hap_packaging_failure",
+                        severity="blocker",
+                        contractRef="HarmonyOS current HAP gate",
+                        evidence=generation_detail,
+                        expected="OHOS compilation succeeds and produces a current HAP",
+                        actual="HarmonyOS compilation or HAP packaging failed",
+                        suggestedFixScope=["OHOS compile errors reported by hap-packaging.log"],
+                        rerunRequired=["incremental-migrate", "validate", "hap-packaging"],
+                    )
+                    report = report.model_copy(update={
+                        "verdict": "NEEDS_MIGRATION_FIX",
+                        "blockingIssues": [*report.blockingIssues, packaging_issue],
+                    })
             loop_service.write_gap_report_artifacts(report, round_root)
             decision = loop_service.decide(report, attempt_num, max_rounds)
             await self.write_node_stdout(
@@ -969,11 +1103,17 @@ class PipelineService:
         validate_node: PipelineNode,
         max_rounds: int = 3,
         prompt_override: Optional[str] = None,
+        initial_result: Optional[dict] = None,
     ) -> bool:
         loop_service = FunctionalTestLoopService()
         artifact_root = self._task_kmp_artifact_root(task)
         selected_ids: Optional[List[str]] = None
         remediation_round = 0
+        pending_result = (
+            FunctionalExecutionResult.model_validate(initial_result)
+            if initial_result is not None
+            else None
+        )
 
         async def publish_round(test_node: Optional[PipelineNode]) -> None:
             if not test_node or remediation_round <= 0:
@@ -995,27 +1135,31 @@ class PipelineService:
 
         while True:
             test_node = next((node for node in task.pipeline.nodes if node.id == "test-execution"), None)
-            if test_node:
-                self._reset_node_for_resume(task_id, test_node)
-                test_node.max_rounds = max_rounds
-                await publish_round(test_node)
-            await test_execution_service.start_execution(
-                task_id=task_id,
-                android_path=task.target_project_path,
-                selected_ids=selected_ids,
-                model_override=None,
-                broadcast_ws=self._broadcast_ws,
-                pipeline_service=self,
-            )
-            completion_event = test_execution_service.get_completion_event(task_id)
-            if completion_event:
-                await completion_event.wait()
-            raw_result = test_execution_service.get_functional_result(task_id)
-            if not raw_result:
-                return await self._fail_functional_test_loop(
-                    task_id, task, test_node, "functional test result is missing"
+            if pending_result is not None:
+                result = pending_result
+                pending_result = None
+            else:
+                if test_node:
+                    self._reset_node_for_resume(task_id, test_node)
+                    test_node.max_rounds = max_rounds
+                    await publish_round(test_node)
+                await test_execution_service.start_execution(
+                    task_id=task_id,
+                    android_path=task.target_project_path,
+                    selected_ids=selected_ids,
+                    model_override=None,
+                    broadcast_ws=self._broadcast_ws,
+                    pipeline_service=self,
                 )
-            result = FunctionalExecutionResult.model_validate(raw_result)
+                completion_event = test_execution_service.get_completion_event(task_id)
+                if completion_event:
+                    await completion_event.wait()
+                raw_result = test_execution_service.get_functional_result(task_id)
+                if not raw_result:
+                    return await self._fail_functional_test_loop(
+                        task_id, task, test_node, "functional test result is missing"
+                    )
+                result = FunctionalExecutionResult.model_validate(raw_result)
 
             if result.status == "PASSED":
                 if selected_ids is None:
@@ -1959,6 +2103,11 @@ class PipelineService:
                 "HARMONYOS HAP PACKAGING GATE:",
             })
         selection = runner._feature_selection_block(full_prompt or "")
+        round_contract_match = re.search(
+            r"MIGRATE_VALIDATE_ROUND_CONTRACT_BEGIN.*?MIGRATE_VALIDATE_ROUND_CONTRACT_END",
+            full_prompt or "",
+            flags=re.DOTALL,
+        )
         boundary_lines = [
             "CURRENT NODE EXECUTION BOUNDARY",
             "----------------------------------------",
@@ -1977,6 +2126,8 @@ class PipelineService:
         parts = [generated, "\n".join(boundary_lines)]
         if selection:
             parts.append(selection)
+        if round_contract_match:
+            parts.append(round_contract_match.group(0))
         return "\n\n".join(parts)
 
     @staticmethod
@@ -2895,8 +3046,10 @@ class PipelineService:
                     if node.error_message:
                         return [f"[ERROR] {node.error_message}"]
                     status = node.status.value if hasattr(node.status, "value") else str(node.status)
-                    if status == "failed":
+                    if status == "failed" and node_id == "test-execution":
                         return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                    if status == "failed":
+                        return [f"[INFO] {node.name}未生成额外执行日志。"]
                     return []
                 if node.sub_nodes:
                     for sn in node.sub_nodes:
@@ -2906,8 +3059,10 @@ class PipelineService:
                             if sn.error_message:
                                 return [f"[ERROR] {sn.error_message}"]
                             status = sn.status.value if hasattr(sn.status, "value") else str(sn.status)
-                            if status == "failed":
+                            if status == "failed" and node_id == "test-execution":
                                 return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                            if status == "failed":
+                                return [f"[INFO] {sn.name}未生成额外执行日志。"]
                             return []
 
         return []

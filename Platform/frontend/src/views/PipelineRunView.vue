@@ -49,6 +49,7 @@ const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRou
 
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact' | 'vibe'>('log')
+const vibeCodingVisible = false
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const unreadLogCount = ref(0)
 const sidebarCollapsed = ref(false)
@@ -58,7 +59,7 @@ const SIDEBAR_MAX = 680
 const isResizingSidebar = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
-  if (liveStatus.value !== 'failed') return false
+  if (liveStatus.value !== 'failed' && liveStatus.value !== 'cancelled') return false
   const resumable = new Set(['failed', 'pending', 'in_progress'])
   return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status) || node.sub_nodes.some(subNode => resumable.has(subNode.status)))
 })
@@ -255,9 +256,18 @@ const activeSkillName = computed(() => activePipelineNode.value?.skill || '')
 const activeSubagentName = computed(() => activePipelineNode.value?.subagent_type || '')
 const activeResourceName = computed(() => activeSkillName.value || activeSubagentName.value || '')
 
+const codingAgentDisplayNames: Record<string, string> = {
+  'deveco-coder': 'deveco code',
+}
+
 const activeAgentItems = computed(() => {
   const items: { label: string; value: string }[] = []
-  if (task.value?.coding_agent_type) items.push({ label: 'Coding Agent', value: task.value.coding_agent_type })
+  if (task.value?.coding_agent_type) {
+    items.push({
+      label: 'Coding Agent',
+      value: codingAgentDisplayNames[task.value.coding_agent_type] || task.value.coding_agent_type,
+    })
+  }
   if (activePipelineNode.value?.subagent_type) items.push({ label: 'SubAgent', value: activePipelineNode.value.subagent_type })
   return items
 })
@@ -693,6 +703,11 @@ const vibeError = ref('')
 const vibeActualPort = ref(VIBE_PORT)
 const vibeWebUrl = computed(() => `http://127.0.0.1:${vibeActualPort.value}`)
 const vibeTargetPath = computed(() => task.value?.target_project_path || task.value?.android_project_path || '')
+const vibeAgentLabel = computed(() => ({
+  opencode: 'OpenCode',
+  jiuwenswarm: 'JiuwenSwarm',
+  'deveco-coder': 'DevEco Coder',
+}[task.value?.coding_agent_type || 'opencode']))
 
 function openVibeTab() {
   activeBottomTab.value = 'vibe'
@@ -1077,6 +1092,7 @@ watch(stdoutLines, () => {
               {{ t('pipelineRun.artifacts') }}
             </button>
             <button
+              v-if="vibeCodingVisible"
               class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2 flex items-center gap-1.5"
               :class="activeBottomTab === 'vibe'
                 ? 'text-[#00d2ff] border-[#00d2ff]'
@@ -1311,12 +1327,12 @@ watch(stdoutLines, () => {
         </div>
 
         <!-- Tab content: Vibe Coding (opencode web embedded) -->
-        <div v-show="activeBottomTab === 'vibe'" class="flex-1 flex flex-col overflow-hidden bg-[#1a1a2e]">
+        <div v-if="vibeCodingVisible" v-show="activeBottomTab === 'vibe'" class="flex-1 flex flex-col overflow-hidden bg-[#1a1a2e]">
           <!-- Vibe Coding toolbar -->
           <div class="flex items-center justify-between px-3 py-1.5 bg-[#1e1e2e] border-b border-white/5">
             <div class="flex items-center gap-2">
               <span class="text-white/60 text-[11px]">Agent:</span>
-              <span class="text-[#00d2ff] text-[11px] font-medium">{{ task.coding_agent || 'opencode' }}</span>
+              <span class="text-[#00d2ff] text-[11px] font-medium">{{ vibeAgentLabel }}</span>
               <span class="text-white/20 text-[11px]">|</span>
               <span class="text-white/60 text-[11px]">Target:</span>
               <span class="text-white/80 text-[11px] font-mono truncate max-w-[300px]">{{ vibeTargetPath }}</span>
@@ -1360,6 +1376,7 @@ watch(stdoutLines, () => {
                   重试
                 </button>
                 <a
+                  v-if="task.coding_agent_type === 'opencode'"
                   href="https://opencode.ai/docs/desktop"
                   target="_blank"
                   class="px-3 py-1.5 text-[11px] rounded bg-white/10 text-white/60 hover:bg-white/20 transition-colors"
