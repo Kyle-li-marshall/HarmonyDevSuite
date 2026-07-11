@@ -715,8 +715,8 @@ async def get_task_artifact(
     by any scenario (standalone or embedded in a larger pipeline) are
     always bound to the task.
 
-    When lang='en' and artifact_type='feature_tree', tries feature_tree_en.json first;
-    falls back to feature_tree.json.
+    When lang='en', tries English variants first for localized artifacts;
+    falls back to Chinese/default files.
     """
     import json
     import os
@@ -731,9 +731,11 @@ async def get_task_artifact(
         raise HTTPException(status_code=404, detail="Target project path not found")
 
     # Candidate file names for each artifact type
-    # When lang='en', prefer the English variant of feature_tree; fallback to Chinese
-    if artifact_type == "feature_tree" and lang == "en":
-        artifact_filenames = {"feature_tree": ["feature_tree_en.json", "feature_tree.json"]}
+    if lang == "en":
+        artifact_filenames = {
+            "feature_tree": ["feature_tree_en.json", "feature_tree.json"],
+            "test_intents": ["test_intents_en.json", "test_intents.json"],
+        }
     else:
         artifact_filenames = {
             "feature_tree": ["feature_tree.json"],
@@ -819,31 +821,39 @@ def _find_output_file(project_path: Path, task_id: str, filename: str) -> Option
     return None
 
 
-def _find_task_output_file(task: TaskExecution, filename: str) -> Optional[Path]:
+def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Optional[Path]:
+    filenames = [filename] if isinstance(filename, str) else filename
     if task.assets_output_path:
         output_root = Path(task.assets_output_path)
-        for subdir in ("testcase_design", "source_analysis"):
-            candidate = output_root / subdir / filename
+        for name in filenames:
+            for subdir in ("testcase_design", "source_analysis"):
+                candidate = output_root / subdir / name
+                if candidate.exists():
+                    return candidate
+            candidate = output_root / name
             if candidate.exists():
                 return candidate
-        candidate = output_root / filename
-        if candidate.exists():
-            return candidate
     for raw_path in (task.target_project_path, task.android_project_path):
         if not raw_path:
             continue
-        found = _find_output_file(Path(raw_path), task.id, filename)
-        if found:
-            return found
+        for name in filenames:
+            found = _find_output_file(Path(raw_path), task.id, name)
+            if found:
+                return found
     return None
 
 
 @router.get("/{task_id}/test-intents")
-async def get_test_intents(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+async def get_test_intents(
+    task_id: str,
+    lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    intents_path = _find_task_output_file(task, "test_intents.json")
+    filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
+    intents_path = _find_task_output_file(task, filenames)
     if not intents_path:
         raise HTTPException(status_code=404, detail="Test intents not found")
     from fastapi.responses import Response

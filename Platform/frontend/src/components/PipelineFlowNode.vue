@@ -10,7 +10,7 @@ import { Handle, Position } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
 import type { PipelineNode, NodeStatus } from '../types'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const props = defineProps<{
   data: {
@@ -73,9 +73,10 @@ function formatDuration(seconds: number | null): string {
 }
 
 function nodeName(node: PipelineNode | null | undefined): string {
-  if (node?.name) return node.name
   if (!node?.id) return ''
-  return t(`nodeData.${node.id}.name`)
+  const key = `nodeData.${node.id}.name`
+  if (te(key)) return t(key)
+  return node?.name || node.id
 }
 
 function getSubNodeKey(parentId: string, subNode: PipelineNode): string {

@@ -81,7 +81,8 @@ export const downloadSkill = (category: string, skillName: string) =>
   api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
 
 // Test execution APIs (driven by TestExecutionService / AutoTestAgent)
-export const getTestIntents = (taskId: string) => api.get(`/tasks/${taskId}/test-intents`)
+export const getTestIntents = (taskId: string, lang?: string) =>
+  api.get(`/tasks/${taskId}/test-intents`, { params: lang ? { lang } : {} })
 export const getExecutionIntents = (taskId: string, lang?: string) => api.get<IntentsSummary>(`/tasks/${taskId}/test-execution/intents`, { params: lang ? { lang } : {} })
 export interface TestExecutionModelOverride {
   name: string

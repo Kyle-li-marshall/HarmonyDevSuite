@@ -21,7 +21,7 @@ import type { PipelineNode, NodeStatus } from '../types'
 import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { fitView, setViewport } = useVueFlow()
 
 const props = defineProps<{
@@ -41,9 +41,10 @@ const emit = defineEmits<{
 /* ── Helpers ── */
 
 function nodeName(node: PipelineNode | null | undefined): string {
-  if (node?.name) return node.name
   if (!node?.id) return ''
-  return t(`nodeData.${node.id}.name`)
+  const key = `nodeData.${node.id}.name`
+  if (te(key)) return t(key)
+  return node?.name || node.id
 }
 
 function getStatus(node: PipelineNode): NodeStatus {
@@ -166,14 +167,14 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
   // Add loop-back edges — alternate top/bottom routing to avoid crossing
   const loopLabelFallback: Record<string, string> = {
-    'validate': '代码验证循环（Agent Loop）',
-    'report': '测试反馈循环（Agent Loop）',
+    'validate': t('pipeline.codeValidationLoop'),
+    'report': t('pipeline.testFeedbackLoop'),
   }
   let loopIdx = 0
   for (const n of props.nodes) {
     if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
-      const label = n.loop_label || loopLabelFallback[n.id] || 'retry'
+      const label = loopLabelFallback[n.id] || n.loop_label || 'retry'
       edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
       loopIdx++
     }

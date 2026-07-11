@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElSelect, ElOption, ElTag, ElButton } from 'element-plus'
 import { getDevices, createScreencastWsUrl, type DeviceInfo } from '../api'
 
+const { t } = useI18n()
 const devices = ref<DeviceInfo[]>([])
 const loading = ref(false)
 const selectedDevice = ref<string | null>(null)
@@ -37,7 +39,7 @@ async function fetchDevices(showLoading = true) {
     hdcDetail.value = res.data.hdc_detail || ''
     const selectedExists = !!selectedDevice.value && devices.value.some((device) => device.device_sn === selectedDevice.value)
     if (selectedDevice.value && !selectedExists) {
-      disconnectWs('设备已断开，请重新连接后点击重连')
+      disconnectWs(t('deviceScreencast.deviceDisconnected'))
     }
     if (devices.value.length > 0 && (!selectedDevice.value || !selectedExists)) {
       const first = devices.value[0]
@@ -178,7 +180,7 @@ function connectWs(deviceSn: string) {
           wsError.value = msg.message
           disconnectWs(msg.message)
         } else if (msg.type === 'device_disconnected') {
-          disconnectWs(msg.message || '设备已断开，请重新连接后点击重连')
+          disconnectWs(msg.message || t('deviceScreencast.deviceDisconnected'))
           fetchDevices(false)
         } else if (msg.type === 'status') {
           wsStatus.value = msg.message
@@ -188,14 +190,14 @@ function connectWs(deviceSn: string) {
   }
 
   ws.onerror = () => {
-    wsError.value = 'WebSocket 连接失败'
+    wsError.value = t('deviceScreencast.wsFailed')
     wsConnected.value = false
   }
 
   ws.onclose = () => {
     wsConnected.value = false
     if (wsDeviceSn === deviceSn && !wsError.value) {
-      wsStatus.value = hasFrame.value ? '连接已断开' : wsStatus.value
+      wsStatus.value = hasFrame.value ? t('deviceScreencast.disconnected') : wsStatus.value
     }
   }
 }
@@ -242,7 +244,7 @@ async function reconnect() {
     selectedDevice.value = target
     nextTick(() => connectWs(target))
   } else {
-    wsError.value = '未检测到设备'
+    wsError.value = t('deviceScreencast.noDevice')
   }
 }
 
@@ -277,28 +279,28 @@ onBeforeUnmount(() => {
     <div class="panel-header">
       <span class="panel-title">
         <span class="panel-icon">📱</span>
-        远程真机投屏
+        {{ t('deviceScreencast.title') }}
       </span>
     </div>
     <div class="panel-body">
       <div v-if="loading" class="panel-loading">
-        <span class="text-xs text-gray-500">正在检测设备...</span>
+        <span class="text-xs text-gray-500">{{ t('deviceScreencast.detecting') }}</span>
       </div>
       <div v-else-if="!hdcAvailable" class="panel-empty">
-        <p class="empty-text error">HDC 工具不可用</p>
-        <p class="empty-sub">{{ hdcDetail || '请确保已安装 HarmonyOS SDK' }}</p>
+        <p class="empty-text error">{{ t('deviceScreencast.hdcUnavailable') }}</p>
+        <p class="empty-sub">{{ hdcDetail || t('deviceScreencast.installSdkHint') }}</p>
       </div>
       <div v-else-if="devices.length === 0" class="panel-empty">
-        <p class="empty-text">未检测到设备</p>
-        <p class="empty-sub">请确保鸿蒙手机已连接</p>
-        <el-button size="small" class="reconnect-btn" @click="reconnect">检查设备</el-button>
+        <p class="empty-text">{{ t('deviceScreencast.noDevice') }}</p>
+        <p class="empty-sub">{{ t('deviceScreencast.connectPhoneHint') }}</p>
+        <el-button size="small" class="reconnect-btn" @click="reconnect">{{ t('deviceScreencast.checkDevice') }}</el-button>
       </div>
       <div v-else class="screencast-content">
         <div class="device-selector">
           <el-select
             :model-value="selectedDevice"
             @update:model-value="onDeviceChange"
-            placeholder="选择设备"
+            :placeholder="t('deviceScreencast.selectDevice')"
             size="small"
             class="device-select"
           >
@@ -309,13 +311,13 @@ onBeforeUnmount(() => {
               :value="device.device_sn"
             >
               <span style="float: left">{{ displayModel(device.model, device.device_sn) }}</span>
-              <span style="float: right; font-size: 11px; opacity: 0.6">{{ device.status === 'online' ? '在线' : '离线' }}</span>
+              <span style="float: right; font-size: 11px; opacity: 0.6">{{ device.status === 'online' ? t('common.online') : t('common.offline') }}</span>
             </el-option>
           </el-select>
           <el-tag v-if="selectedDevice" :type="wsConnected ? 'success' : 'danger'" size="small" effect="plain">
-            {{ wsConnected ? '已连接' : '未连接' }}
+            {{ wsConnected ? t('deviceScreencast.connected') : t('deviceScreencast.notConnected') }}
           </el-tag>
-          <el-button size="small" class="reconnect-btn" @click="reconnect">重连</el-button>
+          <el-button size="small" class="reconnect-btn" @click="reconnect">{{ t('deviceScreencast.reconnect') }}</el-button>
         </div>
 
         <div v-if="selectedDevice" class="screencast-viewport">
@@ -329,14 +331,14 @@ onBeforeUnmount(() => {
           />
           <div v-if="!hasFrame" class="screencast-placeholder">
             <div class="placeholder-content">
-              <span class="placeholder-text">{{ wsError || wsStatus || (wsConnected ? '初始化中...' : '正在连接...') }}</span>
-              <el-button v-if="wsError" size="small" class="placeholder-action" @click="reconnect">重连</el-button>
+              <span class="placeholder-text">{{ wsError || wsStatus || (wsConnected ? t('deviceScreencast.initializing') : t('deviceScreencast.connecting')) }}</span>
+              <el-button v-if="wsError" size="small" class="placeholder-action" @click="reconnect">{{ t('deviceScreencast.reconnect') }}</el-button>
             </div>
           </div>
           <div v-if="hasFrame && displayFps > 0" class="fps-badge">{{ displayFps }} FPS</div>
         </div>
         <div v-else class="screencast-idle">
-          <span class="idle-text">请选择设备开始投屏</span>
+          <span class="idle-text">{{ t('deviceScreencast.selectToStart') }}</span>
         </div>
       </div>
     </div>
