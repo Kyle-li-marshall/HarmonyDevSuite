@@ -32,6 +32,18 @@ class ValidationGapIssue(BaseModel):
     suggestedFixScope: list[str] = Field(default_factory=list)
     rerunRequired: list[str] = Field(default_factory=list)
 
+    @field_validator("suggestedFixScope", "rerunRequired", mode="before")
+    @classmethod
+    def normalize_string_list(cls, value: Any) -> list[str]:
+        if value is None or isinstance(value, bool):
+            return []
+        if isinstance(value, str):
+            stripped = value.strip()
+            return [stripped] if stripped else []
+        if isinstance(value, list):
+            return [str(item) for item in value if item is not None and not isinstance(item, bool)]
+        return [str(value)]
+
 
 class ValidationGapReport(BaseModel):
     model_config = ConfigDict(extra="allow")

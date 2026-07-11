@@ -105,9 +105,14 @@ class AutoTestBackend:
                         reason = match.group(0)
                     return 'FAIL', reason or 'HTML报告显示失败'
 
-        # 方法2：检查日志文件中的任务结果
-        log_file = os.path.join(report_dir, 'agent.log')
-        if os.path.exists(log_file):
+        # 方法2：检查日志文件中的任务结果。AutoTest 会在报告子目录中再创建一层 agent.log。
+        log_files = []
+        for root, dirs, files in os.walk(report_dir):
+            for f in files:
+                if f == 'agent.log':
+                    log_files.append(os.path.join(root, f))
+
+        for log_file in sorted(log_files, key=lambda p: os.path.getsize(p) if os.path.exists(p) else 0, reverse=True):
             with open(log_file, 'r', encoding=UTF_8) as f:
                 content = f.read()
                 match = re.search(r"任务结果\s*[:：]\s*(不?通过)", content)
@@ -119,6 +124,32 @@ class AutoTestBackend:
                         if reason_match:
                             reason = reason_match.group(0)
                     return status, reason
+                error_match = re.search(r"Error:\s*(.{1,500})", content, re.DOTALL)
+                if error_match:
+                    return 'FAIL', error_match.group(1).strip()
+
+        # 方法3：检查 JSON 报告中的 task_end 事件。
+        for root, dirs, files in os.walk(report_dir):
+            for f in files:
+                if not f.endswith('.json') or f.startswith('step_') or f.startswith('layout'):
+                    continue
+                filepath = os.path.join(root, f)
+                try:
+                    with open(filepath, 'r', encoding=UTF_8) as file:
+                        data = json.load(file)
+                    events = data.get('events', [])
+                    for event in events:
+                        if event.get('event_type') != 'task_end':
+                            continue
+                        content = str(event.get('content', ''))
+                        match = re.search(r"任务结果\s*[:：]\s*(不?通过)", content)
+                        if match:
+                            status = 'PASS' if match.group(1) == "通过" else 'FAIL'
+                            return status, content[:500]
+                        if 'Error:' in content:
+                            return 'FAIL', content.split('Error:', 1)[1].strip()[:500]
+                except Exception:
+                    continue
 
         return 'UNKNOWN', '无法确定执行状态'
 
@@ -476,6 +507,14 @@ def execute_batch(task_dir: str, testcases: str, category: str,
 
             # 检查执行状态
             status, reason = backend.check_result(report_dir)
+            if status == 'UNKNOWN':
+                if return_code != 0:
+                    status = 'FAIL'
+                    reason = f'AutoTest进程异常退出（return_code={return_code}），请查看agent.log'
+                else:
+                    log_file = os.path.join(report_dir, 'agent.log')
+                    if os.path.exists(log_file) and os.path.getsize(log_file) == 0:
+                        reason = 'AutoTest未生成任何执行日志或报告，可能在入口阶段提前退出'
             if status == 'PASS':
                 pass_count += 1
             elif status == 'FAIL':
@@ -562,7 +601,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         # 打印结果
         status_icon = '✓' if status == 'PASS' else '✗' if status == 'FAIL' else '?'
         print(f"结果: {status_icon} {status} | 耗时: {duration:.2f}秒")
-        if reason and status == 'FAIL':
+        if reason and status != 'PASS':
             print(f"原因: {reason[:100]}")
         print(f"报告: {report_dir}")
         print("-" * 60)

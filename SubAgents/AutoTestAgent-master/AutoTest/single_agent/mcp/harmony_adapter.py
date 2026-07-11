@@ -181,6 +181,12 @@ class HarmonyMCPAdapter(MCPDeviceAdapter):
         env["HYPIUM_MCP_HOST"] = "127.0.0.1"
         env["HYPIUM_MCP_PORT"] = str(self.MCP_SERVICE_PORT)
         env["HYPIUM_MCP_EXCLUDE_TOOLS"] = "finish"
+
+        import importlib.util
+        if importlib.util.find_spec("hypium_mcp") is None:
+            raise RuntimeError(
+                "hypium_mcp未安装。该包不在公开PyPI中，请按HarmonyOS Hypium MCP文档手动安装到当前AutoTest Python环境"
+            )
         
         # 确保工作目录为项目根目录（避免dashboard后端cwd不一致导致日志/输出路径偏移）
         project_root = str(find_project_root())

@@ -9,6 +9,8 @@
 """
 
 import importlib
+import os
+import shutil
 import subprocess
 from typing import Dict, Optional, Type
 
@@ -20,6 +22,13 @@ from .base_adapter import MCPDeviceAdapter
 
 
 _registered_adapters: Dict[str, Type[MCPDeviceAdapter]] = {}
+
+
+def _resolve_command(name: str, env_var: str) -> Optional[str]:
+    configured = os.environ.get(env_var)
+    if configured and os.path.exists(configured):
+        return configured
+    return shutil.which(name)
 
 
 def register_adapter(name: str, adapter_class: Type[MCPDeviceAdapter]) -> None:
@@ -221,17 +230,22 @@ def try_hdc_detect(
         "harmony"或None
     """
     try:
+        hdc_cmd = _resolve_command("hdc", "HDC_PATH")
+        if not hdc_cmd:
+            logger.debug(f"[HDC] hdc命令不存在")
+            return None
+
         # 如果指定ip:port，先连接TCP设备
         if ip and port:
             subprocess.run(
-                ["hdc", "tconn", f"{ip}:{port}"],
+                [hdc_cmd, "tconn", f"{ip}:{port}"],
                 capture_output=True,
                 timeout=5
             )
         
         # 检测设备列表
         list_result = subprocess.run(
-            ["hdc", "list", "targets"],
+            [hdc_cmd, "list", "targets"],
             capture_output=True,
             timeout=5,
             text=True
@@ -281,10 +295,15 @@ def try_adb_detect(
         "android"或None
     """
     try:
+        adb_cmd = _resolve_command("adb", "ADB_PATH")
+        if not adb_cmd:
+            logger.debug(f"[ADB] adb命令不存在")
+            return None
+
         # 如果指定ip:port，先连接TCP设备
         if ip and port:
             subprocess.run(
-                ["adb", "connect", f"{ip}:{port}"],
+                [adb_cmd, "connect", f"{ip}:{port}"],
                 capture_output=True,
                 timeout=5
             )
@@ -293,7 +312,7 @@ def try_adb_detect(
         if device_sn:
             # 指定了device_sn，验证设备是否连接
             result = subprocess.run(
-                ["adb", "-s", device_sn, "shell", "getprop", "ro.build.version.release"],
+                [adb_cmd, "-s", device_sn, "shell", "getprop", "ro.build.version.release"],
                 capture_output=True,
                 timeout=5
             )
@@ -307,7 +326,7 @@ def try_adb_detect(
         else:
             # 未指定device_sn → 检测第一个可用设备
             list_result = subprocess.run(
-                ["adb", "devices"],
+                [adb_cmd, "devices"],
                 capture_output=True,
                 timeout=5,
                 text=True

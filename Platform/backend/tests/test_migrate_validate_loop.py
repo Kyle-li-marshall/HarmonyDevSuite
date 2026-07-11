@@ -109,6 +109,31 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             report.scope,
         )
 
+    def test_loads_agent_gap_report_with_scalar_issue_array_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "PASSED",
+                    "blockingIssues": [
+                        {
+                            "id": "BLK-001",
+                            "type": "environment",
+                            "severity": "medium",
+                            "suggestedFixScope": "Reconfigure signing config.",
+                            "rerunRequired": False,
+                        }
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+
+        self.assertEqual(["Reconfigure signing config."], report.blockingIssues[0].suggestedFixScope)
+        self.assertEqual([], report.blockingIssues[0].rerunRequired)
+
     def test_write_gap_report_artifacts_writes_json_for_ai_and_markdown_for_humans(self):
         with tempfile.TemporaryDirectory() as tmp:
             round_root = Path(tmp)
