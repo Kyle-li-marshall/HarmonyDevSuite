@@ -58,6 +58,20 @@ class FunctionalTestLoopServiceTests(unittest.TestCase):
             result = FunctionalTestLoopService().evaluate_execution(reports, 0)
         self.assertEqual("INCOMPLETE", result.status)
 
+    def test_failed_case_triggers_fix_when_another_case_is_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = self._write_results(
+                Path(tmp),
+                [
+                    {"uuid": "INT001", "status": "FAIL", "reason": "页面错误"},
+                    {"uuid": "INT002", "status": "UNKNOWN", "reason": "无法确定执行状态"},
+                ],
+            )
+            result = FunctionalTestLoopService().evaluate_execution(reports, 0)
+
+        self.assertEqual("FUNCTIONAL_FAILURE", result.status)
+        self.assertEqual(["INT001"], result.failed_case_ids)
+
     def test_round_artifacts_keep_failed_cases_in_impact_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

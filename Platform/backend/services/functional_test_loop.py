@@ -57,6 +57,19 @@ class FunctionalTestLoopService:
             case for case in cases
             if str(case.get("status") or "").upper() not in {"PASS", "FAIL"}
         ]
+        if failed:
+            return FunctionalExecutionResult(
+                status="FUNCTIONAL_FAILURE",
+                failed_case_ids=list(dict.fromkeys(failed)),
+                cases=cases,
+                reason=(
+                    f"{len(failed)} case(s) failed; "
+                    f"{len(incomplete)} unknown case(s) deferred"
+                    if incomplete
+                    else f"{len(failed)} case(s) failed"
+                ),
+                reports_dir=str(reports_dir),
+            )
         if incomplete:
             return FunctionalExecutionResult(
                 status="INCOMPLETE",
@@ -66,8 +79,7 @@ class FunctionalTestLoopService:
                 reports_dir=str(reports_dir),
             )
         return FunctionalExecutionResult(
-            status="FUNCTIONAL_FAILURE" if failed else "PASSED",
-            failed_case_ids=list(dict.fromkeys(failed)),
+            status="PASSED",
             cases=cases,
             reports_dir=str(reports_dir),
         )

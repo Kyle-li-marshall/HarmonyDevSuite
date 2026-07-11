@@ -61,8 +61,13 @@ class HarmonyHapGateTests(unittest.TestCase):
 
     def test_hap_gate_installs_existing_current_hap(self):
         installed = []
+        generated = []
 
         class InstallingPipelineService(PipelineService):
+            async def _generate_harmony_hap_package(self, task_id, task, validate_node):
+                generated.append(task_id)
+                return True, "republished"
+
             async def _install_current_harmony_hap(self, task_id, task, validate_node):
                 installed.extend(self._current_harmony_haps(Path(task.target_project_path), task.started_at.timestamp()))
                 return True, "installed"
@@ -83,6 +88,7 @@ class HarmonyHapGateTests(unittest.TestCase):
             result = asyncio.run(service._enforce_harmony_hap_packaging_gate(task.id, task))
 
         self.assertTrue(result)
+        self.assertEqual([task.id], generated)
         self.assertEqual([hap], installed)
 
     def test_incremental_kmp_validate_requires_current_hap_when_harmony_app_exists(self):
@@ -229,6 +235,9 @@ class HarmonyHapGateTests(unittest.TestCase):
 
     def test_hap_gate_fails_task_when_installation_fails(self):
         class FailingInstallPipelineService(PipelineService):
+            async def _generate_harmony_hap_package(self, task_id, task, validate_node):
+                return True, "republished"
+
             async def _install_current_harmony_hap(self, task_id, task, validate_node):
                 return False, "no online HarmonyOS device is connected"
 

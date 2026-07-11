@@ -2429,18 +2429,25 @@ class PipelineService:
         ):
             return True
 
-        failure = self._harmony_hap_packaging_gate_failure(task)
         validate_node = self._find_validate_node(task.pipeline.nodes)
-        if failure and validate_node:
+        failure = None
+        if validate_node:
             if validate_node.started_at is None:
                 validate_node.started_at = datetime.now()
-            await self.write_node_stdout(task_id, validate_node.id, "[hap-gate] No current HAP found; attempting HarmonyOS packaging generation")
+            await self.write_node_stdout(
+                task_id,
+                validate_node.id,
+                "[hap-gate] Republishing current KMP binaries and generating a fresh HarmonyOS HAP",
+            )
             generated, generation_detail = await self._generate_harmony_hap_package(task_id, task, validate_node)
             if generated and not self._harmony_hap_packaging_gate_failure(task):
                 await self.write_node_stdout(task_id, validate_node.id, f"[hap-gate] Generated current HAP: {generation_detail}")
-                failure = None
             else:
-                failure = f"{failure} Packaging generation attempted but did not produce a current HAP. {generation_detail}"
+                freshness_failure = self._harmony_hap_packaging_gate_failure(task)
+                failure = (
+                    "HarmonyOS HAP packaging gate failed: platform-controlled republish/package "
+                    f"did not produce a current HAP. {freshness_failure or ''} {generation_detail}"
+                ).strip()
 
         if not failure and validate_node:
             await self.write_node_stdout(task_id, validate_node.id, "[hap-gate] Installing current HAP on connected device")

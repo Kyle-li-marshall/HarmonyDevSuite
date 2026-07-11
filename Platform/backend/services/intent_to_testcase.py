@@ -117,8 +117,8 @@ def _build_testcase(
         steps = "，".join(str(step) for step in steps)
     open_app_step = (
         f"目标应用已由系统预启动，鸿蒙Bundle Name为{app_package}，默认Ability为{ability_name}；"
-        "不要使用Android包名查询或启动应用；若目标应用未启动，不要调用start_app，"
-        "请在桌面寻找KMP Harmony应用图标启动"
+        "不要使用Android包名查询或启动应用；"
+        "未启动目标应用的情况下不要调用start_app进行启动应用，在桌面寻找KMP Harmony名称启动应用"
     )
     steps = f"{open_app_step}，{steps}" if steps else open_app_step
     expected_results = intent.get("expected_results") or intent.get("expectedResults")

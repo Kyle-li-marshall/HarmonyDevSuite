@@ -881,11 +881,11 @@ watch(stdoutLines, () => {
         </span>
         <span v-else class="text-[11px] text-[var(--text-muted)] flex-shrink-0">{{ t('common.offline') }}</span>
       </div>
-      <div class="header-right flex items-center gap-2 min-w-0 overflow-x-auto">
-        <el-button size="small" text @click="refreshTask" :title="t('common.refresh')">
+      <div class="header-right min-w-0 overflow-x-auto">
+        <el-button class="header-refresh-button" size="small" text @click="refreshTask" :title="t('common.refresh')">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </el-button>
-        <div v-if="hasScenarioTestControls" class="header-view-actions flex items-center flex-shrink-0">
+        <div v-if="hasScenarioTestControls" class="header-view-actions flex-shrink-0">
           <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
           <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
           <el-button
@@ -897,6 +897,7 @@ watch(stdoutLines, () => {
             {{ t('testExecution.title') }}
           </el-button>
         </div>
+        <!-- Primary state-driven actions -->
         <el-button
           v-if="canResumeFromFailed"
           size="small"
@@ -906,7 +907,9 @@ watch(stdoutLines, () => {
         >
           {{ t('pipelineRun.fromFailedResume') }}
         </el-button>
-        <el-button v-if="liveStatus === 'running' || liveStatus === 'created'" size="small" type="danger" @click="handleCancel">{{ t('common.cancel') }}</el-button>
+        <div v-if="liveStatus === 'running' || liveStatus === 'created'" class="header-danger-zone">
+          <el-button size="small" type="danger" plain @click="handleCancel">{{ t('common.cancel') }}</el-button>
+        </div>
       </div>
     </header>
 
@@ -1464,15 +1467,46 @@ watch(stdoutLines, () => {
   opacity: 0;
 }
 
-.header-right { scrollbar-width: none; }
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  scrollbar-width: none;
+}
 .header-right::-webkit-scrollbar { display: none; }
+.header-right :deep(.el-button + .el-button) { margin-left: 0; }
+.header-refresh-button {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+}
 .header-view-actions {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  padding: 3px;
   white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: #f7f8fa;
 }
 .header-view-actions :deep(.el-button) {
-  min-width: 76px;
-  margin-left: 0;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 7px;
+}
+.header-danger-zone {
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+.header-danger-zone :deep(.el-button) {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
 }
 
 /* ===== Tab badges ===== */
