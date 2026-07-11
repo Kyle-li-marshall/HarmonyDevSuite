@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import sys
+import traceback
 
 from AutoTest.config import config_manager
 from AutoTest.logger import configure_logger, logger
@@ -41,15 +42,17 @@ async def main():
     if config.agent_mode == "single":
         if not config.unified_base_url or not config.unified_model_name:
             logger.error("Error: Unified model not configured for single mode. Please check config.yaml.")
-            return
+            return 1
         from AutoTest.single_agent.agent import single_agent_chat
         await single_agent_chat(args, config)
     else:
         if not config.decision_base_url or not config.decision_model_name:
             logger.error("Error: Decision model not configured for layered mode. Please check config.yaml.")
-            return
+            return 1
         from AutoTest.layered_agent_cli.decision import decision_chat
         await decision_chat(args, config)
+
+    return 0
 
 
 if __name__ == "__main__":
@@ -58,7 +61,14 @@ if __name__ == "__main__":
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    exit_code = 0
     try:
-        loop.run_until_complete(main())
+        exit_code = loop.run_until_complete(main())
+    except Exception:
+        logger.exception("AutoTest execution failed")
+        traceback.print_exc()
+        exit_code = 1
     finally:
-        os._exit(0)
+        logging.shutdown()
+        loop.close()
+        os._exit(exit_code)
