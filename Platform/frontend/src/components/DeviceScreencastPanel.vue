@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
 .panel-header {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 6px 10px;
   user-select: none;
   background: var(--bg-page, #f9fafb);
   border-bottom: 1px solid var(--border-subtle, #e5e7eb);
@@ -379,10 +379,10 @@ onBeforeUnmount(() => {
 }
 
 .panel-body {
-  padding: 10px 12px;
+  padding: 6px 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
 .screencast-content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-height: 0;
   flex: 1;
 }
@@ -433,7 +433,7 @@ onBeforeUnmount(() => {
 .device-selector {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .device-select {
@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
 .screencast-viewport {
   position: relative;
   background: #1e1e2e;
-  border-radius: 6px;
+  border-radius: 5px;
   overflow: hidden;
   min-height: 180px;
   flex: 1;

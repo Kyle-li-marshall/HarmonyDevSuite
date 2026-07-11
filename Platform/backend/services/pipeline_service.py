@@ -1013,9 +1013,20 @@ class PipelineService:
             )
 
             fix_request = round_root / "functional_fix_request.json"
+            failure_analyzer_skill = (
+                Path(task.target_project_path)
+                / ".opencode"
+                / "skills"
+                / "functional-test-failure-analyzer"
+                / "SKILL.md"
+            )
             functional_prompt = (
                 f"{prompt_override or ''}\n\nFUNCTIONAL FIX MODE\n"
-                f"Read {fix_request} before editing. Fix only listed product_defect items. "
+                f"Before editing, read and follow {failure_analyzer_skill}. "
+                f"Analyze the failed-case evidence referenced by {fix_request}, then write "
+                f"{round_root / 'functional_failure_analysis.json'} and "
+                f"{round_root / 'functional_failure_analysis.md'}. "
+                "Fix only cases classified PRODUCT_DEFECT in that analysis. "
                 "Do not edit test reports or expand scope. Write functional_fix_report.json."
             ).strip()
             for node in (migrate_node, validate_node):
@@ -1592,10 +1603,11 @@ class PipelineService:
             if task.status == TaskStatus.CANCELLED:
                 break
 
-            if enforce_analysis_boundary and (
-                "tool=bash" in line or '"tool":"bash"' in line
-            ):
-                command_violation = boundary_service.forbidden_analysis_command(line)
+            bash_command = boundary_service.extract_bash_command(line)
+            if bash_command:
+                command_violation = boundary_service.forbidden_command_for_node(
+                    node.id, bash_command
+                )
                 if command_violation:
                     await self._kill_all_processes(task_id)
                     break
@@ -1730,15 +1742,20 @@ class PipelineService:
                 await self._broadcast_process_update(task_id, proc_info)
                 del self._running_processes[key]
 
-        if enforce_analysis_boundary:
+        if enforce_analysis_boundary or command_violation:
             changed_files = boundary_service.changed_files(
                 source_snapshot or {},
                 boundary_service.snapshot_target_sources(Path(task.target_project_path)),
-            )
+            ) if enforce_analysis_boundary else []
             if command_violation or changed_files:
                 details = []
                 if command_violation:
-                    details.append(f"analysis_phase_command_violation: {command_violation}")
+                    violation_prefix = (
+                        "analysis_phase_command_violation"
+                        if enforce_analysis_boundary
+                        else "agent_command_violation"
+                    )
+                    details.append(f"{violation_prefix}: {command_violation}")
                 if changed_files:
                     details.append("analysis_phase_source_mutation: " + ", ".join(changed_files[:50]))
                 error = "; ".join(details)

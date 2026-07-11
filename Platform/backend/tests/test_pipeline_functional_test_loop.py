@@ -88,6 +88,8 @@ class PipelineFunctionalTestLoopTests(unittest.TestCase):
         self.assertEqual([None, ["INT001"], None], tests.selected_ids_calls)
         self.assertEqual(1, len(service.small_loop_prompts))
         self.assertIn("functional_fix_request.json", service.small_loop_prompts[0])
+        self.assertIn("functional-test-failure-analyzer/SKILL.md", service.small_loop_prompts[0])
+        self.assertIn("functional_failure_analysis.json", service.small_loop_prompts[0])
 
 
 if __name__ == "__main__":

@@ -331,10 +331,10 @@ export default {
   nodeData: {
     'analyze': { name: 'Requirement Analysis', description: '7-agent parallel analysis of Android project' },
     'migrate': { name: 'Solution Design & Migration', description: '10-agent pipeline migration implementation' },
-    'validate': { name: 'Test Execution & Validation', description: '9-agent validation pipeline' },
+    'validate': { name: 'Code Validation', description: 'Run code checks, builds, and migration result audits' },
     'test-design': { name: 'Test Case Generation', description: 'Generate test_intents.json from migration scope and source analysis results' },
     'test-execution': { name: 'Automated Test Execution', description: 'Execute generated test intents on device and produce test report' },
-    'report': { name: 'Report & Auto-Fix', description: 'Generate migration report and fix remaining issues' },
+    'report': { name: 'Report Generation', description: 'Summarize migration, validation, and functional test results' },
     'benchmark-prepare': { name: 'Bench Environment Setup', description: 'Read benchmark contract, auto-clone Android source repo and extract BiFrostEco KMP target template' },
     'benchmark-artifact-normalize': { name: 'Bench Evidence Archival', description: 'Normalize migration/validation results into .a2c/kmp-migration evidence tree and generate code-level UI parity' },
     'benchmark-score': { name: 'Benchmark Scoring', description: 'Read benchmark contract, migration artifacts and build evidence, generate evaluation-report.json and evaluation-summary.md' },

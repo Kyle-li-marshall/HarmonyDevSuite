@@ -51,9 +51,9 @@ const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
 const expandedArtifactGroups = ref<Set<string>>(new Set())
 const unreadLogCount = ref(0)
 const sidebarCollapsed = ref(false)
-const sidebarWidth = ref(340)
-const SIDEBAR_MIN = 240
-const SIDEBAR_MAX = 520
+const sidebarWidth = ref(420)
+const SIDEBAR_MIN = 300
+const SIDEBAR_MAX = 680
 const isResizingSidebar = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
@@ -145,10 +145,10 @@ const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'inte
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
-  if (nodes.some(node => node.loop_back_to)) return 'clamp(360px, 38vh, 460px)'
-  if (nodes.length <= 2) return 'clamp(180px, 22vh, 240px)'
-  if (nodes.some(node => node.depends_on?.length)) return 'clamp(300px, 34vh, 380px)'
-  return 'clamp(220px, 28vh, 300px)'
+  if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
+  if (nodes.length <= 2) return 'clamp(160px, 18vh, 210px)'
+  if (nodes.some(node => node.depends_on?.length)) return 'clamp(230px, 25vh, 300px)'
+  return 'clamp(190px, 22vh, 250px)'
 })
 const artifactFileTitle = computed(() => {
   if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')

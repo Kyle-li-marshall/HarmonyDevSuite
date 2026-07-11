@@ -170,7 +170,10 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             root = Path(tmp)
             runner = MutatingRunner(
                 root / "target",
-                command_line='tool execution starting service=tool tool=bash argsPreview="./gradlew assembleDebug"',
+                command_line=(
+                    '[tool_use] {"type":"tool_use","part":{"type":"tool","tool":"bash",'
+                    '"state":{"input":{"command":"./gradlew assembleDebug"},"output":""}}}'
+                ),
             )
             task, node, _ = self._run_diff(root, runner)
         self.assertEqual(NodeStatus.FAILED, node.status)

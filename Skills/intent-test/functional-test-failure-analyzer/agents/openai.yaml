@@ -1,0 +1,4 @@
+interface:
+  display_name: "功能测试失败分析"
+  short_description: "Analyze UI test evidence for precise remediation context"
+  default_prompt: "Use $functional-test-failure-analyzer to analyze failed UI test artifacts before proposing code repairs."

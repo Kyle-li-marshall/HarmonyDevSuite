@@ -139,7 +139,13 @@ watch(() => pagedLines.value.length, scrollToBottom)
 watch(() => props.nodeId, () => {
   currentPage.value = 1
   userNavigated.value = false
-  if (usePagination.value) fetchPage()
+  if (usePagination.value) {
+    fetchPage().then(() => {
+      if (props.isLive && props.autoScroll && totalPages.value > 1) {
+        currentPage.value = totalPages.value
+      }
+    })
+  }
 })
 
 // Re-fetch when pagination mode toggles (e.g., task completes while viewing)
@@ -175,6 +181,21 @@ watch(() => props.isLive, (live) => {
     stopLiveRefresh()
     // Final refresh when task stops
     fetchPage()
+  }
+})
+
+watch(() => props.autoScroll, (enabled) => {
+  if (!enabled) return
+  userNavigated.value = false
+  if (usePagination.value && props.isLive) {
+    if (currentPage.value !== totalPages.value) {
+      currentPage.value = totalPages.value
+    } else {
+      refreshCurrentPage()
+      scrollToBottom()
+    }
+  } else {
+    scrollToBottom()
   }
 })
 
@@ -217,8 +238,21 @@ function getLinePrefix(line: string): string {
 
 function goFirstPage() { if (currentPage.value > 1) { userNavigated.value = true; currentPage.value = 1 } }
 function goPrevPage() { if (currentPage.value > 1) { userNavigated.value = true; currentPage.value-- } }
-function goNextPage() { if (currentPage.value < totalPages.value) { userNavigated.value = true; currentPage.value++ } }
-function goLastPage() { if (currentPage.value < totalPages.value) { currentPage.value = totalPages.value } }
+function goNextPage() {
+  if (currentPage.value >= totalPages.value) return
+  const nextPage = currentPage.value + 1
+  userNavigated.value = nextPage < totalPages.value
+  currentPage.value = nextPage
+}
+function goLastPage() {
+  userNavigated.value = false
+  if (currentPage.value < totalPages.value) {
+    currentPage.value = totalPages.value
+  } else {
+    refreshCurrentPage()
+    scrollToBottom()
+  }
+}
 </script>
 
 <template>
