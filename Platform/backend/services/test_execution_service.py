@@ -573,11 +573,17 @@ class TestExecutionService:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
         legacy_base = android / "test_pipeline_outputs"
+        archive_base = (
+            Path(__file__).resolve().parents[1]
+            / "data" / "task_history" / task_id / "outputs"
+        )
         # When lang='en', prefer test_intents_en.json; fall back to test_intents.json
         filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
         candidates = []
         for fname in filenames:
             candidates.extend([
+                archive_base / "testcase_design" / fname,
+                archive_base / "source_analysis" / fname,
                 task_base / "testcase_design" / fname,
                 task_base / "source_analysis" / fname,
                 legacy_base / "testcase_design" / fname,
@@ -668,7 +674,12 @@ class TestExecutionService:
         return override_file
 
     def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
-        return Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+        project_reports = Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+        archived_reports = (
+            Path(__file__).resolve().parents[1]
+            / "data" / "task_history" / task_id / "outputs" / "test_execution" / "reports"
+        )
+        return archived_reports if archived_reports.is_dir() else project_reports
 
     def list_reports(self, task_id: str, android_path: str) -> List[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path)

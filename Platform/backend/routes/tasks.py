@@ -109,6 +109,13 @@ KMP_FINAL_REPORT_DELIVERABLES = (
     (".a2c/kmp-migration/final-report.md", "Final report"),
     (".a2c/kmp-migration/reports/final-report.md", "Final report"),
 )
+
+BACKEND_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+
+
+def _task_history_output_root(task_id: str) -> Optional[Path]:
+    root = BACKEND_DATA_DIR / "task_history" / task_id / "outputs"
+    return root.resolve() if root.is_dir() else None
 KMP_BENCHMARK_SCORE_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-report.json", "Benchmark evaluation report"),
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-summary.md", "Benchmark evaluation summary"),
@@ -361,10 +368,13 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
 
 
 def _build_task_artifacts(task: TaskExecution) -> dict:
-    target_root = Path(task.target_project_path).expanduser().resolve()
+    history_root = _task_history_output_root(task.id)
+    target_root = history_root or Path(task.target_project_path).expanduser().resolve()
     result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
-    task_output_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    task_output_root = history_root or (
+        Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    )
     dirs_by_node = _artifact_node_dirs(target_root, task_output_root)
 
     for node in task.pipeline.nodes:
@@ -382,12 +392,37 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id == "test-execution" and task_output_root:
+            testcase_file = task_output_root / "test_execution" / "testcases.jsonl"
+            if testcase_file.is_file():
+                result[node.id].append(_artifact_payload(testcase_file, target_root, node.id, "Executable test cases", task_started_at))
+            reports_root = task_output_root / "test_execution" / "reports"
+            for name, label in (
+                ("summary.json", "Test summary"),
+                ("task_results.jsonl", "Test results"),
+                ("task_results.csv", "Test results (CSV)"),
+            ):
+                for path in sorted(reports_root.glob(f"*/{name}")) if reports_root.is_dir() else []:
+                    result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
         if node.id == "feature-checklist-gen":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "testcase-gen":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"report", "phase4-report"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at, task.id, task_output_root))
+            if task_output_root:
+                for name, label in (("report.md", "Final report"), ("summary.json", "Task summary")):
+                    path = task_output_root / name
+                    if path.is_file():
+                        result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
+                reports_root = task_output_root / "test_execution" / "reports"
+                for name, label in (
+                    ("summary.json", "Test summary"),
+                    ("task_results.jsonl", "Test results"),
+                    ("task_results.csv", "Test results (CSV)"),
+                ):
+                    for path in sorted(reports_root.glob(f"*/{name}")) if reports_root.is_dir() else []:
+                        result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
         if node.id in {"benchmark-score", "score"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id, task_output_root))
@@ -690,7 +725,7 @@ async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pip
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = Path(task.target_project_path).expanduser()
+    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser()
     if not target_root.is_dir():
         raise HTTPException(status_code=404, detail="Target project path not found")
     return _build_task_artifacts(task)
@@ -705,7 +740,7 @@ async def get_task_artifact_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = Path(task.target_project_path).expanduser().resolve()
+    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser().resolve()
     file_path = (target_root / path).resolve()
     if not _is_inside(file_path, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -861,6 +896,16 @@ def _find_output_file(project_path: Path, task_id: str, filename: str) -> Option
 
 def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Optional[Path]:
     filenames = [filename] if isinstance(filename, str) else filename
+    history_root = _task_history_output_root(task.id)
+    if history_root:
+        for name in filenames:
+            for subdir in ("testcase_design", "source_analysis"):
+                candidate = history_root / subdir / name
+                if candidate.exists():
+                    return candidate
+            candidate = history_root / name
+            if candidate.exists():
+                return candidate
     if task.assets_output_path:
         output_root = Path(task.assets_output_path)
         for name in filenames:

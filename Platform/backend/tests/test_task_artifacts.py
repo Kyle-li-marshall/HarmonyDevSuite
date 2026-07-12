@@ -17,6 +17,37 @@ from routes.tasks import _build_task_artifacts
 
 
 class TaskArtifactTests(unittest.TestCase):
+    def test_archived_task_exposes_node_artifacts_when_original_project_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history_root = Path(tmp) / "outputs"
+            intent = history_root / "testcase_design" / "test_intents.json"
+            result = history_root / "test_execution" / "reports" / "run-1" / "summary.json"
+            intent.parent.mkdir(parents=True)
+            result.parent.mkdir(parents=True)
+            intent.write_text('{"statistics":{"total":15}}', encoding="utf-8")
+            result.write_text('{"total_cases":15}', encoding="utf-8")
+            task = TaskExecution(
+                id="task-archived",
+                pipeline=Pipeline(nodes=[
+                    PipelineNode(id="test-design", name="测试用例生成", status="completed"),
+                    PipelineNode(id="test-execution", name="自动化测试执行", status="completed"),
+                ]),
+                android_project_path="/missing/android",
+                target_project_path="/missing/target",
+                started_at=datetime.now(),
+            )
+
+            with patch("routes.tasks._task_history_output_root", return_value=history_root):
+                artifacts = _build_task_artifacts(task)
+
+        self.assertEqual(str(history_root), artifacts["target_root"])
+        self.assertIn("testcase_design/test_intents.json", {
+            item["path"] for item in artifacts["artifacts"]["test-design"]
+        })
+        self.assertIn("test_execution/reports/run-1/summary.json", {
+            item["path"] for item in artifacts["artifacts"]["test-execution"]
+        })
+
     def test_failed_validate_node_does_not_scan_project_for_build_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)
