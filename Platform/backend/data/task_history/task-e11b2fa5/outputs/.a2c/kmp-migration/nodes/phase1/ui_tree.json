@@ -1,0 +1,208 @@
+{
+  "schemaVersion": "1.0",
+  "node": "diff-analyze",
+  "scope": {
+    "selectedPaths": [
+      "设置 > 内容 > 内容",
+      "设置 > 内容 > 应用语言",
+      "设置 > 内容 > 默认内容语言",
+      "设置 > 内容 > 默认内容国家"
+    ],
+    "ancestorContext": ["设置", "设置 > 内容"],
+    "sourceFile": "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java"
+  },
+  "tree": {
+    "id": "settings",
+    "label": "Settings",
+    "path": "设置",
+    "type": "page",
+    "androidSource": {
+      "class": "SettingsActivity",
+      "sourceFile": "app/src/main/java/org/schabi/newpipe/settings/SettingsActivity.java"
+    },
+    "targetKmp": {
+      "composable": "SettingsScreen",
+      "sourceFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/SettingsScreen.kt"
+    },
+    "children": [
+      {
+        "id": "content-settings",
+        "label": "Content",
+        "path": "设置 > 内容",
+        "type": "page",
+        "androidSource": {
+          "class": "ContentSettingsFragment",
+          "sourceFile": "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java",
+          "layout": "app/src/main/res/xml/content_settings.xml",
+          "title": "@string/content → \"Content\""
+        },
+        "targetKmp": {
+          "composable": "ContentSettingsScreen",
+          "sourceFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/ContentSettingsScreen.kt",
+          "title": "\"Content\""
+        },
+        "children": [
+          {
+            "id": "app-language",
+            "label": "App language",
+            "path": "设置 > 内容 > 应用语言",
+            "type": "leaf",
+            "leafFeature": "应用语言",
+            "androidSource": {
+              "widget": "ListPreference + Preference",
+              "keys": ["app_language_key", "app_language_android_13_and_up_key"],
+              "entries": "@array/app_language_name",
+              "entryValues": "@array/app_language_code",
+              "defaultValue": "@string/default_localization_key (\"system\")",
+              "behavior": "Pre-13: AppCompatDelegate.setApplicationLocales; 13+: ACTION_APP_LOCALE_SETTINGS intent",
+              "sourceFile": "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java",
+              "sourceLines": "41-70"
+            },
+            "targetKmp": {
+              "widget": "SettingsListRow",
+              "key": "ContentSettingsKeys.APP_LANGUAGE (\"app_language_key\")",
+              "options": "ContentSettingsOptions.appLanguageOptions() → APP_LANGUAGE_LIST",
+              "defaultValue": "ContentSettingsDefaults.APP_LANGUAGE (\"system\")",
+              "behavior": "applyAppLocale(if system → null else tag)",
+              "sourceFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/ContentSettingsScreen.kt",
+              "sourceLines": "60-68",
+              "dataFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocales.kt"
+            },
+            "parity": "partial",
+            "parityNotes": "Pre-13 path fully implemented. Android 13+ system locale Intent not implemented on non-Android targets (accepted_difference). applyAppLocale on OHOS is a no-op."
+          },
+          {
+            "id": "content-language",
+            "label": "Default content language",
+            "path": "设置 > 内容 > 默认内容语言",
+            "type": "leaf",
+            "leafFeature": "默认内容语言",
+            "androidSource": {
+              "widget": "ListPreference",
+              "key": "content_language_key",
+              "entries": "@array/language_names",
+              "entryValues": "@array/language_codes",
+              "defaultValue": "@string/default_localization_key (\"system\")",
+              "summaryProvider": "useSimpleSummaryProvider",
+              "sourceFile": "app/src/main/res/xml/content_settings.xml",
+              "sourceLines": "23-31"
+            },
+            "targetKmp": {
+              "widget": "SettingsListRow",
+              "key": "ContentSettingsKeys.CONTENT_LANGUAGE (\"content_language\")",
+              "options": "ContentSettingsOptions.contentLanguageOptions() → CONTENT_LANGUAGE_LIST",
+              "defaultValue": "ContentSettingsDefaults.CONTENT_LANGUAGE (\"system\")",
+              "behavior": "store.putString(key, value) → reload ContentSettings",
+              "sourceFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/ContentSettingsScreen.kt",
+              "sourceLines": "70-77",
+              "dataFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocales.kt"
+            },
+            "parity": "match",
+            "parityNotes": "List options, default value, summary display, and persistence all match. System default resolution via ContentLocaleResolver.resolveContentLanguage()."
+          },
+          {
+            "id": "content-country",
+            "label": "Default content country",
+            "path": "设置 > 内容 > 默认内容国家",
+            "type": "leaf",
+            "leafFeature": "默认内容国家",
+            "androidSource": {
+              "widget": "ListPreference",
+              "key": "content_country_key",
+              "entries": "@array/country_names",
+              "entryValues": "@array/country_codes",
+              "defaultValue": "@string/default_localization_key (\"system\")",
+              "summaryProvider": "useSimpleSummaryProvider",
+              "sourceFile": "app/src/main/res/xml/content_settings.xml",
+              "sourceLines": "33-41"
+            },
+            "targetKmp": {
+              "widget": "SettingsListRow",
+              "key": "ContentSettingsKeys.CONTENT_COUNTRY (\"content_country\")",
+              "options": "ContentSettingsOptions.contentCountryOptions() → CONTENT_COUNTRY_LIST",
+              "defaultValue": "ContentSettingsDefaults.CONTENT_COUNTRY (\"system\")",
+              "behavior": "store.putString(key, value) → reload ContentSettings",
+              "sourceFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/ContentSettingsScreen.kt",
+              "sourceLines": "79-86",
+              "dataFile": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocales.kt"
+            },
+            "parity": "match",
+            "parityNotes": "List options, default value, summary display, and persistence all match. System default resolution via ContentLocaleResolver.resolveContentCountry()."
+          }
+        ]
+      }
+    ]
+  },
+  "outOfScopeNodes": [
+    {
+      "label": "Main page content (ChooseTabsFragment)",
+      "androidKey": "main_page_content_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show channel tabs",
+      "androidKey": "show_channel_tabs_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Peertube instance setup",
+      "androidKey": "peertube_instance_setup_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show age restricted content",
+      "androidKey": "show_age_restricted_content",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "YouTube restricted mode",
+      "androidKey": "youtube_restricted_mode_enabled",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show search suggestions",
+      "androidKey": "show_search_suggestions_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Image quality",
+      "androidKey": "image_quality_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show comments",
+      "androidKey": "show_comments_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show next video",
+      "androidKey": "show_next_video_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show description",
+      "androidKey": "show_description_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Show meta info",
+      "androidKey": "show_meta_info_key",
+      "reason": "Not in selectedSubtrees"
+    },
+    {
+      "label": "Feed update threshold",
+      "androidKey": "feed_update_threshold_key",
+      "reason": "Feed category — not in selectedSubtrees"
+    },
+    {
+      "label": "Feed dedicated fetch method",
+      "androidKey": "feed_use_dedicated_fetch_method_key",
+      "reason": "Feed category — not in selectedSubtrees"
+    },
+    {
+      "label": "Feed fetch channel tabs",
+      "androidKey": "feed_fetch_channel_tabs_key",
+      "reason": "Feed category — not in selectedSubtrees"
+    }
+  ]
+}

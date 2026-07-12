@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "source": "HarmonyAINativeSUITE scope-bind node",
+  "selectedPaths": [
+    "设置 > 内容 > 内容",
+    "设置 > 内容 > 应用语言",
+    "设置 > 内容 > 默认内容语言",
+    "设置 > 内容 > 默认内容国家"
+  ],
+  "selectedLeafPaths": [
+    "设置 > 内容 > 内容",
+    "设置 > 内容 > 应用语言",
+    "设置 > 内容 > 默认内容语言",
+    "设置 > 内容 > 默认内容国家"
+  ],
+  "ancestorContext": [
+    "设置",
+    "设置 > 内容"
+  ],
+  "featureCount": 4,
+  "scopeMode": "focused_incremental",
+  "sourceFiles": [
+    "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java"
+  ],
+  "parentRoutes": [
+    {
+      "path": "设置",
+      "reason": "ancestorContext from selected feature tree path"
+    },
+    {
+      "path": "设置 > 内容",
+      "reason": "ancestorContext from selected feature tree path"
+    }
+  ],
+  "rawIdentifiers": [],
+  "outOfScope": [
+    "Unselected sibling pages/features under the same parent tree node",
+    "Playback/download/settings/search/detail flows unless listed in selectedLeafPaths or required as direct dependency",
+    "Full-project migration and full-project SPEC generation"
+  ],
+  "phase1AllowedReads": {
+    "primaryFiles": [
+      "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java"
+    ],
+    "allowedExpansion": [
+      "direct parent navigation/shell owner",
+      "direct adapter/ViewHolder/item layout dependency",
+      "direct ViewModel/repository/API dependency",
+      "direct resource referenced by an in-scope source file"
+    ],
+    "expansionRule": "Any expansion must cite source evidence and be written back into scope_binding.json or Phase 1 gate-audit.md."
+  },
+  "phase2ImplementationBoundary": {
+    "mustImplement": "selectedLeafPaths plus required ancestor page/navigation/container context",
+    "mustNotImplement": "unselected sibling feature leaves unless a direct dependency is proven",
+    "statusRequiredForEveryLeaf": [
+      "implemented",
+      "reused_existing",
+      "blocked",
+      "out_of_scope",
+      "accepted_difference"
+    ]
+  },
+  "phase3ValidationBoundary": {
+    "defaultMode": "fast_scoped_validation",
+    "requiredChecks": [
+      "static diagnostics for changed KMP files",
+      "common/source-set compile checks when available",
+      "target module build affected by the slice",
+      "HarmonyOS publish plus HAP packaging when harmonyApp and hvigor/hvigorw are available",
+      "scoped fidelity audit against ui_tree/ui_parity/logic contracts"
+    ],
+    "fullValidationTriggers": [
+      "shared platform wiring changed",
+      "final complete migration status is claimed",
+      "platform-specific actuals or packaging changed",
+      "harmonyApp exists and HAP packaging status is not yet recorded"
+    ]
+  },
+  "uiOwners": [
+    "app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java"
+  ],
+  "adapterOwners": [],
+  "viewModels": [],
+  "repositories": [],
+  "resources": [],
+  "supportingFiles": [],
+  "missingSourceFiles": [],
+  "notes": [
+    "Generated before LLM execution to prevent full-project wandering.",
+    "Use this file as the hard boundary for scoped incremental KMP migration."
+  ]
+}
