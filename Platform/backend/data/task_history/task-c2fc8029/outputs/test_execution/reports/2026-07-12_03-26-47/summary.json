@@ -1,0 +1,14 @@
+{
+    "total_cases": 7,
+    "pass_count": 2,
+    "fail_count": 5,
+    "unknown_count": 0,
+    "pass_rate": "28.57%",
+    "avg_duration": 188.52,
+    "max_duration": 363.12,
+    "min_duration": 41.69,
+    "category": "intent-test",
+    "start_time": "2026-07-12 03:26:48",
+    "end_time": "2026-07-12 03:48:47",
+    "task_dir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47"
+}
