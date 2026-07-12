@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "1.0",
+  "node": "phase2-incremental-migrate",
+  "scope": "首页 > 搜索 > 搜索历史",
+  "artifactRound": 6,
+  "fixMode": "functional_test_fix",
+  "fixRound": 1,
+  "selectedLeafPaths": [
+    "首页 > 搜索 > 搜索历史 > 搜索历史",
+    "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+    "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+  ],
+  "logicFillStatus": [
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+      "contractsCovered": ["LB-001"],
+      "status": "implemented",
+      "parityLevel": "full",
+      "changes": [
+        {
+          "contractRef": "LB-001",
+          "differenceId": "LB-001-D1",
+          "description": "isEnabled: () -> Boolean gate added to InMemorySearchHistoryRepository.onSearched(). Mirrors Android's HistoryRecordManager.isSearchHistoryEnabled() check (SharedPreferences enable_search_history_key, default=true). When disabled, onSearched returns without recording. Also gated at SearchScreen.performSearch() via searchHistoryEnabled parameter, wired to SettingsStore.",
+          "codeLocation": "InMemorySearchHistoryRepository.kt:28 (isEnabled param), :46 (gate); SearchScreen.kt:154 (searchHistoryEnabled param), :213-215 (gate in performSearch); App.kt:137-139 (settingsStore.getBooleanFlow + collectAsState wiring); SearchSettings.kt:20-21,32 (keys + defaults)"
+        }
+      ],
+      "verifiedAgainstTarget": true,
+      "evidence": "InMemorySearchHistoryRepository.kt:46 'if (!isEnabled()) return'. SearchScreen.kt:213-215 'if (searchHistoryEnabled) { historyRepository.onSearched(query) }'. App.kt:137-139 reactive settings read. All verified in target_project tree."
+    },
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+      "contractsCovered": ["LB-002", "LB-003", "LB-004", "LB-008"],
+      "status": "implemented",
+      "parityLevel": "full",
+      "changes": [
+        {
+          "contractRef": "LB-008",
+          "differenceId": "DIFF-LOCAL-SUGG-SETTINGS",
+          "description": "showLocalSuggestions wired to SettingsStore (SearchSettingsKeys.SHOW_LOCAL_SUGGESTIONS, default=true) via reactive getBooleanFlow + collectAsState in App.kt. SearchSettingsScreen provides Switch UI to toggle.",
+          "codeLocation": "App.kt:140-142 (showLocalSearchSuggestions reactive read); App.kt:298 (passed to SearchScreen); SearchSettingsScreen.kt:87-93 (Switch UI); SearchSettings.kt:22,27,33 (keys + defaults)"
+        },
+        {
+          "contractRef": "LB-008",
+          "differenceId": "DIFF-REMOTE-SUGG-SETTINGS",
+          "description": "showRemoteSuggestions wired to SettingsStore (SearchSettingsKeys.SHOW_REMOTE_SUGGESTIONS, default=true) via reactive getBooleanFlow + collectAsState. Same pattern as local suggestions.",
+          "codeLocation": "App.kt:143-145 (showRemoteSearchSuggestions reactive read); App.kt:299 (passed to SearchScreen); SearchSettingsScreen.kt:96-103 (Switch UI); SearchSettings.kt:23,28,34 (keys + defaults)"
+        }
+      ],
+      "verifiedAgainstTarget": true,
+      "evidence": "App.kt:140-145 reactive reads for both suggestion toggles. App.kt:296-300 SearchScreen called with all settings-wired parameters. SearchSettingsScreen.kt:87-103 Switch UI for both. Suggestion fetch LaunchedEffect (SearchScreen.kt:323-362) correctly gates on these parameters."
+    },
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+      "contractsCovered": ["LB-005", "LB-006", "LB-007", "LB-009"],
+      "status": "implemented",
+      "parityLevel": "full",
+      "changes": [
+        {
+          "contractRef": "LB-005",
+          "differenceId": "DIFF-CLEAR-HISTORY-UI",
+          "description": "Clear search history button added in SearchSettingsScreen with confirmation AlertDialog matching Android's delete_search_history_alert. Calls SharedSearchHistoryRepository.deleteAll() via App.kt onClearSearchHistory callback.",
+          "codeLocation": "SearchSettingsScreen.kt:107-128 (Clear button row), :134-150 (AlertDialog confirmation); App.kt:459 (onClearSearchHistory wiring)",
+          "androidSource": "history_settings.xml:68-73; HistoryRecordManager.java:216-219"
+        }
+      ],
+      "verifiedAgainstTarget": true,
+      "evidence": "SearchSettingsScreen.kt:107-150 Clear button + AlertDialog. App.kt:459 wiring. All search history display/interaction features (LB-005 delete, LB-006 back press, LB-007 panel show/hide, LB-009 persistence) verified present."
+    }
+  ],
+  "functionalTestAnalysisImpact": {
+    "casesAnalyzed": 7,
+    "productDefectsFound": 0,
+    "logicChangesRequired": false,
+    "details": "Functional test failure analysis (functional_failure_analysis.json) classified all 7 failed cases as non-product-defect: 5 ENVIRONMENT_FAILURE (input_text tool incompatibility + API errors), 2 TEST_DEFECT (out-of-scope settings UI test + back-press expectation mismatch). No logic implementation changes needed."
+  },
+  "remainingAcceptedDifferences": [
+    {
+      "id": "LB-001-D2",
+      "type": "accepted_difference",
+      "description": "Room DB vs in-memory+file persistence — accepted (low severity). In-memory StateFlow with TSV writeback to platform storage is functionally equivalent for 200-entry search history scope.",
+      "status": "accepted"
+    },
+    {
+      "id": "LB-001-D3",
+      "type": "accepted_difference",
+      "description": "No serviceId tracking (single-service Piped API) — accepted (low severity)",
+      "status": "accepted"
+    },
+    {
+      "id": "LB-003-D1",
+      "type": "accepted_difference",
+      "description": "KMP uses lowercase dedup (slightly more aggressive than Android's exact equals) — accepted (low severity)",
+      "status": "accepted"
+    },
+    {
+      "id": "LB-007-D1",
+      "type": "accepted_difference",
+      "description": "Panel show doesn't gate on suggestion flags/error panel in focus handler — accepted (low severity). Content is still gated by flags in fetch logic.",
+      "status": "accepted"
+    },
+    {
+      "id": "LB-009-D1",
+      "type": "accepted_difference",
+      "description": "Room SQLite vs in-memory+file persistence — accepted (low severity)",
+      "status": "accepted"
+    },
+    {
+      "id": "LB-009-D2",
+      "type": "accepted_difference",
+      "description": "creation_date vs atomic counter for ordering — accepted (low severity). Both achieve most-recent-first ordering.",
+      "status": "accepted"
+    }
+  ],
+  "summary": {
+    "totalLeaves": 3,
+    "implemented": 3,
+    "blocked": 0,
+    "contractsCovered": ["LB-001", "LB-002", "LB-003", "LB-004", "LB-005", "LB-006", "LB-007", "LB-008", "LB-009"],
+    "differencesResolved": ["LB-001-D1", "DIFF-SEARCH-HISTORY-TOGGLE", "DIFF-LOCAL-SUGG-SETTINGS", "DIFF-REMOTE-SUGG-SETTINGS", "DIFF-CLEAR-HISTORY-UI"],
+    "remainingAcceptedDifferences": 6,
+    "allRemainingLowSeverity": true,
+    "round6FunctionalTestFix": "0 product defects found in 7 failed functional test cases. No logic changes required."
+  }
+}

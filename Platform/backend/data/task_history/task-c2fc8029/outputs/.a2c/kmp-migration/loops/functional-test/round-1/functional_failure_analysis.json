@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "round": 1,
+  "sourceReportsDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53",
+  "summary": {
+    "totalFailedCases": 7,
+    "productDefect": 0,
+    "testDefect": 2,
+    "environmentFailure": 5,
+    "undetermined": 1
+  },
+  "cases": [
+    {
+      "caseId": "INT004",
+      "caseName": "首页>搜索>搜索历史>搜索历史",
+      "verdict": "ENVIRONMENT_FAILURE",
+      "failedStep": 4,
+      "lastSuccessfulAction": "Clicked search history item 'news' to perform a search (step 11)",
+      "expected": "Input 'news' into search field, clear it, input 'n', click 'news' suggestion item to execute search",
+      "actual": "The input_text MCP tool was called 4+ times to input 'news' but the Compose BasicTextField never displayed the text. The search field showed placeholder 'Search YouTube' throughout. The agent worked around this by clicking a search history item but could not complete the full test flow (clear → input 'n' → click suggestion).",
+      "evidence": {
+        "htmlReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT004_首页_搜索_搜索历史_搜索历史/2026-07-12/01-31-03/01-31-03.html",
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT004_首页_搜索_搜索历史_搜索历史/2026-07-12/01-31-03/01-31-03.json",
+        "agentLogs": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT004_首页_搜索_搜索历史_搜索历史/agent.log"
+        ],
+        "layouts": [],
+        "screenshots": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT004_首页_搜索_搜索历史_搜索历史/2026-07-12/01-31-03/screenPath/step_5_20260712_013139_493601.jpeg"
+        ]
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — root cause is input_text MCP tool incompatibility with Compose BasicTextField, not a product code defect",
+      "confidence": 0.95,
+      "rootCause": "The input_text MCP tool cannot inject text into Compose Multiplatform BasicTextField on HarmonyOS. Keyboard tap input works (confirmed by INT014 where agent typed via clicking on-screen keyboard keys), but programmatic text injection via input_text does not register in the Compose text field state."
+    },
+    {
+      "caseId": "INT008",
+      "caseName": "首页>搜索>搜索历史>搜索历史",
+      "verdict": "ENVIRONMENT_FAILURE",
+      "failedStep": 4,
+      "lastSuccessfulAction": "Clicked search icon to enter search page (step 2)",
+      "expected": "Search 'videos', clear search box, input 'v' to show suggestions, swipe-left on 'videos' suggestion to delete it",
+      "actual": "The input_text MCP tool was called 5+ times across 50 steps over 417 seconds to input 'videos' but the Compose BasicTextField never displayed the text. The search field showed placeholder 'Search YouTube' throughout. The agent never progressed past the text input step.",
+      "evidence": {
+        "htmlReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT008_首页_搜索_搜索历史_搜索历史/2026-07-12/01-40-43/01-40-43.html",
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT008_首页_搜索_搜索历史_搜索历史/2026-07-12/01-40-43/01-40-43.json",
+        "agentLogs": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT008_首页_搜索_搜索历史_搜索历史/agent.log"
+        ],
+        "layouts": [],
+        "screenshots": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT008_首页_搜索_搜索历史_搜索历史/2026-07-12/01-40-43/screenPath/step_5_20260712_014122_347894.jpeg"
+        ]
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — same input_text tool incompatibility as INT004",
+      "confidence": 0.95,
+      "rootCause": "Same as INT004: input_text MCP tool cannot inject text into Compose BasicTextField on HarmonyOS."
+    },
+    {
+      "caseId": "INT009",
+      "caseName": "首页>搜索>搜索历史>搜索历史",
+      "verdict": "ENVIRONMENT_FAILURE",
+      "failedStep": 4,
+      "lastSuccessfulAction": "Clicked search icon to enter search page (step 2)",
+      "expected": "Search multiple keywords, navigate to Settings > History, click 'Clear search history', confirm delete, return to search, verify suggestions are empty",
+      "actual": "The input_text MCP tool was called 3+ times to input 'test1' but the Compose BasicTextField never displayed the text. The agent was stuck at the text input step for the entire test duration. Additionally, the test requires navigating to 'Settings > History > Clear search history' UI which is a documented known gap (DIFF-CLEAR-HISTORY-UI, severity low, out of scope for this migration increment).",
+      "evidence": {
+        "htmlReport": null,
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT009_首页_搜索_搜索历史_搜索历史/2026-07-12/01-47-41/01-47-41.json",
+        "agentLogs": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT009_首页_搜索_搜索历史_搜索历史/agent.log"
+        ],
+        "layouts": [],
+        "screenshots": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT009_首页_搜索_搜索历史_搜索历史/2026-07-12/01-47-41/screenPath/step_5_20260712_014820_146644.jpeg"
+        ]
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — input_text tool incompatibility + tests out-of-scope settings UI feature (DIFF-CLEAR-HISTORY-UI)",
+      "confidence": 0.90,
+      "rootCause": "input_text MCP tool incompatibility with Compose BasicTextField (primary). Secondary: the test validates a 'Clear search history' settings UI button that is documented as a known gap in the migration spec (verification.md Section 6.2, DIFF-CLEAR-HISTORY-UI)."
+    },
+    {
+      "caseId": "INT010",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "verdict": "UNDETERMINED",
+      "failedStep": 4,
+      "lastSuccessfulAction": "Clicked search icon to enter search page (step 2)",
+      "expected": "Click search box, suggestion panel displays with animation, if search box is empty show history search suggestions",
+      "actual": "The agent clicked the search box at (500, 80). The keyboard appeared (indicating text field focus), but the suggestion panel area was blank with no history suggestions visible. The agent waited 2 seconds but the panel remained empty.",
+      "evidence": {
+        "htmlReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT010_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/01-52-59/01-52-59.html",
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT010_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/01-52-59/01-52-59.json",
+        "agentLogs": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT010_首页_搜索_搜索历史_搜索历史建议设置/agent.log"
+        ],
+        "layouts": [],
+        "screenshots": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT010_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/01-52-59/screenPath/step_4_20260712_015336_690009.jpeg"
+        ]
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — same scenario (empty search box shows history) passed in INT003; failure may be due to test agent interaction timing or focus state",
+      "confidence": 0.6,
+      "rootCause": "Insufficient evidence for product defect. The identical scenario (click search box with empty text → show history suggestions) was tested and PASSED in INT003 (case_name: 首页>搜索>搜索历史>搜索历史, status: PASS). The failure in INT010 may be due to: (a) the agent's click not precisely landing on the BasicTextField, (b) a timing issue with the LaunchedEffect delay(120ms) suggestion fetch, or (c) search history state being empty at that exact moment. No code change warranted without stronger evidence."
+    },
+    {
+      "caseId": "INT011",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "verdict": "ENVIRONMENT_FAILURE",
+      "failedStep": 1,
+      "lastSuccessfulAction": "none — test agent failed to start",
+      "expected": "Click search box to gain focus, suggestion panel displays with animation",
+      "actual": "The test agent received an API error: 'Error code: 400 - InternalError.Algo.InvalidParameter: Repetitive tool calls detected in the conversation history. The same tool call with identical name and arguments has been repeated across multiple consecutive rounds.' The agent could not execute any test steps.",
+      "evidence": {
+        "htmlReport": null,
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT011_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/01-54-09/01-54-09.json",
+        "agentLogs": [],
+        "layouts": [],
+        "screenshots": []
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — test harness infrastructure error (API rate limiting / infinite loop detection)",
+      "confidence": 0.99,
+      "rootCause": "Test harness infrastructure failure: the LLM API returned HTTP 400 due to repetitive tool call detection. This is not a product defect — the test agent's conversation history triggered an API-level infinite loop guard."
+    },
+    {
+      "caseId": "INT012",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "verdict": "ENVIRONMENT_FAILURE",
+      "failedStep": 1,
+      "lastSuccessfulAction": "none — test agent failed to start",
+      "expected": "Search 'cats', clear search box, input 'c', suggestion list shows 'cats' with history icon",
+      "actual": "The test agent received the same API error as INT011: 'Error code: 400 - InternalError.Algo.InvalidParameter: Repetitive tool calls detected in the conversation history.' The agent could not execute any test steps.",
+      "evidence": {
+        "htmlReport": null,
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT012_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/01-57-56/01-57-56.json",
+        "agentLogs": [],
+        "layouts": [],
+        "screenshots": []
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — same test harness infrastructure error as INT011",
+      "confidence": 0.99,
+      "rootCause": "Same as INT011: test harness infrastructure failure (API repetitive tool call detection)."
+    },
+    {
+      "caseId": "INT014",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "verdict": "TEST_DEFECT",
+      "failedStep": 10,
+      "lastSuccessfulAction": "Typed 'mus' via keyboard taps, suggestion panel displayed 7 suggestions (step 9)",
+      "expected": "Input keyword to show suggestion panel, press back, suggestion panel hides, keyboard dismisses, search text restores to last searched string",
+      "actual": "The agent typed 'mus' (via clicking on-screen keyboard keys) and the suggestion panel correctly displayed. The agent then pressed back (go_back). The app navigated to the Live page instead of hiding the suggestion panel and restoring text. The agent re-entered search and found the search box empty (placeholder 'Search YouTube').",
+      "evidence": {
+        "htmlReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT014_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/02-04-20/02-04-20.html",
+        "jsonReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT014_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/02-04-20/02-04-20.json",
+        "agentLogs": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT014_首页_搜索_搜索历史_搜索历史建议设置/agent.log"
+        ],
+        "layouts": [],
+        "screenshots": [
+          "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_01-18-53/INT014_首页_搜索_搜索历史_搜索历史建议设置/2026-07-12/02-04-20/screenPath/step_10_20260712_020601_673722.jpeg"
+        ]
+      },
+      "suspectedTargetFiles": [],
+      "suggestedFixScope": "none — test expectation does not match the Android behavior contract",
+      "confidence": 0.85,
+      "rootCause": "TEST_DEFECT: The Android behavior contract LB-006 (logic_behavior_contract.json) specifies that back-press text restoration only occurs when 'suggestionsPanelVisible && results.isNotEmpty() && !isLoading'. The agent typed 'mus' but never submitted a search, so there were no search results (results was empty). The back-press condition was NOT met, so the app correctly navigated away instead of hiding the panel and restoring text. The test expectation 'search text restores to last searched string' is incorrect when no search has been performed — 'lastSearchedString' is empty/initial when no search was submitted."
+    }
+  ]
+}

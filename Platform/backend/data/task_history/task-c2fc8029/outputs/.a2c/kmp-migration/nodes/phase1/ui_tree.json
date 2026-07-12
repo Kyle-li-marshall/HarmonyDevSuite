@@ -1,0 +1,173 @@
+{
+  "schemaVersion": "1.0",
+  "scope": "首页 > 搜索 > 搜索历史",
+  "selectedLeafPaths": [
+    "首页 > 搜索 > 搜索历史 > 搜索历史",
+    "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+    "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+  ],
+  "androidSource": {
+    "uiOwner": "app/src/main/java/org/schabi/newpipe/fragments/list/search/SearchFragment.java",
+    "layoutFiles": [
+      "app/src/main/res/layout/fragment_search.xml",
+      "app/src/main/res/layout/toolbar_search_layout.xml",
+      "app/src/main/res/layout/item_search_suggestion.xml"
+    ],
+    "adapterOwner": "app/src/main/java/org/schabi/newpipe/fragments/list/search/SuggestionListAdapter.kt (NOT present in android_source copy; referenced by SearchFragment.java)",
+    "suggestionModel": "app/src/main/java/org/schabi/newpipe/fragments/list/search/SuggestionItem.kt (NOT present in android_source copy; referenced by SearchFragment.java)"
+  },
+  "targetKmp": {
+    "uiOwner": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/ui/SearchScreen.kt",
+    "wiring": "composeApp/src/commonMain/kotlin/com.example.kmp.myapplication/App.kt (NavEntry.Search → SearchScreen)"
+  },
+  "tree": {
+    "nodeId": "search_screen",
+    "featurePath": "首页 > 搜索 > 搜索历史",
+    "androidComponent": "SearchFragment (extends BaseListFragment, implements BackPressable)",
+    "kmpComponent": "SearchScreen @Composable",
+    "children": [
+      {
+        "nodeId": "search_toolbar",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "androidComponent": "toolbar_search_layout.xml (FrameLayout container)",
+        "androidViewIds": ["toolbar_search_container", "toolbar_search_edit_text", "toolbar_search_clear", "toolbar_search_clear_icon"],
+        "kmpComponent": "SearchToolbar @Composable",
+        "kmpState": ["searchText: TextFieldValue", "contentFilter: SearchFilter", "filterMenuExpanded: Boolean"],
+        "parityStatus": "implemented",
+        "children": [
+          {
+            "nodeId": "search_edit_text",
+            "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+            "androidComponent": "NewPipeEditText (toolbar_search_edit_text)",
+            "androidAttrs": ["imeOptions=actionSearch|flagNoFullscreen", "inputType=textFilter|textNoSuggestions", "maxLines=1", "hint=@string/search"],
+            "kmpComponent": "BasicTextField with KeyboardOptions(imeAction=ImeAction.Search)",
+            "kmpBehavior": "onValueChange → searchText update + suggestionsPanelVisible=true; TextWatcher→PublishSubject mapped to LaunchedEffect debounce",
+            "parityStatus": "implemented"
+          },
+          {
+            "nodeId": "search_clear_button",
+            "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+            "androidComponent": "toolbar_search_clear (FrameLayout 48dp + ImageView ic_close)",
+            "androidBehavior": "onClick: if blank → gotoMainFragment; else clear text + clear suggestions + show keyboard",
+            "kmpComponent": "Box(48dp).clickable(onClear) with CloseIcon Canvas",
+            "kmpBehavior": "onClear: if blank → onBack(); else clear text + clear suggestions + show panel + show keyboard",
+            "parityStatus": "implemented"
+          },
+          {
+            "nodeId": "filter_menu",
+            "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+            "androidComponent": "onCreateOptionsMenu overflow menu (filter items + YouTube Music/Sepia disabled headers)",
+            "kmpComponent": "DropdownMenu with SearchFilter.entries + YouTube Music disabled header",
+            "parityStatus": "implemented"
+          }
+        ]
+      },
+      {
+        "nodeId": "suggestions_panel",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+        "androidComponent": "suggestions_panel (LinearLayout, visibility=gone) + suggestions_list (RecyclerView)",
+        "androidViewIds": ["suggestions_panel", "suggestions_list"],
+        "androidAdapter": "SuggestionListAdapter (ListAdapter with DiffUtil, ItemTouchHelper for swipe-to-delete)",
+        "kmpComponent": "SuggestionPanel @Composable (LazyColumn) shown when suggestionsPanelVisible",
+        "kmpState": ["suggestions: List<SuggestionItem>", "suggestionsPanelVisible: Boolean", "showLocalSuggestions: Boolean", "showRemoteSuggestions: Boolean"],
+        "parityStatus": "implemented",
+        "children": [
+          {
+            "nodeId": "suggestion_item",
+            "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+            "androidComponent": "item_search_suggestion.xml (RelativeLayout)",
+            "androidViewIds": ["suggestion_search", "item_suggestion_icon", "item_suggestion_query", "suggestion_insert"],
+            "kmpComponent": "SuggestionItemRow @Composable (Row with pointerInput + combinedClickable)",
+            "parityStatus": "implemented",
+            "children": [
+              {
+                "nodeId": "suggestion_icon",
+                "androidComponent": "item_suggestion_icon (ImageView 24dp, ic_history or ic_search)",
+                "kmpComponent": "HistoryIcon Canvas (fromHistory=true) or SearchGlyphSmall Canvas (fromHistory=false)",
+                "parityStatus": "implemented"
+              },
+              {
+                "nodeId": "suggestion_query_text",
+                "androidComponent": "item_suggestion_query (TextView, maxLines=2, ellipsize=end, textSize=14sp)",
+                "kmpComponent": "Text(query, maxLines=2, overflow=Ellipsis, fontSize=14.sp, modifier=weight(1f))",
+                "parityStatus": "implemented"
+              },
+              {
+                "nodeId": "suggestion_insert_button",
+                "androidComponent": "suggestion_insert (LinearLayout, clickable, ImageView ic_search_add 20dp)",
+                "kmpComponent": "Box(56x44dp).clickable(onInsert) with SearchAddIcon Canvas",
+                "parityStatus": "implemented"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "nodeId": "delete_suggestion_dialog",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "androidComponent": "AlertDialog (showDeleteSuggestionDialog: title=query, message=R.string.delete_item_search_history, cancel/delete buttons)",
+        "androidBehavior": "onPositive: historyRecordManager.deleteSearchHistory(query) → suggestionPublisher.onNext",
+        "kmpComponent": "AlertDialog (showDeleteDialog: title=query, text=delete prompt, Delete/Cancel buttons)",
+        "kmpBehavior": "Delete: historyRepository.deleteQuery(query) + suggestionTick++",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "correct_suggestion_banner",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "androidComponent": "correct_suggestion (NewPipeTextView, padding=12dp, selectableItemBackground)",
+        "androidBehavior": "Shows 'did_you_mean' or 'search_showing_result_for' with HTML bold+italic suggestion; onClick→search; onLongClick→insert+keyboard",
+        "kmpComponent": "CorrectSuggestionBanner @Composable (Row with combinedClickable, buildAnnotatedString with italic+bold)",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "search_meta_info",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "androidComponent": "search_meta_info_text_view + search_meta_info_separator",
+        "kmpComponent": "Text(metaInfoText) + HorizontalDivider",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "search_results_list",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "androidComponent": "items_list (RecyclerView, LinearLayoutManager, list_stream_item)",
+        "kmpComponent": "LazyColumn with SearchResultRow items",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "empty_state",
+        "androidComponent": "empty_state_view (LinearLayout, ╰(°●°╰) monospace 35sp + search_no_results 24sp)",
+        "kmpComponent": "EmptyState @Composable (╰(°●°╰) FontFamily.Monospace 35.sp + 'No results' 24.sp)",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "loading_indicator",
+        "androidComponent": "loading_progress_bar (ProgressBar, centerInParent)",
+        "kmpComponent": "CircularProgressIndicator (centerAligned)",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "error_panel",
+        "androidComponent": "error_panel (include @layout/error_panel)",
+        "kmpComponent": "ErrorPanel @Composable (message + Retry)",
+        "parityStatus": "implemented"
+      },
+      {
+        "nodeId": "toolbar_shadow",
+        "androidComponent": "View 4dp at top (toolbar_shadow attr)",
+        "kmpComponent": "Box 4.dp .background(TopBarDark.copy(alpha=0.3f))",
+        "parityStatus": "implemented"
+      }
+    ]
+  },
+  "summary": {
+    "totalNodes": 14,
+    "implemented": 14,
+    "blocked": 0,
+    "outOfScope": 0,
+    "missingSourceFiles": [
+      "SuggestionItem.kt (referenced by SearchFragment.java but not present in android_source copy)",
+      "SuggestionListAdapter.kt (referenced by SearchFragment.java but not present in android_source copy)"
+    ],
+    "notes": "The target KMP project's SearchScreen.kt is a faithful Compose port of SearchFragment.java covering all in-scope UI nodes. The suggestion panel, suggestion items, delete dialog, and search history recording are all implemented."
+  }
+}

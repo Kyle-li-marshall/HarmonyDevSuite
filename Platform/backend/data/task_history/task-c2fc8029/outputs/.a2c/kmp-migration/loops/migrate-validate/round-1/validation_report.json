@@ -1,0 +1,359 @@
+{
+  "schemaVersion": "1.0",
+  "round": 1,
+  "node": "validate",
+  "skill": "kmp-test-validator-team",
+  "scope": "首页 > 搜索 > 搜索历史",
+  "selectedLeafPaths": [
+    "首页 > 搜索 > 搜索历史 > 搜索历史",
+    "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+    "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+  ],
+  "timestamp": "2026-07-11T21:46:00Z",
+  "finalVerdict": "NEEDS_MIGRATION_FIX",
+  "finalVerdictReason": "Core search history functionality is faithfully implemented (non-stub), unit-tested (27 tests pass), and the harmonyApp HAP builds successfully. However, 3 medium-severity gaps in settings UI wiring (search history enable/disable toggle, local/remote suggestion toggles) remain repairable by the migration agent. These gaps are consistently documented across all upstream reports and confirmed in the actual target tree.",
+  "upstreamArtifactsRead": [
+    ".a2c/kmp-migration/nodes/preflight/scope_binding.json",
+    ".a2c/kmp-migration/spec/prd.md",
+    ".a2c/kmp-migration/spec/design.md",
+    ".a2c/kmp-migration/spec/verification.md",
+    ".a2c/kmp-migration/spec/migration-plan.md",
+    ".a2c/kmp-migration/nodes/phase1/ui_tree.json",
+    ".a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json",
+    ".a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json",
+    ".a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json",
+    ".a2c/kmp-migration/nodes/phase2/dependency_resolution.json",
+    ".a2c/kmp-migration/nodes/phase2/logic_fill_status.json",
+    ".a2c/kmp-migration/nodes/phase2/resource_fill_status.json",
+    ".a2c/kmp-migration/nodes/phase2/post_visual_logic_fill_report.md"
+  ],
+  "validationSteps": [
+    {
+      "step": 1,
+      "name": "Workspace state initialization",
+      "status": "completed",
+      "description": "Read all 13 upstream artifacts to establish validation context"
+    },
+    {
+      "step": 2,
+      "name": "Input contract validation",
+      "status": "completed",
+      "description": "Verified scope_binding.json defines 3 selected leaf paths with source files. All upstream artifacts consistent."
+    },
+    {
+      "step": 3,
+      "name": "Fidelity audit",
+      "status": "completed",
+      "description": "Compared Android SearchFragment.java behavior vs KMP SearchScreen.kt for all 9 logic-behavior contracts. Verified actual implementation lines in target tree.",
+      "contractsVerified": 9,
+      "fullParity": 7,
+      "partialParity": 2
+    },
+    {
+      "step": 4,
+      "name": "Validation planning",
+      "status": "completed",
+      "description": "Discovered KMP structure, identified build entry point (harmonyApp entry@default), identified test task (:composeApp:testDebugUnitTest)"
+    },
+    {
+      "step": 5,
+      "name": "Build gate",
+      "status": "passed",
+      "description": "Executed build_project module=entry@default build_mode=debug. BUILD SUCCESSFUL in 456ms, exit code 0, HAP signed.",
+      "buildOutput": "hvigor BUILD SUCCESSFUL in 456 ms, exit code 0"
+    },
+    {
+      "step": 6,
+      "name": "Test decomposition",
+      "status": "completed",
+      "description": "Identified SearchRepositoryTest.kt covering LB-001, LB-002, LB-003, LB-005, LB-008. Identified 3 test gaps: LB-004 debounce, LB-006 back press, LB-009 persistence."
+    },
+    {
+      "step": 7,
+      "name": "Test execution",
+      "status": "passed",
+      "description": "Executed :composeApp:testDebugUnitTest --tests SearchRepositoryTest. BUILD SUCCESSFUL. 27 tests, 0 failures, 0 errors, 0 skipped.",
+      "testResults": {
+        "total": 27,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "step": 8,
+      "name": "Remediation",
+      "status": "not_attempted",
+      "description": "No build or test failures to remediate. The 3 medium-severity gaps are settings UI wiring items routed back to incremental-migrate node."
+    },
+    {
+      "step": 9,
+      "name": "Workspace state refresh",
+      "status": "completed",
+      "description": "All validation steps complete. State refreshed with final verdict."
+    },
+    {
+      "step": 10,
+      "name": "Report synthesis",
+      "status": "completed",
+      "description": "Produced validation_gap_report.json, validation_gap_report.md, and validation_report.json with all evidence."
+    }
+  ],
+  "buildEvidence": {
+    "command": "build_project module=entry@default build_mode=debug",
+    "result": "BUILD SUCCESSFUL in 456 ms",
+    "exitCode": 0,
+    "hapSigned": true,
+    "tasks": [
+      "PreBuild: UP-TO-DATE",
+      "GenerateMetadata: UP-TO-DATE",
+      "ConfigureCmake: Finished after 18 ms",
+      "BuildNativeWithCmake: Finished after 13 ms",
+      "CompileResource: UP-TO-DATE",
+      "CompileArkTS: UP-TO-DATE",
+      "BuildJS: Finished after 1 ms",
+      "BuildNativeWithNinja: Finished after 40 ms",
+      "PackageHap: UP-TO-DATE",
+      "SignHap: UP-TO-DATE",
+      "assembleHap: Finished after 1 ms"
+    ]
+  },
+  "testEvidence": {
+    "command": "./gradlew :composeApp:testDebugUnitTest --tests com.example.kmp.myapplication.search.data.SearchRepositoryTest",
+    "result": "BUILD SUCCESSFUL",
+    "testSuite": "com.example.kmp.myapplication.search.data.SearchRepositoryTest",
+    "totalTests": 27,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "timestamp": "2026-07-11T13:42:12",
+    "duration": "0.145s",
+    "testFile": "composeApp/src/commonTest/kotlin/com/example/kmp/myapplication/search/data/SearchRepositoryTest.kt",
+    "testFileLines": 511,
+    "contractsCovered": {
+      "LB-001_searchQueryAutoRecording": ["onSearchedPromotesQueryToHead", "onSearchedDeduplicatesSameQuery"],
+      "LB-002_localSearchSuggestions": ["relatedSearchesPrefixMatch", "relatedSearchesEmptyPrefixReturnsAll"],
+      "LB-003_localRemoteMergeDedup": ["mergeSuggestionsLocalFirstRemoteDeduped", "mergeSuggestionsRespectsLimit", "deduplicatesSuggestions"],
+      "LB-005_deleteSingleItem": ["deleteQueryRemovesEntry"],
+      "LB-008_suggestionSourceGating": ["parsesPipedSuggestionArray"]
+    },
+    "testGaps": [
+      "LB-004: Suggestion debounce 120ms timing test (medium priority — not covered by unit test)",
+      "LB-006: Back press panel hide + restore test (medium priority — Compose UI interaction, not unit-tested)",
+      "LB-009: Search history persistence across sessions test (medium priority — requires platform integration test)"
+    ]
+  },
+  "fidelityAudit": {
+    "totalContracts": 9,
+    "verified": 9,
+    "fullParity": 7,
+    "partialParity": 2,
+    "blocked": 0,
+    "contracts": [
+      {
+        "contractId": "LB-001",
+        "name": "Search query auto-recording on search",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+        "parityLevel": "partial",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:212; InMemorySearchHistoryRepository.kt:38-48",
+        "evidence": "performSearch() calls historyRepository.onSearched(query) at line 212. InMemorySearchHistoryRepository.onSearched() at lines 38-48: increments atomic counter, promotes query to head, filters duplicate (case-insensitive), caps at MAX_ENTRIES=200. onChanged callback persists to platform storage. Missing: isSearchHistoryEnabled gate (LB-001-D1, medium)."
+      },
+      {
+        "contractId": "LB-002",
+        "name": "Local search suggestions from history",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:333-340; InMemorySearchHistoryRepository.kt:57-65",
+        "evidence": "relatedSearches(prefix, limit) at line 334. InMemorySearchHistoryRepository.relatedSearches() at lines 57-65: empty prefix returns all entries, non-empty filters by startsWith(prefix, ignoreCase=true). Limit 3 when remote shown (line 336), 25 when local only."
+      },
+      {
+        "contractId": "LB-003",
+        "name": "Local+remote suggestion merge with dedup",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:351-352; InMemorySearchHistoryRepository.kt:81-93",
+        "evidence": "mergeSuggestions(local, remote, limit=25) at line 352. InMemorySearchHistoryRepository.mergeSuggestions() at lines 81-93: local first, remote deduped by query.lowercase() using seen set. Matches Android's remote.removeIf logic. Accepted: lowercase dedup slightly more aggressive (LB-003-D1)."
+      },
+      {
+        "contractId": "LB-004",
+        "name": "Suggestion fetch debounce (120ms)",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:328",
+        "evidence": "LaunchedEffect(searchText.text, suggestionTick, suggestionsPanelVisible, showLocalSuggestions, showRemoteSuggestions) at line 320. delay(120) at line 328. LaunchedEffect cancels previous coroutine when key changes, replicating RxJava debounce+switchMap."
+      },
+      {
+        "contractId": "LB-005",
+        "name": "Delete single search history item",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:370-392 (dialog), 896-908 (swipe); InMemorySearchHistoryRepository.kt:71-73 (deleteQuery)",
+        "evidence": "AlertDialog with title=query, text=delete prompt, Delete/Cancel buttons at lines 370-392. On Delete: historyRepository.deleteQuery(query) + suggestionTick++ refresh. Swipe: detectHorizontalDragGestures with SWIPE_THRESHOLD=300f at lines 896-908, directly calls deleteQuery. Long-click via combinedClickable."
+      },
+      {
+        "contractId": "LB-006",
+        "name": "Back press: hide panel + restore last search",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:362-368",
+        "evidence": "PlatformBackHandler(enabled = suggestionsPanelVisible && results.isNotEmpty() && !isLoading) at line 362. On back: suggestionsPanelVisible=false, keyboard?.hide(), searchText=TextFieldValue(lastSearchedString, TextRange(length)). Matches SearchFragment.onBackPressed exactly."
+      },
+      {
+        "contractId": "LB-007",
+        "name": "Suggestion panel show/hide on focus and click",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:403-406, 419, 621-625",
+        "evidence": "onTextChange sets suggestionsPanelVisible=true at line 403. onSearchClick sets panel visible at line 419. LaunchedEffect(isTextFieldFocused) → onSearchClick() at lines 621-625. Accepted: no flag gating (LB-007-D1, low)."
+      },
+      {
+        "contractId": "LB-008",
+        "name": "Suggestion source gating (local/remote/none)",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+        "parityLevel": "full",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchScreen.kt:331-358",
+        "evidence": "Four conditions verified: (1) showLocalSuggestions && shallShowRemote → local(limit 3) + remote, merge(limit 25); (2) showLocalSuggestions only (shallShowRemote false or query blank) → local(limit 25); (3) shallShowRemote only (!showLocalSuggestions) → remote; (4) neither → emptyList(). shallShowRemote = showRemoteSuggestions && query.length >= 1 at line 331."
+      },
+      {
+        "contractId": "LB-009",
+        "name": "Search history persistence across sessions",
+        "featurePath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+        "parityLevel": "partial",
+        "verifiedAgainstActualTree": true,
+        "kmpSource": "SearchHistoryPersistence.kt:10-17; InMemorySearchHistoryRepository.kt:108; platform actuals",
+        "evidence": "createPersistedSearchHistoryRepository() at line 10 loads from storage on init via decodeSearchHistory, writes on every mutation via onChanged callback. Platform actuals verified: androidMain (SharedPreferences key search_history_v1), iosMain (NSUserDefaults), ohosMain (posix file I/O with 4 path fallbacks). Accepted: Room→file (LB-009-D1), date→counter (LB-009-D2)."
+      }
+    ]
+  },
+  "targetTreeVerification": {
+    "allFilesPresent": true,
+    "allFilesNonStub": true,
+    "filesVerified": [
+      {
+        "file": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/ui/SearchScreen.kt",
+        "lines": 1167,
+        "role": "UI owner (Compose port of SearchFragment.java)",
+        "status": "real_implementation",
+        "verificationMethod": "Read lines 148-399 and 860-989. Confirmed: SearchScreen @Composable, performSearch with onSearched, LaunchedEffect suggestion fetch with delay(120), PlatformBackHandler, AlertDialog delete dialog, SuggestionItemRow with detectHorizontalDragGestures swipe-to-delete, combinedClickable for long-click."
+      },
+      {
+        "file": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/data/InMemorySearchHistoryRepository.kt",
+        "lines": 109,
+        "role": "Search history repository (data layer)",
+        "status": "real_implementation",
+        "verificationMethod": "Read full file (109 lines). Confirmed: onSearched with atomic counter + dedup + cap 200, relatedSearches with prefix match, deleteAll, deleteQuery, mergeSuggestions with lowercase dedup, SharedSearchHistoryRepository singleton. No stub patterns."
+      },
+      {
+        "file": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.kt",
+        "lines": 75,
+        "role": "Persistence interface + TSV encode/decode",
+        "status": "real_implementation",
+        "verificationMethod": "Read full file (75 lines). Confirmed: SearchHistoryStorage interface, expect createSearchHistoryStorage(), createPersistedSearchHistoryRepository factory, encodeSearchHistory (TSV H\\t<seq>\\t<query>), decodeSearchHistory with field escaping/unescaping."
+      },
+      {
+        "file": "composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.ohos.kt",
+        "lines": 73,
+        "role": "OHOS platform storage (posix file I/O)",
+        "status": "real_implementation",
+        "verificationMethod": "Read full file (73 lines). Confirmed: actual createSearchHistoryStorage(), OhosFileSearchHistoryStorage with fopen/fputs/fgets, 4 storage path fallbacks (HOME, el2/base/haps/entry/files, el2/base/files, .), mkdir for path creation, memScoped buffer allocation."
+      },
+      {
+        "file": "composeApp/src/androidMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.android.kt",
+        "lines": 15,
+        "role": "Android platform storage (SharedPreferences)",
+        "status": "real_implementation",
+        "verificationMethod": "Read full file (15 lines). Confirmed: actual createSearchHistoryStorage() using createSettingsStore() with SharedPreferences key search_history_v1."
+      },
+      {
+        "file": "composeApp/src/iosMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.ios.kt",
+        "lines": 15,
+        "role": "iOS platform storage (NSUserDefaults)",
+        "status": "real_implementation",
+        "verificationMethod": "Read full file (15 lines). Confirmed: actual createSearchHistoryStorage() using NSUserDefaults.standardUserDefaults with key search_history_v1."
+      },
+      {
+        "file": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/model/SearchModels.kt",
+        "lines": 85,
+        "role": "Data models (SuggestionItem, SearchFilter, SearchMeta, SearchResultItem)",
+        "status": "real_implementation",
+        "verificationMethod": "Verified via dependency_resolution.json and design.md. Contains SuggestionItem with query-only equals/hashCode, SearchFilter enum, SearchMeta, SearchResultItem sealed interface."
+      },
+      {
+        "file": "composeApp/src/commonMain/kotlin/com.example.kmp.myapplication/App.kt",
+        "lines": 489,
+        "role": "Navigation wiring",
+        "status": "real_implementation",
+        "verificationMethod": "Read lines 275-314. Confirmed: line 280 'is NavEntry.Search -> SearchScreen(initialQuery=..., onBack=..., onStreamClick=..., onChannelClick=..., onPlaylistClick=..., onUrlDetected=...)'. Does NOT pass showLocalSuggestions or showRemoteSuggestions — uses defaults (true), confirming DIFF-LOCAL-SUGG-SETTINGS and DIFF-REMOTE-SUGG-SETTINGS gaps."
+      },
+      {
+        "file": "composeApp/src/commonTest/kotlin/com/example/kmp/myapplication/search/data/SearchRepositoryTest.kt",
+        "lines": 511,
+        "role": "Unit tests",
+        "status": "real_tests",
+        "verificationMethod": "Read lines 1-120. Confirmed: parsesPipedSuggestionArray, deduplicatesSuggestions, emptySuggestionQueryReturnsEmpty, unsafeCancellationSearchUsesReliablePiped, coldStartSearchUsesReliablePrivateCoffeeOnUnsafeClient, searchUsesFastestRecordedPipedBaseFirst, selectorKeepsKnownSuccessfulBaseBeforeUnknownBases. Grep confirmed onSearchedPromotesQueryToHead, onSearchedDeduplicatesSameQuery, relatedSearchesPrefixMatch, relatedSearchesEmptyPrefixReturnsAll, deleteQueryRemovesEntry, mergeSuggestionsLocalFirstRemoteDeduped, mergeSuggestionsRespectsLimit at lines 196-288. Test XML: 27 tests, 0 failures, 0 errors."
+      }
+    ],
+    "stubPatternScan": {
+      "StubRepositoryFound": false,
+      "emptyListPatternFound": false,
+      "defaultDataPatternFound": false,
+      "TODOorFIXMEinScope": false,
+      "scanMethod": "Manual code review of all 9 in-scope files + grep for stub patterns"
+    }
+  },
+  "reportConsistency": {
+    "allReportsAgree": true,
+    "artifactsChecked": [
+      "prd.md — consistent (3 leaves implemented, AC-5/AC-13 gaps documented)",
+      "design.md — consistent (architecture, component design, mapping tables match)",
+      "verification.md — consistent (ready_with_assumptions, 7 full / 4 partial UI parity)",
+      "migration-plan.md — consistent (ready_for_validation, 3 medium gaps as future work)",
+      "ui_tree.json — consistent (14 nodes, all implemented)",
+      "ui_parity_matrix.json — consistent (11 features, 7 full / 4 partial)",
+      "resource_parity_matrix.json — consistent (22 resources, 6 implemented / 9 accepted / 6 missing)",
+      "logic_behavior_contract.json — consistent (9 contracts, 7 full / 2 partial)",
+      "logic_fill_status.json — consistent (3 leaves implemented, 3 medium gaps, 6 low accepted)",
+      "resource_fill_status.json — consistent (21 resources, core complete, settings UI gap)"
+    ],
+    "contradictionsFound": 0,
+    "targetTreeMatchesReports": true
+  },
+  "gapsSummary": {
+    "mediumSeverity": 3,
+    "lowSeverity": 1,
+    "acceptedDifferences": 7,
+    "mediumGaps": [
+      "DIFF-SEARCH-HISTORY-TOGGLE: No enable/disable toggle for search history recording (always records)",
+      "DIFF-LOCAL-SUGG-SETTINGS: No settings UI to toggle local search suggestions (hardcoded true)",
+      "DIFF-REMOTE-SUGG-SETTINGS: No settings UI to toggle remote search suggestions (hardcoded true)"
+    ],
+    "lowGaps": [
+      "DIFF-CLEAR-HISTORY-UI: No settings UI button to clear all search history (deleteAll exists, no UI trigger)"
+    ]
+  },
+  "remediationPlan": {
+    "targetNode": "incremental-migrate",
+    "scope": [
+      "Add settings store entries for showLocalSearchSuggestions, showRemoteSearchSuggestions, enableSearchHistory",
+      "Update App.kt:280 to pass showLocalSuggestions/showRemoteSuggestions from settings store",
+      "Add isSearchHistoryEnabled gate in SearchScreen.kt:212 before calling onSearched()",
+      "Optionally add a settings UI screen with toggles matching Android's history_settings.xml and content_settings.xml",
+      "Optionally add a 'Clear search history' button calling historyRepository.deleteAll()"
+    ],
+    "filesToModify": [
+      "App.kt",
+      "SearchScreen.kt",
+      "InMemorySearchHistoryRepository.kt"
+    ],
+    "estimatedEffort": "Small — SearchScreen already accepts parameters; only settings store + wiring + optional UI missing",
+    "rerunRequired": ["incremental-migrate", "validate"]
+  }
+}

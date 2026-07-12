@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "round": 2,
+  "verdict": "NEEDS_FUNCTIONAL_FIX",
+  "failedCases": [
+    {
+      "caseId": "INT004",
+      "failureType": "product_defect",
+      "reason": "Error code: 400 - {'error': {'message': '<400> InternalError.Algo.InvalidParameter: Repetitive tool calls detected in the conversation history. The same tool call with identical name and arguments has been repeated across multiple consecutive rounds. Please modify your request or adjust the tool call arguments to avoid infinite loops.', 'type': 'invalid_request_error', 'param': None, 'code': 'invalid_parameter_error'}, 'id': 'chatcmpl-cfd8fca6-06d5-90ad-a526-83f1a9429664', 'request_id': 'cfd8fca",
+      "caseName": "首页>搜索>搜索历史>搜索历史",
+      "reportDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47/INT004_首页_搜索_搜索历史_搜索历史"
+    },
+    {
+      "caseId": "INT010",
+      "failureType": "product_defect",
+      "reason": "HTML报告显示失败",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "reportDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47/INT010_首页_搜索_搜索历史_搜索历史建议设置"
+    },
+    {
+      "caseId": "INT011",
+      "failureType": "product_defect",
+      "reason": "HTML报告显示失败",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "reportDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47/INT011_首页_搜索_搜索历史_搜索历史建议设置"
+    },
+    {
+      "caseId": "INT012",
+      "failureType": "product_defect",
+      "reason": "HTML报告显示失败",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "reportDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47/INT012_首页_搜索_搜索历史_搜索历史建议设置"
+    },
+    {
+      "caseId": "INT014",
+      "failureType": "product_defect",
+      "reason": "HTML报告显示失败",
+      "caseName": "首页>搜索>搜索历史>搜索历史建议设置",
+      "reportDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47/INT014_首页_搜索_搜索历史_搜索历史建议设置"
+    }
+  ],
+  "sourceReportsDir": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/test_execution/reports/2026-07-12_03-26-47"
+}

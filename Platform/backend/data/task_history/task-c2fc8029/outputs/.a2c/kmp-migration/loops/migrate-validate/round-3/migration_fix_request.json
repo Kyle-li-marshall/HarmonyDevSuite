@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "round": 3,
+  "inputGapReport": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-c2fc8029/.a2c/kmp-migration/loops/migrate-validate/round-2/validation_gap_report.json",
+  "blockingIssues": [
+    {
+      "id": "missing-artifact-ref-uitree",
+      "type": "missing_contract",
+      "severity": "blocker",
+      "contractRef": "uiTree",
+      "sourceRef": "",
+      "targetRef": "",
+      "evidence": "Artifact reference does not exist: .a2c/kmp-migration/nodes/phase1/ui_tree.json",
+      "expected": "",
+      "actual": "",
+      "suggestedFixScope": [],
+      "rerunRequired": [
+        "validate"
+      ]
+    },
+    {
+      "id": "missing-artifact-ref-uiparitymatrix",
+      "type": "missing_contract",
+      "severity": "blocker",
+      "contractRef": "uiParityMatrix",
+      "sourceRef": "",
+      "targetRef": "",
+      "evidence": "Artifact reference does not exist: .a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json",
+      "expected": "",
+      "actual": "",
+      "suggestedFixScope": [],
+      "rerunRequired": [
+        "validate"
+      ]
+    },
+    {
+      "id": "missing-artifact-ref-resourceparitymatrix",
+      "type": "missing_contract",
+      "severity": "blocker",
+      "contractRef": "resourceParityMatrix",
+      "sourceRef": "",
+      "targetRef": "",
+      "evidence": "Artifact reference does not exist: .a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json",
+      "expected": "",
+      "actual": "",
+      "suggestedFixScope": [],
+      "rerunRequired": [
+        "validate"
+      ]
+    },
+    {
+      "id": "missing-artifact-ref-logicbehaviorcontract",
+      "type": "missing_contract",
+      "severity": "blocker",
+      "contractRef": "logicBehaviorContract",
+      "sourceRef": "",
+      "targetRef": "",
+      "evidence": "Artifact reference does not exist: .a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json",
+      "expected": "",
+      "actual": "",
+      "suggestedFixScope": [],
+      "rerunRequired": [
+        "validate"
+      ]
+    }
+  ],
+  "scope": {
+    "description": "首页 > 搜索 > 搜索历史",
+    "selectedLeafPaths": [
+      "首页 > 搜索 > 搜索历史 > 搜索历史",
+      "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+      "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+    ],
+    "ancestorContext": [
+      "首页",
+      "首页 > 搜索",
+      "首页 > 搜索 > 搜索历史"
+    ],
+    "sourceFiles": [
+      "app/src/main/java/org/schabi/newpipe/fragments/list/search/SearchFragment.java"
+    ]
+  }
+}
