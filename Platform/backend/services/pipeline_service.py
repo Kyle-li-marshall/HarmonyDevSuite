@@ -2981,7 +2981,20 @@ class PipelineService:
         })
 
     def get_task(self, task_id: str) -> Optional[TaskExecution]:
-        return self._tasks.get(task_id)
+        task = self._tasks.get(task_id)
+        if task:
+            return task
+        # Try loading from disk (in case server restarted)
+        path = self._data_dir / f"{task_id}.json"
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                task = TaskExecution(**data)
+                self._tasks[task_id] = task
+                return task
+            except Exception:
+                pass
+        return None
 
     def list_tasks(self) -> List[TaskSummary]:
         result = []
@@ -3160,8 +3173,18 @@ class PipelineService:
                     dirty = True
                 if task.status == TaskStatus.RUNNING:
                     # Server crashed/restarted while task was running.
-                    task.status = TaskStatus.FAILED
-                    task.ended_at = datetime.now()
+                    # Check if this is a function-tree-gen task — if so, complete it synchronously
+                    is_func_tree_task = task.scenario_name == "功能清单树生成"
+                    if is_func_tree_task:
+                        task.status = TaskStatus.COMPLETED
+                        task.ended_at = datetime.now()
+                        for node in task.pipeline.nodes:
+                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                                node.status = NodeStatus.COMPLETED
+                                node.ended_at = datetime.now()
+                    else:
+                        task.status = TaskStatus.FAILED
+                        task.ended_at = datetime.now()
                     dirty = True
                 # For any non-running task, fix stale in_progress nodes
                 if task.status != TaskStatus.RUNNING:

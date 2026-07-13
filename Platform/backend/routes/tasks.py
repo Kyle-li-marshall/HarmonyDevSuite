@@ -404,7 +404,7 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             ):
                 for path in sorted(reports_root.glob(f"*/{name}")) if reports_root.is_dir() else []:
                     result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
-        if node.id == "feature-checklist-gen":
+        if node.id in {"feature-checklist-gen", "func-tree-gen"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "testcase-gen":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id, task_output_root))
@@ -1117,6 +1117,8 @@ import shutil
 from pathlib import Path as _Path
 
 _vibe_processes: dict[str, subprocess.Popen] = {}
+_vibe_ports: dict[str, int] = {}
+_vibe_agents: dict[str, str] = {}
 
 class VibeStartRequest(BaseModel):
     port: int = 21300
@@ -1257,12 +1259,195 @@ async def vibe_coding_status(task_id: str):
     return {"status": "running", "pid": proc.pid}
 
 
-# Track vibe port per task
-_vibe_ports: dict[str, int] = {}
-
 @router.get("/{task_id}/vibe-coding/port")
 async def get_vibe_port(task_id: str):
     port = _vibe_ports.get(task_id)
     if port:
         return {"port": port}
     raise HTTPException(status_code=404, detail="Vibe coding not started")
+
+
+# ── Standalone Vibe Coding (no task required) ──
+# Registered on a separate router to avoid path collision with /{task_id}/vibe-coding/*
+
+from fastapi import APIRouter as _AR
+
+vibe_router = _AR(prefix="/api/vibe-coding", tags=["vibe-coding"])
+
+class StandaloneVibeStartRequest(BaseModel):
+    port: int = 21300
+    target_path: str = ""
+
+@vibe_router.post("/start")
+async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
+    """Start deveco serve (or fallback to opencode serve) — standalone vibe coding page."""
+    key = "_standalone"
+
+    # Check if already running (in-memory process)
+    if key in _vibe_processes:
+        proc = _vibe_processes[key]
+        if proc.poll() is None:
+            # Process still alive — reuse it
+            port = _vibe_ports.get(key, 21300)
+            return {
+                "status": "ok",
+                "port": port,
+                "url": f"http://127.0.0.1:{port}",
+                "pid": proc.pid,
+                "agent": _vibe_agents.get(key, "DevEco Code"),
+            }
+        # Process dead — clean up
+        _vibe_processes.pop(key, None)
+        _vibe_ports.pop(key, None)
+
+    # Also check if a deveco/opencode serve is already listening on any port in range
+    import socket
+    def is_port_listening(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            try:
+                s.connect(("127.0.0.1", port))
+                return True
+            except (OSError, ConnectionRefusedError):
+                return False
+
+    # Scan for existing deveco/opencode serve on ports 21300-21349
+    for check_port in range(21300, 21350):
+        if is_port_listening(check_port):
+            # Try to verify it's a deveco/opencode server
+            import urllib.request
+            try:
+                r = urllib.request.urlopen(f"http://127.0.0.1:{check_port}/openapi.json", timeout=1)
+                if r.status == 200:
+                    # Found an existing server — reuse it
+                    _vibe_ports[key] = check_port
+                    _vibe_agents[key] = "DevEco Code"
+                    return {
+                        "status": "ok",
+                        "port": check_port,
+                        "url": f"http://127.0.0.1:{check_port}",
+                        "pid": None,
+                        "agent": "DevEco Code (existing)",
+                    }
+            except Exception:
+                pass
+
+    target = req.target_path
+    if not target or not _Path(target).exists():
+        raise HTTPException(status_code=400, detail=f"Target path not found: {target}")
+
+    def is_port_free(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return True
+            except OSError:
+                return False
+
+    actual_port = req.port
+    for _ in range(50):
+        if is_port_free(actual_port):
+            break
+        actual_port += 1
+    else:
+        raise HTTPException(status_code=500, detail="No free port available")
+
+    # Prefer deveco code, fallback to opencode
+    executable = shutil.which("deveco") or shutil.which("deveco.CMD") or shutil.which("deveco.exe")
+    agent_label = "DevEco Code"
+    if not executable:
+        executable = shutil.which("opencode") or shutil.which("opencode.CMD") or shutil.which("opencode.exe")
+        agent_label = "OpenCode"
+    if not executable:
+        raise HTTPException(status_code=500, detail="deveco/opencode CLI not found in PATH. Install with: npm install -g @deveco/deveco-code")
+
+    command = [executable, "serve", "--port", str(actual_port), "--hostname", "127.0.0.1", "--cors", "http://127.0.0.1:5173", "--cors", "http://localhost:5173"]
+
+    try:
+        import os as _os
+        env = dict(_os.environ)
+        env.pop("OPENCODE_SERVER_PASSWORD", None)
+        env.pop("OPENCODE_SERVER_USERNAME", None)
+
+        proc = subprocess.Popen(
+            command,
+            cwd=target,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+        )
+        _vibe_processes[key] = proc
+        import time
+        time.sleep(5)
+        if proc.poll() is not None:
+            stderr_out = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
+                raise HTTPException(status_code=500, detail=f"{agent_label} web 不支持当前 Windows 环境（Bun 运行时崩溃）")
+            raise HTTPException(status_code=500, detail=f"{agent_label} web exited immediately: {stderr_out[:500]}")
+
+        _vibe_ports[key] = actual_port
+        _vibe_agents[key] = agent_label
+        return {
+            "status": "ok",
+            "port": actual_port,
+            "url": f"http://127.0.0.1:{actual_port}",
+            "pid": proc.pid,
+            "agent": agent_label,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start: {e}")
+
+@vibe_router.post("/stop")
+async def stop_standalone_vibe_coding():
+    key = "_standalone"
+    _vibe_ports.pop(key, None)
+    _vibe_agents.pop(key, None)
+    if key in _vibe_processes:
+        proc = _vibe_processes.pop(key)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    else:
+        # No in-memory process — kill any listening deveco/opencode serve on 21300-21349
+        import socket
+        for port in range(21300, 21350):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                try:
+                    s.connect(("127.0.0.1", port))
+                except (OSError, ConnectionRefusedError):
+                    continue
+            # Port is listening — find and kill the process
+            try:
+                conns = __import__('psutil', fromlist=['net_connections']).net_connections(kind='inet')
+                for c in conns:
+                    if c.laddr.port == port and c.status == 'LISTEN':
+                        try:
+                            __import__('psutil', fromlist=['Process']).Process(c.pid).terminate()
+                        except Exception:
+                            pass
+            except ImportError:
+                pass
+    return {"status": "ok"}
+
+@vibe_router.get("/status")
+async def standalone_vibe_coding_status():
+    key = "_standalone"
+    if key not in _vibe_processes:
+        return {"status": "stopped"}
+    proc = _vibe_processes[key]
+    if proc.poll() is not None:
+        _vibe_processes.pop(key, None)
+        _vibe_ports.pop(key, None)
+        _vibe_agents.pop(key, None)
+        return {"status": "stopped"}
+    port = _vibe_ports.get(key, 21300)
+    return {"status": "running", "pid": proc.pid, "port": port, "agent": _vibe_agents.get(key, "DevEco Code")}

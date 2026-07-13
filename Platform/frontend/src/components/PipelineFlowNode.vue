@@ -280,7 +280,7 @@ function getStatus(node: PipelineNode): NodeStatus {
 }
 
 .pf-main-icon {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .pf-title {
@@ -288,7 +288,7 @@ function getStatus(node: PipelineNode): NodeStatus {
   min-height: 32px;
   margin-top: 6px;
   color: color-mix(in srgb, var(--node-color) 68%, #14213d);
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 800;
   line-height: 1.35;
 }
@@ -301,12 +301,12 @@ function getStatus(node: PipelineNode): NodeStatus {
   min-height: 18px;
   margin-top: auto;
   color: var(--status-color);
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 650;
 }
 
 .pf-status-icon {
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .pf-sub-strip {
@@ -324,7 +324,7 @@ function getStatus(node: PipelineNode): NodeStatus {
   height: 22px;
   border: 1px solid var(--text-muted);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--text-muted);
 }
 </style>

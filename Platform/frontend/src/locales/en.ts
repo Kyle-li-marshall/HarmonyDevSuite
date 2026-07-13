@@ -4,6 +4,8 @@ export default {
     scenarios: 'Scenarios',
     orchestrate: 'Orchestrate',
     skills: 'Skills',
+    projects: 'Projects',
+    vibeCoding: 'VibeCoding',
     history: 'History',
     config: 'Config',
   },

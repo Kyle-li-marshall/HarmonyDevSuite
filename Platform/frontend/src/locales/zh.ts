@@ -4,6 +4,8 @@ export default {
     scenarios: '场景',
     orchestrate: '编排',
     skills: '技能库',
+    projects: '工程管理',
+    vibeCoding: '氛围编程',
     history: '历史',
     config: '配置',
   },

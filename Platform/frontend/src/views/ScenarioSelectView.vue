@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
 import type { TableInstance } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig } from '../api'
+import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
@@ -117,6 +118,52 @@ const benchmarkCases = [
 
 const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
 const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
+
+// Project list from project management
+interface ProjectOption {
+  id: string
+  name: string
+  path: string
+  project_category: string
+}
+const projectList = ref<ProjectOption[]>([])
+const sourceProjects = computed(() => projectList.value.filter(p => p.project_category === 'source'))
+const transformedProjects = computed(() => projectList.value.filter(p => p.project_category === 'transformed'))
+
+// Check if the current scenario uses the project dropdown (KMP / ArkTS migration scenarios)
+const useProjectDropdown = computed(() => {
+  const id = selectedScenario.value?.id
+  if (!id) return false
+  return [
+    'full-migration-android-to-kmp',
+    'full-migration-android-to-arkts',
+    'incremental-android-to-kmp',
+    'incremental-android-to-arkts',
+    'android-to-kmp-e2e',
+  ].includes(id)
+})
+
+async function loadProjectList() {
+  try {
+    const res = await axios.get('/api/projects')
+    projectList.value = res.data.map((p: any) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+      project_category: p.project_category || 'source',
+    }))
+  } catch {
+    projectList.value = []
+  }
+}
+
+function onSourceProjectChange(val: string) {
+  form.value.android_project_path = val || ''
+}
+
+function onTargetProjectChange(val: string) {
+  form.value.target_project_path = val || ''
+}
 
 function benchmarkPendingBase() {
   const root = benchmarkWorkspaceRoot.value.replace(/\/+$/, '')
@@ -590,7 +637,11 @@ onUnmounted(() => {
 
 onMounted(async () => {
   try {
-    const [scenarioRes, configRes] = await Promise.all([getScenarioGroups(), getEnvironmentConfig().catch(() => null)])
+    const [scenarioRes, configRes] = await Promise.all([
+      getScenarioGroups(),
+      getEnvironmentConfig().catch(() => null),
+      loadProjectList(),
+    ])
     groups.value = scenarioRes.data
     const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
@@ -848,14 +899,52 @@ async function submitTask() {
           </div>
         </template>
         <template v-else>
-          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPath') : t('scenarios.androidPath')" required>
-            <el-input v-model="form.android_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPlaceholder') : t('scenarios.androidPathPlaceholder')" />
+          <el-form-item :label="t('scenarios.androidPath')" required>
+            <el-select
+              v-if="useProjectDropdown"
+              v-model="form.android_project_path"
+              :placeholder="t('scenarios.androidPathPlaceholder')"
+              filterable
+              class="w-full"
+              @change="onSourceProjectChange"
+            >
+              <el-option
+                v-for="p in sourceProjects"
+                :key="p.id"
+                :label="`${p.name} (${p.path})`"
+                :value="p.path"
+              />
+            </el-select>
+            <el-input
+              v-else
+              v-model="form.android_project_path"
+              :placeholder="isUiVisualAlignScenario ? t('scenarios.androidScreenshotPlaceholder') : t('scenarios.androidPathPlaceholder')"
+            />
           </el-form-item>
           <el-form-item v-if="isUiVisualAlignScenario" :label="t('scenarios.androidSourcePath')">
             <el-input v-model="form.android_source_project_path" :placeholder="t('scenarios.androidSourcePlaceholder')" />
           </el-form-item>
           <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
-            <el-input v-model="form.target_project_path" :placeholder="isUiVisualAlignScenario ? t('scenarios.kmpProjectPlaceholder') : t('scenarios.targetPathPlaceholder')" />
+            <el-select
+              v-if="useProjectDropdown"
+              v-model="form.target_project_path"
+              :placeholder="t('scenarios.targetPathPlaceholder')"
+              filterable
+              class="w-full"
+              @change="onTargetProjectChange"
+            >
+              <el-option
+                v-for="p in transformedProjects"
+                :key="p.id"
+                :label="`${p.name} (${p.path})`"
+                :value="p.path"
+              />
+            </el-select>
+            <el-input
+              v-else
+              v-model="form.target_project_path"
+              :placeholder="isUiVisualAlignScenario ? t('scenarios.kmpProjectPlaceholder') : t('scenarios.targetPathPlaceholder')"
+            />
           </el-form-item>
           <el-form-item :label="t('scenarios.outputPath')">
             <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />

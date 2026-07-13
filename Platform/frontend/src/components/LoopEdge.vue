@@ -27,7 +27,7 @@ function buildLoopPath(
 
   if (route === 'top') {
     // 折线：从源顶部出，向上，水平，再向下到目标顶部
-    const offset = 40
+    const offset = 35
     const midY = Math.min(srcY, tgtY) - offset
     // path: M src → up → left/right → down → tgt
     const path = [
@@ -41,7 +41,7 @@ function buildLoopPath(
     return path
   } else {
     // 折线：从源底部出，向下，向左，再向上到目标底部（绕过中间节点）
-    const offset = 50
+    const offset = 45
     const midY = Math.max(srcY, tgtY) + offset
     const path = [
       `M ${srcX},${srcY}`,
@@ -72,8 +72,8 @@ const labelPos = computed(() => {
   const route = props.data?.route || 'top'
   const midX = (props.sourceX + props.targetX) / 2
   const midY = route === 'top'
-    ? Math.min(props.sourceY, props.targetY) - 50
-    : Math.max(props.sourceY, props.targetY) + 70
+      ? Math.min(props.sourceY, props.targetY) - 45
+      : Math.max(props.sourceY, props.targetY) + 65
   return { x: midX, y: midY }
 })
 </script>
