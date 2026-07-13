@@ -1,0 +1,260 @@
+{
+  "schemaVersion": "1.0",
+  "scope": "首页 > 搜索 > 搜索历史",
+  "selectedLeafPaths": [
+    "首页 > 搜索 > 搜索历史 > 搜索历史",
+    "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+    "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+  ],
+  "androidResources": {
+    "layouts": [
+      {"name": "fragment_search.xml", "path": "app/src/main/res/layout/fragment_search.xml", "views": ["correct_suggestion", "search_meta_info_text_view", "search_meta_info_separator", "items_list", "loading_progress_bar", "empty_state_view", "suggestions_panel", "suggestions_list", "error_panel"]},
+      {"name": "toolbar_search_layout.xml", "path": "app/src/main/res/layout/toolbar_search_layout.xml", "views": ["toolbar_search_edit_text", "toolbar_search_clear", "toolbar_search_clear_icon"]},
+      {"name": "item_search_suggestion.xml", "path": "app/src/main/res/layout/item_search_suggestion.xml", "views": ["suggestion_search", "item_suggestion_icon", "item_suggestion_query", "suggestion_insert"]}
+    ],
+    "drawables": [
+      {"name": "ic_close", "usage": "toolbar_search_clear clear button icon", "referencedIn": "toolbar_search_layout.xml:51"},
+      {"name": "ic_history", "usage": "suggestion item icon when fromHistory=true", "referencedIn": "item_search_suggestion.xml:32 (tools:src)"},
+      {"name": "ic_search_add", "usage": "suggestion insert button icon", "referencedIn": "item_search_suggestion.xml:67"}
+    ],
+    "strings": [
+      {"key": "search", "value": "Search", "usage": "toolbar edit text hint + clear icon content description", "referencedIn": "toolbar_search_layout.xml:20,49"},
+      {"key": "clear", "value": "Clear", "usage": "search clear tooltip", "referencedIn": "SearchFragment.java:551"},
+      {"key": "search_no_results", "value": "No results", "usage": "empty state text", "referencedIn": "fragment_search.xml:79"},
+      {"key": "delete_item_search_history", "value": "Do you want to delete this item from search history?", "usage": "delete suggestion dialog message", "referencedIn": "SearchFragment.java:704"},
+      {"key": "delete", "value": "Delete", "usage": "delete suggestion dialog positive button", "referencedIn": "SearchFragment.java:707"},
+      {"key": "cancel", "value": "Cancel", "usage": "delete suggestion dialog negative button", "referencedIn": "SearchFragment.java:706"},
+      {"key": "search_with_service_name", "value": "Search %1$s", "usage": "search hint with service name", "referencedIn": "SearchFragment.java:230"},
+      {"key": "search_with_service_name_and_filter", "value": "Search %1$s (%2$s)", "usage": "search hint with service name and filter", "referencedIn": "SearchFragment.java:972"},
+      {"key": "enable_search_history_title", "value": "Search history", "usage": "settings switch title", "referencedIn": "history_settings.xml:37"},
+      {"key": "enable_search_history_summary", "value": "Store search queries locally", "usage": "settings switch summary", "referencedIn": "history_settings.xml:36"},
+      {"key": "show_search_suggestions_title", "value": "Search suggestions", "usage": "settings multi-select title", "referencedIn": "content_settings.xml:88"},
+      {"key": "show_search_suggestions_summary", "value": "Choose the suggestions to show when searching", "usage": "settings multi-select summary", "referencedIn": "content_settings.xml:87"},
+      {"key": "clear_search_history_title", "value": "Clear search history", "usage": "settings clear button title", "referencedIn": "history_settings.xml:71"},
+      {"key": "clear_search_history_summary", "value": "Deletes history of search keywords", "usage": "settings clear button summary", "referencedIn": "history_settings.xml:70"},
+      {"key": "delete_search_history_alert", "value": "Delete entire search history?", "usage": "clear search history confirmation", "referencedIn": "strings.xml:228"},
+      {"key": "search_history_deleted", "value": "Search history deleted", "usage": "clear search history toast", "referencedIn": "strings.xml:229"},
+      {"key": "did_you_mean", "usage": "correct suggestion banner 'did you mean' prefix", "referencedIn": "SearchFragment.java:1082"},
+      {"key": "search_showing_result_for", "usage": "correct suggestion banner 'showing results for' prefix", "referencedIn": "SearchFragment.java:1081"}
+    ],
+    "preferenceKeys": [
+      {"key": "enable_search_history_key", "type": "boolean", "default": "true", "usage": "toggle search history recording", "referencedIn": "history_settings.xml:35; HistoryRecordManager.java:78"},
+      {"key": "show_search_suggestions_key", "type": "string_set", "default": "[local,remote]", "usage": "multi-select for suggestion sources", "referencedIn": "content_settings.xml:86; NewPipeSettings.java:124"},
+      {"key": "show_local_search_suggestions_key", "type": "string", "usage": "local suggestions value in multi-select", "referencedIn": "NewPipeSettings.java:136"},
+      {"key": "show_remote_search_suggestions_key", "type": "string", "usage": "remote suggestions value in multi-select", "referencedIn": "NewPipeSettings.java:142"},
+      {"key": "clear_search_history_key", "type": "action", "usage": "clear all search history button", "referencedIn": "history_settings.xml:69"}
+    ],
+    "settingsLayouts": [
+      {"name": "history_settings.xml", "path": "app/src/main/res/xml/history_settings.xml", "relevantPreferences": ["enable_search_history_key", "clear_search_history_key"]},
+      {"name": "content_settings.xml", "path": "app/src/main/res/xml/content_settings.xml", "relevantPreferences": ["show_search_suggestions_key (MultiSelectListPreference)"]}
+    ]
+  },
+  "targetKmpResources": {
+    "composeResources": [
+      {"name": "ic_history.xml", "path": "composeApp/src/commonMain/composeResources/drawable/ic_history.xml", "usage": "history icon drawable (used by history module, not directly by search suggestions which use Canvas-drawn HistoryIcon)"}
+    ],
+    "strings": [
+      {"key": "title_activity_history", "value": "History", "path": "composeApp/src/commonMain/composeResources/values/strings.xml"},
+      {"key": "clear_views_history_title", "value": "Clear watch history", "path": "composeApp/src/commonMain/composeResources/values/strings.xml"}
+    ],
+    "canvasDrawnIcons": [
+      {"name": "HistoryIcon", "source": "SearchScreen.kt:1109-1120", "androidEquivalent": "ic_history drawable", "note": "Clock circle + hands drawn on Canvas instead of using a vector drawable"},
+      {"name": "CloseIcon", "source": "SearchScreen.kt:1081-1088", "androidEquivalent": "ic_close drawable"},
+      {"name": "SearchGlyphSmall", "source": "SearchScreen.kt:1123-1140", "androidEquivalent": "ic_search drawable (magnifying glass)"},
+      {"name": "SearchAddIcon", "source": "SearchScreen.kt:1143-1167", "androidEquivalent": "ic_search_add drawable"},
+      {"name": "BackArrowIcon", "source": "SearchScreen.kt:1071-1078", "androidEquivalent": "back arrow vector"},
+      {"name": "OverflowIcon", "source": "SearchScreen.kt:1091-1097", "androidEquivalent": "overflow menu icon"},
+      {"name": "CheckIcon", "source": "SearchScreen.kt:1100-1106", "androidEquivalent": "check mark for selected filter"}
+    ]
+  },
+  "matrix": [
+    {
+      "androidResource": "fragment_search.xml",
+      "type": "layout",
+      "kmpEquivalent": "SearchScreen @Composable (inline layout, no XML)",
+      "kmpSource": "SearchScreen.kt:394-597",
+      "parityStatus": "implemented",
+      "notes": "All view IDs from fragment_search.xml are represented as Compose elements: correct_suggestion→CorrectSuggestionBanner, search_meta_info→Text+Divider, items_list→LazyColumn, loading_progress_bar→CircularProgressIndicator, empty_state_view→EmptyState, suggestions_panel→SuggestionPanel, error_panel→ErrorPanel."
+    },
+    {
+      "androidResource": "toolbar_search_layout.xml",
+      "type": "layout",
+      "kmpEquivalent": "SearchToolbar @Composable",
+      "kmpSource": "SearchScreen.kt:601-750",
+      "parityStatus": "implemented",
+      "notes": "toolbar_search_edit_text→BasicTextField, toolbar_search_clear→Box.clickable+CloseIcon."
+    },
+    {
+      "androidResource": "item_search_suggestion.xml",
+      "type": "layout",
+      "kmpEquivalent": "SuggestionItemRow @Composable",
+      "kmpSource": "SearchScreen.kt:882-943",
+      "parityStatus": "implemented",
+      "notes": "item_suggestion_icon→HistoryIcon/SearchGlyphSmall Canvas, item_suggestion_query→Text, suggestion_insert→Box.clickable+SearchAddIcon Canvas."
+    },
+    {
+      "androidResource": "ic_close",
+      "type": "drawable",
+      "kmpEquivalent": "CloseIcon @Composable (Canvas-drawn X)",
+      "kmpSource": "SearchScreen.kt:1081-1088",
+      "parityStatus": "implemented",
+      "notes": "Canvas-drawn instead of vector drawable. Visually equivalent."
+    },
+    {
+      "androidResource": "ic_history",
+      "type": "drawable",
+      "kmpEquivalent": "HistoryIcon @Composable (Canvas-drawn clock)",
+      "kmpSource": "SearchScreen.kt:1109-1120",
+      "parityStatus": "implemented",
+      "notes": "Canvas-drawn clock circle + hands instead of vector drawable. Also exists as ic_history.xml in composeResources but search uses Canvas version."
+    },
+    {
+      "androidResource": "ic_search_add",
+      "type": "drawable",
+      "kmpEquivalent": "SearchAddIcon @Composable (Canvas-drawn magnifier + plus)",
+      "kmpSource": "SearchScreen.kt:1143-1167",
+      "parityStatus": "implemented",
+      "notes": "Canvas-drawn search circle + handle + plus sign."
+    },
+    {
+      "androidResource": "string/search",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Search YouTube' hint text",
+      "kmpSource": "SearchScreen.kt:658-661",
+      "parityStatus": "accepted_difference",
+      "notes": "Android uses @string/search resource for hint. KMP hardcodes 'Search YouTube' since it's single-service. Accepted difference."
+    },
+    {
+      "androidResource": "string/clear",
+      "type": "string",
+      "kmpEquivalent": "Not used (tooltip not implemented in KMP)",
+      "kmpSource": "N/A",
+      "parityStatus": "accepted_difference",
+      "notes": "Android uses TooltipCompat.setTooltipText(searchClear, getString(R.string.clear)). KMP has no tooltip equivalent. Low severity."
+    },
+    {
+      "androidResource": "string/search_no_results",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'No results' text",
+      "kmpSource": "SearchScreen.kt:805",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English string. No localization in KMP. Accepted for scoped migration."
+    },
+    {
+      "androidResource": "string/delete_item_search_history",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Do you want to delete this item from search history?'",
+      "kmpSource": "SearchScreen.kt:376",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English string. No localization."
+    },
+    {
+      "androidResource": "string/delete",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Delete' button text",
+      "kmpSource": "SearchScreen.kt:384",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English string."
+    },
+    {
+      "androidResource": "string/cancel",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Cancel' button text",
+      "kmpSource": "SearchScreen.kt:389",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English string."
+    },
+    {
+      "androidResource": "string/did_you_mean",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Did you mean \"' prefix",
+      "kmpSource": "SearchScreen.kt:761",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English prefix."
+    },
+    {
+      "androidResource": "string/search_showing_result_for",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Showing results for: ' prefix",
+      "kmpSource": "SearchScreen.kt:761",
+      "parityStatus": "accepted_difference",
+      "notes": "Hardcoded English prefix."
+    },
+    {
+      "androidResource": "string/search_with_service_name",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Search YouTube' hint",
+      "kmpSource": "SearchScreen.kt:658",
+      "parityStatus": "accepted_difference",
+      "notes": "Android formats with service name. KMP is single-service, hardcodes 'YouTube'."
+    },
+    {
+      "androidResource": "string/search_with_service_name_and_filter",
+      "type": "string",
+      "kmpEquivalent": "Hardcoded 'Search YouTube (filter)' hint",
+      "kmpSource": "SearchScreen.kt:660",
+      "parityStatus": "accepted_difference",
+      "notes": "Same as above but with filter label."
+    },
+    {
+      "androidResource": "string/enable_search_history_title",
+      "type": "string",
+      "kmpEquivalent": "Not present (no settings UI)",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "KMP has no settings UI for enabling/disabling search history. The toggle does not exist."
+    },
+    {
+      "androidResource": "string/show_search_suggestions_title",
+      "type": "string",
+      "kmpEquivalent": "Not present (no settings UI)",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "KMP has no settings UI for choosing suggestion sources."
+    },
+    {
+      "androidResource": "string/clear_search_history_title",
+      "type": "string",
+      "kmpEquivalent": "Not present (no settings UI)",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "KMP has no settings UI button for clearing search history. deleteAll() method exists but is not wired to UI."
+    },
+    {
+      "androidResource": "history_settings.xml (enable_search_history_key)",
+      "type": "preference_layout",
+      "kmpEquivalent": "Not present",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "SwitchPreferenceCompat for enabling/disabling search history recording. Not present in KMP."
+    },
+    {
+      "androidResource": "content_settings.xml (show_search_suggestions_key)",
+      "type": "preference_layout",
+      "kmpEquivalent": "Not present",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "MultiSelectListPreference for choosing local/remote suggestion sources. Not present in KMP."
+    },
+    {
+      "androidResource": "history_settings.xml (clear_search_history_key)",
+      "type": "preference_layout",
+      "kmpEquivalent": "Not present",
+      "kmpSource": "N/A",
+      "parityStatus": "missing",
+      "notes": "Preference button for clearing search history. Not present in KMP."
+    }
+  ],
+  "summary": {
+    "totalResources": 22,
+    "implemented": 6,
+    "accepted_difference": 10,
+    "missing": 6,
+    "missingBreakdown": {
+      "settingsStrings": 3,
+      "settingsPreferenceLayouts": 3
+    },
+    "verdict": "ready_with_assumptions",
+    "verdictReason": "All layout XMLs and drawable icons are fully implemented as Compose Canvas-drawn equivalents. String resources are hardcoded English strings (accepted difference for scoped migration). The 6 missing resources are all settings-related (preference strings + preference layouts) — they correspond to the settings UI gap identified in ui_parity_matrix.json. The core search history functionality (recording, suggestions, deletion) works without these settings resources."
+  }
+}

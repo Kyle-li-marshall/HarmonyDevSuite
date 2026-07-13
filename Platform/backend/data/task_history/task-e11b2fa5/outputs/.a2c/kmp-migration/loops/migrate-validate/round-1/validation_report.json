@@ -1,0 +1,303 @@
+{
+  "schemaVersion": "1.0",
+  "node": "validate",
+  "loop": "migrate-validate",
+  "round": 1,
+  "skill": "kmp-test-validator-team",
+  "timestamp": "2026-07-11",
+  "scope": {
+    "selectedPaths": [
+      "设置 > 内容 > 内容",
+      "设置 > 内容 > 应用语言",
+      "设置 > 内容 > 默认内容语言",
+      "设置 > 内容 > 默认内容国家"
+    ],
+    "ancestorContext": ["设置", "设置 > 内容"],
+    "sourceFiles": ["app/src/main/java/org/schabi/newpipe/settings/ContentSettingsFragment.java"],
+    "featureCount": 4
+  },
+  "finalVerdict": "NEEDS_MIGRATION_FIX",
+  "projectStatus": "partial",
+  "workspaceState": {
+    "inputContract": "verified — all 13 required upstream artifacts present and read",
+    "fidelityAudit": "complete — 4/4 leaves implemented with real data; UI/resource/logic parity audited against actual target tree",
+    "validationPlan": "complete — KMP structure discovered; build entry points resolved (gradlew :composeApp:* + hvigorw assembleHap)",
+    "buildGate": "passed after remediation (3 fixes applied)",
+    "testDecomposition": "verification.md TC-1..TC-9 mapped; static + compile + unit-test gates run",
+    "testExecution": "306 unit tests run; 1 failed pre-remediation, 0 failed post-remediation",
+    "remediation": "3 fixes applied within validate node (FIX-1/2/3); all gates re-verified green",
+    "reportSynthesis": "this report"
+  },
+  "inputContract": {
+    "allUpstreamArtifactsPresent": true,
+    "artifactsRead": [
+      "nodes/preflight/scope_binding.json",
+      "spec/prd.md",
+      "spec/design.md",
+      "spec/verification.md",
+      "spec/migration-plan.md",
+      "nodes/phase1/ui_tree.json",
+      "nodes/phase1/ui_parity_matrix.json",
+      "nodes/phase1/resource_parity_matrix.json",
+      "nodes/phase1/logic_behavior_contract.json",
+      "nodes/phase2/dependency_resolution.json",
+      "nodes/phase2/logic_fill_status.json",
+      "nodes/phase2/resource_fill_status.json",
+      "nodes/phase2/post_visual_logic_fill_report.md"
+    ],
+    "scenario": "Android (NewPipe org.schabi.newpipe) → KMP + Compose Multiplatform + HarmonyOS; focused incremental migration of 4 content-settings leaves",
+    "paths": {
+      "androidSource": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/agent_workspace/android_source",
+      "targetProject": "/Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/agent_workspace/target_project"
+    }
+  },
+  "fidelityAudit": {
+    "dimensions": ["UI", "logic", "data flow", "control flow"],
+    "leafStatus": [
+      {
+        "path": "设置 > 内容 > 内容",
+        "status": "implemented",
+        "evidence": "ContentSettingsScreen.kt:28-91 verified present in actual target tree; SettingsTopBar(title='Content', onBack) + 3 SettingsListRow + SettingsDivider; DisposableEffect.onDispose calls resolveContentLanguage/Country",
+        "dataPath": "real — SettingsStore + ContentLocaleResolver + ContentLocales"
+      },
+      {
+        "path": "设置 > 内容 > 应用语言",
+        "status": "implemented",
+        "evidence": "ContentSettingsScreen.kt:60-68; APP_LANGUAGE_LIST (97 entries); onSelected → store.putString(APP_LANGUAGE, v) + applyAppLocale(if system→null else v); 3 platform actuals present and compiling (android=AppCompatDelegate, ohos=getenv no-op, ios=NSUserDefaults)",
+        "dataPath": "real — applyAppLocale called at selection site; SettingsStore persists"
+      },
+      {
+        "path": "设置 > 内容 > 默认内容语言",
+        "status": "implemented",
+        "evidence": "ContentSettingsScreen.kt:70-77; CONTENT_LANGUAGE_LIST (80 entries); onSelected → store.putString(CONTENT_LANGUAGE, v) + reload; ContentLocaleResolver.resolveContentLanguage() resolves system default",
+        "dataPath": "real — SettingsStore persists; ContentLocaleResolver.shared().resolveOrNull() for network repos"
+      },
+      {
+        "path": "设置 > 内容 > 默认内容国家",
+        "status": "implemented",
+        "evidence": "ContentSettingsScreen.kt:79-86; CONTENT_COUNTRY_LIST (248 entries); onSelected → store.putString(CONTENT_COUNTRY, v) + reload; ContentLocaleResolver.resolveContentCountry() resolves system default",
+        "dataPath": "real — SettingsStore persists; ContentLocaleResolver.shared().resolveOrNull() for network repos"
+      }
+    ],
+    "appShellFidelity": {
+      "preserved": true,
+      "landmarks": [
+        "Custom drawer/header/menu (LiveScreen + drawer navigation in App.kt)",
+        "Root NavEntry back-stack router (App.kt)",
+        "MiniPlayerOverlay player holder (App.kt)",
+        "SettingsScreen hub with 'Content' nav row (SettingsScreen.kt:98-102)",
+        "ContentSettingsScreen page with top bar + back (ContentSettingsScreen.kt:53)"
+      ],
+      "genericMaterial3Shell": false
+    },
+    "noStubOrPlaceholderData": true,
+    "stubScan": {
+      "StubRepository": "none found in settings scope",
+      "emptyList": "none — ContentLocales.kt has 942 real entries (97+80+248 ×2)",
+      "defaultOnlyData": "none — defaults are the 'system' sentinel matching Android @string/default_localization_key"
+    }
+  },
+  "validationPlan": {
+    "kmpStructure": {
+      "composeApp": "commonMain + androidMain + ohosMain + iosMain + commonTest",
+      "harmonyApp": "HarmonyOS ArkTS project (entry module) — separate from Kotlin/Native ohosMain",
+      "settingsFiles": [
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentSettings.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocales.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocaleResolver.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/SettingsStore.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/ContentSettingsScreen.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/SettingsScreen.kt",
+        "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/SettingsComponents.kt",
+        "composeApp/src/commonMain/kotlin/com.example.kmp.myapplication/App.kt",
+        "composeApp/src/androidMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.android.kt",
+        "composeApp/src/androidMain/kotlin/com/example/kmp/myapplication/settings/SettingsStore.android.kt",
+        "composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ohos.kt",
+        "composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/settings/SettingsStore.ohos.kt",
+        "composeApp/src/iosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ios.kt",
+        "composeApp/src/iosMain/kotlin/com/example/kmp/myapplication/settings/SettingsStore.ios.kt"
+      ],
+      "allFilesPresent": true
+    },
+    "buildCommands": {
+      "kmpCommon": "./gradlew :composeApp:compileKotlinMetadata",
+      "kmpAndroid": "./gradlew :composeApp:compileDebugKotlinAndroid",
+      "kmpOhos": "./gradlew :composeApp:compileKotlinOhosArm64",
+      "kmpIos": "./gradlew :composeApp:compileKotlinIosArm64",
+      "unitTests": "./gradlew :composeApp:testDebugUnitTest",
+      "hap": "hvigorw assembleHap (entry@default, debug)"
+    }
+  },
+  "buildGate": {
+    "preRemediation": {
+      "compileKotlinMetadata": "PASS",
+      "compileDebugKotlinAndroid": "PASS",
+      "compileKotlinOhosArm64": "FAIL — Cannot infer type for type parameter T; needs opt-in ExperimentalForeignApi; Unresolved reference toKString",
+      "compileKotlinIosArm64": "FAIL — Unresolved reference localeIdentifier",
+      "testDebugUnitTest": "FAIL — 1 of 306 tests failed (SettingsScreenTest.settingsNavigationItemsDoNotIncludeAbout AssertionError at line 12)",
+      "harmonyAppHap": "PASS (BUILD SUCCESSFUL exit 0)"
+    },
+    "postRemediation": {
+      "compileKotlinMetadata": "PASS",
+      "compileDebugKotlinAndroid": "PASS",
+      "compileKotlinOhosArm64": "PASS (after FIX-2)",
+      "compileKotlinIosArm64": "PASS (after FIX-3)",
+      "compileTestKotlinOhosArm64": "PASS",
+      "compileTestKotlinIosArm64": "PASS",
+      "testDebugUnitTest": "PASS (306 tests, 0 failures, after FIX-1)",
+      "harmonyAppHap": "PASS (BUILD SUCCESSFUL exit 0, clean build)"
+    },
+    "verdict": "passed_after_remediation"
+  },
+  "testExecution": {
+    "testCasesFromVerification": ["TC-1", "TC-2", "TC-3", "TC-4", "TC-5", "TC-6", "TC-7", "TC-8", "TC-9"],
+    "staticAndCompileGates": "all PASS after remediation",
+    "unitTestGate": {
+      "task": ":composeApp:testDebugUnitTest",
+      "totalTests": 306,
+      "passed": 306,
+      "failed": 0,
+      "preRemediationFailures": [
+        {
+          "testClass": "SettingsScreenTest",
+          "testMethod": "settingsNavigationItemsDoNotIncludeAbout",
+          "error": "java.lang.AssertionError at SettingsScreenTest.kt:12 — expected 4 items without 'Content', actual 5 items with 'Content'",
+          "fixedBy": "FIX-1"
+        }
+      ]
+    },
+    "uiDeviceVerification": "not run — opt-in only; no explicit UI verification requested"
+  },
+  "remediation": {
+    "maxLoops": 3,
+    "loopsUsed": 1,
+    "fixes": [
+      {
+        "fixId": "FIX-1",
+        "file": "composeApp/src/commonTest/kotlin/com/example/kmp/myapplication/settings/ui/SettingsScreenTest.kt",
+        "severity": "medium",
+        "rootCause": "Pre-existing test expected settingsNavigationItems() to return 4 items without 'Content'; migration added a 'Content' SettingsNavigationItem (SettingsScreen.kt:98-102) making the actual return 5 items; test expectation was not updated by the migration agent.",
+        "change": "Line 12: assertEquals expected list now includes 'Content' between 'Appearance' and 'History and cache'.",
+        "verifiedBy": ":composeApp:testDebugUnitTest → BUILD SUCCESSFUL (306/0)"
+      },
+      {
+        "fixId": "FIX-2",
+        "file": "composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ohos.kt",
+        "severity": "medium",
+        "rootCause": "OHOS Kotlin/Native actual used platform.posix.getenv + .toKString() + .takeIf{} but was missing 'import kotlinx.cinterop.toKString', 'import kotlinx.cinterop.ExperimentalForeignApi', and the @OptIn(ExperimentalForeignApi::class) annotation. This caused 'Unresolved reference toKString', a cascading 'Cannot infer type for type parameter T' on takeIf, and 'needs opt-in ExperimentalForeignApi'. The migration agent claimed ohosCompile 'verified via HAP build' but the HAP build (hvigor/ArkTS) does not compile the Kotlin/Native ohosMain source set.",
+        "change": "Added the two kotlinx.cinterop imports and @OptIn(ExperimentalForeignApi::class) on resolveSystemLanguage/resolveSystemCountry; restored the project-conventional getenv('LANG')?.toKString()?.takeIf{...} chain (matching SettingsStore.ohos.kt/PlaylistPersistence.ohos.kt).",
+        "verifiedBy": ":composeApp:compileKotlinOhosArm64 → BUILD SUCCESSFUL"
+      },
+      {
+        "fixId": "FIX-3",
+        "file": "composeApp/src/iosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ios.kt",
+        "severity": "medium",
+        "rootCause": "iOS Kotlin/Native actual used NSLocale.currentLocale.localeIdentifier (and objectForKey('country')) which is not resolvable in the Kotlin/Native Foundation bindings version used by this project ('Unresolved reference localeIdentifier').",
+        "change": "Replaced with NSLocale.preferredLanguages().firstOrNull() for both resolveSystemLanguage and resolveSystemCountry, normalising underscore→hyphen.",
+        "verifiedBy": ":composeApp:compileKotlinIosArm64 → BUILD SUCCESSFUL"
+      }
+    ]
+  },
+  "parityAudit": {
+    "uiParity": {
+      "total": 6,
+      "match": 4,
+      "partial": 2,
+      "mismatch": 0,
+      "missing": 0,
+      "outOfScope": 14,
+      "details": "See ui_parity_matrix.json; all partial items are documented accepted differences (Android 13+ Intent; lazy push vs eager pull)."
+    },
+    "resourceParity": {
+      "arrays": [
+        {"name": "app_language", "androidActual": 97, "targetActual": 97, "reportClaim": 98, "parity": "match"},
+        {"name": "content_language", "androidActual": 80, "targetActual": 80, "reportClaim": 81, "parity": "match"},
+        {"name": "content_country", "androidActual": 248, "targetActual": 248, "reportClaim": 249, "parity": "match"}
+      ],
+      "stringResources": "6/6 match",
+      "preferenceKeys": "3 match + 1 accepted_difference (app_language_android_13_and_up_key collapsed to single preference)",
+      "actualParity": "match (source == target on 97/80/248)",
+      "reportCountInaccuracy": "reports overstate by 1 due to XML comment line <!-- nn is placed next to nb-no --> counted as an item"
+    },
+    "logicBehaviorParity": {
+      "totalRules": 12,
+      "implemented": 10,
+      "acceptedDifference": 1,
+      "partial": 1,
+      "outOfScope": 4,
+      "rules": [
+        {"id": "R1", "status": "implemented"},
+        {"id": "R2", "status": "implemented"},
+        {"id": "R3", "status": "implemented"},
+        {"id": "R4", "status": "accepted_difference"},
+        {"id": "R5", "status": "implemented"},
+        {"id": "R6", "status": "implemented"},
+        {"id": "R7", "status": "implemented"},
+        {"id": "R8", "status": "implemented"},
+        {"id": "R9", "status": "implemented"},
+        {"id": "R10", "status": "implemented"},
+        {"id": "R11", "status": "implemented"},
+        {"id": "R12", "status": "implemented"}
+      ]
+    }
+  },
+  "blockingIssues": [
+    {
+      "id": "VLD-R1-ISSUE-1",
+      "type": "resource_report_count_inaccuracy",
+      "severity": "low",
+      "contractRef": "resource_parity_matrix.json + resource_fill_status.json arrayResources[*].targetEntryCount",
+      "sourceRef": "android_source/app/src/main/res/values/settings_keys.xml (app_language_code 1189-1288; language_codes 520-601; country_codes 937-1186)",
+      "targetRef": "composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ContentLocales.kt (APP_LANGUAGE_LIST 11-109; CONTENT_LANGUAGE_LIST 111-193; CONTENT_COUNTRY_LIST 194-443)",
+      "evidence": "Direct <item> count in Android XML = 97/80/248 (app_language_code contains a comment line <!-- nn is placed next to nb-no --> at line 1251). Direct ListOption( count in ContentLocales.kt = 97/80/248. Both agree. Reports claim 98/81/249.",
+      "expected": "Reports state 97/80/248.",
+      "actual": "Reports state 98/81/249.",
+      "suggestedFixScope": ["Update resource_parity_matrix.json arrayResources targetEntryCount/androidEntryCount to 97/80/248", "Update resource_fill_status.json arrayResourceParity targetEntryCount/androidEntryCount to 97/80/248 and summary.totalEntries to 850"],
+      "rerunRequired": ["incremental-migrate", "validate"]
+    },
+    {
+      "id": "VLD-R1-ISSUE-2",
+      "type": "build_status_report_inaccuracy_and_code_defect",
+      "severity": "medium",
+      "contractRef": "dependency_resolution.json buildVerification.ohosCompile + logic_fill_status.json buildStatus.ohosCompile",
+      "sourceRef": "N/A (build-status claim)",
+      "targetRef": "composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ohos.kt; composeApp/src/iosMain/kotlin/com/example/kmp/myapplication/settings/LocalePlatform.ios.kt",
+      "evidence": "Reports claim ohosCompile 'verified via HarmonyOS HAP build (hvigor CompileArkTS BUILD SUCCESSFUL)'. HAP build compiles ArkTS only, not Kotlin/Native ohosMain. compileKotlinOhosArm64 FAILED (missing cinterop imports/opt-in); compileKotlinIosArm64 FAILED (unresolved localeIdentifier). Both fixed by validate remediator (FIX-2/FIX-3); after fixes both BUILD SUCCESSFUL.",
+      "expected": "ohosMain/iosMain compile cleanly via compileKotlinOhosArm64/compileKotlinIosArm64; reports distinguish ArkTS HAP build from Kotlin/Native compile.",
+      "actual": "Before remediation both native compiles FAILED; reports falsely claimed verified via HAP build.",
+      "suggestedFixScope": ["Update dependency_resolution.json buildVerification.ohosCompile to reference compileKotlinOhosArm64 (not HAP build) and mark BUILD SUCCESSFUL after FIX-2", "Update logic_fill_status.json buildStatus.ohosCompile to reference compileKotlinOhosArm64 and add iosCompile entry for compileKotlinIosArm64 BUILD SUCCESSFUL after FIX-3", "Confirm LocalePlatform.ohos.kt and LocalePlatform.ios.kt edits retained"],
+      "rerunRequired": ["incremental-migrate", "validate"]
+    },
+    {
+      "id": "VLD-R1-ISSUE-3",
+      "type": "stale_test_expectation_and_code_defect",
+      "severity": "medium",
+      "contractRef": "verification.md §3.1 + migration-plan.md Task 2",
+      "sourceRef": "N/A (test regression from migration adding Content nav row)",
+      "targetRef": "composeApp/src/commonTest/kotlin/com/example/kmp/myapplication/settings/ui/SettingsScreenTest.kt:12",
+      "evidence": "Test expected listOf('Video and audio','Appearance','History and cache','reCAPTCHA') but settingsNavigationItems() now returns 5 items incl 'Content' (SettingsScreen.kt:98-102). 1 of 306 tests FAILED (AssertionError line 12). Remediator updated expectation to include 'Content'; re-run 306/0 pass.",
+      "expected": "Test expectation includes 'Content'; test passes.",
+      "actual": "Before remediation test expected 4 items; actual 5; test FAILED.",
+      "suggestedFixScope": ["Confirm SettingsScreenTest.kt:12 expected list retains 'Content' between 'Appearance' and 'History and cache'"],
+      "rerunRequired": ["incremental-migrate", "validate"]
+    }
+  ],
+  "acceptedDifferences": [
+    "Android 13+ per-app locale settings Intent not replicated (applyAppLocale functional equivalent; OHOS no-op)",
+    "OHOS applyAppLocale is no-op (Compose recomposition; ArkTS bridge out of scope)",
+    "OHOS system locale via getenv('LANG') POSIX fallback (@ohos.i18n bridge recommended)",
+    "Localization setup lazy pull vs eager push (functionally equivalent)",
+    "String resources hardcoded in English (Compose resource system adoptable later)",
+    "PlayerHelper.resetFormat() not implemented (out of scope)"
+  ],
+  "buildAndPackageStatus": {
+    "kmpCommonCompile": "BUILD SUCCESSFUL",
+    "kmpAndroidCompile": "BUILD SUCCESSFUL",
+    "kmpOhosNativeCompile": "BUILD SUCCESSFUL (after FIX-2)",
+    "kmpIosNativeCompile": "BUILD SUCCESSFUL (after FIX-3)",
+    "kmpUnitTests": "BUILD SUCCESSFUL (306 tests, 0 failures, after FIX-1)",
+    "harmonyAppHap": "BUILD SUCCESSFUL (clean build, exit 0)"
+  },
+  "nextAction": "Route to incremental-migrate node: (1) correct resource parity report counts to 97/80/248; (2) correct build-status reports to distinguish ArkTS HAP build from Kotlin/Native ohosMain/iosMain compile and record accurate per-target status; (3) confirm FIX-1/2/3 retained. Then re-run validate to confirm PASSED."
+}

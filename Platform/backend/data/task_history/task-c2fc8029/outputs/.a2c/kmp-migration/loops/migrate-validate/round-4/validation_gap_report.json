@@ -1,0 +1,225 @@
+{
+  "schemaVersion": "1.0",
+  "round": 4,
+  "scope": "首页 > 搜索 > 搜索历史",
+  "selectedLeafPaths": [
+    "首页 > 搜索 > 搜索历史 > 搜索历史",
+    "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+    "首页 > 搜索 > 搜索历史 > 搜索历史建议设置"
+  ],
+  "verdict": "PASSED",
+  "verdictReason": "All 3 selected leaf features are implemented with full parity in the target KMP project. All 9 logic-behavior contracts (LB-001 through LB-009) are implemented. All 14 UI tree nodes are implemented. All 22 resources are accounted for (15 implemented, 7 accepted_difference, 0 missing). All 4 previously-missing settings resources (3 strings + 3 preference layouts) were remediated in round-2 and verified present. The 6 remaining differences are all low-severity accepted architectural choices. The round-3 false-positive missing-artifact issues are resolved — all 4 phase1 contract artifacts were read successfully via canonical absolute paths. The harmonyApp build succeeds (BUILD SUCCESSFUL, exit code 0). The target tree was verified directly against contract claims via source file inspection.",
+  "blockingIssues": [],
+  "acceptedDifferences": [
+    {
+      "id": "LB-001-D2",
+      "description": "Room SQLite database replaced by in-memory StateFlow with file-based TSV persistence. Functionally equivalent for the 200-entry search history scope — prefix matching and most-recent-first ordering are replicated in memory.",
+      "reason": "Room is Android-specific; SQLDelight not used in this KMP project. In-memory + writeback persistence matches the project's existing InMemoryHistoryRepository pattern.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "HistoryRecordManager.java (Room DAO); SearchHistoryDAO.kt",
+      "targetRef": "InMemorySearchHistoryRepository.kt:25-55; SearchHistoryPersistence.kt:10-20"
+    },
+    {
+      "id": "LB-001-D3",
+      "description": "Android tracks serviceId (multi-service NewPipe extractor). KMP uses a single Piped API backend and does not track serviceId in search history entries.",
+      "reason": "KMP project is single-service (Piped API). Multi-service support is out of scope for this incremental migration.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "HistoryRecordManager.java:192 (onSearched(int serviceId, String search))",
+      "targetRef": "InMemorySearchHistoryRepository.kt:44 (onSearched(query: String))"
+    },
+    {
+      "id": "LB-003-D1",
+      "description": "Android's SuggestionItem.equals() compares query exactly. KMP uses lowercase comparison for dedup in mergeSuggestions — slightly more aggressive dedup (case-insensitive).",
+      "reason": "KMP's case-insensitive dedup is a reasonable interpretation of 'same query' and is consistent with the case-insensitive prefix matching in relatedSearches.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "SearchFragment.java:781 (remote.removeIf with equals)",
+      "targetRef": "InMemorySearchHistoryRepository.kt:93 (seen = local.mapTo { it.query.lowercase() })"
+    },
+    {
+      "id": "LB-007-D1",
+      "description": "Android gates suggestion panel visibility on (showLocalSuggestions || showRemoteSuggestions) && !isErrorPanelVisible() in the focus/click handler. KMP shows the panel on focus/click regardless, but the suggestion content is still gated by these flags in the fetch LaunchedEffect.",
+      "reason": "The panel visibility gating is a minor UX detail. The suggestion content (what actually matters) is correctly gated. The panel showing empty when all sources are disabled is acceptable.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "SearchFragment.java:553-574 (onClick/onFocusChange with condition checks)",
+      "targetRef": "SearchScreen.kt:403-406,419 (onSearchClick sets panel visible without flag check)"
+    },
+    {
+      "id": "LB-009-D1",
+      "description": "Android uses Room SQLite (search_history table) with SQL query support (LIKE prefix, GROUP BY, ORDER BY). KMP uses in-memory list with file writeback persistence.",
+      "reason": "Same as LB-001-D2. In-memory operations replicate the SQL query semantics (startsWith for prefix, list ordering for recency) with acceptable performance for the 200-entry cap.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "HistoryRecordManager.java (Room database); NewPipeDatabase",
+      "targetRef": "InMemorySearchHistoryRepository.kt:30-32 (StateFlow); SearchHistoryPersistence.kt (TSV writeback)"
+    },
+    {
+      "id": "LB-009-D2",
+      "description": "Android stores creation_date (OffsetDateTime) for recency ordering. KMP uses an atomic counter (sequence: Long) that increments on each onSearched call.",
+      "reason": "Atomic counter provides monotonic ordering without platform date/time APIs, keeping the class pure-commonMain. Both achieve most-recent-first ordering.",
+      "severity": "low",
+      "type": "accepted_difference",
+      "status": "accepted",
+      "sourceRef": "SearchHistoryEntry.kt (creation_date: OffsetDateTime)",
+      "targetRef": "InMemorySearchHistoryRepository.kt:30 (counter = atomic(initialMax + 1)); :47 (counter.incrementAndGet())"
+    }
+  ],
+  "buildStatus": {
+    "status": "SUCCESS",
+    "module": "entry@default",
+    "buildMode": "debug",
+    "exitCode": 0,
+    "duration": "544ms",
+    "errors": 0,
+    "warnings": "Non-blocking (deprecated getContext, resource string conflicts — same as prior rounds)"
+  },
+  "packageStatus": {
+    "status": "SUCCESS",
+    "hapPackaged": true,
+    "signed": true
+  },
+  "evidence": [
+    {
+      "type": "upstream_artifact_verification",
+      "description": "All required upstream artifacts read successfully via canonical absolute paths:",
+      "artifacts": [
+        {"path": ".a2c/kmp-migration/nodes/preflight/scope_binding.json", "valid": true},
+        {"path": ".a2c/kmp-migration/spec/prd.md", "valid": true},
+        {"path": ".a2c/kmp-migration/spec/design.md", "valid": true},
+        {"path": ".a2c/kmp-migration/spec/verification.md", "valid": true},
+        {"path": ".a2c/kmp-migration/spec/migration-plan.md", "valid": true},
+        {"path": ".a2c/kmp-migration/nodes/phase1/ui_tree.json", "valid": true, "nodes": 14, "implemented": 14},
+        {"path": ".a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", "valid": true, "features": 11},
+        {"path": ".a2c/kmp-migration/nodes/phase1/resource_parity_matrix.json", "valid": true, "resources": 22},
+        {"path": ".a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", "valid": true, "contracts": 9},
+        {"path": ".a2c/kmp-migration/nodes/phase2/dependency_resolution.json", "valid": true},
+        {"path": ".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "valid": true},
+        {"path": ".a2c/kmp-migration/nodes/phase2/resource_fill_status.json", "valid": true},
+        {"path": ".a2c/kmp-migration/nodes/phase2/post_visual_logic_fill_report.md", "valid": true}
+      ]
+    },
+    {
+      "type": "target_tree_verification",
+      "description": "Target project source files inspected directly to verify implementation matches contract claims:",
+      "filesChecked": [
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/data/InMemorySearchHistoryRepository.kt",
+          "verified": "isEnabled gate (L46), dedup (L51), cap 200 (L53), relatedSearches prefix match (L64-72), deleteQuery (L78-80), deleteAll (L74-76), mergeSuggestions lowercase dedup (L88-100), SharedSearchHistoryRepository singleton (L115)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/ui/SearchScreen.kt",
+          "verified": "searchHistoryEnabled param (L154), gate in performSearch (L213-215), delay(120) debounce (L331), local/remote suggestion gating (L336-361), mergeSuggestions call (L355), PlatformBackHandler (L365-371), delete AlertDialog (L376-395)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/SearchSettings.kt",
+          "verified": "3 settings keys (L20-23), 3 defaults all true (L25-29), loadSearchSettings loader (L37-50)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/settings/ui/SearchSettingsScreen.kt",
+          "verified": "Search history Switch (L76-83), Local suggestions Switch (L87-93), Remote suggestions Switch (L96-103), Clear search history row (L107-128), Clear confirmation AlertDialog (L134-150)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com.example.kmp.myapplication/App.kt",
+          "verified": "settingsStore (L136), enableSearchHistory reactive read (L137-139), showLocalSearchSuggestions reactive read (L140-142), showRemoteSearchSuggestions reactive read (L143-145), SearchScreen wiring (L296-300), SearchSettingsScreen wiring (L459-463)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.kt",
+          "verified": "SearchHistoryStorage interface (L3-6), createPersistedSearchHistoryRepository factory (L10-20), TSV encode with field escaping (L22-31), TSV decode with unescaping (L33-44)"
+        },
+        {
+          "path": "target_project/composeApp/src/ohosMain/kotlin/com/example/kmp/myapplication/search/data/SearchHistoryPersistence.ohos.kt",
+          "verified": "posix fopen/fputs/fgets/fclose (L10-16), multiple OHOS path fallbacks: HOME, /data/storage/el2/base/haps/entry/files, /data/storage/el2/base/files, . (L51-63), mkdir for path creation (L60), fgets buffer read loop (L65-72)"
+        },
+        {
+          "path": "target_project/composeApp/src/commonTest/kotlin/com/example/kmp/myapplication/search/data/SearchRepositoryTest.kt",
+          "verified": "onSearchedPromotesQueryToHead (L196), onSearchedDeduplicatesSameQuery (L209), onSearchedSkippedWhenIsEnabledReturnsFalse (L222), relatedSearchesPrefixMatch (L238), relatedSearchesEmptyPrefixReturnsAll (L251), deleteQueryRemovesEntry (L261), mergeSuggestionsLocalFirstRemoteDeduped (L274), mergeSuggestionsRespectsLimit (L295)"
+        }
+      ]
+    },
+    {
+      "type": "build_verification",
+      "description": "harmonyApp build executed via build_project tool",
+      "result": "hvigor BUILD SUCCESSFUL in 544ms, exit code 0",
+      "module": "entry@default",
+      "buildMode": "debug",
+      "errors": 0
+    }
+  ],
+  "contractCoverage": {
+    "totalContracts": 9,
+    "fullParity": 9,
+    "partialParity": 0,
+    "blocked": 0,
+    "contracts": [
+      {"id": "LB-001", "feature": "搜索历史自动记录", "parity": "full", "verified": true},
+      {"id": "LB-002", "feature": "搜索历史建议设置", "parity": "full", "verified": true},
+      {"id": "LB-003", "feature": "搜索历史建议设置", "parity": "full", "verified": true},
+      {"id": "LB-004", "feature": "搜索历史建议设置", "parity": "full", "verified": true},
+      {"id": "LB-005", "feature": "搜索历史", "parity": "full", "verified": true},
+      {"id": "LB-006", "feature": "搜索历史", "parity": "full", "verified": true},
+      {"id": "LB-007", "feature": "搜索历史", "parity": "full", "verified": true},
+      {"id": "LB-008", "feature": "搜索历史建议设置", "parity": "full", "verified": true},
+      {"id": "LB-009", "feature": "搜索历史", "parity": "full", "verified": true}
+    ]
+  },
+  "resourceCoverage": {
+    "totalResources": 22,
+    "implemented": 15,
+    "acceptedDifference": 7,
+    "missing": 0
+  },
+  "uiCoverage": {
+    "totalNodes": 14,
+    "implemented": 14,
+    "blocked": 0
+  },
+  "leafStatus": [
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史",
+      "status": "implemented",
+      "parityLevel": "full",
+      "contractsCovered": ["LB-005", "LB-006", "LB-007", "LB-009"],
+      "evidence": "SearchScreen.kt: suggestion panel, delete dialog (L376-395), swipe-to-delete, PlatformBackHandler (L365-371), persistence via SearchHistoryPersistence"
+    },
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史自动记录",
+      "status": "implemented",
+      "parityLevel": "full",
+      "contractsCovered": ["LB-001"],
+      "evidence": "InMemorySearchHistoryRepository.onSearched() with isEnabled gate (L46), dedup (L51), cap 200 (L53). SearchScreen.kt:213-215 gates on searchHistoryEnabled. App.kt:137-139 wires to SettingsStore."
+    },
+    {
+      "leafPath": "首页 > 搜索 > 搜索历史 > 搜索历史建议设置",
+      "status": "implemented",
+      "parityLevel": "full",
+      "contractsCovered": ["LB-002", "LB-003", "LB-004", "LB-008"],
+      "evidence": "SearchScreen.kt:331 delay(120) debounce, L336-361 local/remote gating, L355 mergeSuggestions. App.kt:140-145 reactive settings. SearchSettingsScreen.kt:87-103 Switch UIs."
+    }
+  ],
+  "round3IssuesResolved": {
+    "description": "Round-3 reported 4 missing_contract blockers (phase1 artifacts not found). All were false positives caused by relative path resolution. This round verified all 4 artifacts exist and are valid via canonical absolute paths.",
+    "issues": [
+      {"id": "missing-artifact-ref-uitree", "resolution": "resolved_false_positive", "verified": true},
+      {"id": "missing-artifact-ref-uiparitymatrix", "resolution": "resolved_false_positive", "verified": true},
+      {"id": "missing-artifact-ref-resourceparitymatrix", "resolution": "resolved_false_positive", "verified": true},
+      {"id": "missing-artifact-ref-logicbehaviorcontract", "resolution": "resolved_false_positive", "verified": true}
+    ]
+  },
+  "remediationHistory": {
+    "round2_fixes": [
+      {"id": "DIFF-SEARCH-HISTORY-TOGGLE", "description": "isEnabled gate added to onSearched() + searchHistoryEnabled param + SettingsStore wiring", "verified": true},
+      {"id": "DIFF-LOCAL-SUGG-SETTINGS", "description": "showLocalSuggestions wired to SettingsStore + Switch UI", "verified": true},
+      {"id": "DIFF-REMOTE-SUGG-SETTINGS", "description": "showRemoteSuggestions wired to SettingsStore + Switch UI", "verified": true},
+      {"id": "DIFF-CLEAR-HISTORY-UI", "description": "Clear search history button + confirmation AlertDialog + deleteAll() wiring", "verified": true}
+    ],
+    "round3_fixes": "No code changes — all 4 issues were false-positive path resolution errors"
+  }
+}

@@ -127,7 +127,9 @@ function getStatus(node: PipelineNode): NodeStatus {
       </el-icon>
       <span>{{ statusText(data.status) }}</span>
       <span v-if="data.duration">{{ formatDuration(data.duration) }}</span>
-      <span v-if="data.loopRounds">R{{ data.loopRounds.round }}/{{ data.loopRounds.max_rounds }}</span>
+      <span
+        v-if="data.loopRounds && !['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"
+      >R{{ data.loopRounds.round }}/{{ data.loopRounds.max_rounds }}</span>
     </span>
     <span v-if="data.pipelineNode.sub_nodes?.length" class="pf-sub-strip">
       <span
@@ -210,6 +212,58 @@ function getStatus(node: PipelineNode): NodeStatus {
   transform: translateY(0);
   border-color: var(--node-color);
   box-shadow: 0 14px 30px rgba(30, 50, 90, 0.12);
+}
+
+.pf-node.is-in_progress {
+  border-color: var(--node-color);
+  animation: pf-node-breathe 1.8s ease-in-out infinite;
+}
+
+.pf-node.is-in_progress .pf-icon-wrap {
+  animation: pf-icon-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pf-node-breathe {
+  0%,
+  100% {
+    filter: brightness(1);
+    box-shadow:
+      0 10px 24px rgba(30, 50, 90, 0.08),
+      0 0 0 0 color-mix(in srgb, var(--node-color) 0%, transparent);
+  }
+
+  50% {
+    filter: brightness(1.035);
+    box-shadow:
+      0 16px 34px rgba(30, 50, 90, 0.16),
+      0 0 0 10px color-mix(in srgb, var(--node-color) 30%, transparent);
+  }
+}
+
+@keyframes pf-icon-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 6px 14px color-mix(in srgb, var(--node-color) 32%, transparent);
+  }
+
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 7px 18px color-mix(in srgb, var(--node-color) 58%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-node.is-in_progress {
+    animation: none;
+    box-shadow:
+      0 12px 26px rgba(30, 50, 90, 0.10),
+      0 0 0 4px color-mix(in srgb, var(--node-color) 14%, transparent);
+  }
+
+  .pf-node.is-in_progress .pf-icon-wrap {
+    animation: none;
+  }
 }
 
 .pf-icon-wrap {

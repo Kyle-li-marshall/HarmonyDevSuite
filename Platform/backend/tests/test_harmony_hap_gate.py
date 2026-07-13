@@ -7,6 +7,7 @@ import unittest
 import asyncio
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -15,13 +16,58 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from models.models import NodeStatus, Pipeline, PipelineNode, TaskExecution, TaskStatus
 from services.pipeline_service import PipelineService
+from services.hdc_service import HdcError, HdcResolution
 
 
 class HarmonyHapGateTests(unittest.TestCase):
+    @patch("services.pipeline_service.install_hap")
+    @patch("services.pipeline_service.list_targets", return_value=["device-a"])
+    @patch(
+        "services.pipeline_service.resolve_hdc",
+        return_value=HdcResolution(Path("/sdk/hdc"), "configured_hdc"),
+    )
+    def test_failed_install_writes_hdc_error_to_packaging_log(
+        self, _resolve, _targets, install
+    ):
+        install.side_effect = HdcError(
+            "HAP installation failed (9568423) for device device-a: signing profile unauthorized"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp) / "target"
+            output_root = Path(tmp) / "output"
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap.parent.mkdir(parents=True)
+            hap.write_bytes(b"hap")
+            task = TaskExecution(
+                id="task-test",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(output_root),
+                started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = PipelineService(Path(tmp) / "data")
+
+            installed, detail = asyncio.run(
+                service._install_current_harmony_hap(task.id, task, None)
+            )
+            log = (output_root / "hap_packaging" / "hap-packaging.log").read_text()
+
+        self.assertFalse(installed)
+        self.assertIn("9568423", detail)
+        self.assertIn("9568423", log)
+        self.assertIn("device=device-a", log)
+
     def test_hap_gate_installs_existing_current_hap(self):
         installed = []
+        generated = []
 
         class InstallingPipelineService(PipelineService):
+            async def _generate_harmony_hap_package(self, task_id, task, validate_node):
+                generated.append(task_id)
+                return True, "republished"
+
             async def _install_current_harmony_hap(self, task_id, task, validate_node):
                 installed.extend(self._current_harmony_haps(Path(task.target_project_path), task.started_at.timestamp()))
                 return True, "installed"
@@ -42,6 +88,7 @@ class HarmonyHapGateTests(unittest.TestCase):
             result = asyncio.run(service._enforce_harmony_hap_packaging_gate(task.id, task))
 
         self.assertTrue(result)
+        self.assertEqual([task.id], generated)
         self.assertEqual([hap], installed)
 
     def test_incremental_kmp_validate_requires_current_hap_when_harmony_app_exists(self):
@@ -188,6 +235,9 @@ class HarmonyHapGateTests(unittest.TestCase):
 
     def test_hap_gate_fails_task_when_installation_fails(self):
         class FailingInstallPipelineService(PipelineService):
+            async def _generate_harmony_hap_package(self, task_id, task, validate_node):
+                return True, "republished"
+
             async def _install_current_harmony_hap(self, task_id, task, validate_node):
                 return False, "no online HarmonyOS device is connected"
 

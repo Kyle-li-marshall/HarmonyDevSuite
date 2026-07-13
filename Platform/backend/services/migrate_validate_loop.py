@@ -67,6 +67,24 @@ class ValidationGapReport(BaseModel):
             return {"description": value}
         return value
 
+    @field_validator("acceptedDifferences", mode="before")
+    @classmethod
+    def normalize_accepted_differences(cls, value: Any) -> list[dict[str, Any]]:
+        if value is None or isinstance(value, bool):
+            return []
+        items = value if isinstance(value, list) else [value]
+        normalized: list[dict[str, Any]] = []
+        for item in items:
+            if item is None or isinstance(item, bool):
+                continue
+            if isinstance(item, dict):
+                normalized.append(item)
+                continue
+            description = str(item).strip()
+            if description:
+                normalized.append({"description": description})
+        return normalized
+
 
 class MigrationFixRequest(BaseModel):
     schemaVersion: int = 1

@@ -1401,9 +1401,14 @@ class AgentRunner:
             n.skill in {"android-project-analyst-team", "android-to-kmp-migrator-team", "kmp-test-validator-team"}
             for n in flat_nodes
         )
+        is_single_kmp_node = is_kmp_migration and len(flat_nodes) == 1
         has_kmp_migrator = any(n.skill == "android-to-kmp-migrator-team" or n.id == "incremental-migrate" for n in flat_nodes)
         has_kmp_validator = any(n.skill == "kmp-test-validator-team" or n.id in {"validate", "phase3-validate"} for n in flat_nodes)
-        use_kmp_orchestrator = is_kmp_migration
+        # The pipeline service launches one agent per node. Injecting the
+        # governing orchestrator into those single-node prompts makes the
+        # agent continue into later phases instead of returning control to
+        # the platform. Keep it only for legacy multi-node invocations.
+        use_kmp_orchestrator = is_kmp_migration and not is_single_kmp_node
         if use_kmp_orchestrator and "kmp-migration-orchestrator" not in skill_names:
             skill_names.insert(0, "kmp-migration-orchestrator")
         skill_names = list(dict.fromkeys(skill_names))
@@ -1494,6 +1499,64 @@ class AgentRunner:
                     prompt_parts.append(f"- {skill_name}: {execution_dir}/.opencode/skills/{skill_name}/SKILL.md")
                 prompt_parts.append(f"- {skill_name} target mirror: {target_path}/.opencode/skills/{skill_name}/SKILL.md")
             prompt_parts.append("If a skill tool reports the skill is missing or a duplicate global skill is selected, read the listed project-local SKILL.md directly and follow it.")
+            prompt_parts.append("")
+
+        if is_single_kmp_node:
+            current = flat_nodes[0]
+            allowed_skill = current.skill or current.id
+            scope_binding_path = f"{kmp_artifact_root}/nodes/preflight/scope_binding.json"
+            prompt_parts.append("SINGLE KMP NODE EXECUTION CONTRACT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append(f"Current node: {current.id}")
+            prompt_parts.append(f"Allowed skill: {allowed_skill}")
+            prompt_parts.append("Execute only this node and return control to the platform when its artifacts are complete.")
+            prompt_parts.append("Do not activate any governing pipeline/orchestration skill or any later node skill.")
+            prompt_parts.append("Do not rely on prior agent conversation or logs. Read upstream context only from these task artifacts:")
+            prompt_parts.append(f"  - {scope_binding_path}")
+            if current.id in {"incremental-migrate", "validate", "phase3-validate"}:
+                prompt_parts.extend([
+                    f"  - {kmp_artifact_root}/spec/prd.md",
+                    f"  - {kmp_artifact_root}/spec/design.md",
+                    f"  - {kmp_artifact_root}/spec/verification.md",
+                    f"  - {kmp_artifact_root}/spec/migration-plan.md",
+                    f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
+                    f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
+                ])
+            if current.id in {"validate", "phase3-validate"}:
+                prompt_parts.extend([
+                    f"  - {kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
+                    f"  - {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
+                ])
+            prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
+            node_outputs: list[str] = []
+            if current.id == "diff-analyze":
+                node_outputs = [
+                    f"{kmp_artifact_root}/spec/prd.md",
+                    f"{kmp_artifact_root}/spec/design.md",
+                    f"{kmp_artifact_root}/spec/verification.md",
+                    f"{kmp_artifact_root}/spec/migration-plan.md",
+                    f"{kmp_artifact_root}/nodes/phase1/ui_tree.json",
+                    f"{kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
+                    f"{kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
+                    f"{kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
+                    f"{kmp_artifact_root}/nodes/phase1/source_analysis_report.md",
+                ]
+            elif current.id == "incremental-migrate":
+                node_outputs = [
+                    f"{kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
+                    f"{kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
+                    f"{kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
+                    f"{kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
+                    f"{kmp_artifact_root}/reports/migration-report.md",
+                ]
+            if node_outputs:
+                prompt_parts.append("Required outputs for this node (absolute canonical paths):")
+                prompt_parts.extend(f"  - {path}" for path in node_outputs)
+                prompt_parts.append("Skill-default node-results/ files are scratch evidence only and do not satisfy the artifact gate; write every canonical file above before stopping.")
             prompt_parts.append("")
 
         if is_ui_visual_align:
@@ -1709,6 +1772,7 @@ class AgentRunner:
             prompt_parts.append("Use NEEDS_MIGRATION_FIX when UI parity, logic behavior, resources, target files, or placeholder-data checks are partial/missing/different but can be repaired by the migration agent.")
             prompt_parts.append("Use BLOCKED for missing source evidence or missing environment prerequisites. Use FAILED for non-repairable validation/build failures.")
             prompt_parts.append("Each blockingIssues item MUST include id, type, severity, contractRef, sourceRef, targetRef, evidence, expected, actual, suggestedFixScope, and rerunRequired when known.")
+            prompt_parts.append("acceptedDifferences MUST be an array of objects, not strings. Each item should include at least description; include reason/status/sourceRef/targetRef when known.")
             prompt_parts.append("blockingIssues[].suggestedFixScope MUST be a JSON string array, e.g. [\"Update PlaylistScreen.kt\"]. blockingIssues[].rerunRequired MUST be a JSON string array of node ids, e.g. [\"incremental-migrate\", \"validate\"], or [] for non-code/environment-only blockers.")
             prompt_parts.append("")
 
@@ -1801,7 +1865,9 @@ class AgentRunner:
             elif node.skill == "android-source-analysis":
                 prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
             elif node.skill == "testcase-gen":
-                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/testcase_design/test_intents.json")
+                prompt_parts.append(f"    Step {i} [{marker}]:")
+                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents.json")
+                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents_en.json")
             elif node.id == "e2e-case-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
                 prompt_parts.append(f"      - {output_path}/source_analysis/feature_tree.json")
@@ -1836,12 +1902,15 @@ class AgentRunner:
             prompt_parts.append("")
             output_item_no += 1
         if needs_test_intents_output:
-            prompt_parts.append(f"  {output_item_no}. test_intents.json MUST be saved at:")
-            prompt_parts.append(f"     {output_path}/testcase_design/test_intents.json")
+            prompt_parts.append(f"  {output_item_no}. Generate both test intent artifacts during the same agent execution:")
+            prompt_parts.append(f"     Chinese: {output_path}/testcase_design/test_intents.json")
+            prompt_parts.append(f"     English: {output_path}/testcase_design/test_intents_en.json")
             prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
+            prompt_parts.append("     Both files MUST have identical IDs, grouping, ordering, source references, and technical fields.")
+            prompt_parts.append("     Translate only natural-language values in the English file; do not invoke a separate translation model or defer translation to the platform.")
             prompt_parts.append("")
             output_item_no += 1
-            prompt_parts.append(f"  {output_item_no}. All test intents (test_intents.json) MUST be written in Chinese (中文).")
+            prompt_parts.append(f"  {output_item_no}. test_intents.json MUST be Chinese and test_intents_en.json MUST be English.")
             prompt_parts.append("")
         prompt_parts.append("")
         prompt_parts.append("⚠ CRITICAL — DO NOT READ OLD ARTIFACTS:")
@@ -2437,7 +2506,16 @@ class AgentRunner:
 
         has_scope_bind_node = any(node.id == "scope-bind" for node in nodes)
         if has_scope_bind_node:
+            # A pipeline may start directly at scope-bind without a visible
+            # feature-scope node. Persist the UI selection first so deterministic
+            # binding never falls back to an LLM scan.
             try:
+                await asyncio.to_thread(
+                    self._materialize_feature_scope_selection,
+                    target_path,
+                    output_path,
+                    custom_prompt,
+                )
                 scope_bound = await asyncio.to_thread(
                     self._materialize_scope_binding,
                     effective_android_path,
@@ -2460,6 +2538,16 @@ class AgentRunner:
                     yield f"[{ts()}]   wrote: {path}"
                 agent_nodes = [node for node in agent_nodes if node.id != "scope-bind"]
                 yield f"[{ts()}] Skipping LLM execution for scope-bind; next agent phase starts at diff/analyze"
+            else:
+                message = "Feature scope selection is missing or invalid; scope-bind requires a UI-selected scope"
+                yield "__SKILL__:scope-bind"
+                yield f"[{ts()}] [ERROR] {message}"
+                raise RuntimeError(message)
+
+        if not agent_nodes:
+            yield f"[{ts()}] platform-only pre-flight completed; no coding agent started"
+            yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
+            return
 
         # Setup skills in target project — guarded against parallel stage
         # races: two nodes in the same stage call run_e2e concurrently, both

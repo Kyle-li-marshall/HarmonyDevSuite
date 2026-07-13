@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from models.models import NodeStatus, Pipeline, PipelineNode, TaskExecution, TaskStatus
+from services.pipeline_service import PipelineService
+from services.agent_runner import AgentRunner
+
+
+class PromptRunner:
+    def build_e2e_prompt(self, nodes, android_path, target_path, output_path):
+        return f"generated single node: {nodes[0].id}"
+
+    def _feature_selection_block(self, prompt):
+        return "FEATURE TREE SELECTION\nselectedPaths: [首页]" if "FEATURE TREE SELECTION" in prompt else ""
+
+
+class MutatingRunner(PromptRunner):
+    def __init__(self, target_root: Path, mutate_source=False, command_line=""):
+        self.target_root = target_root
+        self.mutate_source = mutate_source
+        self.command_line = command_line
+        self.custom_prompt = None
+
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        self.custom_prompt = custom_prompt
+        yield "__SKILL__:android-project-analyst-team"
+        if self.mutate_source:
+            path = self.target_root / "composeApp/src/commonMain/kotlin/App.kt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed", encoding="utf-8")
+        if self.command_line:
+            yield self.command_line
+        yield "analysis completed"
+
+
+class ArtifactRepairRunner(PromptRunner):
+    def __init__(self, output_root: Path):
+        self.output_root = output_root
+        self.calls = 0
+
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        self.calls += 1
+        yield "__SKILL__:android-project-analyst-team"
+        if self.calls == 2:
+            root = self.output_root / ".a2c/kmp-migration"
+            files = [
+                "spec/prd.md", "spec/design.md", "spec/verification.md", "spec/migration-plan.md",
+                "nodes/phase1/ui_tree.json", "nodes/phase1/ui_parity_matrix.json",
+                "nodes/phase1/resource_parity_matrix.json", "nodes/phase1/logic_behavior_contract.json",
+                "nodes/phase1/source_analysis_report.md",
+            ]
+            for rel in files:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}" if path.suffix == ".json" else "complete", encoding="utf-8")
+        yield "analysis artifacts done"
+
+
+class PipelineNodeBoundaryTests(unittest.TestCase):
+    def test_diff_prompt_is_single_node_scoped_and_keeps_selection(self):
+        service = PipelineService(Path(tempfile.gettempdir()) / "boundary-data")
+        node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
+        full_prompt = "PHASE 2 IMPLEMENT EVERYTHING\nFEATURE TREE SELECTION"
+
+        prompt = service._build_node_scoped_prompt(
+            PromptRunner(), node, "/android", "/target", "/output", full_prompt
+        )
+
+        self.assertIn("CURRENT NODE EXECUTION BOUNDARY", prompt)
+        self.assertIn("diff-analyze", prompt)
+        self.assertIn("FEATURE TREE SELECTION", prompt)
+        self.assertIn("不得修改目标工程源码", prompt)
+        self.assertNotIn("PHASE 2 IMPLEMENT EVERYTHING", prompt)
+
+    def test_real_diff_prompt_omits_implementation_and_hap_sections(self):
+        node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
+        prompt = PipelineService._build_node_scoped_prompt(
+            AgentRunner(), node, "/android", "/target", "/output", ""
+        )
+        self.assertNotIn("KMP INCREMENTAL IMPLEMENTATION ORDER", prompt)
+        self.assertNotIn("HARMONYOS HAP PACKAGING GATE", prompt)
+        self.assertNotIn("KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT", prompt)
+
+    def test_single_diff_agent_uses_only_analysis_skill_and_scope_contract(self):
+        node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
+
+        prompt = AgentRunner().build_e2e_prompt(
+            [node], "/android", "/target", "/output", "/output/agent_workspace"
+        )
+
+        self.assertIn("SINGLE KMP NODE EXECUTION CONTRACT", prompt)
+        self.assertIn("Allowed skill: android-project-analyst-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/preflight/scope_binding.json", prompt)
+        self.assertIn("Required outputs for this node", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/spec/prd.md", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/source_analysis_report.md", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+        self.assertNotIn("Phase 2", prompt)
+        self.assertNotIn("Phase 3", prompt)
+
+    def test_migration_agent_consumes_phase1_contracts_without_orchestrator(self):
+        node = PipelineNode(id="incremental-migrate", name="增量迁移", skill="android-to-kmp-migrator-team")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("Allowed skill: android-to-kmp-migrator-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+
+    def test_validation_agent_consumes_phase1_and_phase2_contracts(self):
+        node = PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("Allowed skill: kmp-test-validator-team", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/nodes/phase2/logic_fill_status.json", prompt)
+        self.assertNotIn("kmp-migration-orchestrator", prompt)
+
+    def test_testcase_agent_generates_chinese_and_english_artifacts_in_one_run(self):
+        node = PipelineNode(id="test-design", name="测试用例生成", skill="testcase-gen")
+
+        prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
+
+        self.assertIn("/output/testcase_design/test_intents.json", prompt)
+        self.assertIn("/output/testcase_design/test_intents_en.json", prompt)
+        self.assertIn("same agent execution", prompt)
+
+    def _run_diff(self, root: Path, runner: MutatingRunner):
+        node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
+        task = TaskExecution(
+            id="task-boundary", scenario_id="incremental-android-to-kmp",
+            status=TaskStatus.RUNNING, pipeline=Pipeline(nodes=[node]),
+            android_project_path=str(root / "android"), target_project_path=str(root / "target"),
+            assets_output_path=str(root / "output"),
+        )
+        service = PipelineService(root / "data")
+        service._tasks[task.id] = task
+        service._stdout_buffers[task.id] = {node.id: []}
+        service._sse_queues[task.id] = {node.id: asyncio.Queue()}
+        asyncio.run(service._run_single_e2e_node(
+            task.id, task, runner, node, {node.id: node, node.skill: node},
+            "FULL PIPELINE\nFEATURE TREE SELECTION", [],
+        ))
+        return task, node, runner
+
+    def test_diff_source_mutation_fails_node_and_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = MutatingRunner(root / "target", mutate_source=True)
+            task, node, _ = self._run_diff(root, runner)
+        self.assertEqual(NodeStatus.FAILED, node.status)
+        self.assertEqual(TaskStatus.FAILED, task.status)
+        self.assertIn("composeApp/src/commonMain/kotlin/App.kt", node.error_message or "")
+
+    def test_diff_forbidden_build_command_fails_node_and_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = MutatingRunner(
+                root / "target",
+                command_line=(
+                    '[tool_use] {"type":"tool_use","part":{"type":"tool","tool":"bash",'
+                    '"state":{"input":{"command":"./gradlew assembleDebug"},"output":""}}}'
+                ),
+            )
+            task, node, _ = self._run_diff(root, runner)
+        self.assertEqual(NodeStatus.FAILED, node.status)
+        self.assertIn("analysis_phase_command_violation", node.error_message or "")
+
+    def test_diff_repairs_missing_artifacts_once_before_completing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = ArtifactRepairRunner(root / "output")
+            task, node, _ = self._run_diff(root, runner)
+        self.assertEqual(2, runner.calls)
+        self.assertEqual(NodeStatus.COMPLETED, node.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertTrue(any("artifact-gate" in line for line in node.stdout_lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

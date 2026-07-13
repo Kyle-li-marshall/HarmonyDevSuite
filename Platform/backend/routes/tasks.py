@@ -109,6 +109,13 @@ KMP_FINAL_REPORT_DELIVERABLES = (
     (".a2c/kmp-migration/final-report.md", "Final report"),
     (".a2c/kmp-migration/reports/final-report.md", "Final report"),
 )
+
+BACKEND_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+
+
+def _task_history_output_root(task_id: str) -> Optional[Path]:
+    root = BACKEND_DATA_DIR / "task_history" / task_id / "outputs"
+    return root.resolve() if root.is_dir() else None
 KMP_BENCHMARK_SCORE_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-report.json", "Benchmark evaluation report"),
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-summary.md", "Benchmark evaluation summary"),
@@ -275,7 +282,25 @@ def _collect_build_outputs(
     include_existing: bool = True,
 ) -> List[dict]:
     items = []
-    for path in sorted(target_root.rglob("*")):
+    # Build artifacts only live below a small set of conventional output roots.
+    # Walking the entire project is particularly expensive for KMP repositories
+    # containing Gradle, OHPM and generated source trees.
+    output_roots: set[Path] = set()
+    for pattern in (
+        "build/outputs",
+        "build/default/outputs",
+        "build/bin",
+        "*/build/outputs",
+        "*/build/default/outputs",
+        "*/build/bin",
+        "*/*/build/outputs",
+        "*/*/build/default/outputs",
+        "*/*/build/bin",
+    ):
+        output_roots.update(path for path in target_root.glob(pattern) if path.is_dir())
+
+    paths = (path for root in output_roots for path in root.rglob("*"))
+    for path in sorted(paths):
         if any(part.lower() in IGNORED_ARTIFACT_PARTS for part in path.parts):
             continue
         rel_text = path.relative_to(target_root).as_posix()
@@ -343,10 +368,13 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
 
 
 def _build_task_artifacts(task: TaskExecution) -> dict:
-    target_root = Path(task.target_project_path).expanduser().resolve()
+    history_root = _task_history_output_root(task.id)
+    target_root = history_root or Path(task.target_project_path).expanduser().resolve()
     result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
-    task_output_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    task_output_root = history_root or (
+        Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+    )
     dirs_by_node = _artifact_node_dirs(target_root, task_output_root)
 
     for node in task.pipeline.nodes:
@@ -358,17 +386,43 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_MIGRATION_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"validate", "phase3-validate"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_VALIDATION_DELIVERABLES, task_started_at, task.id, task_output_root))
-            result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
+            if node.status == "completed":
+                result[node.id].extend(_collect_build_outputs(target_root, node.id, task_started_at, include_existing=task_output_root is None))
         if node.id in {"benchmark-artifact-normalize"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id == "test-execution" and task_output_root:
+            testcase_file = task_output_root / "test_execution" / "testcases.jsonl"
+            if testcase_file.is_file():
+                result[node.id].append(_artifact_payload(testcase_file, target_root, node.id, "Executable test cases", task_started_at))
+            reports_root = task_output_root / "test_execution" / "reports"
+            for name, label in (
+                ("summary.json", "Test summary"),
+                ("task_results.jsonl", "Test results"),
+                ("task_results.csv", "Test results (CSV)"),
+            ):
+                for path in sorted(reports_root.glob(f"*/{name}")) if reports_root.is_dir() else []:
+                    result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
         if node.id == "feature-checklist-gen":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, FEATURE_CHECKLIST_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "testcase-gen":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, TESTCASE_GEN_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id in {"report", "phase4-report"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_FINAL_REPORT_DELIVERABLES, task_started_at, task.id, task_output_root))
+            if task_output_root:
+                for name, label in (("report.md", "Final report"), ("summary.json", "Task summary")):
+                    path = task_output_root / name
+                    if path.is_file():
+                        result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
+                reports_root = task_output_root / "test_execution" / "reports"
+                for name, label in (
+                    ("summary.json", "Test summary"),
+                    ("task_results.jsonl", "Test results"),
+                    ("task_results.csv", "Test results (CSV)"),
+                ):
+                    for path in sorted(reports_root.glob(f"*/{name}")) if reports_root.is_dir() else []:
+                        result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
         if node.id in {"benchmark-score", "score"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id, task_output_root))
@@ -426,6 +480,34 @@ def _get_file_modified_time(path: Path) -> str | None:
         return None
 
 
+def _find_latest_feature_tree(search_root: Path, preferred_names: list[str]) -> Path | None:
+    """Find a feature tree in known task artifact locations without recursive traversal.
+
+    Task workspaces can contain symlinks back to the source project. Restricting the
+    lookup to the two locations produced by our pipelines avoids following those
+    links (and avoids scanning large build/output directories).
+    """
+    artifact_dirs = (
+        Path("source_analysis"),
+        Path(".a2c/kmp-migration/nodes/preflight"),
+    )
+    try:
+        task_dirs = [entry for entry in search_root.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    except OSError:
+        return None
+
+    for filename in preferred_names:
+        candidates: list[Path] = []
+        for task_dir in task_dirs:
+            for artifact_dir in artifact_dirs:
+                candidate = task_dir / artifact_dir / filename
+                if candidate.is_file() and not candidate.is_symlink():
+                    candidates.append(candidate)
+        if candidates:
+            return max(candidates, key=lambda path: path.stat().st_mtime)
+    return None
+
+
 @router.get("/feature-tree-from-project")
 async def get_feature_tree_from_project(
     android_path: str = Query(..., description="Absolute path to the Android project"),
@@ -434,11 +516,9 @@ async def get_feature_tree_from_project(
     """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
 
     When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
-    Checks known feature-tree artifact locations for each task output, picks the
-    most recently modified one, and returns parsed content plus source metadata.
+    Checks the known task artifact locations, picks the most recently modified
+    file, and returns its content along with source path and modification time.
     """
-    import os
-
     if not android_path:
         raise HTTPException(status_code=400, detail="android_path is required")
     android_root = Path(android_path)
@@ -458,25 +538,7 @@ async def get_feature_tree_from_project(
     else:
         preferred_names = ["feature_tree.json"]
 
-    candidate_dirs: list[Path] = []
-    for task_dir in search_root.iterdir():
-        if not task_dir.is_dir():
-            continue
-        candidate_dirs.extend([
-            task_dir / "source_analysis",
-            task_dir / ".a2c" / "kmp-migration" / "nodes" / "preflight",
-        ])
-
-    latest_path = None
-    for fname in preferred_names:
-        matches: list[Path] = []
-        for candidate_dir in candidate_dirs:
-            candidate = candidate_dir / fname
-            if candidate.is_file():
-                matches.append(candidate)
-        if matches:
-            latest_path = max(matches, key=lambda p: os.path.getmtime(str(p)))
-            break
+    latest_path = await asyncio.to_thread(_find_latest_feature_tree, search_root, preferred_names)
 
     if not latest_path:
         raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
@@ -569,6 +631,17 @@ async def get_task(task_id: str, ps: PipelineService = Depends(get_pipeline_serv
     return task
 
 
+@router.delete("/{task_id}")
+async def delete_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
+    try:
+        ps.delete_task(task_id)
+        return {"status": "deleted", "task_id": task_id}
+    except ValueError as e:
+        detail = str(e)
+        status_code = 404 if "not found" in detail else 409
+        raise HTTPException(status_code=status_code, detail=detail)
+
+
 @router.post("/{task_id}/start")
 async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:
@@ -652,7 +725,7 @@ async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pip
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = Path(task.target_project_path).expanduser()
+    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser()
     if not target_root.is_dir():
         raise HTTPException(status_code=404, detail="Target project path not found")
     return _build_task_artifacts(task)
@@ -667,7 +740,7 @@ async def get_task_artifact_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = Path(task.target_project_path).expanduser().resolve()
+    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser().resolve()
     file_path = (target_root / path).resolve()
     if not _is_inside(file_path, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -823,6 +896,16 @@ def _find_output_file(project_path: Path, task_id: str, filename: str) -> Option
 
 def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Optional[Path]:
     filenames = [filename] if isinstance(filename, str) else filename
+    history_root = _task_history_output_root(task.id)
+    if history_root:
+        for name in filenames:
+            for subdir in ("testcase_design", "source_analysis"):
+                candidate = history_root / subdir / name
+                if candidate.exists():
+                    return candidate
+            candidate = history_root / name
+            if candidate.exists():
+                return candidate
     if task.assets_output_path:
         output_root = Path(task.assets_output_path)
         for name in filenames:
@@ -864,6 +947,26 @@ async def get_test_intents(
 class StartTestExecutionRequest(BaseModel):
     selected_ids: Optional[List[str]] = None
     model_override: Optional[dict] = None
+
+
+class ContinueFunctionalLoopRequest(BaseModel):
+    reports_dir: str
+
+
+@router.post("/{task_id}/functional-loop/continue-from-report")
+async def continue_functional_loop_from_report(
+    task_id: str,
+    request: ContinueFunctionalLoopRequest,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    try:
+        await ps.continue_functional_loop_from_report(
+            task_id, Path(request.reports_dir), tes,
+        )
+        return {"status": "started", "task_id": task_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/{task_id}/test-execution/intents")
@@ -1005,3 +1108,161 @@ async def get_case_asset(
     data, mime = asset
     from fastapi.responses import Response
     return Response(content=data, media_type=mime)
+
+
+# ── Vibe Coding (opencode web embed) ──
+
+import subprocess
+import shutil
+from pathlib import Path as _Path
+
+_vibe_processes: dict[str, subprocess.Popen] = {}
+
+class VibeStartRequest(BaseModel):
+    port: int = 21300
+    target_path: str = ""
+
+
+def _build_vibe_agent_command(agent_type: CodingAgentType, port: int) -> tuple[list[str], str]:
+    if agent_type == CodingAgentType.OPENCODE:
+        executable = shutil.which("opencode") or shutil.which("opencode.CMD") or shutil.which("opencode.exe")
+        label = "OpenCode"
+    elif agent_type == CodingAgentType.DEVECO_CODER:
+        executable = shutil.which("deveco") or shutil.which("deveco.CMD") or shutil.which("deveco.exe")
+        label = "DevEco Coder"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="JiuwenSwarm 当前不提供可嵌入的 serve/Web 模式，Vibe Coding 不会回退到 OpenCode",
+        )
+    if not executable:
+        raise HTTPException(status_code=500, detail=f"{label} CLI not found in PATH")
+    return [
+        executable,
+        "serve",
+        "--pure",
+        "--port",
+        str(port),
+        "--hostname",
+        "127.0.0.1",
+    ], label
+
+@router.post("/{task_id}/vibe-coding/start")
+async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineService = Depends(get_pipeline_service)):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    # Stop existing if any
+    if task_id in _vibe_processes:
+        proc = _vibe_processes.pop(task_id)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    target = req.target_path or task.target_project_path or task.android_project_path
+    if not target or not _Path(target).exists():
+        raise HTTPException(status_code=400, detail=f"Target path not found: {target}")
+
+    import socket
+    def is_port_free(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return True
+            except OSError:
+                return False
+
+    # Find a free port starting from req.port
+    actual_port = req.port
+    for _ in range(20):
+        if is_port_free(actual_port):
+            break
+        actual_port += 1
+    else:
+        raise HTTPException(status_code=500, detail="No free port available for Vibe Coding")
+
+    command, agent_label = _build_vibe_agent_command(task.coding_agent_type, actual_port)
+
+    try:
+        import os as _os
+        env = dict(_os.environ)
+        # Remove password env to avoid auth popup - local use doesn't need auth
+        env.pop("OPENCODE_SERVER_PASSWORD", None)
+        env.pop("OPENCODE_SERVER_USERNAME", None)
+
+        proc = subprocess.Popen(
+            command,
+            cwd=target,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+        )
+        _vibe_processes[task_id] = proc
+        # Wait briefly to check if process stays alive
+        import time
+        time.sleep(5)
+        if proc.poll() is not None:
+            stderr_out = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+            # Check if it's a Bun crash (known issue on Windows)
+            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
+                raise HTTPException(status_code=500, detail="opencode web 不支持当前 Windows 环境（Bun 运行时崩溃），请使用 opencode TUI 或桌面版")
+            raise HTTPException(status_code=500, detail=f"{agent_label} web exited immediately: {stderr_out[:500]}")
+
+        _vibe_ports[task_id] = actual_port
+        return {
+            "status": "ok",
+            "port": actual_port,
+            "url": f"http://127.0.0.1:{actual_port}",
+            "pid": proc.pid,
+            "agent_type": task.coding_agent_type.value,
+            "agent_label": agent_label,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start opencode web: {e}")
+
+
+@router.post("/{task_id}/vibe-coding/stop")
+async def stop_vibe_coding(task_id: str):
+    _vibe_ports.pop(task_id, None)
+    if task_id in _vibe_processes:
+        proc = _vibe_processes.pop(task_id)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    return {"status": "ok"}
+
+
+@router.get("/{task_id}/vibe-coding/status")
+async def vibe_coding_status(task_id: str):
+    if task_id not in _vibe_processes:
+        return {"status": "stopped"}
+    proc = _vibe_processes[task_id]
+    if proc.poll() is not None:
+        _vibe_processes.pop(task_id, None)
+        return {"status": "stopped"}
+    return {"status": "running", "pid": proc.pid}
+
+
+# Track vibe port per task
+_vibe_ports: dict[str, int] = {}
+
+@router.get("/{task_id}/vibe-coding/port")
+async def get_vibe_port(task_id: str):
+    port = _vibe_ports.get(task_id)
+    if port:
+        return {"port": port}
+    raise HTTPException(status_code=404, detail="Vibe coding not started")

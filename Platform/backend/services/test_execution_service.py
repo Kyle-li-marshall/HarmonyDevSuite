@@ -14,7 +14,8 @@ import yaml
 from services.environment_config_service import get_platform_config
 from services.environment_config_service import get_autotest_config
 from services.hdc_service import resolve_hdc
-from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary
+from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
+from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 
 
 SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
@@ -47,7 +48,16 @@ class TestExecutionService:
     _completion_events: Dict[str, asyncio.Event] = {}
 
     def __init__(self):
-        pass
+        self._functional_loop = FunctionalTestLoopService()
+
+    def _evaluate_completed_execution(
+        self, reports_dir: Path, return_code: int
+    ) -> FunctionalExecutionResult:
+        return self._functional_loop.evaluate_execution(reports_dir, return_code)
+
+    def get_functional_result(self, task_id: str) -> Optional[dict]:
+        record = self._executions.get(task_id)
+        return record.get("functional_result") if record else None
 
     def get_completion_event(self, task_id: str) -> Optional[asyncio.Event]:
         """Return the asyncio.Event that is set when _run_batch finishes, or None."""
@@ -201,7 +211,14 @@ class TestExecutionService:
         reports_dir = testcases_dir / "reports" / timestamp
         reports_dir.mkdir(parents=True, exist_ok=True)
 
-        stats = convert_intents_to_testcases(intents_path, testcases_file, selected_ids)
+        launch_config = resolve_harmony_launch_config(android_path)
+        stats = convert_intents_to_testcases(
+            intents_path,
+            testcases_file,
+            selected_ids,
+            app_package_override=launch_config.get("bundle_name") or None,
+            ability_name=launch_config.get("ability_name") or "EntryAbility",
+        )
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
         device_sn = self._detect_hdc_device()
@@ -221,6 +238,8 @@ class TestExecutionService:
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
             "device_sn": device_sn,
+            "bundle_name": launch_config.get("bundle_name") or "",
+            "ability_name": launch_config.get("ability_name") or "EntryAbility",
         }
         self._executions[task_id] = exec_record
         self._completion_events[task_id] = asyncio.Event()
@@ -374,7 +393,13 @@ class TestExecutionService:
 
                 self._refresh_progress_from_results(exec_record, reports_dir)
 
-                exec_record["status"] = "completed" if returncode == 0 else "failed"
+                functional_result = self._evaluate_completed_execution(reports_dir, returncode)
+                exec_record["functional_result"] = functional_result.model_dump()
+                exec_record["status"] = (
+                    "completed"
+                    if functional_result.status in {"PASSED", "FUNCTIONAL_FAILURE"}
+                    else "failed"
+                )
                 exec_record["ended_at"] = datetime.now().isoformat()
                 exec_record["return_code"] = returncode
 
@@ -382,7 +407,7 @@ class TestExecutionService:
                 exec_record["summary"] = summary
 
                 if pipeline_service:
-                    node_status = "completed" if returncode == 0 else "failed"
+                    node_status = "completed" if exec_record["status"] == "completed" else "failed"
                     await pipeline_service.complete_node_by_id(task_id, "test-execution", node_status)
 
                 if broadcast_ws:
@@ -548,11 +573,17 @@ class TestExecutionService:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
         legacy_base = android / "test_pipeline_outputs"
+        archive_base = (
+            Path(__file__).resolve().parents[1]
+            / "data" / "task_history" / task_id / "outputs"
+        )
         # When lang='en', prefer test_intents_en.json; fall back to test_intents.json
         filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
         candidates = []
         for fname in filenames:
             candidates.extend([
+                archive_base / "testcase_design" / fname,
+                archive_base / "source_analysis" / fname,
                 task_base / "testcase_design" / fname,
                 task_base / "source_analysis" / fname,
                 legacy_base / "testcase_design" / fname,
@@ -643,7 +674,12 @@ class TestExecutionService:
         return override_file
 
     def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
-        return Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+        project_reports = Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+        archived_reports = (
+            Path(__file__).resolve().parents[1]
+            / "data" / "task_history" / task_id / "outputs" / "test_execution" / "reports"
+        )
+        return archived_reports if archived_reports.is_dir() else project_reports
 
     def list_reports(self, task_id: str, android_path: str) -> List[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path)
@@ -667,8 +703,11 @@ class TestExecutionService:
             unknown_count = (summary or {}).get("unknown_count", sum(1 for c in cases if c.get("status") not in ("PASS", "FAIL")))
             pass_rate = (summary or {}).get("pass_rate", f"{round(pass_count / total * 100, 2)}%" if total > 0 else "0%")
 
+            explicit_status = str((summary or {}).get("status") or "").lower()
             if running_reports_dir and Path(running_reports_dir).name == d.name:
                 status = "running"
+            elif explicit_status in {"completed", "failed", "cancelled"}:
+                status = explicit_status
             elif summary:
                 status = "completed"
             else:

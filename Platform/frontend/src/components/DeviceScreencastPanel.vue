@@ -29,6 +29,85 @@ let pendingBlob: Blob | null = null
 let rendering = false
 let rafId: number | null = null
 let refreshTimer: number | null = null
+let videoDecoder: any = null
+let streamMode: 'h264' | 'jpeg' = 'jpeg'
+let videoTimestamp = 0
+let waitingForKeyframe = true
+let h264BootstrapChunks: Uint8Array[] = []
+let decoderFallbackStarted = false
+
+function supportsH264WebCodecs(): boolean {
+  return 'VideoDecoder' in window && 'EncodedVideoChunk' in window
+}
+
+function isH264Keyframe(data: Uint8Array): boolean {
+  for (let i = 0; i + 4 < data.length; i++) {
+    let nalOffset = -1
+    if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) nalOffset = i + 3
+    if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 1) nalOffset = i + 4
+    if (nalOffset >= 0 && (data[nalOffset] & 0x1f) === 5) return true
+  }
+  return false
+}
+
+function drawVideoFrame(frame: any) {
+  const nextLayer = activeLayer.value === 'A' ? 'B' : 'A'
+  const canvas = nextLayer === 'A' ? canvasARef.value : canvasBRef.value
+  if (canvas) {
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth
+      canvas.height = frame.displayHeight
+    }
+    canvas.getContext('2d')?.drawImage(frame, 0, 0)
+    activeLayer.value = nextLayer
+    hasFrame.value = true
+    updateFps()
+  }
+  frame.close()
+}
+
+function fallbackToJpeg(deviceSn: string) {
+  if (decoderFallbackStarted || streamMode === 'jpeg') return
+  decoderFallbackStarted = true
+  disconnectWs()
+  connectWs(deviceSn, 'jpeg')
+}
+
+function initVideoDecoder(deviceSn: string, codec: string) {
+  const Decoder = (window as any).VideoDecoder
+  videoDecoder = new Decoder({
+    output: drawVideoFrame,
+    error: () => fallbackToJpeg(deviceSn),
+  })
+  videoDecoder.configure({ codec: codec || 'avc1.42E01E', optimizeForLatency: true })
+}
+
+async function decodeH264Blob(blob: Blob, deviceSn: string) {
+  if (!videoDecoder || videoDecoder.state === 'closed') return
+  const data = new Uint8Array(await blob.arrayBuffer())
+  const keyframe = isH264Keyframe(data)
+  if (waitingForKeyframe) {
+    h264BootstrapChunks.push(data)
+    if (!keyframe) return
+    const length = h264BootstrapChunks.reduce((sum, chunk) => sum + chunk.length, 0)
+    const bootstrap = new Uint8Array(length)
+    let offset = 0
+    for (const chunk of h264BootstrapChunks) {
+      bootstrap.set(chunk, offset)
+      offset += chunk.length
+    }
+    h264BootstrapChunks = []
+    waitingForKeyframe = false
+    videoDecoder.decode(new (window as any).EncodedVideoChunk({ type: 'key', timestamp: videoTimestamp, data: bootstrap }))
+  } else {
+    videoDecoder.decode(new (window as any).EncodedVideoChunk({
+      type: keyframe ? 'key' : 'delta',
+      timestamp: videoTimestamp,
+      data,
+    }))
+  }
+  videoTimestamp += 16_667
+}
 
 async function fetchDevices(showLoading = true) {
   if (showLoading) loading.value = true
@@ -138,7 +217,7 @@ function updateFps() {
   }
 }
 
-function connectWs(deviceSn: string) {
+function connectWs(deviceSn: string, requestedMode?: 'h264' | 'jpeg') {
   if (ws && wsDeviceSn === deviceSn && ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) {
     return
   }
@@ -153,9 +232,15 @@ function connectWs(deviceSn: string) {
   displayFps.value = 0
   pendingBlob = null
   rendering = false
+  streamMode = requestedMode || (supportsH264WebCodecs() ? 'h264' : 'jpeg')
+  decoderFallbackStarted = streamMode === 'jpeg'
+  waitingForKeyframe = true
+  h264BootstrapChunks = []
+  videoTimestamp = 0
   clearCanvases()
 
-  const url = createScreencastWsUrl(deviceSn)
+  const baseUrl = createScreencastWsUrl(deviceSn)
+  const url = streamMode === 'h264' ? `${baseUrl}?mode=h264` : `${baseUrl}?mode=jpeg`
   ws = new WebSocket(url)
   wsDeviceSn = deviceSn
   ws.binaryType = 'blob'
@@ -166,6 +251,10 @@ function connectWs(deviceSn: string) {
 
   ws.onmessage = (event) => {
     if (event.data instanceof Blob) {
+      if (streamMode === 'h264') {
+        decodeH264Blob(event.data, deviceSn).catch(() => fallbackToJpeg(deviceSn))
+        return
+      }
       pendingBlob = event.data
       if (!rendering) {
         rendering = true
@@ -174,7 +263,10 @@ function connectWs(deviceSn: string) {
     } else if (typeof event.data === 'string') {
       try {
         const msg = JSON.parse(event.data)
-        if (msg.type === 'error') {
+        if (msg.type === 'stream_info') {
+          streamMode = msg.mode === 'h264' ? 'h264' : 'jpeg'
+          if (streamMode === 'h264' && !videoDecoder) initVideoDecoder(deviceSn, msg.codec)
+        } else if (msg.type === 'error') {
           wsError.value = msg.message
         } else if (msg.type === 'fatal_error') {
           wsError.value = msg.message
@@ -220,6 +312,10 @@ function disconnectWs(message = '') {
   if (currentBitmap) {
     currentBitmap.close()
     currentBitmap = null
+  }
+  if (videoDecoder) {
+    try { videoDecoder.close() } catch { }
+    videoDecoder = null
   }
   hasFrame.value = false
   displayFps.value = 0
@@ -358,7 +454,7 @@ onBeforeUnmount(() => {
 .panel-header {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 6px 10px;
   user-select: none;
   background: var(--bg-page, #f9fafb);
   border-bottom: 1px solid var(--border-subtle, #e5e7eb);
@@ -379,10 +475,10 @@ onBeforeUnmount(() => {
 }
 
 .panel-body {
-  padding: 10px 12px;
+  padding: 6px 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -425,7 +521,7 @@ onBeforeUnmount(() => {
 .screencast-content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-height: 0;
   flex: 1;
 }
@@ -433,7 +529,7 @@ onBeforeUnmount(() => {
 .device-selector {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .device-select {
@@ -443,7 +539,7 @@ onBeforeUnmount(() => {
 .screencast-viewport {
   position: relative;
   background: #1e1e2e;
-  border-radius: 6px;
+  border-radius: 5px;
   overflow: hidden;
   min-height: 180px;
   flex: 1;

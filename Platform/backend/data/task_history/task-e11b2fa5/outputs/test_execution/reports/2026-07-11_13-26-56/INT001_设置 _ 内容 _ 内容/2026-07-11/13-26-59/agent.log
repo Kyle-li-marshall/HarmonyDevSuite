@@ -1,0 +1,278 @@
+2026-07-11 13:26:59,319 - AutoTest.reporter.generator - INFO - 报告目录已创建: /Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59
+2026-07-11 13:26:59,321 - AutoTest.logger - INFO - Initializing SingleAgent (qwen3.7-plus)...
+2026-07-11 13:26:59,321 - AutoTest.logger - INFO - Device params: device_sn=FMR0223915002190, ip=127.0.0.1, port=8710
+2026-07-11 13:26:59,391 - AutoTest.logger - INFO - 
+Task: 目标应用已由系统预启动，鸿蒙Bundle Name为com.example.harmonyapp，默认Ability为EntryAbility；不要使用Android包名查询或启动应用；未启动目标应用的情况下不要调用start_app进行启动应用，在桌面寻找KMP Harmony名称启动应用，1. 启动应用，进入主页
+2. 点击右上角菜单图标，选择「设置」选项，进入设置页面
+3. 在设置页面列表中，点击「内容」设置项
+4. 预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项
+2026-07-11 13:26:59,391 - AutoTest.logger - INFO - SingleAgent is thinking...
+2026-07-11 13:26:59,397 - AutoTest.logger - INFO - Session 内存模式
+2026-07-11 13:26:59,397 - AutoTest.logger - INFO - [AdapterFactory] 设备参数：device_sn=FMR0223915002190, ip=127.0.0.1, port=8710
+2026-07-11 13:26:59,476 - AutoTest.logger - INFO - [AdapterFactory] 检测到设备平台：harmony
+2026-07-11 13:26:59,476 - AutoTest.logger - INFO - [AdapterFactory] 创建适配器：HarmonyMCPAdapter
+2026-07-11 13:26:59,503 - AutoTest.logger - INFO - [harmony] MCP服务正常：http://127.0.0.1:8001/mcp
+2026-07-11 13:26:59,519 - mcp.client.streamable_http - INFO - Received session ID: 6a5b46a87c6d41a4af32a47b7fae0b6c
+2026-07-11 13:26:59,520 - mcp.client.streamable_http - INFO - Negotiated protocol version: 2025-11-25
+2026-07-11 13:26:59,520 - AutoTest.logger - INFO - [harmony] MCP连接成功
+2026-07-11 13:26:59,520 - AutoTest.logger - INFO - [harmony] 重置应用状态（仅终止被测应用 com.example.harmonyapp）...
+2026-07-11 13:27:01,098 - AutoTest.logger - INFO - [harmony] 已终止被测应用 com.example.harmonyapp - force stop process successfully.
+2026-07-11 13:27:01,099 - AutoTest.logger - INFO - 预启动目标应用: com.example.harmonyapp
+2026-07-11 13:27:01,099 - AutoTest.logger - INFO - 预启动参数: {'bundle_name': 'com.example.harmonyapp', 'ability_name': 'EntryAbility'}
+2026-07-11 13:27:01,108 - AutoTest.logger - INFO - 预启动结果: 1 validation error for call[start_app]
+ability_name
+  Unexpected keyword argument [type=unexpected_keyword_argument, input_value='EntryAbility', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.13/v/unexpected_keyword_argument
+2026-07-11 13:27:01,108 - AutoTest.logger - INFO - 预启动参数: {'bundle_name': 'com.example.harmonyapp', 'ability': 'EntryAbility'}
+2026-07-11 13:27:01,114 - AutoTest.logger - INFO - 预启动结果: 1 validation error for call[start_app]
+ability
+  Unexpected keyword argument [type=unexpected_keyword_argument, input_value='EntryAbility', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.13/v/unexpected_keyword_argument
+2026-07-11 13:27:01,114 - AutoTest.logger - INFO - 预启动参数: {'bundle_name': 'com.example.harmonyapp'}
+2026-07-11 13:27:01,416 - AutoTest.logger - INFO - 预启动结果: Error calling tool 'start_app': Fail to get main ability of [com.example.harmonyapp], please specify one
+2026-07-11 13:27:01,416 - AutoTest.logger - WARNING - 预启动应用可能失败: Error calling tool 'start_app': Fail to get main ability of [com.example.harmonyapp], please specify one
+2026-07-11 13:27:02,028 - AutoTest.logger - INFO - 预启动hdc fallback结果: returncode=0 output=start ability successfully.
+2026-07-11 13:27:02,029 - AutoTest.logger - INFO - 模型图片输入: enabled with fallback (qwen3.7-plus)
+2026-07-11 13:27:02,050 - AutoTest.logger - INFO - [SingleAgent] Agent started
+2026-07-11 13:27:02,051 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=1
+2026-07-11 13:27:02,051 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:03,059 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:27:15,006 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:27:15,006 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 用户要求我测试一个鸿蒙应用，Bundle Name为com.example.harmonyapp。让我分析任务：
+
+1. 启动应用，进入主页
+2. 点击右上角菜单图标，选择「设置」选项，进入设置页面
+3. 在设置页面列表中，点击「内容」设置项
+4. 预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项
+
+当前屏幕显示的是一个加载中的界面，中间有一个蓝色的图标（看起来像应用图标）。这可能是应用正在启动的加载页面。
+
+任务拆分：
+1. 等待应用加载完成，进入主页
+2. 点击右上角菜单图标
+3. 选择「设置」选项
+4. 在设置页面点击「内容」设置项
+5. 验证预期结果
+
+预估操作次数：约5-7次操作（含等待、点击等辅助操作）
+
+当前状态：应用似乎正在启动中，显示加载页面。我需要等待应用加载完成。
+
+让我先等待一下，看看应用是否会加载完成。
+2026-07-11 13:27:15,007 - AutoTest.logger - INFO - [SingleAgent] content: 任务拆分：
+1. 等待应用加载完成，进入主页
+2. 点击右上角菜单图标
+3. 选择「设置」选项，进入设置页面
+4. 在设置页面列表中，点击「内容」设置项
+5. 验证预期结果：页面标题显示为「内容」，包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项
+
+预估操作次数：约5~7次操作（含等待加载、点击菜单、选择设置项等辅助操作）
+
+---
+
+**观察状态**：当前屏幕显示应用正在加载，中间有一个蓝色的应用图标（四宫格样式），这是应用的启动加载页面。
+
+**判定进度**：应用正在启动中，需要等待加载完成。
+
+**决策**：等待应用加载完成。
+
+
+2026-07-11 13:27:15,007 - AutoTest.logger - INFO - [SingleAgent] Tool: wait args: {'duration': 3}
+2026-07-11 13:27:15,007 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=7507 input=7083 output=424 cached=0
+2026-07-11 13:27:15,008 - AutoTest.logger - INFO - [SingleAgent] Calling tool: wait
+2026-07-11 13:27:18,531 - AutoTest.logger - INFO - [SingleAgent] [Step 1 | 16.5s | Token: 7.5K] Tool wait result: []
+2026-07-11 13:27:19,026 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=2
+2026-07-11 13:27:19,026 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:19,522 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:27:24,174 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:27:24,174 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 应用已加载完成，当前显示的是应用主页（Live页面）。需要点击右上角菜单图标（汉堡菜单图标，位于左上角）。
+2026-07-11 13:27:24,175 - AutoTest.logger - INFO - [SingleAgent] content: 应用已成功加载，当前显示主页（Live页面），顶部有红色导航栏，左侧有汉堡菜单图标（三条横线），右侧有搜索图标。
+
+**已完成1步**，上一步：等待应用加载→成功进入主页，当前：点击右上角菜单图标
+
+
+2026-07-11 13:27:24,175 - AutoTest.logger - INFO - [SingleAgent] Tool: click args: {'x': [83, 79], 'y': [83, 79]}
+2026-07-11 13:27:24,175 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=7605 input=7470 output=135 cached=0
+2026-07-11 13:27:24,176 - AutoTest.logger - INFO - [SingleAgent] Calling tool: click
+2026-07-11 13:27:24,694 - AutoTest.logger - WARNING - Failed to capture screenshot: '<=' not supported between instances of 'int' and 'list'
+2026-07-11 13:27:24,698 - AutoTest.logger - INFO - [SingleAgent] [Step 2 | 5.7s | Token: 7.6K] Tool click result: {'type': 'text', 'text': '2 validation errors for call[click]\nx\n  Input should be a valid integer [type=int_type, input_value=[83, 79], input_type=list]\n    For further information visit https://er
+2026-07-11 13:27:25,166 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=3
+2026-07-11 13:27:25,166 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:25,630 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:27:35,273 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:27:35,273 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 用户要求我观察当前屏幕截图，并结合任务目标进行后续决策。
+
+让我分析当前状态：
+1. 应用已成功加载，显示主页（Live页面）
+2. 顶部有红色导航栏，左侧有汉堡菜单图标（三条横线），右侧有搜索图标
+3. 页面显示视频列表
+
+任务要求：
+- 步骤2：点击右上角菜单图标，选择「设置」选项
+
+但是，我注意到左上角是汉堡菜单图标（三条横线），而不是右上角。右上角是搜索图标。
+
+让我重新看任务描述："点击右上角菜单图标" - 但实际界面上，菜单图标（汉堡菜单）在左上角，右上角是搜索图标。
+
+这可能是一个问题：
+1. 任务描述说"右上角菜单图标"，但实际菜单图标在左上角
+2. 或者任务描述有误，应该是"左上角菜单图标"
+
+我需要先尝试点击左上角的汉堡菜单图标，看看是否能打开菜单并找到「设置」选项。
+
+让我点击左上角的汉堡菜单图标（大约坐标 x=83, y=79）。
+2026-07-11 13:27:35,274 - AutoTest.logger - INFO - [SingleAgent] content: **观察状态**：应用已成功加载，显示主页（Live页面）。顶部红色导航栏左侧有汉堡菜单图标（三条横线），右侧有搜索图标。页面显示视频列表内容。
+
+**判定进度**：已完成步骤1（启动应用进入主页），当前需要执行步骤2（点击菜单图标进入设置）。
+
+**注意**：任务描述说"右上角菜单图标"，但实际界面上菜单图标（汉堡菜单）在**左上角**，右上角是搜索图标。这可能是任务描述的小误差，我将点击左上角的汉堡菜单图标。
+
+**决策**：点击左上角汉堡菜单图标，打开菜单。
+
+
+2026-07-11 13:27:35,274 - AutoTest.logger - INFO - [SingleAgent] Tool: click args: {'x': 83, 'y': 79}
+2026-07-11 13:27:35,274 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=8093 input=7696 output=397 cached=0
+2026-07-11 13:27:35,275 - AutoTest.logger - INFO - [SingleAgent] Calling tool: click
+2026-07-11 13:27:35,878 - AutoTest.logger - INFO - [SingleAgent] [Step 3 | 10.7s | Token: 8.1K] Tool click result: []
+2026-07-11 13:27:36,297 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=4
+2026-07-11 13:27:36,297 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:36,906 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:27:42,852 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:27:42,854 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 菜单已成功打开，显示侧边栏菜单，包含Subscriptions、What's New、Bookmarked Playlists、Downloads、History、Gaming trends、Trending music、Trending movies and shows、Trending podcasts、Trending、Live、Settings、Donate等选项。需要点击Settings进入设置页面。
+2026-07-11 13:27:42,855 - AutoTest.logger - INFO - [SingleAgent] content: **观察状态**：点击左上角汉堡菜单图标后，左侧滑出侧边栏菜单，显示多个选项：Subscriptions、What's New、Bookmarked Playlists、Downloads、History、Gaming trends、Trending music、Trending movies and shows、Trending podcasts、Trending、Live（当前选中，红色高亮）、Settings、Donate。
+
+**已完成2步**，上一步：点击左上角汉堡菜单图标→成功打开侧边栏菜单，当前：点击「Settings」选项进入设置页面
+
+
+2026-07-11 13:27:42,856 - AutoTest.logger - INFO - [SingleAgent] Tool: click args: {'x': 250, 'y': 915}
+2026-07-11 13:27:42,856 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=8095 input=7879 output=216 cached=0
+2026-07-11 13:27:42,857 - AutoTest.logger - INFO - [SingleAgent] Calling tool: click
+2026-07-11 13:27:43,566 - AutoTest.logger - INFO - [SingleAgent] [Step 4 | 7.3s | Token: 8.1K] Tool click result: []
+2026-07-11 13:27:44,077 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=5
+2026-07-11 13:27:44,077 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:44,575 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:27:53,951 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:27:53,952 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 用户要求我观察当前屏幕截图，结合任务目标进行后续决策。
+
+当前屏幕显示的是Settings（设置）页面，包含以下选项：
+1. Video and audio - Player, resolution, format, behavior
+2. Appearance - Theme, night theme, tablet mode, captions
+3. Content - Language, content language, content country
+4. History and cache - Watch history, playback resume, positions
+5. reCAPTCHA - Solve challenge and press Done
+
+任务要求：
+1. ✅ 启动应用，进入主页 - 已完成
+2. ✅ 点击右上角菜单图标，选择「设置」选项，进入设置页面 - 已完成
+3. 在设置页面列表中，点击「内容」设置项 - 当前需要执行
+4. 预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项
+
+当前进度：已完成步骤1和2，现在需要执行步骤3（点击「Content」设置项）。
+
+「Content」选项在列表中第三个位置，描述为"Language, content language, content country"，这正是任务中提到的「内容」设置项。
+
+我需要点击「Content」这一行。
+2026-07-11 13:27:53,952 - AutoTest.logger - INFO - [SingleAgent] content: **观察状态**：已成功进入Settings（设置）页面。页面显示5个设置选项：
+1. Video and audio（视频和音频）
+2. Appearance（外观）
+3. **Content（内容）** - 描述为"Language, content language, content country"
+4. History and cache（历史和缓存）
+5. reCAPTCHA
+
+**已完成2步**，上一步：点击Settings→成功进入设置页面，当前：点击「Content」设置项
+
+
+2026-07-11 13:27:53,953 - AutoTest.logger - INFO - [SingleAgent] Tool: click args: {'x': 499, 'y': 290}
+2026-07-11 13:27:53,953 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=8443 input=8043 output=400 cached=6528
+2026-07-11 13:27:53,954 - AutoTest.logger - INFO - [SingleAgent] Calling tool: click
+2026-07-11 13:27:54,578 - AutoTest.logger - INFO - [SingleAgent] [Step 5 | 10.5s | Token: 8.4K] Tool click result: []
+2026-07-11 13:27:55,031 - AutoTest.logger - INFO - [SingleAgent] on_llm_start: set step_number=6
+2026-07-11 13:27:55,031 - AutoTest.logger - INFO - [SingleAgent] Preparing LLM input with screenshot...
+2026-07-11 13:27:55,494 - AutoTest.logger - INFO - [SingleAgent] Injected screenshot
+2026-07-11 13:28:06,813 - AutoTest.logger - INFO - [SingleAgent] --- LLM Response ---
+2026-07-11 13:28:06,813 - AutoTest.logger - INFO - [SingleAgent] Reasoning: 当前已进入Content设置页面，页面标题显示为"Content"，包含App language、Default content language、Default content country三个设置项，与预期结果一致。任务已完成，进行结果判定。
+2026-07-11 13:28:06,814 - AutoTest.logger - INFO - [SingleAgent] content: <judgment>
+**预期检查**：预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项。是否存在语病/歧义：否
+
+**历史回顾**：
+- 页面标题：从设置页面点击Content后，进入新页面，标题显示为"Content"
+- 设置项列表：页面包含三个设置项
+  - App language（English）
+  - Default content language（System default）
+  - Default content country（System default）
+
+**预期验证**：
+- 检查点1：进入内容设置页面 → 实际：已进入Content页面 → 匹配：是
+- 检查点2：页面标题显示为「内容」 → 实际：页面标题显示为"Content"（英文） → 匹配：否（预期中文"内容"，实际显示英文"Content"）
+- 检查点3：包含「应用语言」设置项 → 实际：包含"App language"（英文） → 匹配：否（预期中文，实际英文）
+- 检查点4：包含「默认内容语言」设置项 → 实际：包含"Default content language"（英文） → 匹配：否
+- 检查点5：包含「默认内容国家」设置项 → 实际：包含"Default content country"（英文） → 匹配：否
+
+**Bug发现**：
+- 预期结果Bug：页面标题和设置项均显示为英文（Content、App language、Default content language、Default content country），而非预期的中文（内容、应用语言、默认内容语言、默认内容国家）。应用未进行本地化/汉化处理。
+
+**判定结果**：不通过。
+</judgment>
+
+任务结果: 不通过 - 发现Bug: 页面标题和设置项均显示为英文而非中文。页面标题显示"Content"而非"内容"，设置项显示"App language"、"Default content language"、"Default content country"而非"应用语言"、"默认内容语言"、"默认内容国家"，应用未进行中文本地化处理。
+2026-07-11 13:28:06,814 - AutoTest.logger - INFO - [SingleAgent] Tokens: total=8701 input=8199 output=502 cached=6528
+2026-07-11 13:28:06,815 - AutoTest.logger - INFO - [SingleAgent] Agent finished: <judgment>
+**预期检查**：预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项。是否存在语病/歧义：否
+
+**历史回顾**：
+- 页面标题：从设置页面点击Content后，进入新页面，标题显示为"Content"
+- 设置项列表：页面包含三个设置项
+  - App language（English）
+  - Default content language（System default）
+  - Default content country（System default）
+
+**预期验证**：
+- 检查点1：进入内容设置页面 → 实际：已进入Content页面 → 匹配：是
+- 检查点2：页面标题显示为「内容」 → 实际：页面标题显示为"Content"（英文） → 匹配：否（预期中文"内容"，实际显示英文"Content"）
+- 检查点3：包含「应用语言」设置项 → 实际：包含"App language"（英文） → 匹配：否（预期中文，实际英文）
+- 检查点4：包含「默认内容语言」设置项 → 实际：包含"Default content language"（英文） → 匹配：否
+- 检查点5：包含「默认内容国家」设置项 → 实际：包含"Default content country"（英文） → 匹配：否
+
+**Bug发现**：
+- 预期结果Bug：页面标题和设置项均显示为英文（Content、App language、Default content language、Default content country），而非预期的中文（内容、应用语言、默认内容语言、默认内容国家）。应用未进行本地化/汉化处理。
+
+**判定结果**：不通过。
+</judgment>
+
+任务结果: 不通过 - 发现Bug: 页面标题和设置项均显示为英文而非中文。页面标题显示"Content"而非"内容"，设置项显示"App language"、"Default content language"、"Default content country"而非"应用语言"、"默认内容语言"、"默认内容国家"，应用未进行中文本地化处理。
+2026-07-11 13:28:06,816 - AutoTest.logger - INFO - 
+Final Result: <judgment>
+**预期检查**：预期结果：进入内容设置页面，页面标题显示为「内容」，页面中包含「应用语言」、「默认内容语言」、「默认内容国家」等设置项。是否存在语病/歧义：否
+
+**历史回顾**：
+- 页面标题：从设置页面点击Content后，进入新页面，标题显示为"Content"
+- 设置项列表：页面包含三个设置项
+  - App language（English）
+  - Default content language（System default）
+  - Default content country（System default）
+
+**预期验证**：
+- 检查点1：进入内容设置页面 → 实际：已进入Content页面 → 匹配：是
+- 检查点2：页面标题显示为「内容」 → 实际：页面标题显示为"Content"（英文） → 匹配：否（预期中文"内容"，实际显示英文"Content"）
+- 检查点3：包含「应用语言」设置项 → 实际：包含"App language"（英文） → 匹配：否（预期中文，实际英文）
+- 检查点4：包含「默认内容语言」设置项 → 实际：包含"Default content language"（英文） → 匹配：否
+- 检查点5：包含「默认内容国家」设置项 → 实际：包含"Default content country"（英文） → 匹配：否
+
+**Bug发现**：
+- 预期结果Bug：页面标题和设置项均显示为英文（Content、App language、Default content language、Default content country），而非预期的中文（内容、应用语言、默认内容语言、默认内容国家）。应用未进行本地化/汉化处理。
+
+**判定结果**：不通过。
+</judgment>
+
+任务结果: 不通过 - 发现Bug: 页面标题和设置项均显示为英文而非中文。页面标题显示"Content"而非"内容"，设置项显示"App language"、"Default content language"、"Default content country"而非"应用语言"、"默认内容语言"、"默认内容国家"，应用未进行中文本地化处理。
+2026-07-11 13:28:06,816 - AutoTest.logger - INFO - 
+Generating reports...
+2026-07-11 13:28:06,818 - AutoTest.reporter.generator - INFO - 报告文件已保存:
+2026-07-11 13:28:06,818 - AutoTest.reporter.generator - INFO -   - HTML: /Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.html
+2026-07-11 13:28:06,818 - AutoTest.reporter.generator - INFO -   - Markdown: /Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.md
+2026-07-11 13:28:06,818 - AutoTest.reporter.generator - INFO -   - JSON: /Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.json
+2026-07-11 13:28:06,818 - AutoTest.logger - INFO - Reports saved:
+2026-07-11 13:28:06,818 - AutoTest.logger - INFO -   - HTML: file:///Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.html
+2026-07-11 13:28:06,818 - AutoTest.logger - INFO -   - MARKDOWN: file:///Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.md
+2026-07-11 13:28:06,818 - AutoTest.logger - INFO -   - JSON: file:///Users/bytedance/newpipe-kmp/test_pipeline_outputs/task-e11b2fa5/test_execution/reports/2026-07-11_13-26-56/INT001_设置 _ 内容 _ 内容/2026-07-11/13-26-59/13-26-59.json
+2026-07-11 13:28:06,824 - AutoTest.logger - INFO - [harmony] MCP连接已关闭

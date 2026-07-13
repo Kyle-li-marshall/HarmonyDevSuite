@@ -54,6 +54,7 @@ export interface PipelineNode {
   duration_seconds: number | null
   is_loop_node?: boolean
   current_round?: number
+  display_round?: number
   error_message?: string | null
   stdout_lines?: string[]
 }
@@ -117,6 +118,7 @@ export interface WsNodeInit {
   is_loop: boolean
   max_rounds?: number
   current_round: number
+  display_round?: number
   sub_nodes: { id: string; name: string; status: NodeStatus }[]
 }
 

@@ -174,7 +174,19 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   for (const n of props.nodes) {
     if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
-      const label = loopLabelFallback[n.id] || n.loop_label || 'retry'
+      let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
+      if (n.id === 'validate') {
+        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(n.loop_back_to) || {
+          round: 0,
+          max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(n.loop_back_to)?.max_rounds || 0),
+        }
+        label = `${label} ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
+      } else if (n.id === 'report') {
+        const functionalRound = getNodeRound('test-execution')
+        if (functionalRound) {
+          label = `${label} ${functionalRound.round}/${functionalRound.max_rounds}`
+        }
+      }
       edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
       loopIdx++
     }
@@ -311,9 +323,10 @@ function fitLeftCenter() {
   const minZoom = options.minZoom ?? 0.2
   const maxZoom = options.maxZoom ?? 1
   const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
+  const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
 
   setViewport({
-    x: padding - minX * zoom,
+    x: centeredX,
     y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom,
     zoom,
   })
@@ -341,7 +354,11 @@ function refreshGraph() {
   // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
   if (props.fullscreen && !hasInitialZoom) {
     hasInitialZoom = true
-    scheduleFitView()
+    nextTick(() => {
+      setTimeout(() => {
+        fitView({ padding: 0.25, maxZoom: 1.0, minZoom: 0.3 })
+      }, 50)
+    })
   }
 }
 
@@ -367,7 +384,7 @@ function onNodeClick(params: { node: Node }) {
 /* ── Fit-view options: smaller initial zoom in fullscreen ── */
 const fitViewOptions = computed(() =>
   props.fullscreen
-    ? { padding: 0.5, maxZoom: 0.7, minZoom: 0.2 }
+    ? { padding: 0.15, maxZoom: 1.0, minZoom: 0.3 }
     : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
 )
 

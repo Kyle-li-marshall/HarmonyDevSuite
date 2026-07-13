@@ -49,6 +49,38 @@ class DeviceScreencastStabilityTests(unittest.TestCase):
         latest.to_image.assert_called_once()
         self.assertEqual(b"jpeg", result)
 
+    def test_stream_mode_only_accepts_h264_or_jpeg(self):
+        self.assertEqual("h264", devices._normalize_stream_mode("h264"))
+        self.assertEqual("jpeg", devices._normalize_stream_mode("jpeg"))
+        self.assertEqual("jpeg", devices._normalize_stream_mode("other"))
+
+    def test_sdk_exposes_bounded_raw_history_to_multiple_readers(self):
+        session = devices.SdkScreencastSession("device-a")
+        session._append_raw_chunk(b"first")
+        session._append_raw_chunk(b"second")
+
+        self.assertEqual([(1, b"first"), (2, b"second")], session.get_raw_chunks_since(0))
+        self.assertEqual([(2, b"second")], session.get_raw_chunks_since(1))
+
+    def test_sdk_records_each_packet_from_a_batched_callback(self):
+        session = devices.SdkScreencastSession("device-a")
+        session._packetize_h264 = MagicMock(return_value=[b"frame-a", b"frame-b"])
+
+        session._append_raw_chunk(b"batch")
+
+        self.assertEqual([(1, b"frame-a"), (2, b"frame-b")], session.get_raw_chunks_since(0))
+
+    def test_registry_reuses_one_sdk_session_per_device(self):
+        registry = devices.ScreencastSessionRegistry(cleanup_delay=15)
+        factory = MagicMock(return_value=MagicMock())
+
+        first = registry.acquire("device-a", factory)
+        second = registry.acquire("device-a", factory)
+
+        self.assertIs(first, second)
+        factory.assert_called_once_with("device-a")
+        self.assertEqual(2, registry.subscriber_count("device-a"))
+
 
 if __name__ == "__main__":
     unittest.main()

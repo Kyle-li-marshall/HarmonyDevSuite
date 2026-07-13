@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +19,18 @@ from services.hdc_service import HdcResolution
 
 
 class TestExecutionServicePythonTests(unittest.TestCase):
+    def test_completed_process_with_failed_report_exposes_functional_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp)
+            (reports / "task_results.jsonl").write_text(
+                json.dumps({"uuid": "INT001", "status": "FAIL"}) + "\n",
+                encoding="utf-8",
+            )
+            result = TestExecutionService()._evaluate_completed_execution(reports, 0)
+
+        self.assertEqual("FUNCTIONAL_FAILURE", result.status)
+        self.assertEqual(["INT001"], result.failed_case_ids)
+
     @patch("services.test_execution_service.resolve_hdc")
     def test_find_hdc_path_uses_shared_resolver(self, resolver):
         resolver.return_value = HdcResolution(Path("/deveco/sdk/hdc"), "deveco")
