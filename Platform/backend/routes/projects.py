@@ -1,6 +1,7 @@
 """Project management routes — CRUD + composition analysis, backed by SQLite."""
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from pathlib import Path
@@ -62,6 +63,11 @@ def _init_db():
         conn.execute("ALTER TABLE projects ADD COLUMN project_category TEXT DEFAULT 'source'")
     except Exception:
         pass
+    # Add workspace_path column (空间站工作路径绑定)
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN workspace_path TEXT DEFAULT ''")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
 
@@ -96,6 +102,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     # project_category: default source if null
     if not d.get("project_category"):
         d["project_category"] = "source"
+    # workspace_path: default empty if null
+    if not d.get("workspace_path"):
+        d["workspace_path"] = ""
     return d
 
 
@@ -199,6 +208,22 @@ def _analyze_composition(project_path: str) -> dict:
     return result
 
 
+async def _bg_reanalyze(pid: str, project_path: str):
+    """后台异步分析成分并更新数据库"""
+    try:
+        composition = await asyncio.to_thread(_analyze_composition, project_path)
+        conn = _get_db()
+        conn.execute(
+            "UPDATE projects SET composition = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(composition, ensure_ascii=False), time.time(), pid),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"后台成分分析失败 {pid}: {e}")
+
+
 @router.get("/browse")
 async def browse_dirs(path: str = ""):
     """Browse local directories for folder picker."""
@@ -237,12 +262,203 @@ async def browse_dirs(path: str = ""):
     return {"current": str(p), "parent": parent, "items": items}
 
 
+def _read_agent_config(scenario_dir: Path) -> list:
+    """读取场景目录下各 Agent 的配置（skills 列表 + 配置文件内容）。"""
+    agent_configs = []
+
+    # Agent 目录和配置文件映射
+    agent_map = [
+        {"dir": ".opencode", "name": "opencode", "label": "OpenCode", "config_file": "opencode.json"},
+        {"dir": ".jiuwen", "name": "jiuwenswarm", "label": "JiuWen", "config_file": "jiuwen.json"},
+        {"dir": ".deveco", "name": "deveco_coder", "label": "DevEco", "config_file": "deveco-coder.json"},
+        {"dir": ".deveco-coder", "name": "deveco_coder", "label": "DevEco", "config_file": "deveco-coder.json"},
+    ]
+
+    seen = set()
+    for am in agent_map:
+        if am["name"] in seen:
+            continue
+        agent_dir = scenario_dir / am["dir"]
+        if not agent_dir.is_dir():
+            continue
+        seen.add(am["name"])
+
+        # Scan skills
+        skills = []
+        skills_dir = agent_dir / "skills"
+        if skills_dir.is_dir():
+            try:
+                for skill_entry in sorted(skills_dir.iterdir(), key=lambda x: x.name.lower()):
+                    if skill_entry.is_dir() and not skill_entry.name.startswith("."):
+                        # Try to read SKILL.md description
+                        skill_md = skill_entry / "SKILL.md"
+                        description = ""
+                        if skill_md.exists():
+                            try:
+                                lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines()[:10]
+                                for line in lines:
+                                    stripped = line.strip()
+                                    if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+                                        description = stripped[:100]
+                                        break
+                            except Exception:
+                                pass
+                        skills.append({
+                            "name": skill_entry.name,
+                            "description": description,
+                        })
+            except Exception:
+                pass
+
+        # Read config file
+        config_content = None
+        config_path = agent_dir / am["config_file"]
+        if config_path.exists():
+            try:
+                raw = config_path.read_text(encoding="utf-8")
+                config_content = json.loads(raw)
+            except Exception:
+                try:
+                    config_content = config_path.read_text(encoding="utf-8")
+                except Exception:
+                    pass
+
+        agent_configs.append({
+            "name": am["name"],
+            "label": am["label"],
+            "dir": am["dir"],
+            "skills": skills,
+            "config": config_content,
+        })
+
+    return agent_configs
+
+
+@router.get("/{project_id}/workspace-station")
+async def get_workspace_station(project_id: str):
+    """获取工程绑定的项目空间站详情（从磁盘读取结构化数据）。
+
+    workspace_path 是 Root 空间站根路径（如 D:\\harmony_suit_workspace），
+    项目空间站目录 = workspace_path / project_name。
+    扫描项目空间站目录下的场景子目录和任务子目录，组装层级数据。
+    """
+    conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="工程不存在")
+
+    project = dict(row)
+    ws_path = project.get("workspace_path", "")
+    if not ws_path:
+        raise HTTPException(status_code=400, detail="该工程未绑定空间站路径")
+
+    project_name = project.get("name", "")
+    project_dir = Path(ws_path) / project_name
+
+    if not project_dir.exists():
+        raise HTTPException(status_code=404, detail=f"项目空间站目录不存在: {project_dir}")
+
+    # Read project.json if exists
+    project_info = {}
+    pj = project_dir / "project.json"
+    if pj.exists():
+        try:
+            project_info = json.loads(pj.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    # 加载场景中文名映射
+    scenario_names = {}
+    try:
+        import yaml
+        scenarios_cfg_path = Path(__file__).resolve().parent.parent / "config" / "scenarios.yaml"
+        if scenarios_cfg_path.exists():
+            with open(scenarios_cfg_path, "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f)
+            for s in cfg.get("scenarios", []):
+                sid = s.get("id")
+                sname = s.get("name")
+                if sid and sname:
+                    scenario_names[sid] = sname
+    except Exception:
+        pass
+
+    # Scan scenario directories
+    scenarios = []
+    try:
+        entries = sorted(os.listdir(project_dir), key=lambda x: x.lower())
+    except PermissionError:
+        raise HTTPException(status_code=403, detail=f"无权限访问: {project_dir}")
+
+    for entry in entries:
+        scenario_dir = project_dir / entry
+        if not scenario_dir.is_dir():
+            continue
+        if entry.startswith(".") or entry == "project.json":
+            continue
+        has_agent = any((scenario_dir / d).is_dir() for d in [".opencode", ".jiuwen", ".deveco", ".deveco-coder"])
+        has_sessions = (scenario_dir / "sessions").is_dir()
+        if not has_agent and not has_sessions:
+            continue
+
+        # Read agent configs (skills + config)
+        agents = _read_agent_config(scenario_dir)
+
+        # Scan task directories (task-xxx)
+        tasks = []
+        try:
+            sub_entries = sorted(os.listdir(scenario_dir), key=lambda x: x.lower())
+        except PermissionError:
+            sub_entries = []
+
+        for sub in sub_entries:
+            task_dir = scenario_dir / sub
+            if not task_dir.is_dir():
+                continue
+            if not sub.startswith("task-"):
+                continue
+            output_dir = task_dir / "output"
+
+            try:
+                task_ctime = int(task_dir.stat().st_ctime)
+            except Exception:
+                task_ctime = 0
+
+            tasks.append({
+                "id": sub,
+                "name": sub,
+                "workspace_path": str(task_dir),
+                "output_path": str(output_dir) if output_dir.exists() else "",
+                "created_at": task_ctime,
+            })
+
+        scenarios.append({
+            "id": f"sw-{entry[:8]}",
+            "scenario_id": entry,
+            "scenario_name": scenario_names.get(entry, entry == "custom-orchestrate" and "自定义编排" or entry),
+            "workspace_path": str(scenario_dir),
+            "task_workspaces": tasks,
+            "agents": agents,
+        })
+
+    return {
+        "name": project_name,
+        "workspace_path": ws_path,
+        "project_dir": str(project_dir),
+        "source_project_path": project_info.get("source_project_path", project.get("path", "")),
+        "project_type": project_info.get("project_type", "other"),
+        "scenario_workspaces": scenarios,
+    }
+
+
 class ProjectCreate(BaseModel):
     name: str
     path: str
     description: str = ""
     app_type: str = "HOS"
     project_category: str = "source"
+    workspace_path: str = ""
 
 
 class ProjectUpdate(BaseModel):
@@ -251,6 +467,7 @@ class ProjectUpdate(BaseModel):
     description: Optional[str] = None
     app_type: Optional[str] = None
     project_category: Optional[str] = None
+    workspace_path: Optional[str] = None
 
 
 @router.get("")
@@ -286,6 +503,8 @@ async def list_projects():
                 func_tree = _load_task_feature_tree(d["path"], task_id) if task_id else None
                 if func_tree is None:
                     func_tree = _generate_function_tree(d["path"], d.get("composition"))
+                # 复制 feature_tree.json 和 feature_tree_en.json 到项目空间站
+                _copy_feature_tree_to_project_ws(d["path"], task_id)
                 d["function_tree"] = func_tree
                 d["function_tree_status"] = "generated"
                 d["updated_at"] = time.time()
@@ -295,6 +514,8 @@ async def list_projects():
                 func_tree = _load_task_feature_tree(d["path"], task_id) if task_id else None
                 if func_tree is None:
                     func_tree = _generate_function_tree(d["path"], d.get("composition"))
+                # 复制 feature_tree.json 和 feature_tree_en.json 到项目空间站
+                _copy_feature_tree_to_project_ws(d["path"], task_id)
                 d["function_tree"] = func_tree
                 d["function_tree_status"] = "generated"
                 d["updated_at"] = time.time()
@@ -304,19 +525,11 @@ async def list_projects():
                 tree_status_updates.append((d["id"], "failed", None))
             # If task is created/running/paused, leave as generating (frontend will keep polling)
         result.append(d)
-    # Auto-migrate stale compositions
+    # Auto-migrate stale compositions — fire background tasks, don't block
     if needs_reanalyze:
-        conn = _get_db()
         for d in result:
             if d.get("composition") and "total_lines" not in d["composition"]:
-                composition = _analyze_composition(d["path"])
-                conn.execute(
-                    "UPDATE projects SET composition = ?, updated_at = ? WHERE id = ?",
-                    (json.dumps(composition, ensure_ascii=False), time.time(), d["id"]),
-                )
-                d["composition"] = composition
-        conn.commit()
-        conn.close()
+                asyncio.create_task(_bg_reanalyze(d["id"], d["path"]))
     # Apply tree status updates
     if tree_status_updates:
         conn = _get_db()
@@ -344,20 +557,36 @@ async def create_project(req: ProjectCreate):
     now = time.time()
     pid = _gen_id()
 
-    # Auto-analyze composition on import
-    composition = _analyze_composition(req.path)
-
+    # 先创建记录，composition 后台异步分析
     conn = _get_db()
     try:
         conn.execute(
-            "INSERT INTO projects (id, name, path, description, app_type, project_category, composition, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (pid, req.name, req.path, req.description, req.app_type, req.project_category, json.dumps(composition, ensure_ascii=False), now, now),
+            "INSERT INTO projects (id, name, path, description, app_type, project_category, workspace_path, composition, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+            (pid, req.name, req.path, req.description, req.app_type, req.project_category, req.workspace_path, now, now),
         )
         conn.commit()
     except sqlite3.IntegrityError:
         conn.close()
         raise HTTPException(status_code=400, detail="该工程路径已存在")
     conn.close()
+
+    # 后台异步分析成分，不阻塞响应
+    asyncio.create_task(_bg_reanalyze(pid, req.path))
+
+    # 如果绑定了空间站路径，初始化项目空间站目录
+    if req.workspace_path:
+        try:
+            from main import workspace_service as ws
+            ws.create_project_workspace(
+                workspace_path=req.workspace_path,
+                project_name=req.name,
+                source_project_path=req.path,
+                project_type=("android" if req.app_type == "AOS" else "harmony" if req.app_type == "HOS" else "other"),
+                project_id=pid,
+            )
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"初始化空间站失败: {e}")
 
     return {
         "id": pid,
@@ -366,7 +595,8 @@ async def create_project(req: ProjectCreate):
         "description": req.description,
         "app_type": req.app_type,
         "project_category": req.project_category,
-        "composition": composition,
+        "workspace_path": req.workspace_path,
+        "composition": None,
         "created_at": now,
         "updated_at": now,
     }
@@ -394,6 +624,22 @@ async def update_project(project_id: str, req: ProjectUpdate):
         updates["app_type"] = req.app_type
     if req.project_category is not None:
         updates["project_category"] = req.project_category
+    if req.workspace_path is not None:
+        updates["workspace_path"] = req.workspace_path
+        # 如果绑定了空间站路径，确保项目空间站存在
+        if req.workspace_path:
+            try:
+                from main import workspace_service as ws
+                ws.ensure_project_workspace(
+                    workspace_path=req.workspace_path,
+                    project_id=project_id,
+                    project_name=req.name or row["name"],
+                    source_project_path=req.path or row["path"],
+                    project_type=("android" if (req.app_type or row["app_type"]) == "AOS" else "harmony" if (req.app_type or row["app_type"]) == "HOS" else "other"),
+                )
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"确保空间站存在失败: {e}")
 
     updates["updated_at"] = time.time()
 
@@ -410,12 +656,22 @@ async def update_project(project_id: str, req: ProjectUpdate):
 @router.delete("/{project_id}")
 async def delete_project(project_id: str):
     conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="工程不存在")
+    project = _row_to_dict(row)
+    # 如果绑定了空间站路径，清理空间站目录
+    workspace_path = project.get("workspace_path", "")
+    if workspace_path:
+        try:
+            from main import workspace_service as ws
+            ws.delete_project_workspace(workspace_path, project["name"])
+        except Exception:
+            pass
     cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     conn.commit()
-    deleted = cur.rowcount
     conn.close()
-    if deleted == 0:
-        raise HTTPException(status_code=404, detail="工程不存在")
     return {"status": "ok"}
 
 
@@ -428,8 +684,11 @@ async def analyze_project(project_id: str):
         raise HTTPException(status_code=404, detail="工程不存在")
 
     project = _row_to_dict(row)
-    composition = _analyze_composition(project["path"])
+    conn.close()
 
+    composition = await asyncio.to_thread(_analyze_composition, project["path"])
+
+    conn = _get_db()
     conn.execute(
         "UPDATE projects SET composition = ?, updated_at = ? WHERE id = ?",
         (json.dumps(composition, ensure_ascii=False), time.time(), project_id),
@@ -492,17 +751,56 @@ def _load_json5(filepath: str) -> dict | None:
         return None
 
 
-def _load_task_feature_tree(project_path: str, task_id: str) -> dict | None:
-    """Read the feature_tree.json generated by a specific task."""
+def _find_scenario_dir_on_disk(project_path: str, scenario_id: str = "custom-orchestrate") -> Path | None:
+    """从磁盘上查找场景空间站目录，不依赖内存 _roots。"""
+    try:
+        from main import workspace_service as ws
+        result = ws.find_project_by_path(project_path)
+        if result:
+            root, pw = result
+            scenario_dir = Path(root.root_path) / pw.name / scenario_id
+            if scenario_dir.is_dir():
+                return scenario_dir
+    except Exception:
+        pass
+    return None
+
+
+def _copy_feature_tree_to_project_ws(project_path: str, task_id: str | None) -> None:
+    """把任务空间站中的 feature_tree.json 和 feature_tree_en.json 复制到项目空间站根目录。"""
+    if not task_id:
+        return
+    try:
+        scenario_dir = _find_scenario_dir_on_disk(project_path)
+        if not scenario_dir:
+            return
+        node_output = scenario_dir / task_id / "output" / "feature-checklist-gen"
+        if not node_output.is_dir():
+            return
+        # 项目空间站根目录 = scenario_dir 的上级（即 project_dir）
+        project_dir = scenario_dir.parent
+        for fname in ("feature_tree.json", "feature_tree_en.json"):
+            src = node_output / fname
+            if src.is_file():
+                import shutil
+                shutil.copy2(str(src), str(project_dir / fname))
+    except Exception:
+        pass
+
+
+def _load_task_feature_tree(project_path: str, task_id: str | None) -> dict | None:
+    """Read the feature_tree.json generated by a specific task from workspace station."""
     if not task_id:
         return None
-    candidate = Path(project_path) / "test_pipeline_outputs" / task_id / "source_analysis" / "feature_tree.json"
-    if candidate.is_file():
-        try:
-            with open(candidate, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return None
+    try:
+        scenario_dir = _find_scenario_dir_on_disk(project_path)
+        if scenario_dir:
+            candidate = scenario_dir / task_id / "output" / "feature-checklist-gen" / "feature_tree.json"
+            if candidate.is_file():
+                with open(candidate, "r", encoding="utf-8") as f:
+                    return json.load(f)
+    except Exception:
+        pass
     return None
 
 
@@ -739,9 +1037,6 @@ async def generate_function_tree(project_id: str):
 
     project = _row_to_dict(row)
 
-    # Generate the tree data
-    func_tree = _generate_function_tree(project["path"], project.get("composition"))
-
     # Create a custom task with a single node
     try:
         from ..models.models import CustomTaskRequest, PipelineNode, Pipeline, CodingAgentType
@@ -749,20 +1044,18 @@ async def generate_function_tree(project_id: str):
         from models.models import CustomTaskRequest, PipelineNode, Pipeline, CodingAgentType
 
     node = PipelineNode(
-        id="func-tree-gen",
+        id="feature-checklist-gen",
         name="功能清单树生成",
-        skill="function-tree-generator",
+        skill="feature-checklist-gen",
         description="扫描工程目录，生成功能清单树（模块、页面、组件、服务）",
     )
 
     # Create the custom task via the global PipelineService instance
     from main import pipeline_service as ps
 
-    import os
     custom_req = CustomTaskRequest(
         android_project_path=project["path"],
         target_project_path=project["path"],
-        assets_output_path=os.path.join(project["path"], "test_pipeline_outputs"),
         nodes=[node],
     )
     task = ps.create_custom_task(custom_req)

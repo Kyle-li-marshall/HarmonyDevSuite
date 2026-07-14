@@ -3,12 +3,13 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Edit, Search, FolderOpened, Refresh, DataLine, ArrowUp, Share, Loading, MoreFilled, View, Upload, Document, CaretRight } from '@element-plus/icons-vue'
+import { Plus, Delete, Edit, Search, FolderOpened, Refresh, DataLine, ArrowUp, Share, Loading, MoreFilled, View, Upload, Document, CaretRight, Monitor } from '@element-plus/icons-vue'
 
 interface Project {
   id: string
   name: string
   path: string
+  workspace_path: string
   description: string
   app_type: string
   project_category: string
@@ -89,6 +90,110 @@ const importDialogVisible = ref(false)
 const importProjectId = ref('')
 const importJson = ref('')
 
+// Workspace station detail drawer
+const stationDrawerVisible = ref(false)
+const stationProject = ref<Project | null>(null)
+const stationFullscreen = ref(false)
+const stationLoading = ref(false)
+const stationProjectWs = ref<any>(null)
+const stationExpandedScenarios = ref<Set<string>>(new Set())
+
+function statusDotClass(s: string): string {
+  return {
+    running: 'bg-[var(--accent-cyan)] animate-pulse',
+    completed: 'bg-[var(--accent-green)]',
+    failed: 'bg-[var(--accent-red)]',
+    cancelled: 'bg-gray-300',
+    created: 'bg-[var(--accent-orange)]',
+    paused: 'bg-gray-300',
+  }[s] || 'bg-gray-300'
+}
+
+function statusLabel(s: string): string {
+  return {
+    running: '进行中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+    created: '待开始',
+    paused: '已暂停',
+  }[s] || s
+}
+
+function agentLabel(agent: string): string {
+  return {
+    opencode: 'OpenCode',
+    jiuwenswarm: 'JiuWen',
+    deveco_coder: 'DevEco',
+    deveco: 'DevEco',
+    claude: 'Claude',
+  }[agent] || agent
+}
+
+// Agent config viewer
+const configViewerVisible = ref(false)
+const configViewerTitle = ref('')
+const configViewerContent = ref<string>('')
+
+function viewAgentConfig(agent: any, scenarioId: string) {
+  configViewerTitle.value = `${agent.label} 配置 — ${scenarioId}`
+  if (agent.config) {
+    if (typeof agent.config === 'string') {
+      configViewerContent.value = agent.config
+    } else {
+      configViewerContent.value = JSON.stringify(agent.config, null, 2)
+    }
+  } else {
+    configViewerContent.value = '（无配置文件）'
+  }
+  configViewerVisible.value = true
+}
+
+function toggleScenario(id: string) {
+  if (stationExpandedScenarios.value.has(id)) {
+    stationExpandedScenarios.value.delete(id)
+  } else {
+    stationExpandedScenarios.value.add(id)
+  }
+}
+
+function formatDateTime(s: string | number | null): string {
+  if (!s) return '-'
+  try {
+    // If it's a number (Unix timestamp in seconds)
+    const ts = typeof s === 'number' ? s * 1000 : s
+    return new Date(ts).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return String(s)
+  }
+}
+
+async function openStationDrawer(project: Project) {
+  stationProject.value = project
+  stationDrawerVisible.value = true
+  stationFullscreen.value = false
+  stationProjectWs.value = null
+  stationExpandedScenarios.value = new Set()
+  if (!project.workspace_path) {
+    return
+  }
+  stationLoading.value = true
+  try {
+    const res = await axios.get(`/api/projects/${project.id}/workspace-station`)
+    stationProjectWs.value = res.data
+  } catch (e: any) {
+    if (e?.response?.status === 400) {
+      // workspace_path not bound — silently show empty state
+    } else if (e?.response?.status === 404) {
+      ElMessage.warning('项目空间站目录不存在')
+    } else {
+      ElMessage.error('加载空间站数据失败')
+    }
+  } finally {
+    stationLoading.value = false
+  }
+}
+
 // Action dropdown
 const dropdownActions = ref<Record<string, boolean>>({})
 
@@ -149,6 +254,7 @@ function stopTreePolling() {
 const form = ref({
   name: '',
   path: '',
+  workspace_path: '',
   description: '',
   app_type: 'HOS',
   project_category: 'source',
@@ -168,10 +274,12 @@ const filteredProjects = computed(() => {
 onMounted(async () => {
   await loadProjects()
   startTreePolling()
+  pollPendingCompositions()
 })
 
 onUnmounted(() => {
   stopTreePolling()
+  if (compositionPollTimer) { clearInterval(compositionPollTimer); compositionPollTimer = null }
 })
 
 async function loadProjects() {
@@ -189,7 +297,7 @@ async function loadProjects() {
 function openCreateDialog() {
   editMode.value = false
   editingId.value = ''
-  form.value = { name: '', path: '', description: '', app_type: 'HOS', project_category: 'source' }
+  form.value = { name: '', path: '', workspace_path: '', description: '', app_type: 'HOS', project_category: 'source' }
   dialogVisible.value = true
 }
 
@@ -199,6 +307,7 @@ function openEditDialog(project: Project) {
   form.value = {
     name: project.name,
     path: project.path,
+    workspace_path: project.workspace_path || '',
     description: project.description,
     app_type: project.app_type || 'HOS',
     project_category: project.project_category || 'source',
@@ -212,8 +321,10 @@ const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
+const folderPickerTarget = ref<'path' | 'workspace_path'>('path')
 
-async function selectFolder() {
+async function selectFolder(target: 'path' | 'workspace_path' = 'path') {
+  folderPickerTarget.value = target
   await browseTo('')
   folderPickerVisible.value = true
 }
@@ -233,10 +344,14 @@ async function browseTo(path: string) {
 }
 
 function selectAndClose(path: string) {
-  form.value.path = path
-  if (!form.value.name) {
-    const parts = path.replace(/\\/g, '/').split('/')
-    form.value.name = parts[parts.length - 1] || '未命名工程'
+  if (folderPickerTarget.value === 'workspace_path') {
+    form.value.workspace_path = path
+  } else {
+    form.value.path = path
+    if (!form.value.name) {
+      const parts = path.replace(/\\/g, '/').split('/')
+      form.value.name = parts[parts.length - 1] || '未命名工程'
+    }
   }
   folderPickerVisible.value = false
 }
@@ -268,6 +383,7 @@ async function saveProject() {
       await axios.put(`/api/projects/${editingId.value}`, {
         name: form.value.name,
         path: newPath,
+        workspace_path: form.value.workspace_path,
         description: form.value.description,
         app_type: form.value.app_type,
         project_category: form.value.project_category,
@@ -292,14 +408,17 @@ async function saveProject() {
       await axios.post('/api/projects', {
         name: form.value.name,
         path: form.value.path,
+        workspace_path: form.value.workspace_path,
         description: form.value.description,
         app_type: form.value.app_type,
         project_category: form.value.project_category,
       })
-      ElMessage.success('导入成功，已自动分析成分')
+      ElMessage.success('工程已添加，正在后台分析成分...')
     }
     dialogVisible.value = false
     await loadProjects()
+    // 对 composition 尚未完成的工程启动轮询
+    pollPendingCompositions()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || e?.message || '操作失败')
   } finally {
@@ -342,6 +461,40 @@ async function reAnalyze(project: Project) {
   } finally {
     analyzingIds.value.delete(project.id)
   }
+}
+
+// ── composition 后台分析轮询 ──
+let compositionPollTimer: ReturnType<typeof setInterval> | null = null
+
+function pollPendingCompositions() {
+  const pending = projects.value.filter(p => !p.composition)
+  if (pending.length === 0) return
+  // 先标记为分析中
+  pending.forEach(p => { analyzingIds.value.add(p.id) })
+  if (compositionPollTimer) clearInterval(compositionPollTimer)
+  compositionPollTimer = setInterval(async () => {
+    try {
+      const res = await axios.get('/api/projects')
+      const list = res.data as Project[]
+      let stillPending = 0
+      for (const p of list) {
+        if (p.composition) {
+          const idx = projects.value.findIndex(x => x.id === p.id)
+          if (idx >= 0 && !projects.value[idx].composition) {
+            projects.value[idx] = { ...projects.value[idx], composition: p.composition }
+            analyzingIds.value.delete(p.id)
+          }
+        } else {
+          stillPending++
+        }
+      }
+      if (stillPending === 0) {
+        if (compositionPollTimer) { clearInterval(compositionPollTimer); compositionPollTimer = null }
+      }
+    } catch {
+      // ignore
+    }
+  }, 3000)
 }
 
 async function generateTree(project: Project) {
@@ -714,7 +867,10 @@ function allLanguages(comp: any) {
                   </div>
                 </el-popover>
               </div>
-              <span v-else class="text-[12px] text-[#d1d5db]">未分析</span>
+              <span v-else class="text-[12px] text-[#9ca3af] inline-flex items-center gap-1">
+                <el-icon class="is-loading"><Loading /></el-icon>
+                分析中...
+              </span>
             </template>
           </el-table-column>
 
@@ -731,9 +887,16 @@ function allLanguages(comp: any) {
               <span class="font-mono text-[12px] text-[#6b7280]">{{ row.path }}</span>
             </template>
           </el-table-column>
+          <!-- Workspace path -->
+          <el-table-column label="空间站路径" min-width="200" resizable show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.workspace_path" class="font-mono text-[12px] text-[#2563eb]">{{ row.workspace_path }}</span>
+              <span v-else class="text-[12px] text-[#d1d5db]">未绑定</span>
+            </template>
+          </el-table-column>
 
           <!-- Actions -->
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="190" fixed="right">
             <template #default="{ row }">
               <div class="flex items-center">
                 <!-- Function tree dropdown -->
@@ -752,6 +915,11 @@ function allLanguages(comp: any) {
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+                <div class="mx-1">
+                  <el-tooltip content="空间站详情" placement="top">
+                    <el-button size="small" :icon="Monitor" circle @click="openStationDrawer(row)" class="!text-indigo-600 !border-indigo-300" />
+                  </el-tooltip>
+                </div>
                 <div class="mx-1">
                   <el-tooltip content="更新成分" placement="top">
                     <el-button size="small" type="primary" :icon="DataLine" circle :loading="analyzingIds.has(row.id)" @click="reAnalyze(row)" />
@@ -784,14 +952,14 @@ function allLanguages(comp: any) {
       </div>
     </div>
 
-    <!-- Create/Edit Dialog -->
-    <el-dialog
+    <!-- Create/Edit Drawer -->
+    <el-drawer
       v-model="dialogVisible"
       :title="editMode ? '编辑工程' : '添加工程'"
-      width="520px"
-      class="!rounded-xl"
+      direction="rtl"
+      size="640px"
     >
-      <el-form label-width="80px" label-position="right">
+      <el-form label-width="100px" label-position="right">
         <el-form-item label="工程名称">
           <el-input v-model="form.name" placeholder="请输入工程名称" />
         </el-form-item>
@@ -811,7 +979,13 @@ function allLanguages(comp: any) {
         <el-form-item label="工程路径">
           <div class="flex w-full gap-2">
             <el-input v-model="form.path" placeholder="请输入或选择工程路径" class="flex-1" />
-            <el-button :icon="FolderOpened" @click="selectFolder">选择</el-button>
+            <el-button :icon="FolderOpened" @click="selectFolder('path')">选择</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="空间站路径">
+          <div class="flex w-full gap-2">
+            <el-input v-model="form.workspace_path" placeholder="可选，绑定空间站工作目录" class="flex-1" />
+            <el-button :icon="FolderOpened" @click="selectFolder('workspace_path')">选择</el-button>
           </div>
         </el-form-item>
         <el-form-item label="描述">
@@ -827,7 +1001,7 @@ function allLanguages(comp: any) {
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveProject">确定</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <!-- Folder Picker Dialog -->
     <el-dialog
@@ -1035,6 +1209,157 @@ function allLanguages(comp: any) {
         <el-button type="primary" @click="doImport">导入</el-button>
       </template>
     </el-dialog>
+
+    <!-- Workspace Station Detail Drawer -->
+    <el-drawer
+      v-model="stationDrawerVisible"
+      direction="rtl"
+      :size="stationFullscreen ? '100%' : '800px'"
+      class="station-detail-drawer"
+    >
+      <template #header>
+        <div class="flex items-center justify-between w-full pr-2">
+          <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">空间站详情 — {{ stationProject?.name || '' }}</span>
+          <el-button text size="small" @click="stationFullscreen = !stationFullscreen" class="!p-1 !h-7">
+            <svg v-if="!stationFullscreen" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.2 2.8h4v4" /><path d="M13 3 9 7" /><path d="M6.8 13.2h-4v-4" /><path d="M3 13 7 9" />
+            </svg>
+            <svg v-else viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.2 2.8h4v4" /><path d="M13 3 9 7" /><path d="M6.8 13.2h-4v-4" /><path d="M3 13 7 9" />
+            </svg>
+          </el-button>
+        </div>
+      </template>
+
+      <div v-if="stationProject" v-loading="stationLoading" class="px-1">
+        <!-- No workspace path -->
+        <div v-if="!stationProject.workspace_path" class="py-16 text-center">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[var(--bg-hover)] mb-3">
+            <el-icon :size="26" class="text-[var(--text-muted)]"><Monitor /></el-icon>
+          </div>
+          <p class="text-[14px] text-[var(--text-muted)] font-medium">该工程未绑定空间站路径</p>
+          <p class="text-[12px] text-[var(--text-muted)] mt-1 opacity-60">请在编辑工程时设置"空间站路径"</p>
+        </div>
+
+        <template v-else-if="stationProjectWs">
+          <!-- Project info card -->
+          <div class="mb-4 p-4 rounded-[var(--radius-lg)] bg-[var(--bg-card)] border border-[var(--border-card)]">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="flex items-center justify-center w-9 h-9 rounded-[var(--radius-md)] bg-[var(--bg-active)]">
+                <el-icon :size="18" class="text-[var(--accent-blue)]"><FolderOpened /></el-icon>
+              </div>
+              <div>
+                <div class="text-[15px] font-semibold text-[var(--text-primary)]">{{ stationProjectWs.name }}</div>
+                <div class="text-[11px] text-[var(--text-muted)]">项目空间站</div>
+              </div>
+              <div class="ml-auto flex items-center gap-1.5">
+                <span class="text-[10px] px-2 py-0.5 rounded-[4px] font-medium" :style="{ background: appTypeInfo(stationProject.app_type).bg, color: appTypeInfo(stationProject.app_type).color }">
+                  {{ appTypeInfo(stationProject.app_type).label }}
+                </span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <el-icon :size="11"><FolderOpened /></el-icon>
+              <span class="font-mono break-all">{{ stationProject.workspace_path }}</span>
+            </div>
+          </div>
+
+          <!-- Section title -->
+          <div class="flex items-center gap-2 mb-3">
+            <span class="text-[13px] font-semibold text-[var(--text-primary)]">场景空间站</span>
+          </div>
+
+          <!-- Scenario cards -->
+          <div v-if="stationProjectWs.scenario_workspaces?.length" class="space-y-3">
+            <div
+              v-for="sw in stationProjectWs.scenario_workspaces"
+              :key="sw.id"
+              class="rounded-[var(--radius-lg)] border border-[var(--border-card)] bg-[var(--bg-card)] overflow-hidden"
+            >
+              <!-- Scenario header (clickable to expand/collapse) -->
+              <div
+                class="flex items-center gap-2 px-4 py-3 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors"
+                @click="toggleScenario(sw.id)"
+              >
+                <el-icon :size="12" class="text-[var(--text-muted)] transition-transform duration-200" :class="stationExpandedScenarios.has(sw.id) ? 'rotate-90' : ''"><CaretRight /></el-icon>
+                <el-icon :size="16" class="text-[var(--accent-blue)]"><FolderOpened /></el-icon>
+                <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ sw.scenario_name || sw.scenario_id }}</span>
+              </div>
+
+              <!-- Scenario body (expanded) -->
+              <div v-if="stationExpandedScenarios.has(sw.id)" class="px-4 pb-4 border-t border-[var(--border-subtle)]">
+                <!-- Coding Agents -->
+                <div class="mt-3 mb-3">
+                  <div class="text-[11px] text-[var(--text-muted)] mb-2">Coding Agent</div>
+                  <div v-if="sw.agents?.length" class="space-y-2">
+                    <div
+                      v-for="agent in sw.agents"
+                      :key="agent.name"
+                      class="rounded-[var(--radius-md)] border border-[var(--border-subtle)] overflow-hidden"
+                    >
+                      <!-- Agent header -->
+                      <div class="flex items-center gap-2 px-3 py-2 bg-[var(--bg-hover)]">
+                        <span class="text-[12px] font-semibold text-[var(--text-primary)]">{{ agent.label }}</span>
+                        <span class="text-[10px] text-[var(--text-muted)] font-mono">{{ agent.dir }}</span>
+                        <span class="ml-auto flex items-center gap-2">
+                          <span v-if="agent.skills?.length" class="text-[10px] text-[var(--text-muted)]">{{ agent.skills.length }} skills</span>
+                          <el-button text size="small" class="!text-[var(--accent-blue)] !p-1 !h-6 !text-[10px]" @click.stop="viewAgentConfig(agent, sw.scenario_id)">查看配置</el-button>
+                        </span>
+                      </div>
+                      <!-- Skills list -->
+                      <div v-if="agent.skills?.length" class="px-3 py-2 flex flex-wrap gap-1.5">
+                        <span
+                          v-for="skill in agent.skills"
+                          :key="skill.name"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[var(--bg-active)] text-[var(--accent-blue)] text-[10px] font-medium"
+                          :title="skill.description"
+                        >
+                          {{ skill.name }}
+                        </span>
+                      </div>
+                      <div v-else class="px-3 py-2 text-[10px] text-[var(--text-muted)] opacity-60">无 Skill</div>
+                    </div>
+                  </div>
+                  <div v-else class="text-[11px] text-[var(--text-muted)] opacity-60 py-2">暂无 Agent 配置</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- No scenarios -->
+          <div v-else class="py-8 text-center">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[var(--bg-hover)] mb-2">
+              <el-icon :size="22" class="text-[var(--text-muted)] opacity-50"><FolderOpened /></el-icon>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)]">暂无场景空间站</p>
+          </div>
+        </template>
+
+        <!-- Not found in workspace data -->
+        <div v-else-if="!stationLoading" class="py-16 text-center">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[var(--bg-hover)] mb-3">
+            <el-icon :size="26" class="text-[var(--text-muted)]"><Monitor /></el-icon>
+          </div>
+          <p class="text-[14px] text-[var(--text-muted)] font-medium">未找到对应的空间站数据</p>
+          <p class="text-[11px] text-[var(--text-muted)] mt-1 opacity-60">请确认空间站路径已正确绑定</p>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button @click="stationDrawerVisible = false">关闭</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- Agent Config Viewer Dialog -->
+    <el-dialog
+      v-model="configViewerVisible"
+      :title="configViewerTitle"
+      width="600px"
+      class="!rounded-xl"
+      append-to-body
+    >
+      <pre class="bg-[#1a1a2e] text-[#e0e0e0] rounded-lg p-4 overflow-auto max-h-[500px] text-[12px] leading-relaxed font-mono">{{ configViewerContent }}</pre>
+    </el-dialog>
   </div>
 </template>
 
@@ -1081,5 +1406,14 @@ function allLanguages(comp: any) {
 
 :deep(.el-dialog__body) {
   padding-top: 20px;
+}
+
+:deep(.station-detail-drawer .el-drawer__body) {
+  padding: 16px 20px;
+}
+
+:deep(.station-detail-drawer .el-drawer__footer) {
+  border-top: 1px solid #f3f4f6;
+  padding: 12px 20px;
 }
 </style>

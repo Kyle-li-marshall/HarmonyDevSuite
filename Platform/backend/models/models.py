@@ -29,6 +29,65 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+# ── 空间站四层架构：Root → 项目 → 场景 → 任务 ──────────────────────────
+
+class ProjectType(str, Enum):
+    ANDROID = "android"
+    HARMONY = "harmony"
+    OTHER = "other"
+
+
+class TaskWorkspace(BaseModel):
+    """任务空间站 — 一次任务执行，含产物目录，L4"""
+    id: str
+    scenario_workspace_id: str
+    name: str
+    workspace_path: str
+    status: TaskStatus = TaskStatus.CREATED
+    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
+    output_path: str
+    created_at: datetime = Field(default_factory=datetime.now)
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+
+
+class ScenarioWorkspace(BaseModel):
+    """场景空间站 — 每种场景一个，创建任务时懒初始化 Agent 配置，L3"""
+    id: str
+    project_workspace_id: str
+    scenario_id: str
+    workspace_path: str
+    task_workspaces: List[TaskWorkspace] = Field(default_factory=list)
+
+
+class ProjectWorkspace(BaseModel):
+    """项目空间站 — 绑定项目名称和路径，L2"""
+    id: str
+    root_id: str
+    name: str
+    project_type: ProjectType
+    source_project_path: str
+    target_project_path: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.now)
+    scenario_workspaces: List[ScenarioWorkspace] = Field(default_factory=list)
+
+
+class RootWorkspace(BaseModel):
+    """Root 工作目录 — 用户创建的顶层空间站，L1"""
+    id: str
+    name: str
+    root_path: str
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    project_workspaces: List[ProjectWorkspace] = Field(default_factory=list)
+
+
+class CreateRootRequest(BaseModel):
+    """创建 Root 空间站请求"""
+    name: str
+    root_path: str
+
+
 class PipelineNode(BaseModel):
     id: str
     name: str
@@ -84,6 +143,7 @@ class TaskRequest(BaseModel):
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
     custom_prompt: Optional[str] = None
     selected_nodes: Optional[List[str]] = None  # Node IDs to run; None = all
+    project_id: Optional[str] = None  # 工程管理项目ID，用于查找绑定的空间站路径
 
 
 class CustomTaskRequest(BaseModel):

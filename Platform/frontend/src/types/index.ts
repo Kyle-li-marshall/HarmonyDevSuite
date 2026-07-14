@@ -1,3 +1,52 @@
+// ── 四层空间站架构：Root → 项目 → 场景 → 任务 ────────────────────────────
+
+/** Root 工作目录 — 用户创建的顶层空间站 */
+export interface RootWorkspace {
+  id: string
+  name: string
+  root_path: string                          // D:\harmony_suit_workspace
+  created_at: string
+  updated_at: string
+  project_workspaces: ProjectWorkspace[]
+}
+
+/** 项目类型 */
+export type ProjectType = 'android' | 'harmony' | 'other'
+
+/** 项目空间站 — 绑定项目名称和路径，L2 */
+export interface ProjectWorkspace {
+  id: string
+  root_id: string
+  name: string                               // newpipe
+  project_type: ProjectType                  // 项目类型：安卓/鸿蒙/其它
+  source_project_path: string                // 源工程路径
+  target_project_path: string | null         // 目标工程路径（部分场景可为 null）
+  created_at: string
+  scenario_workspaces: ScenarioWorkspace[]
+}
+
+/** 场景空间站 — 每种场景一个，创建任务时懒初始化 Agent 配置，L3 */
+export interface ScenarioWorkspace {
+  id: string
+  project_workspace_id: string
+  scenario_id: string                        // full-migration-android-to-kmp
+  workspace_path: string                     // root_path/project_name/scenario_id
+  task_workspaces: TaskWorkspace[]
+}
+
+/** 任务空间站 — 一次任务执行，含产物目录，L4 */
+export interface TaskWorkspace {
+  id: string                                 // task-15a6c71
+  scenario_workspace_id: string
+  name: string
+  workspace_path: string
+  status: TaskStatus
+  output_path: string                        // workspace_path/output
+  created_at: string
+  started_at: string | null
+  ended_at: string | null
+}
+
 export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder'
 
 export interface AgentStatus {

@@ -12,15 +12,15 @@ description: 从functional_registry.json和domain_skeletons构建完整L1-L6 JSO
 
 ## 输出路径约束
 
-**硬性规则**：输出必须存放在 `test_pipeline_outputs/source_analysis/` 目录中。
+**硬性规则**：输出必须存放在 `<输出目录>/` 目录中。
 
 | 输出文件 | 路径 |
 |----------|------|
-| JSON 功能树 | `<cwd>/test_pipeline_outputs/source_analysis/feature_tree.json` |
-| Excel 功能清单 | `<cwd>/test_pipeline_outputs/source_analysis/<app_name>_feature_checklist.xlsx` |
+| JSON 功能树 | `<输出目录>/feature_tree.json` |
+| Excel 功能清单 | `<输出目录>/<app_name>_feature_checklist.xlsx` |
 
 规则：
-1. 独立调用时，`<output_dir>` = `<cwd>/test_pipeline_outputs/source_analysis/`。
+1. 独立调用时，`<output_dir>` 由调用方指定。
 2. 被编排层调用时，使用编排层传入的路径。
 
 ## 输入

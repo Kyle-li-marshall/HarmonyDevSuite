@@ -13,22 +13,22 @@ Pipeline 层，负责从 Android 源码逆向生成功能清单。按以下阶�
 - **阶段 0e**：Phase 5——机械装配 + 层级验证
 - **阶段 0f**：转换功能清单——feature_tree.json → feature_checklist.md + Excel
 
-所有产物保存在 `<输出目录>/source_analysis/` 目录中。
+所有产物保存在 `<输出目录>/` 目录中。
 
 ## 输出路径约束（⚠️ 执行前必须确认）
 
-**硬性规则**：源码目录和输出目录必须严格分离，所有输出必须存放在 `test_pipeline_outputs/source_analysis/` 目录中。
+**硬性规则**：源码目录和输出目录必须严格分离，所有输出必须存放在 `<输出目录>/` 目录中。
 
 | 输出文件 | 路径 |
 |----------|------|
-| 功能树 | `<cwd>/test_pipeline_outputs/source_analysis/feature_tree.json` |
-| 功能清单 | `<cwd>/test_pipeline_outputs/source_analysis/feature_checklist.md` |
-| Excel 功能清单 | `<cwd>/test_pipeline_outputs/source_analysis/<app_name>_feature_checklist.xlsx` |
+| 功能树 | `<输出目录>/feature_tree.json` |
+| 功能清单 | `<输出目录>/feature_checklist.md` |
+| Excel 功能清单 | `<输出目录>/<app_name>_feature_checklist.xlsx` |
 
 **⚠️ 执行前必做**：
 1. **先确定 `<输出目录>` 路径**，再开始任何操作。不要在推导过程中随意选择输出路径。
 2. **源码目录 ≠ 输出目录**。源码目录是只读的（只读取源码文件），输出目录是写入的（所有产出文件写入此处）。禁止在源码目录内创建任何文件或子目录。
-3. 独立调用时，`<输出目录>` = `<cwd>/test_pipeline_outputs/`，所有产物写入 `<输出目录>/source_analysis/`。被编排层调用时，使用编排层传入的路径。
+3. 独立调用时，`<输出目录>` 由调用方指定，所有产物写入 `<输出目录>/`。被编排层调用时，使用编排层传入的路径。
 
 ## 强制触发场景
 1. 给定源码目录，生成功能清单
@@ -66,11 +66,11 @@ fi
 
 ### 0a. 检查已有产物
 
-检查 `<输出目录>/source_analysis/feature_tree.json` 是否已存在：
+检查 `<输出目录>/feature_tree.json` 是否已存在：
 - **已存在** → 跳到 0f（直接转换）
 - **不存在** → 继续 0b（从源码生成）
 
-> 从外部提供 feature_tree.json 路径时（如编排层「从功能清单」入口的 `feature_tree_path`），先将其复制到 `<输出目录>/source_analysis/feature_tree.json` 再跳到 0f。
+> 从外部提供 feature_tree.json 路径时（如编排层「从功能清单」入口的 `feature_tree_path`），先将其复制到 `<输出目录>/feature_tree.json` 再跳到 0f。
 
 ### 0b. 预处理：生成源码索引和字符串资源
 
@@ -79,11 +79,11 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/android-source-analysis/scripts/source_index_generator"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <源码目录> <输出目录>/source_analysis/
+    "${ENTRY}.exe" <源码目录> <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <源码目录> <输出目录>/source_analysis/
+    "${ENTRY}" <源码目录> <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <源码目录> <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <源码目录> <输出目录>/
 fi
 ```
 
@@ -94,20 +94,20 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/android-source-analysis/scripts/strings_resource_parser"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <strings.xml的实际路径> <输出目录>/source_analysis/
+    "${ENTRY}.exe" <strings.xml的实际路径> <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <strings.xml的实际路径> <输出目录>/source_analysis/
+    "${ENTRY}" <strings.xml的实际路径> <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <strings.xml的实际路径> <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <strings.xml的实际路径> <输出目录>/
 fi
 
 ENTRY="Skills/android-analysis/source-code-feature-extraction/scripts/arrays_resource_parser"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <源码目录> <输出目录>/source_analysis/
+    "${ENTRY}.exe" <源码目录> <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <源码目录> <输出目录>/source_analysis/
+    "${ENTRY}" <源码目录> <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <源码目录> <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <源码目录> <输出目录>/
 fi
 ```
 
@@ -127,8 +127,8 @@ fi
 
 **输入参数**：
 - 源代码根目录路径: `<源码目录>`
-- 输出目录路径: `<输出目录>/source_analysis/`
-- domain_skeletons 目录路径: `<输出目录>/source_analysis/domain_skeletons/`
+- 输出目录路径: `<输出目录>/`
+- domain_skeletons 目录路径: `<输出目录>/domain_skeletons/`
 
 **输出产物**：
 - `source_overview.json`（工程概览：包名、模块、入口、技术栈）
@@ -145,11 +145,11 @@ fi
 
 ### 0d. Phase 4：按域并行深度提取 L5-L6 功能点
 
-读取 `<输出目录>/source_analysis/L1_domains.json`，获取所有域列表。
+读取 `<输出目录>/L1_domains.json`，获取所有域列表。
 
-读取 `<输出目录>/source_analysis/cross_reference_map.json`，筛选每个域涉及的跨域引用条目。
+读取 `<输出目录>/cross_reference_map.json`，筛选每个域涉及的跨域引用条目。
 
-<!-- PARALLEL_TASK:{"id":"0d-extract-deep-features","domains_file":"<输出目录>/source_analysis/L1_domains.json","max_concurrency":5,"output_pattern":"<输出目录>/source_analysis/{{domain_name}}_fragment.json"} -->
+<!-- PARALLEL_TASK:{"id":"0d-extract-deep-features","domains_file":"<输出目录>/L1_domains.json","max_concurrency":5,"output_pattern":"<输出目录>/{{domain_name}}_fragment.json"} -->
 **角色：extract-deep-features（深度功能提取器）**
 
 对每个 L1 域执行以下子任务（后端可并行调度，单进程时按顺序串行处理每个域）：
@@ -159,9 +159,9 @@ fi
 - `domain_skeleton`: 该域骨架 JSON 内容（从 `domain_skeletons/<domain_name>.json` 读取）
 - `cross_references`: 涉及该域的 cross_reference_map 条目
 - `source_dir`: `<源码目录>`
-- `output_dir`: `<输出目录>/source_analysis/`
-- `source_index_path`: `<输出目录>/source_analysis/source_index.json`
-- `strings_catalog_path`: `<输出目录>/source_analysis/strings_catalog.json`
+- `output_dir`: `<输出目录>/`
+- `source_index_path`: `<输出目录>/source_index.json`
+- `strings_catalog_path`: `<输出目录>/strings_catalog.json`
 
 **子任务执行步骤**：
 1. 读取该域的 domain_skeleton JSON，理解 L2-L4 层级路径
@@ -169,24 +169,24 @@ fi
 3. 读取 strings_catalog.json 获取字符串资源映射
 4. 逐个源码文件深度分析，提取 L5-L6 功能点（叶子节点）
 5. 为每个功能点生成 entry：{feature_path, name, source_file, raw_identifier, interaction_type, priority}
-6. 将所有 entries 写入 `<输出目录>/source_analysis/<domain_name>_fragment.json`
+6. 将所有 entries 写入 `<输出目录>/<domain_name>_fragment.json`
 
-**输出产物**：`<输出目录>/source_analysis/<domain_name>_fragment.json`
+**输出产物**：`<输出目录>/<domain_name>_fragment.json`
 <!-- /PARALLEL_TASK -->
 
 **⚠️ 串行兜底**：如果当前 coding agent 不支持并行调度，对 `L1_domains.json` 中的每个域**顺序循环执行**上述子任务。每完成一个域立即校验，再处理下一个域。
 
-每个域产出：`<输出目录>/source_analysis/<domain_name>_fragment.json`
+每个域产出：`<输出目录>/<domain_name>_fragment.json`
 
 **⚠️ 每个域 fragment 预校验**（每个域子任务完成后立即执行）：
 ```bash
 ENTRY="Skills/android-analysis/source-code-feature-extraction/scripts/validate_registry_format"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/<domain_name>_fragment.json
+    "${ENTRY}.exe" <输出目录>/<domain_name>_fragment.json
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/<domain_name>_fragment.json
+    "${ENTRY}" <输出目录>/<domain_name>_fragment.json
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/<domain_name>_fragment.json
+    "${_PY}" "${ENTRY}.py" <输出目录>/<domain_name>_fragment.json
 fi
 ```
 - 校验通过 → 继续下一个域
@@ -197,11 +197,11 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/source-code-feature-extraction/scripts/merge_domain_fragments"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/
+    "${ENTRY}.exe" <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/
+    "${ENTRY}" <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <输出目录>/
 fi
 ```
 
@@ -222,19 +222,19 @@ Agent 提取具有随机性，可能跳过某些文件。用脚本机械清点�
 ENTRY="Skills/android-analysis/source-code-feature-extraction/scripts/extraction_verifier"
 if [ -f "${ENTRY}.exe" ]; then
     "${ENTRY}.exe" \
-      <输出目录>/source_analysis/functional_registry.json \
+      <输出目录>/functional_registry.json \
       <源码目录> \
-      <输出目录>/source_analysis/
+      <输出目录>/
 elif [ -x "${ENTRY}" ]; then
     "${ENTRY}" \
-      <输出目录>/source_analysis/functional_registry.json \
+      <输出目录>/functional_registry.json \
       <源码目录> \
-      <输出目录>/source_analysis/
+      <输出目录>/
 else
     "${_PY}" "${ENTRY}.py" \
-      <输出目录>/source_analysis/functional_registry.json \
+      <输出目录>/functional_registry.json \
       <源码目录> \
-      <输出目录>/source_analysis/
+      <输出目录>/
 fi
 ```
 
@@ -249,38 +249,38 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/android-source-analysis/scripts/mirror_cross_references"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${ENTRY}.exe" <输出目录>/functional_registry.json <输出目录>/cross_reference_map.json <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${ENTRY}" <输出目录>/functional_registry.json <输出目录>/cross_reference_map.json <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <输出目录>/functional_registry.json <输出目录>/cross_reference_map.json <输出目录>/
 fi
 
 ENTRY="Skills/android-analysis/android-source-analysis/scripts/tree_statistics"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" none <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/
+    "${ENTRY}.exe" none <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" none <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/
+    "${ENTRY}" none <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" none <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" none <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/
 fi
 
 ENTRY="Skills/android-analysis/assemble-tree-checklist/scripts/assemble_tree"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${ENTRY}.exe" <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/cross_reference_map.json <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${ENTRY}" <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/cross_reference_map.json <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/functional_registry.json <输出目录>/source_analysis/domain_skeletons/ <输出目录>/source_analysis/cross_reference_map.json <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <输出目录>/functional_registry.json <输出目录>/domain_skeletons/ <输出目录>/cross_reference_map.json <输出目录>/
 fi
 
 ENTRY="Skills/android-analysis/assemble-tree-checklist/scripts/depth_verifier"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${ENTRY}.exe" <输出目录>/feature_tree.json <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${ENTRY}" <输出目录>/feature_tree.json <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <输出目录>/feature_tree.json <输出目录>/
 fi
 ```
 
@@ -298,9 +298,9 @@ fi
 你现在作为层级修正器，执行以下任务：
 
 **输入参数**：
-- feature_tree 路径: `<输出目录>/source_analysis/feature_tree.json`
-- domain_skeletons 目录路径: `<输出目录>/source_analysis/domain_skeletons/`
-- 输出目录路径: `<输出目录>/source_analysis/`
+- feature_tree 路径: `<输出目录>/feature_tree.json`
+- domain_skeletons 目录路径: `<输出目录>/domain_skeletons/`
+- 输出目录路径: `<输出目录>/`
 
 **执行步骤**：
 1. 读取 feature_tree.json，检查 L1-L6 层级深度是否符合规范
@@ -310,18 +310,18 @@ fi
 5. 将修正记录写入 `hierarchy_corrections.json`
 6. 更新 `feature_tree.json`（如需修正）
 
-**输出产物**：`<输出目录>/source_analysis/hierarchy_corrections.json` + 更新后的 `feature_tree.json`
+**输出产物**：`<输出目录>/hierarchy_corrections.json` + 更新后的 `feature_tree.json`
 
 **validate-hierarchy 完成后，重新生成 path_trace.json**（因为层级修正可能修改了 feature_tree 中的路径，需要同步更新 path_trace）：
 
 ```bash
 ENTRY="Skills/android-analysis/assemble-tree-checklist/scripts/regenerate_path_trace"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${ENTRY}.exe" <输出目录>/feature_tree.json <输出目录>/
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${ENTRY}" <输出目录>/feature_tree.json <输出目录>/
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/
+    "${_PY}" "${ENTRY}.py" <输出目录>/feature_tree.json <输出目录>/
 fi
 ```
 
@@ -330,9 +330,9 @@ fi
 你现在作为功能树质量自检器，执行以下任务：
 
 **输入参数**：
-- feature_tree 路径: `<输出目录>/source_analysis/feature_tree.json`
-- cross_reference_map 路径: `<输出目录>/source_analysis/cross_reference_map.json`
-- 输出目录路径: `<输出目录>/source_analysis/`
+- feature_tree 路径: `<输出目录>/feature_tree.json`
+- cross_reference_map 路径: `<输出目录>/cross_reference_map.json`
+- 输出目录路径: `<输出目录>/`
 - 应用名称: `<app_name>`
 
 **执行步骤**：
@@ -344,7 +344,7 @@ fi
 6. 如有质量问题，修正 feature_tree.json
 7. 将自检报告写入 `quality_report.json`
 
-**输出产物**：`<输出目录>/source_analysis/quality_report.json` + 更新后的 `feature_tree.json`
+**输出产物**：`<输出目录>/quality_report.json` + 更新后的 `feature_tree.json`
 
 ⛔ 禁止将层级修正或质量自检与 0d 的深度提取并行——它们依赖 extract-deep-features 的产出文件 functional_registry.json 以及上述4个机械脚本的产出。
 
@@ -358,15 +358,15 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/assemble-tree-checklist/scripts/write_excel"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/<app_name>_feature_checklist.xlsx
+    "${ENTRY}.exe" <输出目录>/feature_tree.json <输出目录>/<app_name>_feature_checklist.xlsx
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/<app_name>_feature_checklist.xlsx
+    "${ENTRY}" <输出目录>/feature_tree.json <输出目录>/<app_name>_feature_checklist.xlsx
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/<app_name>_feature_checklist.xlsx
+    "${_PY}" "${ENTRY}.py" <输出目录>/feature_tree.json <输出目录>/<app_name>_feature_checklist.xlsx
 fi
 ```
 
-验证产出：`<输出目录>/source_analysis/<app_name>_feature_checklist.xlsx` 存在且列头为中文（一级模块、二级模块...）。
+验证产出：`<输出目录>/<app_name>_feature_checklist.xlsx` 存在且列头为中文（一级模块、二级模块...）。
 
 产出：最终 `feature_tree.json` + `<app_name>_feature_checklist.xlsx`
 
@@ -375,15 +375,15 @@ fi
 ```bash
 ENTRY="Skills/android-analysis/feature-checklist-gen/scripts/tree_to_checklist"
 if [ -f "${ENTRY}.exe" ]; then
-    "${ENTRY}.exe" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/ <源码目录>
+    "${ENTRY}.exe" <输出目录>/feature_tree.json <输出目录>/ <源码目录>
 elif [ -x "${ENTRY}" ]; then
-    "${ENTRY}" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/ <源码目录>
+    "${ENTRY}" <输出目录>/feature_tree.json <输出目录>/ <源码目录>
 else
-    "${_PY}" "${ENTRY}.py" <输出目录>/source_analysis/feature_tree.json <输出目录>/source_analysis/ <源码目录>
+    "${_PY}" "${ENTRY}.py" <输出目录>/feature_tree.json <输出目录>/ <源码目录>
 fi
 ```
 
-产出：`<输出目录>/source_analysis/feature_checklist.md`
+产出：`<输出目录>/feature_checklist.md`
 
 **⚠️ 0f 完成性检查**（必须通过才算功能清单生成完成）：
 - `feature_checklist.md` 存在且非空
@@ -396,13 +396,13 @@ fi
 
 | 文件 | 说明 |
 |------|------|
-| `<输出目录>/source_analysis/feature_tree.json` | 完整功能树（JSON） |
-| `<输出目录>/source_analysis/feature_checklist.md` | Markdown 功能清单 |
-| `<输出目录>/source_analysis/<app_name>_feature_checklist.xlsx` | Excel 功能清单 |
-| `<输出目录>/source_analysis/functional_registry.json` | 功能注册表（中间产物） |
-| `<输出目录>/source_analysis/L1_domains.json` | L1 域列表 |
-| `<输出目录>/source_analysis/cross_reference_map.json` | 跨引用映射 |
-| `<输出目录>/source_analysis/domain_skeletons/*.json` | 各域骨架 |
+| `<输出目录>/feature_tree.json` | 完整功能树（JSON） |
+| `<输出目录>/feature_checklist.md` | Markdown 功能清单 |
+| `<输出目录>/<app_name>_feature_checklist.xlsx` | Excel 功能清单 |
+| `<输出目录>/functional_registry.json` | 功能注册表（中间产物） |
+| `<输出目录>/L1_domains.json` | L1 域列表 |
+| `<输出目录>/cross_reference_map.json` | 跨引用映射 |
+| `<输出目录>/domain_skeletons/*.json` | 各域骨架 |
 
 ## 硬性约束规则
 1. **完全忠于源码**：功能树必须来源于源码逆向推导
@@ -411,7 +411,7 @@ fi
 4. **功能命名铁律**：使用语义名称，禁止使用代码类名或资源 ID 作为功能名
 
 ## 兜底处理规则
-1. 若 `source_analysis/feature_tree.json` 不存在：进入 0b 生成
-2. 若 `source_analysis/feature_checklist.md` 不存在但 `feature_tree.json` 存在：运行转换脚本
-3. 若 source_analysis/ 目录不存在：自动创建
+1. 若 `feature_tree.json` 不存在：进入 0b 生成
+2. 若 `feature_checklist.md` 不存在但 `feature_tree.json` 存在：运行转换脚本
+3. 若 `<输出目录>/` 目录不存在：自动创建
 4. 若某个域的源码文件找不到：标注跳过原因，继续处理其他域

@@ -1,13 +1,13 @@
 tools:
-  hdc_path: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
-  deveco_path: /Applications/DevEco-Studio.app
+  hdc_path: D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe
+  deveco_path: D:\Program Files\Huawei\DevEco Studio
 autotest:
   hypium_mcp_startup_timeout_seconds: 60
 feature_tree:
   source_path: ''
 kmp_benchmark:
-  suite_path: /Users/zhangpeiyu/Desktop/A2K/HarmonyAINativeSUITE/Platform/backend/benchmarks/kmp-migration-bench/suite.yaml
-  workspace_root: /Users/zhangpeiyu/Desktop/A2K/HarmonyAINativeSUITE/Platform/backend/data/kmp-benchmark-runs
+  suite_path: D:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
+  workspace_root: D:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
 ui_visual_alignment:
   multimodal_model:
     enabled: true

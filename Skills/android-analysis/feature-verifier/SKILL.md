@@ -27,7 +27,7 @@ tools:
 ## 输入
 调用时需在 prompt 中提供：
 1. **domain_name** — 当前域名称（如"首页"、"播放"、"更多"）。若为 `"__setup__"` 则表示验证 setup 全局组
-2. **domain_json_path** — 该域意图 JSON 文件路径（如 `<output_dir>/source_analysis/<domain_name>_intents.json`）。用 Read 工具读取此文件获取 JSON 内容。
+2. **domain_json_path** — 该域意图 JSON 文件路径（如 `<output_dir>/<domain_name>_intents.json`）。用 Read 工具读取此文件获取 JSON 内容。
    - 兼容旧模式：如果提供的是 `domain_json`（内联 JSON 文本），也可以直接使用
 3. **source_dir** — 源码目录路径（可选）
 4. **output_dir** — 输出目录路径（将修复后的 JSON 写入 `<output_dir>/<domain_name>_verified_intents.json`）

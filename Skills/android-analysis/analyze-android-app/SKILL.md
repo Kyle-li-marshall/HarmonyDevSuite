@@ -78,7 +78,7 @@ Phase 3完成后，以下中间文件必须已写入：
 | `strings_catalog.json` | 字符串资源目录 | `strings_resource_parser` |
 | `arrays_catalog.json` | 数组资源目录 | `arrays_resource_parser` |
 
-**检查**：如果 3 个文件全部存在于 `<output_dir>/source_analysis/` → 进入 Phase 1。
+**检查**：如果 3 个文件全部存在于 `<output_dir>/` → 进入 Phase 1。
 
 **如果任一文件缺失** → 终止，输出明确错误信息："预处理文件缺失，请先通过编排层（feature-checklist-gen 0b 步骤）执行预处理脚本。缺失文件：XXX"
 

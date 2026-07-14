@@ -88,20 +88,19 @@ KMP_BENCHMARK_NORMALIZE_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/phase3/fidelity-auditor.md", "Code-level fidelity report"),
 )
 KMP_TEST_DESIGN_DELIVERABLES = (
-    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
-    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
+    ("test_pipeline_outputs/{task_id}/testcase-gen/test_intents.json", "Test intents"),
+    ("test_pipeline_outputs/{task_id}/testcase-gen/test_intents_en.json", "Test intents (EN)"),
 )
 FEATURE_CHECKLIST_DELIVERABLES = (
-    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree.json", "Feature tree"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/feature_checklist.md", "Feature checklist"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/feature_tree_en.json", "Feature tree (EN)"),
+    ("test_pipeline_outputs/{task_id}/feature-checklist-gen/feature_tree.json", "Feature tree"),
+    ("test_pipeline_outputs/{task_id}/feature-checklist-gen/feature_checklist.md", "Feature checklist"),
+    ("test_pipeline_outputs/{task_id}/feature-checklist-gen/feature_tree_en.json", "Feature tree (EN)"),
+    ("test_pipeline_outputs/{task_id}/feature-checklist-gen/feature_checklist.xlsx", "Feature checklist (Excel)"),
 )
 TESTCASE_GEN_DELIVERABLES = (
-    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents.json", "Test intents"),
-    ("test_pipeline_outputs/{task_id}/testcase_design/test_intents_en.json", "Test intents (EN)"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/test_intents_en.json", "Test intents (EN)"),
-    ("test_pipeline_outputs/{task_id}/source_analysis/intent-manifest.md", "Intent manifest"),
+    ("test_pipeline_outputs/{task_id}/testcase-gen/test_intents.json", "Test intents"),
+    ("test_pipeline_outputs/{task_id}/testcase-gen/test_intents_en.json", "Test intents (EN)"),
+    ("test_pipeline_outputs/{task_id}/testcase-gen/intent-manifest.md", "Intent manifest"),
 )
 KMP_FINAL_REPORT_DELIVERABLES = (
     (".a2c/kmp-migration/final_report.md", "Final report"),
@@ -345,6 +344,16 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
     )
     shared_loop_dir = target_root / ".a2c" / "kmp-migration" / "loops" / "migrate-validate"
     migrate_validate_loop_dirs = [(private_loop_dir, "Migrate/validate loop artifact")] if private_loop_dir else [(shared_loop_dir, "Migrate/validate loop artifact")]
+    # Android-analysis nodes: scan node-specific output directories
+    analysis_dirs: Dict[str, List[tuple[Path, str]]] = {}
+    if task_output_root:
+        for node_id, label in (
+            ("feature-checklist-gen", "Feature checklist artifact"),
+            ("testcase-gen", "Test case artifact"),
+        ):
+            node_dir = task_output_root / node_id
+            if node_dir.is_dir():
+                analysis_dirs.setdefault(node_id, []).append((node_dir, label))
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs,
@@ -352,6 +361,7 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         "incremental-migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
         "validate": migrate_validate_loop_dirs,
         "phase3-validate": migrate_validate_loop_dirs,
+        **analysis_dirs,
     }
 
 
@@ -368,13 +378,10 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
 
 
 def _build_task_artifacts(task: TaskExecution) -> dict:
-    history_root = _task_history_output_root(task.id)
-    target_root = history_root or Path(task.target_project_path).expanduser().resolve()
+    target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
     result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
-    task_output_root = history_root or (
-        Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
-    )
+    task_output_root = target_root
     dirs_by_node = _artifact_node_dirs(target_root, task_output_root)
 
     for node in task.pipeline.nodes:
@@ -393,10 +400,10 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
         if node.id in {"test-design", "testcase-design", "generate-tests"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_TEST_DESIGN_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "test-execution" and task_output_root:
-            testcase_file = task_output_root / "test_execution" / "testcases.jsonl"
+            testcase_file = task_output_root / "test-execution" / "testcases.jsonl"
             if testcase_file.is_file():
                 result[node.id].append(_artifact_payload(testcase_file, target_root, node.id, "Executable test cases", task_started_at))
-            reports_root = task_output_root / "test_execution" / "reports"
+            reports_root = task_output_root / "test-execution" / "reports"
             for name, label in (
                 ("summary.json", "Test summary"),
                 ("task_results.jsonl", "Test results"),
@@ -415,7 +422,7 @@ def _build_task_artifacts(task: TaskExecution) -> dict:
                     path = task_output_root / name
                     if path.is_file():
                         result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
-                reports_root = task_output_root / "test_execution" / "reports"
+                reports_root = task_output_root / "test-execution" / "reports"
                 for name, label in (
                     ("summary.json", "Test summary"),
                     ("task_results.jsonl", "Test results"),
@@ -480,31 +487,18 @@ def _get_file_modified_time(path: Path) -> str | None:
         return None
 
 
-def _find_latest_feature_tree(search_root: Path, preferred_names: list[str]) -> Path | None:
-    """Find a feature tree in known task artifact locations without recursive traversal.
-
-    Task workspaces can contain symlinks back to the source project. Restricting the
-    lookup to the two locations produced by our pipelines avoids following those
-    links (and avoids scanning large build/output directories).
-    """
-    artifact_dirs = (
-        Path("source_analysis"),
-        Path(".a2c/kmp-migration/nodes/preflight"),
-    )
+def _find_project_workspace_dir(android_path: str) -> Path | None:
+    """通过 workspace_service 查找 android_path 对应的项目空间站目录。"""
     try:
-        task_dirs = [entry for entry in search_root.iterdir() if entry.is_dir() and not entry.is_symlink()]
-    except OSError:
-        return None
-
-    for filename in preferred_names:
-        candidates: list[Path] = []
-        for task_dir in task_dirs:
-            for artifact_dir in artifact_dirs:
-                candidate = task_dir / artifact_dir / filename
-                if candidate.is_file() and not candidate.is_symlink():
-                    candidates.append(candidate)
-        if candidates:
-            return max(candidates, key=lambda path: path.stat().st_mtime)
+        from main import workspace_service as ws
+        result = ws.find_project_by_path(android_path)
+        if result:
+            root, pw = result
+            project_dir = Path(root.root_path) / pw.name
+            if project_dir.is_dir():
+                return project_dir
+    except Exception:
+        pass
     return None
 
 
@@ -513,35 +507,33 @@ async def get_feature_tree_from_project(
     android_path: str = Query(..., description="Absolute path to the Android project"),
     lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
 ):
-    """Search the latest feature_tree[_en].json under <android_path>/test_pipeline_outputs.
+    """从项目空间站中查找 feature_tree[_en].json。
 
-    When lang='en', tries feature_tree_en.json first; falls back to feature_tree.json.
-    Checks the known task artifact locations, picks the most recently modified
-    file, and returns its content along with source path and modification time.
+    通过 workspace_service 查找 android_path 对应的项目空间站目录，
+    在项目空间站根目录下查找 feature_tree.json / feature_tree_en.json。
     """
     if not android_path:
         raise HTTPException(status_code=400, detail="android_path is required")
-    android_root = Path(android_path)
-    if not android_root.is_dir():
-        raise HTTPException(status_code=404, detail=f"Android project path not found: {android_path}")
 
-    search_root = android_root / "test_pipeline_outputs"
-    if not search_root.is_dir():
-        raise HTTPException(status_code=404, detail=f"test_pipeline_outputs directory not found under: {android_path}")
+    # 通过 workspace_service 查找项目空间站目录
+    project_dir = await asyncio.to_thread(_find_project_workspace_dir, android_path)
+    if not project_dir or not project_dir.is_dir():
+        raise HTTPException(status_code=404, detail=f"项目空间站未找到，请先添加工程到空间站")
 
-    # Determine preferred filename based on lang, with fallback.
-    # Keep this scan bounded: task output folders often contain agent workspaces,
-    # node_modules, and copied projects. A recursive glob here can monopolize the
-    # single uvicorn event loop and make the page appear frozen.
     if lang == "en":
         preferred_names = ["feature_tree_en.json", "feature_tree.json"]
     else:
         preferred_names = ["feature_tree.json"]
 
-    latest_path = await asyncio.to_thread(_find_latest_feature_tree, search_root, preferred_names)
+    latest_path = None
+    for fname in preferred_names:
+        candidate = project_dir / fname
+        if candidate.is_file():
+            latest_path = candidate
+            break
 
     if not latest_path:
-        raise HTTPException(status_code=404, detail=f"No feature_tree.json found under {search_root}")
+        raise HTTPException(status_code=404, detail=f"项目空间站中未找到功能树文件")
 
     try:
         data = json.loads(latest_path.read_text(encoding="utf-8"))
@@ -725,7 +717,7 @@ async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pip
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser()
+    target_root = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path).expanduser()
     if not target_root.is_dir():
         raise HTTPException(status_code=404, detail="Target project path not found")
     return _build_task_artifacts(task)
@@ -740,7 +732,7 @@ async def get_task_artifact_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    target_root = _task_history_output_root(task.id) or Path(task.target_project_path).expanduser().resolve()
+    target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
     file_path = (target_root / path).resolve()
     if not _is_inside(file_path, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -793,15 +785,14 @@ async def get_task_artifact(
     """
     import json
     import os
-    import glob
 
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
-    target_path = task.target_project_path
-    if not target_path or not os.path.isdir(target_path):
-        raise HTTPException(status_code=404, detail="Target project path not found")
+    task_output = task.assets_output_path or ""
+    if not task_output:
+        raise HTTPException(status_code=404, detail="Task output path not configured")
 
     # Candidate file names for each artifact type
     if lang == "en":
@@ -818,27 +809,19 @@ async def get_task_artifact(
     if not filenames:
         raise HTTPException(status_code=404, detail=f"Unknown artifact type: {artifact_type}")
 
-    # Task-specific output path (set during task creation)
-    # Each task gets its own directory: <target>/test_pipeline_outputs/<task_id>/
-    task_output = task.assets_output_path or ""
+    # Search in node-specific subdirectory first, then output root
     task_subdirs = {
-        "feature_tree": "source_analysis",
-        "test_intents": "testcase_design",
+        "feature_tree": "feature-checklist-gen",
+        "test_intents": "testcase-gen",
     }
     task_subdir = task_subdirs.get(artifact_type, "")
 
-    # Candidate directories — task-specific path FIRST, then legacy shared paths
     candidate_dirs = []
-    if task_output:
+    if task_subdir:
         candidate_dirs.append(os.path.join(task_output, task_subdir))
-        candidate_dirs.append(task_output)
-    candidate_dirs.extend([
-        os.path.join(target_path, "test_pipeline_outputs", task_id, task_subdir),
-        os.path.join(target_path, "test_pipeline_outputs", task_id),
-    ])
+    candidate_dirs.append(task_output)
 
     file_path = None
-    # First try direct paths (task-specific first)
     for d in candidate_dirs:
         for fname in filenames:
             p = os.path.join(d, fname)
@@ -847,19 +830,6 @@ async def get_task_artifact(
                 break
         if file_path:
             break
-
-    # Fallback: recursive glob search ONLY in the task-specific directory
-    # (do NOT search the entire target project — that would find other tasks' artifacts)
-    if not file_path and task_output:
-        for fname in filenames:
-            pattern = os.path.join(task_output, "**", fname)
-            matches = glob.glob(pattern, recursive=True)
-            # Filter out node_modules and other irrelevant dirs
-            matches = [m for m in matches if "node_modules" not in m and ".git" not in m]
-            if matches:
-                # Pick the most recently modified file
-                file_path = max(matches, key=lambda f: os.path.getmtime(f))
-                break
 
     if not file_path:
         raise HTTPException(status_code=404, detail=f"{artifact_type} not generated yet")
@@ -882,47 +852,19 @@ def _read_json_file(path: str):
 # Test execution endpoints (driven by TestExecutionService / AutoTestAgent)
 # ------------------------------------------------------------------ #
 
-def _find_output_file(project_path: Path, task_id: str, filename: str) -> Optional[Path]:
-    output_roots = [
-        project_path / "test_pipeline_outputs" / task_id,
-    ]
-    for root in output_roots:
-        for subdir in ("testcase_design", "source_analysis"):
-            candidate = root / subdir / filename
-            if candidate.exists():
-                return candidate
-    return None
-
-
 def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Optional[Path]:
     filenames = [filename] if isinstance(filename, str) else filename
-    history_root = _task_history_output_root(task.id)
-    if history_root:
-        for name in filenames:
-            for subdir in ("testcase_design", "source_analysis"):
-                candidate = history_root / subdir / name
-                if candidate.exists():
-                    return candidate
-            candidate = history_root / name
+    if not task.assets_output_path:
+        return None
+    output_root = Path(task.assets_output_path)
+    for name in filenames:
+        for subdir in ("feature-checklist-gen", "testcase-gen"):
+            candidate = output_root / subdir / name
             if candidate.exists():
                 return candidate
-    if task.assets_output_path:
-        output_root = Path(task.assets_output_path)
-        for name in filenames:
-            for subdir in ("testcase_design", "source_analysis"):
-                candidate = output_root / subdir / name
-                if candidate.exists():
-                    return candidate
-            candidate = output_root / name
-            if candidate.exists():
-                return candidate
-    for raw_path in (task.target_project_path, task.android_project_path):
-        if not raw_path:
-            continue
-        for name in filenames:
-            found = _find_output_file(Path(raw_path), task.id, name)
-            if found:
-                return found
+        candidate = output_root / name
+        if candidate.exists():
+            return candidate
     return None
 
 

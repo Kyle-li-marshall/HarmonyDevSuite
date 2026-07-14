@@ -2,9 +2,10 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElDrawer, ElForm, ElFormItem, ElInput, ElButton, ElTag, ElDialog, ElTable, ElTableColumn, ElMessage } from 'element-plus'
+import { ElDrawer, ElForm, ElFormItem, ElInput, ElButton, ElTag, ElDialog, ElTable, ElTableColumn, ElMessage, ElSelect, ElOption } from 'element-plus'
 import type { TableInstance } from 'element-plus'
 import { createTask, startTask, previewPrompt } from '../api'
+import axios from 'axios'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
 const { t } = useI18n()
@@ -24,6 +25,9 @@ const router = useRouter()
 const creating = ref(false)
 const drawerFullscreen = ref(false)
 const androidPath = ref('')
+const selectedProjectId = ref<string>('')
+const projectList = ref<{ id: string; name: string; path: string }[]>([])
+const projectLoading = ref(false)
 const selectedNodeIds = ref<Set<string>>(new Set())
 const nodeTableRef = ref<TableInstance | null>(null)
 const promptPreviewItems = ref<PromptPreviewItem[]>([])
@@ -34,6 +38,11 @@ const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
+
+// 当前选中的安卓工程
+const selectedProject = computed(() => {
+  return projectList.value.find(p => p.id === selectedProjectId.value) || null
+})
 
 // 基于已有的 agentStatuses prop 计算实时可用性，避免 preview API 未调用时显示误报
 const agentReady = computed(() => {
@@ -75,6 +84,33 @@ function nodeDesc(node: any): string {
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
 
+// 加载安卓工程列表
+async function loadProjects() {
+  projectLoading.value = true
+  try {
+    const res = await axios.get('/api/projects')
+    projectList.value = res.data.map((p: any) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+    }))
+  } catch (e) {
+    projectList.value = []
+  } finally {
+    projectLoading.value = false
+  }
+}
+
+// 选中安卓工程时同步 androidPath
+function onProjectChange() {
+  const proj = selectedProject.value
+  if (proj) {
+    androidPath.value = proj.path
+  } else {
+    androidPath.value = ''
+  }
+}
+
 function schedulePromptPreview() {
   if (previewTimer) clearTimeout(previewTimer)
   previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
@@ -115,10 +151,13 @@ function resetE2ePrompt() { e2ePromptEdited.value = false; doFetchPromptPreview(
 watch(visible, (v) => {
   if (v && props.scenario) {
     selectedNodeIds.value = new Set()
+    selectedProjectId.value = ''
     androidPath.value = ''
     e2ePromptEdited.value = false
     promptPreviewItems.value = []
     e2ePrompt.value = ''
+    // 加载项目空间站列表
+    loadProjects()
     // 打开时立即预览提示词（用占位路径）
     schedulePromptPreview()
     nextTick(() => {
@@ -197,6 +236,10 @@ function canOpenPrompt(row: any): boolean {
 
 async function submit() {
   if (!props.scenario) return
+  if (!selectedProjectId.value) {
+    ElMessage.warning(t('scenarios.selectProjectRequired'))
+    return
+  }
   if (!androidPath.value) {
     ElMessage.warning(t('scenarios.androidPathRequired'))
     return
@@ -217,6 +260,7 @@ async function submit() {
       coding_agent_type: props.selectedAgent,
       custom_prompt: e2ePrompt.value || undefined,
       selected_nodes,
+      project_id: selectedProjectId.value,
     })
     visible.value = false
     ElMessage.success(t('scenarios.taskCreated'))
@@ -242,8 +286,22 @@ async function submit() {
       </div>
     </template>
     <el-form label-width="180px">
-      <el-form-item :label="t('scenarios.androidPath')" required>
-        <el-input v-model="androidPath" :placeholder="t('scenarios.androidPathPlaceholder')" />
+      <el-form-item :label="t('scenarios.selectProject')" required>
+        <el-select
+          v-model="selectedProjectId"
+          :placeholder="t('scenarios.selectProjectPlaceholder')"
+          :loading="projectLoading"
+          class="w-full"
+          filterable
+          @change="onProjectChange"
+        >
+          <el-option
+            v-for="item in projectList"
+            :key="item.id"
+            :label="item.name + ' (' + item.path + ')'"
+            :value="item.id"
+          />
+        </el-select>
       </el-form-item>
       <el-form-item :label="t('scenarios.codingAgent')">
         <div class="flex gap-2">

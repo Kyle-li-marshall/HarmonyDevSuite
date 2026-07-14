@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig } from '../api'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getEnvironmentConfig } from '../api'
 import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
@@ -42,13 +42,8 @@ const featureTreeNodes = ref<FeatureTreeNode[]>([])
 const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
 const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
-const featureTreeFileInput = ref<HTMLInputElement | null>(null)
-const generatingFeatureTree = ref(false)
-const generatedTaskId = ref<string | null>(null)
-let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
 let featureTreeLoadSeq = 0
-const featureTreePollStartTime = ref<number>(0)
 
 const isAgentReady = computed(() => {
   const status = agentStatuses.value.find(s => s.agent_type === selectedAgent.value)
@@ -391,26 +386,6 @@ watch(() => form.value.android_project_path, (newPath) => {
   scheduleFeatureTreeLoad(true)
 })
 
-function triggerFeatureTreeImport() {
-  featureTreeFileInput.value?.click()
-}
-
-async function onFeatureTreeFileChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  try {
-    const text = await file.text()
-    const data = JSON.parse(text)
-    applyFeatureTreeData(data, `imported:${file.name}`, null)
-    ElMessage.success(t('scenarios.imported', { name: file.name }))
-  } catch (e: any) {
-    featureTreeError.value = e?.message || t('scenarios.importFailed')
-    ElMessage.error(featureTreeError.value)
-  }
-}
-
 function formatModifiedTime(ts: string | null): string {
   if (!ts) return ''
   try {
@@ -423,106 +398,10 @@ function formatModifiedTime(ts: string | null): string {
   }
 }
 
-async function autoGenerateFeatureTree() {
-  const androidPath = form.value.android_project_path?.trim()
-  if (!androidPath) {
-    ElMessage.warning('请先填写 Android 项目路径')
-    return
-  }
-  if (generatingFeatureTree.value) return
-  generatingFeatureTree.value = true
-  featureTreeError.value = ''
-  try {
-    // Create an e2e-test-design scenario task that only runs the feature-checklist-gen node
-    const res = await createTask({
-      scenario_id: 'e2e-test-design',
-      android_project_path: androidPath,
-      target_project_path: androidPath, // backend requires this field; reuse android path
-      coding_agent_type: selectedAgent.value,
-      selected_nodes: ['feature-checklist-gen'],
-    })
-    const taskId = res.data.id
-    generatedTaskId.value = taskId
-    ElMessage.success(`功能树生成任务已创建（${taskId}），正在后台执行...`)
-    // Start the task
-    startTask(taskId).catch(e => console.error('Failed to start feature tree generation task:', e))
-    // Start polling for task completion
-    startFeatureTreePolling(taskId)
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.detail || '创建功能树生成任务失败')
-    generatingFeatureTree.value = false
-  }
-}
-
-function startFeatureTreePolling(taskId: string) {
-  // Clear any existing timer
-  if (featureTreePollTimer) {
-    clearInterval(featureTreePollTimer)
-    featureTreePollTimer = null
-  }
-  featureTreePollStartTime.value = Date.now()
-  const POLL_INTERVAL = 3000 // 3 seconds
-  const MAX_POLL_DURATION = 10 * 60 * 1000 // 10 minutes
-
-  featureTreePollTimer = setInterval(async () => {
-    const elapsed = Date.now() - featureTreePollStartTime.value
-    if (elapsed > MAX_POLL_DURATION) {
-      stopFeatureTreePolling()
-      ElMessage.warning('功能树生成任务执行时间较长，请稍后手动刷新')
-      generatingFeatureTree.value = false
-      return
-    }
-    try {
-      const res = await getTask(taskId)
-      const status = res.data.status
-      if (status === 'completed') {
-        stopFeatureTreePolling()
-        await loadFeatureTreeFromTask(taskId)
-      } else if (status === 'failed' || status === 'cancelled') {
-        stopFeatureTreePolling()
-        generatingFeatureTree.value = false
-        ElMessage.error(`功能树生成任务${status === 'failed' ? '失败' : '已取消'}`)
-      }
-    } catch (e) {
-      // Network error — keep polling
-      console.error('Failed to poll task status:', e)
-    }
-  }, POLL_INTERVAL)
-}
-
-function stopFeatureTreePolling() {
-  if (featureTreePollTimer) {
-    clearInterval(featureTreePollTimer)
-    featureTreePollTimer = null
-  }
-}
-
 function stopFeatureTreeLoadingTimer() {
   if (featureTreeLoadTimer) {
     clearTimeout(featureTreeLoadTimer)
     featureTreeLoadTimer = null
-  }
-}
-
-async function loadFeatureTreeFromTask(taskId: string) {
-  try {
-    const res = await getTaskArtifact(taskId, 'feature_tree', locale.value)
-    applyFeatureTreeData(res.data.data || {}, res.data.file_path, null)
-    ElMessage.success(t('scenarios.autoLoaded'))
-  } catch (e: any) {
-    // Fallback: search the latest feature_tree.json under the android project path
-    try {
-      await loadFeatureTree(true)
-      if (featureTreeNodes.value.length) {
-        ElMessage.success(t('scenarios.autoLoaded'))
-      } else {
-        ElMessage.warning(t('scenarios.notGeneratedYet'))
-      }
-    } catch {
-      ElMessage.warning('功能树文件尚未生成，请稍后手动刷新')
-    }
-  } finally {
-    generatingFeatureTree.value = false
   }
 }
 
@@ -630,7 +509,6 @@ watch(showDialog, (v) => {
 })
 
 onUnmounted(() => {
-  stopFeatureTreePolling()
   stopFeatureTreeLoadingTimer()
   featureTreeLoadSeq++
 })
@@ -686,12 +564,9 @@ function selectScenario(s: any) {
     showTestDesignDialog.value = true
     return
   }
-  // Stop any in-progress feature tree generation polling when switching scenarios
-  stopFeatureTreePolling()
+  // Stop any in-progress feature tree loading when switching scenarios
   stopFeatureTreeLoadingTimer()
   featureTreeLoadSeq++
-  generatingFeatureTree.value = false
-  generatedTaskId.value = null
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
   resetFeatureTreeState()
@@ -978,17 +853,6 @@ async function submitTask() {
             <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectMigrationPages') }}</span>
             <span class="text-[11px] text-[var(--text-muted)]">{{ t('scenarios.selectedCount', { selected: selectedFeatureNodes.length, leaves: selectedLeafFeatures.length }) }}</span>
           </div>
-          <div class="flex items-center gap-2">
-            <input
-              ref="featureTreeFileInput"
-              type="file"
-              accept=".json,application/json"
-              class="hidden"
-              @change="onFeatureTreeFileChange"
-            >
-            <el-button size="small" :loading="generatingFeatureTree" @click="autoGenerateFeatureTree">{{ t('scenarios.autoGenerate') }}</el-button>
-            <el-button size="small" @click="triggerFeatureTreeImport">{{ t('scenarios.importFile') }}</el-button>
-          </div>
         </div>
         <div class="border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
           <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[#f8f9fb]">
@@ -997,13 +861,6 @@ async function submitTask() {
               <el-tag v-if="featureTreeModifiedTime" size="small" type="info" class="text-[10px]">{{ t('scenarios.generatedAt', { time: formatModifiedTime(featureTreeModifiedTime) }) }}</el-tag>
             </div>
           </div>
-          <div v-if="generatingFeatureTree" class="h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
-            <div class="flex flex-col items-center gap-2">
-              <div class="w-4 h-4 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin"></div>
-              <span>{{ t('scenarios.featureTreeRunning') }}</span>
-            </div>
-          </div>
-          <template v-else>
           <div v-if="selectedScopeTooBroad" class="px-3 py-2 border-b border-amber-200 bg-amber-50 text-[12px] text-amber-700">
             {{ t('scenarios.scopeTooBroad', { count: selectedLeafFeatures.length }) }}
           </div>
@@ -1059,7 +916,6 @@ async function submitTask() {
               </div>
             </div>
           </div>
-          </template>
         </div>
       </div>
       </Transition>

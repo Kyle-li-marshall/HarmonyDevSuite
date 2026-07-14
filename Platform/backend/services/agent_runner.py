@@ -185,9 +185,14 @@ class AgentRunner:
                 skill_md = skill_path / "SKILL.md"
                 if skill_md.exists():
                     skill_content = skill_md.read_text(encoding="utf-8")
+                    # Replace <输出目录> with node-specific output dir so all
+                    # skill artifacts land under output_path/<node.id>/
+                    node_output = f"{output_path}/{node.id}"
+                    skill_content = skill_content.replace("<前置节点输出目录>", output_path)
+                    skill_content = skill_content.replace("<输出目录>", node_output)
                     return (
                         f"Execute skill {node.skill} for Android project at {android_path}, "
-                        f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+                        f"convert to target at {target_path}, output to {node_output}.\n\n"
                         f"Skill instructions:\n{skill_content}"
                     )
             return (
@@ -324,9 +329,14 @@ class AgentRunner:
             })
         return tasks
 
-    def _resolve_domains_file(self, raw_path: str, output_path: str) -> Path:
-        """Resolve <输出目录> placeholder in domains_file path."""
-        resolved = raw_path.replace("<输出目录>", output_path).replace("<cwd>", os.getcwd())
+    def _resolve_domains_file(self, raw_path: str, output_path: str, node_id: str = "") -> Path:
+        """Resolve <前置节点输出目录> and <输出目录> placeholders in domains_file path.
+
+        <前置节点输出目录> → output_path (parent, for cross-node references)
+        <输出目录> → output_path/node_id (node-specific, for self-produced files)
+        """
+        node_output = f"{output_path}/{node_id}" if node_id else output_path
+        resolved = raw_path.replace("<前置节点输出目录>", output_path).replace("<输出目录>", node_output).replace("<cwd>", os.getcwd())
         return Path(resolved)
 
     def _replace_placeholders(self, text: str, domain_name: str) -> str:
@@ -361,7 +371,7 @@ class AgentRunner:
         ts = self._ts
         task_id = task_config.get("id", "unknown")
         max_concurrency = int(task_config.get("max_concurrency", 5))
-        domains_file = self._resolve_domains_file(task_config.get("domains_file", ""), output_path)
+        domains_file = self._resolve_domains_file(task_config.get("domains_file", ""), output_path, node_id)
         domain_names = self._load_domain_names(domains_file)
 
         if not domain_names:
@@ -383,9 +393,13 @@ class AgentRunner:
                 active[0] += 1
                 await queue.put(f"[{self._ts()}] [parallel:{task_id}] Starting domain: {domain_name}")
                 prompt_body = self._replace_placeholders(task_body, domain_name)
+                # Replace path placeholders: <输出目录> → node-specific dir, <前置节点输出目录> → parent
+                node_output = f"{output_path}/{node_id}"
+                prompt_body = prompt_body.replace("<前置节点输出目录>", output_path)
+                prompt_body = prompt_body.replace("<输出目录>", node_output)
                 prompt = (
                     f"Execute subtask for domain '{domain_name}' in Android project at {android_path}, "
-                    f"output to {output_path or './output'}.\n\n"
+                    f"output to {node_output}.\n\n"
                     f"Subtask instructions:\n{prompt_body}"
                 )
 
@@ -503,9 +517,13 @@ class AgentRunner:
                 if not content:
                     continue
                 yield f"[{ts()}] --- Segment {idx + 1}/{len(segments)}: serial ---"
+                # Replace path placeholders in serial segment content
+                node_output = f"{output_path}/{node.id}"
+                content = content.replace("<前置节点输出目录>", output_path)
+                content = content.replace("<输出目录>", node_output)
                 prompt = (
                     f"Execute skill {node.skill} (serial segment) for Android project at {android_path}, "
-                    f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+                    f"convert to target at {target_path}, output to {node_output}.\n\n"
                     f"Skill instructions (partial — serial segment):\n{content}"
                 )
                 yield f"[{ts()}] Prompt sent to agent ({len(prompt)} chars)"
@@ -609,9 +627,14 @@ class AgentRunner:
         yield f"[{ts()}] Loading SKILL.md from {skill_md}..."
 
         skill_content = skill_md.read_text(encoding="utf-8")
+        # Replace <输出目录> with node-specific output dir so all skill
+        # artifacts land under output_path/<node.id>/ instead of flat in output_path/
+        node_output = f"{output_path}/{node.id}" if output_path else "./output"
+        skill_content = skill_content.replace("<前置节点输出目录>", output_path or "./output")
+        skill_content = skill_content.replace("<输出目录>", node_output)
         prompt = (
             f"Execute skill {node.skill} for Android project at {android_path}, "
-            f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
+            f"convert to target at {target_path}, output to {node_output}.\n\n"
             f"Skill instructions:\n{skill_content}"
         )
 
@@ -1122,18 +1145,12 @@ class AgentRunner:
         return skills
 
     @staticmethod
-    def _ensure_opencode_permission_config(root: Path, android_path: str):
+    def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None):
         """Create or update .opencode/opencode.json with external_directory permission.
 
-        OpenCode defaults external_directory to "ask", which blocks non-interactive
-        pipeline runs when the agent needs to access the Android source project
-        (which is outside --dir). This writes a permission rule that pre-authorizes
-        the Android source directory tree so the agent never pauses for approval.
+        Pre-authorizes the Android source path and the target project path (if provided)
+        so the agent never pauses for interactive approval during pipeline runs.
         """
-        android_root = Path(android_path).expanduser().resolve()
-        # Normalize to forward-slash glob pattern with ** wildcard
-        android_pattern = str(android_root).replace("\\", "/") + "/**"
-
         opencode_dir = root / ".opencode"
         opencode_dir.mkdir(parents=True, exist_ok=True)
         config_path = opencode_dir / "opencode.json"
@@ -1154,10 +1171,22 @@ class AgentRunner:
         if not isinstance(ext_dir, dict):
             ext_dir = {}
 
-        if ext_dir.get(android_pattern) == "allow":
-            return  # Already configured
+        # Collect all paths that need "allow" permission
+        paths_to_allow = []
+        if android_path:
+            android_root = Path(android_path).expanduser().resolve()
+            paths_to_allow.append(str(android_root).replace("\\", "/") + "/**")
+        if target_path:
+            target_root = Path(target_path).expanduser().resolve()
+            paths_to_allow.append(str(target_root).replace("\\", "/") + "/**")
 
-        ext_dir[android_pattern] = "allow"
+        # If all patterns already configured, skip
+        all_configured = all(ext_dir.get(p) == "allow" for p in paths_to_allow) if paths_to_allow else True
+        if all_configured:
+            return
+
+        for pattern in paths_to_allow:
+            ext_dir[pattern] = "allow"
         permission["external_directory"] = ext_dir
         existing["permission"] = permission
         if "$schema" not in existing:
@@ -1171,19 +1200,29 @@ class AgentRunner:
         except Exception:
             pass
 
-    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None) -> int:
-        """Setup skills in target project for OpenCode and DevEco Code.
+    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None, required_skills: Optional[List[str]] = None) -> int:
+        """Setup skills in target project for OpenCode.
 
         OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
-        execution roots.
-        DevEco Code: symlinks in .deveco/skills/{name}/ for target and optional
-        execution roots.
+        execution roots.  Only the skills in `required_skills` are linked
+        (when provided); otherwise all skills are linked.
+
+        DevEco Code (.deveco/skills/) is initialized by the workspace service
+        with only the scenario-specific skills + deveco-coder.json permission
+        config, so this method does not touch .deveco.
 
         If android_path is provided, also writes .opencode/opencode.json with
         external_directory permission to pre-authorize the Android source tree.
         """
         target = Path(target_path)
         all_skills = self._get_all_skills()
+        # Filter to only the required skills when a list is provided
+        if required_skills:
+            required_set = set(required_skills)
+            all_skills = {
+                name: path for name, path in all_skills.items()
+                if name in required_set
+            }
 
         # --- OpenCode: .opencode/skills/ symlinks ---
         opencode_roots = [target]
@@ -1199,20 +1238,14 @@ class AgentRunner:
             opencode_dir = root / ".opencode" / "skills"
             opencode_dir.mkdir(parents=True, exist_ok=True)
             opencode_dirs.append(opencode_dir)
-            # Pre-authorize Android source tree in external_directory permission
+            # Pre-authorize Android source tree + target project in external_directory permission
             if android_path:
-                self._ensure_opencode_permission_config(root, android_path)
-
-        deveco_dirs = []
-        for root in opencode_roots:
-            deveco_dir = root / ".deveco" / "skills"
-            deveco_dir.mkdir(parents=True, exist_ok=True)
-            deveco_dirs.append(deveco_dir)
+                self._ensure_opencode_permission_config(root, android_path, target_path)
 
         count = 0
         for skill_name, skill_path in all_skills.items():
-            # OpenCode and DevEco Code skill symlink(s)
-            for skills_dir in [*opencode_dirs, *deveco_dirs]:
+            # OpenCode skill symlink(s)
+            for skills_dir in opencode_dirs:
                 link_path = skills_dir / skill_name
                 if link_path.exists() or link_path.is_symlink():
                     if link_path.is_symlink():
@@ -1257,12 +1290,42 @@ class AgentRunner:
         lets them read both projects, but it also makes accidental global scans
         expensive and can trigger non-interactive permission asks. A task workspace
         keeps `--dir` narrow while still exposing both projects through symlinks.
+
+        When running inside a space-station (空间站) structure, the agent executes
+        from the **scenario workspace directory** (e.g. root/project/scenario/)
+        which already contains .opencode/skills/, .deveco/skills/, etc.
+        The output_path (task-id/output/) is used only for artifacts.
         """
         if not output_path:
             execution_dir = AgentRunner._agent_execution_dir(android_path, target_path)
             return AgentWorkspace(execution_dir=execution_dir, android_path=android_path, target_path=target_path)
 
-        workspace_root = Path(output_path).expanduser() / "agent_workspace"
+        output_dir = Path(output_path).expanduser().resolve()
+
+        # Detect space-station structure: .../project/scenario/task-id/output
+        # The scenario workspace dir is the parent of task-id dir
+        task_dir = output_dir.parent  # .../project/scenario/task-id
+        scenario_workspace_dir = task_dir.parent  # .../project/scenario
+
+        # Check if this looks like a space-station scenario workspace
+        # (has agent config dirs like .opencode)
+        is_space_station = any(
+            (scenario_workspace_dir / agent_dir).is_dir()
+            for agent_dir in [".opencode", ".deveco", ".jiuwen"]
+        )
+
+        if is_space_station:
+            # Use the scenario workspace directory as the execution dir
+            # This is where .opencode/skills/, sessions/, etc. live
+            # Don't create symlinks — agent uses absolute paths via permission config
+            workspace_root = scenario_workspace_dir
+            return AgentWorkspace(
+                execution_dir=str(workspace_root),
+                android_path=str(Path(android_path).expanduser()),
+                target_path=str(Path(target_path).expanduser()),
+            )
+
+        workspace_root = output_dir / "agent_workspace"
         workspace_root.mkdir(parents=True, exist_ok=True)
 
         aliases = {
@@ -1413,7 +1476,7 @@ class AgentRunner:
             skill_names.insert(0, "kmp-migration-orchestrator")
         skill_names = list(dict.fromkeys(skill_names))
         needs_feature_tree_output = any(
-            n.skill == "android-source-analysis" or n.id == "e2e-case-gen"
+            n.skill in {"android-source-analysis", "feature-checklist-gen"} or n.id == "e2e-case-gen"
             for n in flat_nodes
         )
         needs_test_intents_output = any(
@@ -1686,7 +1749,7 @@ class AgentRunner:
             prompt_parts.append("  - If neither exists, choose the first leaf feature.")
             prompt_parts.append("")
             prompt_parts.append("Write the resolved selection contract to:")
-            prompt_parts.append(f"  {output_path}/source_analysis/feature_scope_selection.json")
+            prompt_parts.append(f"  {output_path}/feature-scope/feature_scope_selection.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("Also write the same resolved selection contract to the orchestrator pre-flight artifact path:")
                 prompt_parts.append(f"  {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
@@ -1838,54 +1901,63 @@ class AgentRunner:
             prompt_parts.append("  ★ The task output directory is the authoritative Suite-visible artifact root for this run.")
             if has_task_private_a2c:
                 prompt_parts.append(f"  ★ Do NOT write this task's KMP artifacts under the legacy target-shared root: {legacy_kmp_artifact_root}")
-            prompt_parts.append("  ★ Do NOT write to stale shared locations (e.g. ./source_analysis/, ./test_pipeline_outputs/ outside this task, ./testcase_design/, ./test_report/).")
+            prompt_parts.append("  ★ Do NOT write to stale shared locations (e.g. ./test_pipeline_outputs/ outside this task, ./testcase_design/, ./test_report/).")
         elif is_ui_visual_align:
             prompt_parts.append(f"  ★ Canonical UI visual alignment artifacts MUST be written under: {kmp_artifact_root}/nodes/ui-visual-aligner")
             prompt_parts.append(f"  ★ Task output directory for Suite-visible mirrors: {output_path}")
             prompt_parts.append("  ★ Do NOT use stale screenshots or stale score reports from previous runs.")
         else:
             prompt_parts.append("  ★ ALL generated files MUST be written to this directory ONLY.")
-            prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./source_analysis/, ./test_pipeline_outputs/).")
+            prompt_parts.append("  ★ Do NOT write to any other location (e.g. ./test_pipeline_outputs/).")
         prompt_parts.append("")
         prompt_parts.append("  Per-step output paths:")
         for i, node in enumerate(flat_nodes, 1):
             marker = node.skill or node.id
+            node_output = f"{output_path}/{node.id}"
             if node.id == "feature-scope":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
                 prompt_parts.append(f"      - input: existing feature_tree.json")
-                prompt_parts.append(f"      - output: {output_path}/source_analysis/feature_scope_selection.json")
+                prompt_parts.append(f"      - output: {node_output}/feature_scope_selection.json")
                 if use_kmp_orchestrator:
                     prompt_parts.append(f"      - canonical: {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
             elif node.id == "scope-bind":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
                 prompt_parts.append(f"      - input: {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
-                prompt_parts.append(f"      - output: {output_path}/source_analysis/scope_binding.json")
+                prompt_parts.append(f"      - output: {node_output}/scope_binding.json")
                 if use_kmp_orchestrator:
                     prompt_parts.append(f"      - canonical: {kmp_artifact_root}/nodes/preflight/scope_binding.json")
             elif node.skill == "android-source-analysis":
-                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/source_analysis/feature_tree.json")
+                prompt_parts.append(f"    Step {i} [{marker}]: {node_output}/feature_tree.json")
             elif node.skill == "testcase-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
-                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents.json")
-                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents_en.json")
+                prompt_parts.append(f"      - {node_output}/test_intents.json")
+                prompt_parts.append(f"      - {node_output}/test_intents_en.json")
             elif node.id == "e2e-case-gen":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
-                prompt_parts.append(f"      - {output_path}/source_analysis/feature_tree.json")
-                prompt_parts.append(f"      - {output_path}/testcase_design/test_intents.json")
-            elif node.id == "e2e-case-run" or node.id == "e2e-report":
-                prompt_parts.append(f"    Step {i} [{marker}]: {output_path}/test_report/")
+                prompt_parts.append(f"      - {output_path}/feature-checklist-gen/feature_tree.json")
+                prompt_parts.append(f"      - {output_path}/testcase-gen/test_intents.json")
+            else:
+                # Default: all artifacts go to the node-specific subdirectory
+                prompt_parts.append(f"    Step {i} [{marker}]: {node_output}/")
+        prompt_parts.append("")
+        prompt_parts.append("  SKILL.md <输出目录> placeholder mapping:")
+        prompt_parts.append("    When a skill's SKILL.md references <输出目录>, replace it with the")
+        prompt_parts.append("    per-step output path listed above for the current step.")
+        prompt_parts.append("    When a skill references <前置节点输出目录>, replace it with the parent output path:")
+        prompt_parts.append(f"    {output_path}")
+        prompt_parts.append("    All artifacts MUST land under the per-step subdirectory, NOT flat in the output root.")
         prompt_parts.append("")
         output_item_no = 1
         if needs_feature_tree_output:
             prompt_parts.append(f"  {output_item_no}. feature_tree.json MUST be saved at:")
-            prompt_parts.append(f"     {output_path}/source_analysis/feature_tree.json")
-            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/source_analysis'")
+            prompt_parts.append(f"     {output_path}/feature-checklist-gen/feature_tree.json")
+            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/feature-checklist-gen'")
             prompt_parts.append(f"  {output_item_no}. All feature (feature_tree.json) MUST be written in Chinese (中文).")
             prompt_parts.append("")
             output_item_no += 1
         if has_feature_scope:
             prompt_parts.append(f"  {output_item_no}. feature_scope_selection.json MUST be saved at:")
-            prompt_parts.append(f"     {output_path}/source_analysis/feature_scope_selection.json")
+            prompt_parts.append(f"     {output_path}/feature-scope/feature_scope_selection.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("     and:")
                 prompt_parts.append(f"     {kmp_artifact_root}/nodes/preflight/feature_scope_selection.json")
@@ -1894,7 +1966,7 @@ class AgentRunner:
             output_item_no += 1
         if any(n.id == "scope-bind" for n in flat_nodes):
             prompt_parts.append(f"  {output_item_no}. scope_binding.json MUST be saved at:")
-            prompt_parts.append(f"     {output_path}/source_analysis/scope_binding.json")
+            prompt_parts.append(f"     {output_path}/scope-bind/scope_binding.json")
             if use_kmp_orchestrator:
                 prompt_parts.append("     and:")
                 prompt_parts.append(f"     {kmp_artifact_root}/nodes/preflight/scope_binding.json")
@@ -1903,9 +1975,9 @@ class AgentRunner:
             output_item_no += 1
         if needs_test_intents_output:
             prompt_parts.append(f"  {output_item_no}. Generate both test intent artifacts during the same agent execution:")
-            prompt_parts.append(f"     Chinese: {output_path}/testcase_design/test_intents.json")
-            prompt_parts.append(f"     English: {output_path}/testcase_design/test_intents_en.json")
-            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase_design'")
+            prompt_parts.append(f"     Chinese: {output_path}/testcase-gen/test_intents.json")
+            prompt_parts.append(f"     English: {output_path}/testcase-gen/test_intents_en.json")
+            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase-gen'")
             prompt_parts.append("     Both files MUST have identical IDs, grouping, ordering, source references, and technical fields.")
             prompt_parts.append("     Translate only natural-language values in the English file; do not invoke a separate translation model or defer translation to the platform.")
             prompt_parts.append("")
@@ -1917,7 +1989,6 @@ class AgentRunner:
         prompt_parts.append("-" * 40)
         prompt_parts.append("  Do NOT read or reuse any files from:")
         prompt_parts.append("    - ./test_pipeline_outputs/ (except YOUR output directory)")
-        prompt_parts.append("    - ./source_analysis/")
         prompt_parts.append("    - ./testcase_design/")
         prompt_parts.append("    - ./test_report/")
         if has_task_private_a2c:
@@ -2040,7 +2111,7 @@ class AgentRunner:
             return None
 
         source_tree = self._feature_tree_source_path()
-        task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
+        task_scope_dir = Path(output_path) / "feature-scope" if output_path else None
         artifact_root = self._kmp_artifact_root_path(target_path, output_path)
         preflight_dir = artifact_root / "nodes" / "preflight"
         kmp_scope_dir = artifact_root / "source_analysis"
@@ -2257,7 +2328,7 @@ class AgentRunner:
 
         binding = self._build_scope_binding(android_path, selection)
         binding_text = json.dumps(binding, ensure_ascii=False, indent=2)
-        task_scope_dir = Path(output_path) / "source_analysis" if output_path else None
+        task_scope_dir = Path(output_path) / "scope-bind" if output_path else None
         kmp_scope_dir = artifact_root / "source_analysis"
         preflight_dir.mkdir(parents=True, exist_ok=True)
         kmp_scope_dir.mkdir(parents=True, exist_ok=True)
@@ -2318,25 +2389,25 @@ class AgentRunner:
                 line = f"★ Your output directory: {output_path}"
             elif stripped.startswith('Your outputs go to:'):
                 line = f"Your outputs go to: {output_path}"
-            # Fix per-step paths: "Step N [...]: /source_analysis/..." → with output_path
-            elif re.match(r'^\s+Step \d+ \[[^\]]+\]: /(?:source_analysis|testcase_design|test_report)/', line):
+            # Fix per-step paths: "Step N [...]: /<node.id>/..." → with output_path
+            elif re.match(r'^\s+Step \d+ \[[^\]]+\]: /(?:feature-checklist-gen|testcase-gen|testcase_design|test_report)/', line):
                 line = re.sub(
                     r'^(\s+Step \d+ \[[^\]]+\]: )(/.*)',
                     lambda m: f"{m.group(1)}{output_path}/{m.group(2).lstrip('/')}",
                     line
                 )
             # Fix "feature_tree.json MUST be saved at:" next line
-            elif stripped.startswith('/') and ('source_analysis/' in stripped or 'testcase_design/' in stripped or 'test_report/' in stripped):
+            elif stripped.startswith('/') and any(seg in stripped for seg in ('feature-checklist-gen/', 'testcase-gen/', 'testcase_design/', 'test_report/')):
                 # This is a path line that starts with / — prepend output_path
                 line = f"     {output_path}/{stripped.lstrip('/')}"
-            # Fix "Create the directory first: New-Item ... -Path '/source_analysis'"
+            # Fix "Create the directory first: New-Item ... -Path '/<node.id>'"
             elif "New-Item -ItemType Directory -Force -Path '/" in line:
                 line = line.replace(
                     "-Path '/source_analysis'",
-                    f"-Path '{output_path}/source_analysis'"
+                    f"-Path '{output_path}/feature-checklist-gen'"
                 ).replace(
                     "-Path '/testcase_design'",
-                    f"-Path '{output_path}/testcase_design'"
+                    f"-Path '{output_path}/testcase-gen'"
                 )
             fixed_lines.append(line)
 
@@ -2475,14 +2546,23 @@ class AgentRunner:
                     except Exception:
                         pass
 
-        # Ensure task-specific output directory exists
-        if output_path:
-            os.makedirs(os.path.join(output_path, "source_analysis"), exist_ok=True)
-            os.makedirs(os.path.join(output_path, "testcase_design"), exist_ok=True)
-            os.makedirs(os.path.join(output_path, "test_report"), exist_ok=True)
-            yield f"[{ts()}] ✓ Task output dirs created at: {output_path}"
-
+        # Flatten nodes early — needed for per-node output dirs and skill detection
         agent_nodes = nodes
+        flat_nodes = []
+        for node in agent_nodes:
+            if node.is_loop and node.sub_nodes:
+                for sn in node.sub_nodes:
+                    flat_nodes.append(sn)
+            else:
+                flat_nodes.append(node)
+
+        # Ensure per-node output directories exist under output_path
+        if output_path:
+            for node in flat_nodes:
+                node_output_dir = os.path.join(output_path, node.id)
+                os.makedirs(node_output_dir, exist_ok=True)
+            yield f"[{ts()}] ✓ Per-node output dirs created at: {output_path}"
+
         has_feature_scope_node = any(node.id == "feature-scope" for node in nodes)
         if has_feature_scope_node:
             try:
@@ -2553,14 +2633,18 @@ class AgentRunner:
         # races: two nodes in the same stage call run_e2e concurrently, both
         # would call _setup_target_skills on the same target_path, causing
         # rmtree/symlink WinError 145 races.
-        skills_key = f"{target_path}::{execution_dir}"
+        # Only link the skills required by the current nodes (not all skills).
+        node_skill_names = [n.skill for n in flat_nodes if n.skill]
+        # Cache key includes skill names so different nodes in the same
+        # target/execution_dir each get their skills linked (append, not skip).
+        skills_key = f"{target_path}::{execution_dir}::{'::'.join(sorted(node_skill_names))}"
         async with self._skills_lock:
             if skills_key not in self._skills_setup_done:
                 yield f"[{ts()}] Setting up skills in target and execution directories..."
-                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path)
+                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path, node_skill_names)
                 self._skills_setup_done.add(skills_key)
-                yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode/.deveco + execution-dir .opencode/.deveco skills)"
-                yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path}"
+                yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode + execution-dir .opencode skills)"
+                yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path} and target: {target_path}"
             else:
                 yield f"[{ts()}] Skills already set up for this target — skipping (parallel-safe)"
 
@@ -2590,15 +2674,6 @@ class AgentRunner:
 
         yield ""
 
-        # Flatten nodes to get skill→node mapping
-        # Include both skill names AND node IDs for detection
-        flat_nodes = []
-        for node in agent_nodes:
-            if node.is_loop and node.sub_nodes:
-                for sn in node.sub_nodes:
-                    flat_nodes.append(sn)
-            else:
-                flat_nodes.append(node)
         # Detection keys: skill name (if available) + node ID
         skill_names = []
         for n in flat_nodes:

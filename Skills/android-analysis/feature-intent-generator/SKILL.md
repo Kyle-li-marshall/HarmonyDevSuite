@@ -38,7 +38,7 @@ tools:
 2. **domain_checklist_path** — 该域功能清单文件路径（Markdown 格式，含层级路径、子功能点、优先级、依赖）。**必须用 Read 工具读取此文件**，禁止要求编排层内联传递内容
 3. **source_dir** — 源码目录路径
 4. **output_dir** — 输出目录路径（将 JSON 写入 `<output_dir>/<domain_name>_intents.json`）
-5. **path_trace_path** — path_trace.json 文件路径（如 `<output_dir>/source_analysis/path_trace.json`）
+5. **path_trace_path** — path_trace.json 文件路径（如 `<output_dir>/path_trace.json`）
 
 ⚠️ **domain_checklist 通过文件传递**：编排层将该域的功能清单写入临时文件，通过 `domain_checklist_path` 传递文件路径。Agent 启动后第一步必须用 Read 工具读取该文件内容。禁止在 prompt 中内联嵌入 checklist 内容（大域可达数百 KB，会超出 API 限制）。
 

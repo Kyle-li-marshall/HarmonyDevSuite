@@ -22,7 +22,7 @@ import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
 const { t, te } = useI18n()
-const { fitView, setViewport } = useVueFlow()
+const { setViewport } = useVueFlow()
 
 const props = defineProps<{
   nodes: PipelineNode[]
@@ -326,20 +326,16 @@ function fitLeftCenter() {
   const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
 
   setViewport({
-    x: centeredX - 150,
+    x: centeredX,
     y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom - 20,
-    zoom: zoom * 1.4,
+    zoom,
   })
 }
 
 function scheduleFitView(delay = 50) {
   nextTick(() => {
     setTimeout(() => {
-      if (props.fullscreen) {
-        fitLeftCenter()
-      } else {
-        fitView(fitViewOptions.value)
-      }
+      fitLeftCenter()
     }, delay)
   })
 }
@@ -351,8 +347,8 @@ function refreshGraph() {
   flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 
-  // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
-  if (props.fullscreen && !hasInitialZoom) {
+  // Apply initial zoom on first render — don't override user zoom afterwards
+  if (!hasInitialZoom) {
     hasInitialZoom = true
     scheduleFitView()
   }
@@ -377,16 +373,16 @@ function onNodeClick(params: { node: Node }) {
   emit('node-click', params.node.id)
 }
 
-/* ── Fit-view options: smaller initial zoom in fullscreen ── */
+/* ── Fit-view options: consistent node size across scenarios ── */
 const fitViewOptions = computed(() =>
   props.fullscreen
-    ? { padding: 0.1, maxZoom: 3, minZoom: 0.3 }
-    : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
+    ? { padding: 0.12, maxZoom: 1.2, minZoom: 0.35 }
+    : { padding: 0.15, maxZoom: 0.85, minZoom: 0.45 }
 )
 
 onMounted(() => {
   resizeObserver = new ResizeObserver(() => {
-    if (props.fullscreen) scheduleFitView(80)
+    scheduleFitView(80)
   })
   if (shellRef.value) resizeObserver.observe(shellRef.value)
 })
@@ -410,8 +406,6 @@ onUnmounted(() => {
       :pan-on-drag="true"
       :zoom-on-scroll="true"
       :zoom-on-double-click="false"
-      :fit-view="true"
-      :fit-view-options="fitViewOptions"
       @node-click="onNodeClick"
     >
       <Background :gap="12" :size="1" pattern-color="#e0e0e0" />

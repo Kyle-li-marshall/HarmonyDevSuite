@@ -119,7 +119,7 @@ tools:
 - 每个条目包含：name, depth, feature_path, source_file, raw_identifier, source_section
 - **注意**：feature_path 只指向原始域路径，不生成跨引用路径（跨引用由组装阶段处理）
 - 写入 `<output_dir>/<domain_name>_fragment.json`（如 `PPT创作_fragment.json`）
-- **路径说明**：fragment 文件写在 `<output_dir>` 根目录下，与 `domain_skeletons/` 子目录**平级**（调用方通常传入 `source_analysis/` 作为 `<output_dir>`，即实际落盘位置为 `source_analysis/<domain_name>_fragment.json`）。禁止写入 `domain_skeletons/` 子目录内。
+- **路径说明**：fragment 文件写在 `<output_dir>` 根目录下，与 `domain_skeletons/` 子目录**平级**。禁止写入 `domain_skeletons/` 子目录内。
 - **这是域片段文件，不是完整的 functional_registry.json**。编排层会合并所有域片段。
 
 ### Step 5: 格式自检（写入后必须检查）

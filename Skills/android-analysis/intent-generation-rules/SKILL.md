@@ -182,7 +182,7 @@ Q1: 该意图需要前置条件吗？
 
 ### JSON 格式（替换 txt）
 
-输出文件：`<输出目录>/source_analysis/test_intents.json`
+输出文件：`<输出目录>/test_intents.json`
 
 ```json
 {
@@ -285,7 +285,7 @@ path_trace 是数组，记录从 L1 域到当前叶节点的完整路径，每�
 ]
 ```
 
-- 从 `<output_dir>/source_analysis/path_trace.json` 读取，按 `feature_path` 匹配（注意 path_trace.json 的 key 用 ` > ` 分隔，intent 的 feature_path 也用 ` > ` 分隔）
+- 从 `<output_dir>/path_trace.json` 读取，按 `feature_path` 匹配（注意 path_trace.json 的 key 用 ` > ` 分隔，intent 的 feature_path 也用 ` > ` 分隔）
 - **不去重**：同一文件可在多个层级的 source_files 中出现
 - blocked_intents 的 path_trace 可为空数组 `[]`
 

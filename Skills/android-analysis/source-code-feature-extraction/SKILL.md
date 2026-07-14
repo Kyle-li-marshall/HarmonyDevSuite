@@ -14,16 +14,16 @@ description: 从Android App源代码中提取L5-L6细粒度功能点的通用方
 
 ## 输出路径约束（⚠️ 执行前必须确认）
 
-**硬性规则**：源码目录和输出目录必须严格分离，输出必须存放在 `test_pipeline_outputs/source_analysis/` 目录中。
+**硬性规则**：源码目录和输出目录必须严格分离，输出必须存放在 `<输出目录>/` 目录中。
 
 | 输出文件 | 路径 |
 |----------|------|
-| 功能注册表 | `<cwd>/test_pipeline_outputs/source_analysis/functional_registry.json` |
+| 功能注册表 | `<输出目录>/functional_registry.json` |
 
 **⚠️ 执行前必做**：
 1. **先确定 `<output_dir>` 路径**，再开始任何操作。不要在推导过程中随意选择输出路径。
 2. **源码目录 ≠ 输出目录**。源码目录是只读的（只读取源码文件），输出目录是写入的（所有产出文件写入此处）。禁止在源码目录内创建任何文件或子目录。
-3. 独立调用时，`<output_dir>` = `<cwd>/test_pipeline_outputs/source_analysis/`。被编排层调用时，使用编排层传入的 `<输出目录>/source_analysis/` 路径。
+3. 独立调用时，`<output_dir>` 由调用方指定，产物写入 `<输出目录>/`。被编排层调用时，使用编排层传入的 `<输出目录>/` 路径。
 
 ## 输入
 

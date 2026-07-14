@@ -17,6 +17,7 @@ export const createTask = (data: {
   coding_agent_type?: CodingAgentType
   custom_prompt?: string
   selected_nodes?: string[]
+  project_id?: string
 }) => api.post<TaskExecution>('/tasks', data)
 export const createCustomTask = (data: {
   android_project_path: string
