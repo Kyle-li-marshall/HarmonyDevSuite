@@ -3,8 +3,10 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getEnvironmentConfig } from '../api'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices } from '../api'
+import type { DeviceInfo } from '../api'
 import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
@@ -42,6 +44,13 @@ const featureTreeNodes = ref<FeatureTreeNode[]>([])
 const featureNodeMap = ref<Map<string, FeatureTreeNode>>(new Map())
 const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
+const featureTreeFileInput = ref<HTMLInputElement | null>(null)
+const batchTestCaseFileInput = ref<HTMLInputElement | null>(null)
+const deviceList = ref<DeviceInfo[]>([])
+const deviceLoading = ref(false)
+const generatingFeatureTree = ref(false)
+const generatedTaskId = ref<string | null>(null)
+let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
 let featureTreeLoadSeq = 0
 
@@ -94,6 +103,10 @@ const form = ref({
   android_source_project_path: '',
   target_project_path: '',
   assets_output_path: '',
+  report_output_path: '',
+  single_test_case: '',
+  batch_test_cases: '',
+  device_sn: '',
   max_rounds_review: 2,
   max_rounds_test: 2,
   skip_test: false,
@@ -113,6 +126,7 @@ const benchmarkCases = [
 
 const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
 const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
+const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
 
 // Project list from project management
 interface ProjectOption {
@@ -386,6 +400,56 @@ watch(() => form.value.android_project_path, (newPath) => {
   scheduleFeatureTreeLoad(true)
 })
 
+function triggerFeatureTreeImport() {
+  featureTreeFileInput.value?.click()
+}
+
+async function onBatchTestCaseFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const text = await file.text()
+    const ext = file.name.toLowerCase().split('.').pop()
+    if (ext === 'json') {
+      // Parse JSON: could be array of strings, or array of objects with description field
+      const data = JSON.parse(text)
+      const items = Array.isArray(data) ? data : [data]
+      const lines = items.map((item: any) => {
+        if (typeof item === 'string') return item
+        if (item.description) return item.description
+        if (item.name) return item.name
+        return JSON.stringify(item)
+      })
+      form.value.batch_test_cases = lines.join('\n')
+    } else {
+      // txt / csv: use raw text
+      form.value.batch_test_cases = text
+    }
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(e?.message || t('scenarios.importFailed'))
+  }
+}
+
+async function onFeatureTreeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const text = await file.text()
+    const data = JSON.parse(text)
+    applyFeatureTreeData(data, `imported:${file.name}`, null)
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    featureTreeError.value = e?.message || t('scenarios.importFailed')
+    ElMessage.error(featureTreeError.value)
+  }
+}
+
+
 function formatModifiedTime(ts: string | null): string {
   if (!ts) return ''
   try {
@@ -462,7 +526,20 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
+    ? `report_output_path: ${form.value.report_output_path}\n`
+    : ''
+  const devicePrompt = isTestExecutionScenario.value && form.value.device_sn
+    ? `device_sn: ${form.value.device_sn}\n`
+    : ''
+  const testCasePrompt = isTestExecutionScenario.value
+    ? [
+        form.value.single_test_case ? `single_test_case: ${form.value.single_test_case}` : '',
+        form.value.batch_test_cases ? `batch_test_cases:\n${form.value.batch_test_cases}` : '',
+      ].filter(Boolean).join('\n')
+    : ''
+  const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -530,6 +607,7 @@ onMounted(async () => {
         if (s) { selectScenario(s); break }
       }
     }
+    loadDevices()
   } catch (e) { console.error(e) }
   finally { loading.value = false }
 })
@@ -544,7 +622,6 @@ const disabledScenarioIds = new Set([
   'incremental-feature-arkts',
   'd2c-figma-to-composeui',
   'd2c-figma-to-arkui',
-  'e2e-test-execution',
   'android-to-kmp-e2e',
   'dfx-crash',
   'dfx-freeze',
@@ -578,6 +655,21 @@ function selectScenario(s: any) {
 function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
 function onStatusUpdated(statuses: AgentStatus[]) { agentStatuses.value = statuses }
 
+async function loadDevices() {
+  deviceLoading.value = true
+  try {
+    const res = await getDevices()
+    deviceList.value = res.data.devices || []
+  } catch { deviceList.value = [] }
+  finally { deviceLoading.value = false }
+}
+
+async function onDeviceDropdownVisible(visible: boolean) {
+  if (visible) {
+    await loadDevices()
+  }
+}
+
 async function submitTask() {
   if (!selectedScenario.value) return
   if (isBenchmarkScenario.value) {
@@ -586,7 +678,7 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (!form.value.android_project_path || !form.value.target_project_path) {
+  if (!isTestExecutionScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (selectedNodeIds.value.size === 0) {
@@ -604,6 +696,10 @@ async function submitTask() {
       android_project_path: form.value.android_project_path,
       target_project_path: form.value.target_project_path,
       assets_output_path: form.value.assets_output_path || undefined,
+      report_output_path: form.value.report_output_path || undefined,
+      single_test_case: form.value.single_test_case || undefined,
+      batch_test_cases: form.value.batch_test_cases || undefined,
+      device_sn: form.value.device_sn || undefined,
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
@@ -774,7 +870,7 @@ async function submitTask() {
           </div>
         </template>
         <template v-else>
-          <el-form-item :label="t('scenarios.androidPath')" required>
+          <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
             <el-select
               v-if="useProjectDropdown"
               v-model="form.android_project_path"
@@ -799,7 +895,7 @@ async function submitTask() {
           <el-form-item v-if="isUiVisualAlignScenario" :label="t('scenarios.androidSourcePath')">
             <el-input v-model="form.android_source_project_path" :placeholder="t('scenarios.androidSourcePlaceholder')" />
           </el-form-item>
-          <el-form-item :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
+          <el-form-item v-if="!isTestExecutionScenario" :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
             <el-select
               v-if="useProjectDropdown"
               v-model="form.target_project_path"
@@ -821,8 +917,59 @@ async function submitTask() {
               :placeholder="isUiVisualAlignScenario ? t('scenarios.kmpProjectPlaceholder') : t('scenarios.targetPathPlaceholder')"
             />
           </el-form-item>
-          <el-form-item :label="t('scenarios.outputPath')">
+          <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.outputPath')">
             <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
+            <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
+            <el-input
+              v-model="form.single_test_case"
+              type="textarea"
+              :rows="2"
+              :placeholder="t('scenarios.singleTestCasePlaceholder')"
+            />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.batchTestCases')">
+            <div class="w-full flex gap-2 items-center">
+              <el-input
+                v-model="form.batch_test_cases"
+                type="textarea"
+                :rows="4"
+                :placeholder="t('scenarios.batchTestCasesPlaceholder')"
+                readonly
+                class="flex-1"
+              />
+              <el-button size="small" @click="batchTestCaseFileInput?.click()">{{ t('scenarios.importTestCases') }}</el-button>
+              <input
+                ref="batchTestCaseFileInput"
+                type="file"
+                accept=".txt,.json,.csv"
+                class="hidden"
+                @change="onBatchTestCaseFileChange"
+              />
+            </div>
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.deviceSelect')">
+            <div class="flex gap-2 w-full">
+              <el-select
+                v-model="form.device_sn"
+                :placeholder="t('scenarios.deviceSelectPlaceholder')"
+                filterable
+                :loading="deviceLoading"
+                class="flex-1"
+                @visible-change="onDeviceDropdownVisible"
+              >
+                <el-option
+                  v-for="d in deviceList"
+                  :key="d.device_sn"
+                  :label="`${d.model || d.device_sn} (${d.device_sn})`"
+                  :value="d.device_sn"
+                />
+              </el-select>
+              <el-button :icon="Refresh" :loading="deviceLoading" @click="loadDevices" />
+            </div>
           </el-form-item>
         </template>
         <el-form-item :label="t('scenarios.agentType')">

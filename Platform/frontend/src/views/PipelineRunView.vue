@@ -141,7 +141,7 @@ const showReportDialog = ref(false)
 const flowCollapsed = ref(false)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
-const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution') || false)
+const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution' || node.id === 'case-exec') || false)
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const executionFlowHeight = computed(() => {

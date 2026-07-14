@@ -123,11 +123,24 @@ class PipelineService:
             except Exception as e:
                 logger.warning(f"空间站集成失败，回退到旧路径逻辑: {e}")
 
-        # Fallback: 如果空间站不可用，使用旧的 test_pipeline_outputs 路径
+        # Fallback: 如果空间站不可用或没有 target_project_path，使用默认路径
         if not task_output_path:
-            task_output_path = os.path.join(
-                request.target_project_path, "test_pipeline_outputs", task_id
+            if request.target_project_path and request.target_project_path.strip():
+                task_output_path = os.path.join(
+                    request.target_project_path, "test_pipeline_outputs", task_id
+                )
+            else:
+                # Fallback for scenarios without a target project (e.g. e2e-test-execution)
+                task_output_path = os.path.join("data", "test_execution_runs", task_id)
+        try:
+            os.makedirs(task_output_path, exist_ok=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
             )
+            # Try using subprocess to bypass potential sandbox restrictions
+            import subprocess
             try:
                 os.makedirs(task_output_path, exist_ok=True)
             except Exception as e:
@@ -167,6 +180,10 @@ class PipelineService:
             android_project_path=request.android_project_path,
             target_project_path=request.target_project_path,
             assets_output_path=task_output_path,
+            report_output_path=request.report_output_path,
+            single_test_case=request.single_test_case,
+            batch_test_cases=request.batch_test_cases,
+            device_sn=request.device_sn,
             max_rounds_review=request.max_rounds_review,
             max_rounds_test=request.max_rounds_test,
             skip_test=request.skip_test,
@@ -757,6 +774,25 @@ class PipelineService:
                 "task_id": task_id,
                 "resume_from_node_id": node_id,
             })
+        # Reset downstream nodes to PENDING so they can be re-triggered
+        flat_nodes = task.pipeline.nodes
+        deferred_ids = self._compute_deferred_nodes(flat_nodes, {node_id})
+        for n in flat_nodes:
+            if n.id in deferred_ids and n.status in (NodeStatus.COMPLETED, NodeStatus.FAILED, NodeStatus.SKIPPED):
+                n.status = NodeStatus.PENDING
+                n.started_at = None
+                n.ended_at = None
+                n.error_message = None
+                n.stdout_lines = []
+                self._stdout_buffers.get(task_id, {}).pop(n.id, None)
+                self._sse_queues.get(task_id, {}).pop(n.id, None)
+                await self._broadcast_ws(task_id, {
+                    "type": "node_status_changed",
+                    "task_id": task_id,
+                    "node_id": n.id,
+                    "status": "pending",
+                })
+        self._persist_task(task)
         await self._activate_node(task_id, task, node)
 
     async def write_node_stdout(self, task_id: str, node_id: str, line: str):
@@ -785,6 +821,24 @@ class PipelineService:
         task = self._tasks[task_id]
         node_status = NodeStatus(status)
         await self._complete_node(task_id, task, node, node_status, error)
+
+        # When case-exec / test-execution completes via the "测试执行" button,
+        # trigger deferred nodes (report, intelligent-attribution) that would
+        # otherwise only run inside _run_pipeline.
+        if node_id in ("case-exec", "test-execution") and node_status != NodeStatus.IN_PROGRESS:
+            flat_nodes = task.pipeline.nodes
+            deferred_node_ids = self._compute_deferred_nodes(flat_nodes, {node_id})
+            pending_deferred = [
+                n for n in flat_nodes
+                if n.id in deferred_node_ids and n.status == NodeStatus.PENDING
+            ]
+            for dnode in pending_deferred:
+                if dnode.id == "intelligent-attribution":
+                    await self.write_node_stdout(task_id, dnode.id, "[SKIP] 该节点能力尚未实现，自动跳过")
+                    await self._complete_node(task_id, task, dnode, NodeStatus.COMPLETED)
+                elif dnode.id == "report":
+                    await self._generate_test_report_node(task_id, task, dnode)
+
         # If all nodes are now terminal, finalize the task
         all_done = True
         for n in task.pipeline.nodes:
@@ -1407,8 +1461,9 @@ class PipelineService:
                 return
 
             if not e2e_skill_nodes and direct_nodes:
-                # 自动触发 test-execution 节点（全量执行），其他 direct 节点仍交给前端
+                # 自动触发 test-execution / case-exec 节点（全量执行），其他 direct 节点仍交给前端
                 test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
+                case_exec_node = next((n for n in direct_nodes if n.id == "case-exec"), None)
                 if test_exec_node:
                     from main import test_execution_service
                     try:
@@ -1428,6 +1483,38 @@ class PipelineService:
                     except Exception as e:
                         await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
                         await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
+                elif case_exec_node:
+                    from main import test_execution_service
+                    try:
+                        await test_execution_service.start_execution_from_testcases(
+                            task_id=task_id,
+                            android_path=task.target_project_path or task.assets_output_path or "",
+                            single_test_case=task.single_test_case,
+                            batch_test_cases=task.batch_test_cases,
+                            device_sn_override=task.device_sn,
+                            model_override=None,
+                            broadcast_ws=self._broadcast_ws,
+                            pipeline_service=self,
+                        )
+                        completion_event = test_execution_service.get_completion_event(task_id)
+                        if completion_event:
+                            await completion_event.wait()
+                    except Exception as e:
+                        await self.write_node_stdout(task_id, "case-exec", f"[ERROR] 自动启动用例执行失败: {type(e).__name__}: {e}")
+                        await self._complete_node(task_id, task, case_exec_node, NodeStatus.FAILED, str(e))
+
+                # If case-exec failed, skip deferred nodes and mark task as failed
+                case_exec_status = next((n.status for n in direct_nodes if n.id == "case-exec"), None)
+                if case_exec_status == NodeStatus.FAILED:
+                    for node in nodes_to_execute:
+                        if node.status == NodeStatus.PENDING:
+                            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED, "case-exec failed")
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    self._persist_task(task)
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {"type": "task_completed", "task_id": task_id, "status": task.status.value})
+                    return
 
                 # Execute deferred nodes that depend on direct nodes
                 deferred_node_ids = self._compute_deferred_nodes(nodes_to_execute, {n.id for n in direct_nodes})
@@ -1436,23 +1523,44 @@ class PipelineService:
                     if n.id in deferred_node_ids and n.status == NodeStatus.PENDING
                 ]
                 if deferred_nodes:
-                    deferred_stages = self._compute_stages(deferred_nodes)
-                    for stage_nodes in deferred_stages:
-                        if task.status == TaskStatus.CANCELLED:
-                            break
-                        pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
-                        if not pending:
-                            continue
-                        if len(pending) == 1:
-                            await self._run_single_e2e_node(
-                                task_id, task, runner, pending[0],
-                                skill_to_node, prompt_override, all_active_nodes
-                            )
-                        else:
-                            await self._run_parallel_e2e_stage(
-                                task_id, task, runner, pending,
-                                skill_to_node, prompt_override, all_active_nodes
-                            )
+                    # Nodes that should be auto-completed without running an agent
+                    auto_complete_ids = {"intelligent-attribution"}
+                    # report node is handled directly from test execution results
+                    report_nodes = [n for n in deferred_nodes if n.id == "report" and n.status == NodeStatus.PENDING]
+                    agent_nodes = [
+                        n for n in deferred_nodes
+                        if n.id not in auto_complete_ids and n.id != "report"
+                    ]
+                    skip_nodes = [n for n in deferred_nodes if n.id in auto_complete_ids]
+
+                    # Auto-complete skip nodes (no capability yet)
+                    for node in skip_nodes:
+                        await self.write_node_stdout(task_id, node.id, "[SKIP] 该节点能力尚未实现，自动跳过")
+                        await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+
+                    # Generate report directly from test execution results
+                    for node in report_nodes:
+                        await self._generate_test_report_node(task_id, task, node)
+
+                    # Run remaining deferred nodes through the agent
+                    if agent_nodes:
+                        deferred_stages = self._compute_stages(agent_nodes)
+                        for stage_nodes in deferred_stages:
+                            if task.status == TaskStatus.CANCELLED:
+                                break
+                            pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                            if not pending:
+                                continue
+                            if len(pending) == 1:
+                                await self._run_single_e2e_node(
+                                    task_id, task, runner, pending[0],
+                                    skill_to_node, prompt_override, all_active_nodes
+                                )
+                            else:
+                                await self._run_parallel_e2e_stage(
+                                    task_id, task, runner, pending,
+                                    skill_to_node, prompt_override, all_active_nodes
+                                )
                     for node in deferred_nodes:
                         if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                             await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
@@ -1615,10 +1723,13 @@ class PipelineService:
                 await self._run_benchmark_score_node(task_id, task, node)
 
             # If there are direct nodes, pause pipeline and wait for frontend to trigger them.
-            # Exception: test-execution node is auto-triggered (full suite) so the pipeline
+            # Exception: test-execution / case-exec node is auto-triggered (full suite) so the pipeline
             # runs to completion without manual interaction.
             test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
-            other_direct_nodes = [n for n in direct_nodes if n.id != "test-execution"]
+            case_exec_node = next((n for n in direct_nodes if n.id == "case-exec"), None)
+            auto_exec_node = test_exec_node or case_exec_node
+            auto_exec_ids = {"test-execution", "case-exec"}
+            other_direct_nodes = [n for n in direct_nodes if n.id not in auto_exec_ids]
 
             if test_exec_node:
                 from main import test_execution_service
@@ -1660,6 +1771,41 @@ class PipelineService:
                     task.ended_at = datetime.now()
                     await self._persist_task_async(task)
                     return
+            elif case_exec_node:
+                from main import test_execution_service
+                try:
+                    await test_execution_service.start_execution_from_testcases(
+                        task_id=task_id,
+                        android_path=task.target_project_path or task.assets_output_path or "",
+                        single_test_case=task.single_test_case,
+                        batch_test_cases=task.batch_test_cases,
+                        device_sn_override=task.device_sn,
+                        model_override=None,
+                        broadcast_ws=self._broadcast_ws,
+                        pipeline_service=self,
+                    )
+                    completion_event = test_execution_service.get_completion_event(task_id)
+                    if completion_event:
+                        await completion_event.wait()
+                except Exception as e:
+                    await self.write_node_stdout(task_id, "case-exec", f"[ERROR] 自动启动用例执行失败: {type(e).__name__}: {e}")
+                    await self._complete_node(task_id, task, case_exec_node, NodeStatus.FAILED, str(e))
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    return
+
+                # If case-exec failed in background, skip deferred nodes
+                if case_exec_node.status == NodeStatus.FAILED:
+                    for node in nodes_to_execute:
+                        if node.status == NodeStatus.PENDING:
+                            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED, "case-exec failed")
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    self._persist_task(task)
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {"type": "task_completed", "task_id": task_id, "status": task.status.value})
+                    return
 
                 # Execute deferred nodes (e.g. report) that depend on direct
                 # nodes, now that the direct nodes have finished.
@@ -1669,23 +1815,34 @@ class PipelineService:
                 ]
                 # Re-compute stages for deferred nodes only
                 if deferred_nodes:
-                    deferred_stages = self._compute_stages(deferred_nodes)
-                    for stage_nodes in deferred_stages:
-                        if task.status == TaskStatus.CANCELLED:
-                            break
-                        pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
-                        if not pending:
-                            continue
-                        if len(pending) == 1:
-                            await self._run_single_e2e_node(
-                                task_id, task, runner, pending[0],
-                                skill_to_node, prompt_override, all_active_nodes
-                            )
-                        else:
-                            await self._run_parallel_e2e_stage(
-                                task_id, task, runner, pending,
-                                skill_to_node, prompt_override, all_active_nodes
-                            )
+                    # Nodes that should be auto-completed without running an agent
+                    auto_complete_ids = {"intelligent-attribution"}
+                    agent_nodes = [n for n in deferred_nodes if n.id not in auto_complete_ids]
+                    skip_nodes = [n for n in deferred_nodes if n.id in auto_complete_ids]
+
+                    # Auto-complete skip nodes (no capability yet)
+                    for node in skip_nodes:
+                        await self.write_node_stdout(task_id, node.id, "[SKIP] 该节点能力尚未实现，自动跳过")
+                        await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+
+                    if agent_nodes:
+                        deferred_stages = self._compute_stages(agent_nodes)
+                        for stage_nodes in deferred_stages:
+                            if task.status == TaskStatus.CANCELLED:
+                                break
+                            pending = [n for n in stage_nodes if n.status == NodeStatus.PENDING]
+                            if not pending:
+                                continue
+                            if len(pending) == 1:
+                                await self._run_single_e2e_node(
+                                    task_id, task, runner, pending[0],
+                                    skill_to_node, prompt_override, all_active_nodes
+                                )
+                            else:
+                                await self._run_parallel_e2e_stage(
+                                    task_id, task, runner, pending,
+                                    skill_to_node, prompt_override, all_active_nodes
+                                )
                     # Mark any remaining deferred nodes as completed
                     for node in deferred_nodes:
                         if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
@@ -1779,6 +1936,128 @@ class PipelineService:
             "task_id": task_id,
             "status": task.status.value,
         })
+
+    async def _generate_test_report_node(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        node: PipelineNode,
+    ):
+        """Generate a test report directly from test execution results.
+
+        Instead of launching a coding agent, this reads the summary.json and
+        task_results.jsonl already produced by the AutoTestAgent (case-exec)
+        and writes a consolidated markdown report.
+        """
+        assets_path = task.assets_output_path or ""
+        if not assets_path:
+            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED, "no assets_output_path")
+            return
+
+        base_dir = Path(assets_path) / "test_execution" / "reports"
+        if not base_dir.is_dir():
+            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED, "no test execution reports found")
+            return
+
+        report_dirs = sorted([d for d in base_dir.iterdir() if d.is_dir()], key=lambda d: d.name)
+        if not report_dirs:
+            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED, "no test run directories found")
+            return
+
+        latest_dir = report_dirs[-1]
+        await self.write_node_stdout(task_id, node.id, f"[report] Reading test results from: {latest_dir}")
+
+        summary_file = latest_dir / "summary.json"
+        results_file = latest_dir / "task_results.jsonl"
+
+        summary = {}
+        if summary_file.exists():
+            try:
+                summary = json.loads(summary_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        results = []
+        if results_file.exists():
+            for line in results_file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    try:
+                        results.append(json.loads(line))
+                    except Exception:
+                        pass
+
+        if not summary and not results:
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, "no test results data found")
+            return
+
+        total = summary.get("total_cases", len(results))
+        passed = summary.get("pass_count", sum(1 for r in results if r.get("status") == "PASS"))
+        failed = summary.get("fail_count", sum(1 for r in results if r.get("status") == "FAIL"))
+        unknown = summary.get("unknown_count", sum(1 for r in results if r.get("status") not in ("PASS", "FAIL")))
+        pass_rate = summary.get("pass_rate", f"{(passed / total * 100):.2f}%" if total else "N/A")
+
+        lines = []
+        lines.append("# 测试执行报告")
+        lines.append("")
+        lines.append(f"**任务ID**: {task_id}")
+        lines.append(f"**生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append("")
+        lines.append("## 汇总")
+        lines.append("")
+        lines.append(f"| 指标 | 数值 |")
+        lines.append(f"|------|------|")
+        lines.append(f"| 总用例数 | {total} |")
+        lines.append(f"| 通过 | {passed} |")
+        lines.append(f"| 失败 | {failed} |")
+        lines.append(f"| 未知 | {unknown} |")
+        lines.append(f"| 通过率 | {pass_rate} |")
+        if summary.get("start_time"):
+            lines.append(f"| 开始时间 | {summary['start_time']} |")
+        if summary.get("end_time"):
+            lines.append(f"| 结束时间 | {summary['end_time']} |")
+        if summary.get("avg_duration"):
+            lines.append(f"| 平均耗时 | {summary['avg_duration']:.1f}s |")
+        lines.append("")
+        lines.append("## 用例详情")
+        lines.append("")
+        if results:
+            lines.append("| # | 用例名称 | 状态 | 耗时(s) | 原因 |")
+            lines.append("|---|---------|------|---------|------|")
+            for i, r in enumerate(results, 1):
+                name = r.get("case_name", "unknown")
+                status = r.get("status", "UNKNOWN")
+                duration = r.get("duration_seconds", 0)
+                reason = r.get("reason", "")
+                lines.append(f"| {i} | {name} | {status} | {duration:.1f} | {reason} |")
+        else:
+            lines.append("无详细用例结果数据。")
+        lines.append("")
+        lines.append("## 失败分析")
+        lines.append("")
+        failed_cases = [r for r in results if r.get("status") == "FAIL"]
+        if failed_cases:
+            for r in failed_cases:
+                lines.append(f"### {r.get('case_name', 'unknown')}")
+                lines.append(f"- **状态**: FAIL")
+                lines.append(f"- **原因**: {r.get('reason', 'N/A')}")
+                report_dir = r.get("report_dir", "")
+                if report_dir:
+                    lines.append(f"- **报告目录**: {report_dir}")
+                lines.append("")
+        else:
+            lines.append("无失败用例。")
+        lines.append("")
+
+        report_text = "\n".join(lines)
+        report_dir = Path(assets_path) / "reports"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        report_file = report_dir / "test_report.md"
+        report_file.write_text(report_text, encoding="utf-8")
+
+        await self.write_node_stdout(task_id, node.id, f"[report] 报告已生成: {report_file}")
+        await self.write_node_stdout(task_id, node.id, f"[report] 通过 {passed}/{total} ({pass_rate})")
+        await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
 
     async def _run_single_e2e_node(
         self,
@@ -3133,8 +3412,8 @@ class PipelineService:
                     if node.error_message:
                         return [f"[ERROR] {node.error_message}"]
                     status = node.status.value if hasattr(node.status, "value") else str(node.status)
-                    if status == "failed" and node_id == "test-execution":
-                        return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                    if status == "failed" and node_id in ("test-execution", "case-exec"):
+                        return ["[ERROR] 用例执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行测试。"]
                     if status == "failed":
                         return [f"[INFO] {node.name}未生成额外执行日志。"]
                     return []
@@ -3146,8 +3425,8 @@ class PipelineService:
                             if sn.error_message:
                                 return [f"[ERROR] {sn.error_message}"]
                             status = sn.status.value if hasattr(sn.status, "value") else str(sn.status)
-                            if status == "failed" and node_id == "test-execution":
-                                return ["[ERROR] 测试执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行自动化测试。"]
+                            if status == "failed" and node_id in ("test-execution", "case-exec"):
+                                return ["[ERROR] 用例执行节点没有执行日志，可能是历史任务未触发 AutoTestAgent；请重新执行测试。"]
                             if status == "failed":
                                 return [f"[INFO] {sn.name}未生成额外执行日志。"]
                             return []

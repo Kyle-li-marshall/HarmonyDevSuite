@@ -137,6 +137,10 @@ class TaskRequest(BaseModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
+    report_output_path: Optional[str] = None
+    single_test_case: Optional[str] = None
+    batch_test_cases: Optional[str] = None
+    device_sn: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
@@ -164,6 +168,10 @@ class TaskExecution(BaseModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
+    report_output_path: Optional[str] = None
+    single_test_case: Optional[str] = None
+    batch_test_cases: Optional[str] = None
+    device_sn: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False

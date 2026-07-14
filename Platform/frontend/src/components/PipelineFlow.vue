@@ -219,7 +219,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
 /* ── Manual layout: main row + test-design below ── */
 
-// Nodes on the main horizontal row (in order)
+// Nodes on the main horizontal row (in order) — for KMP incremental migration
 const mainRowOrder = [
   'scope-bind',
   'diff-analyze',
@@ -229,19 +229,42 @@ const mainRowOrder = [
   'report',
 ]
 
+// Test execution scenario node order
+const testExecOrder = ['case-exec', 'intelligent-attribution', 'report']
+
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220   // horizontal gap between nodes
   const mainY = 0    // main row Y
   const branchY = -180 // test-design row Y (above)
 
+  // Check if this is a test-execution scenario
+  const isTestExec = nodes.some(n => n.id === 'case-exec')
+  const orderList = isTestExec ? testExecOrder : mainRowOrder
+
+  // Check if all nodes are on a single row (no branch nodes)
+  const allOnMainRow = nodes.every(n => orderList.includes(n.id))
+  if (allOnMainRow) {
+    // Center the graph around x=0 with tighter spacing
+    const tightGap = 170
+    const count = nodes.length
+    const totalWidth = (count - 1) * tightGap
+    return nodes.map(node => {
+      const mainIdx = orderList.indexOf(node.id)
+      const idx = mainIdx !== -1 ? mainIdx : nodes.indexOf(node)
+      return { ...node, position: { x: idx * tightGap - totalWidth / 2, y: mainY } }
+    })
+  }
+
   return nodes.map(node => {
-    const mainIdx = mainRowOrder.indexOf(node.id)
+    const mainIdx = orderList.indexOf(node.id)
     if (mainIdx !== -1) {
       // Main row: place left to right
       return { ...node, position: { x: mainIdx * gapX, y: mainY } }
     }
     // Branch nodes (test-design etc.): place below incremental-migrate
-    return { ...node, position: { x: 2 * gapX, y: branchY } }
+    // Use node index as fallback to avoid overlap
+    const fallbackIdx = nodes.indexOf(node)
+    return { ...node, position: { x: 2 * gapX, y: branchY + fallbackIdx * 100 } }
   })
 }
 
@@ -323,12 +346,15 @@ function fitLeftCenter() {
   const minZoom = options.minZoom ?? 0.2
   const maxZoom = options.maxZoom ?? 1.5
   const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
+
+  // Check if single-row layout (graph is wide but short)
+  const isSingleRow = (maxY - minY) < NODE_HEIGHT * 1.5
   const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
 
   setViewport({
-    x: centeredX,
+    x: isSingleRow ? centeredX : centeredX - 150,
     y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom - 20,
-    zoom,
+    zoom: isSingleRow ? zoom * 1.0 : zoom * 1.4,
   })
 }
 

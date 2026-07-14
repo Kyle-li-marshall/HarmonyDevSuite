@@ -119,6 +119,10 @@ export interface TaskExecution {
   android_project_path: string
   target_project_path: string
   assets_output_path: string | null
+  report_output_path: string | null
+  single_test_case: string | null
+  batch_test_cases: string | null
+  device_sn: string | null
   coding_agent_type: CodingAgentType
   created_at: string
   started_at: string | null

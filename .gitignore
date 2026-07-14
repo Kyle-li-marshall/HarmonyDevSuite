@@ -23,6 +23,9 @@ Platform/backend/.opencode/
 
 # Task runtime data
 Platform/backend/data/
+Platform/backend/test_pipeline_outputs/
+Platform/backend/.deveco/
+Platform/backend/projects.db
 
 # Build artifacts
 *.tsbuildinfo

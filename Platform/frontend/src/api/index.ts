@@ -11,6 +11,10 @@ export const createTask = (data: {
   android_project_path: string
   target_project_path: string
   assets_output_path?: string
+  report_output_path?: string
+  single_test_case?: string
+  batch_test_cases?: string
+  device_sn?: string
   max_rounds_review?: number
   max_rounds_test?: number
   skip_test?: boolean

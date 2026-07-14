@@ -1,19 +1,19 @@
 tools:
-  hdc_path: D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe
-  deveco_path: D:\Program Files\Huawei\DevEco Studio
+  hdc_path: E:\Applications\DevEco-Studio.app\Contents\sdk\default\openharmony\toolchains\hdc
+  deveco_path: E:\Applications\DevEco-Studio.app
 autotest:
   hypium_mcp_startup_timeout_seconds: 60
 feature_tree:
   source_path: ''
 kmp_benchmark:
-  suite_path: D:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
-  workspace_root: D:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
+  suite_path: E:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
+  workspace_root: E:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
 ui_visual_alignment:
   multimodal_model:
     enabled: true
     name: qwen3.7-plus
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key: sk-b84841df768b4cb4af3aab43efeedf42
+    api_key: sk-ccd45466f1d7458fb459f0ad5a2e1283
     provider: openai
     temperature: 0.1
     max_tokens: 4096

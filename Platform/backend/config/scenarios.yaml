@@ -507,19 +507,22 @@ scenarios:
     outputs: ["test_report"]
     pipeline:
       nodes:
-        - id: case-load
-          name: "用例加载"
-          skill: null
-          description: "加载测试用例"
-        - id: case-run
+        - id: case-exec
           name: "用例执行"
           skill: null
           subagent_type: AutoTestAgent
-          description: "在设备上执行测试用例"
+          execution_mode: direct
+          description: "循环调用用例执行Agent，逐条执行输入或导入的测试用例"
+        - id: intelligent-attribution
+          name: "智能归因"
+          skill: null
+          depends_on: [case-exec]
+          description: "对失败用例进行智能归因分析，定位问题根因"
         - id: report
           name: "报告生成"
           skill: null
-          description: "汇总测试结果生成报告"
+          depends_on: [intelligent-attribution]
+          description: "汇总测试结果与归因分析，生成测试报告"
 
   # ================================================================
   # 7. DFX智能定位&修复

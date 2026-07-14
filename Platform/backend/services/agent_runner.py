@@ -1489,6 +1489,57 @@ class AgentRunner:
         legacy_kmp_artifact_root = str(self._legacy_kmp_artifact_root_path(target_path))
         has_task_private_a2c = bool(output_path)
 
+        # ── Test execution scenario: build a simplified prompt ──
+        is_test_execution = all(
+            n.id in {"case-exec", "intelligent-attribution", "report"}
+            for n in flat_nodes
+        ) and not skill_names
+        if is_test_execution:
+            prompt_parts = []
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("TEST EXECUTION TASK")
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("")
+            if output_path:
+                prompt_parts.append(f"Output directory: {output_path}")
+            prompt_parts.append("")
+            prompt_parts.append("EXECUTION PIPELINE:")
+            prompt_parts.append("-" * 40)
+            for i, node in enumerate(flat_nodes, 1):
+                prompt_parts.append(f"  Step {i}: [{node.id}] {node.name}")
+                if node.description:
+                    prompt_parts.append(f"          {node.description}")
+            prompt_parts.append("")
+            prompt_parts.append("STEP ACTIVATION PROTOCOL:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Before starting EACH step, output a marker line:")
+            for node in flat_nodes:
+                prompt_parts.append(f"  ▶ [NODE:{node.id}]  ← {node.name}")
+            prompt_parts.append("")
+            prompt_parts.append("OUTPUT REQUIREMENTS:")
+            prompt_parts.append("-" * 40)
+            if output_path:
+                prompt_parts.append(f"  ★ Your output directory: {output_path}")
+            for i, node in enumerate(flat_nodes, 1):
+                if node.id == "intelligent-attribution":
+                    prompt_parts.append(f"  Step {i} [{node.id}]:")
+                    prompt_parts.append(f"    - Read test execution results from the test execution node")
+                    prompt_parts.append(f"    - Analyze failed test cases and identify root causes")
+                    prompt_parts.append(f"    - Write attribution report to: {output_path}/attribution/attribution_report.md")
+                elif node.id == "report":
+                    prompt_parts.append(f"  Step {i} [{node.id}]:")
+                    prompt_parts.append(f"    - Read test execution results and attribution analysis")
+                    prompt_parts.append(f"    - Generate a comprehensive test report")
+                    prompt_parts.append(f"    - Write final report to: {output_path}/reports/test_report.md")
+            prompt_parts.append("")
+            prompt_parts.append("CRITICAL:")
+            prompt_parts.append("- This is a test execution task, NOT a code migration task.")
+            prompt_parts.append("- Do NOT run any migration, analysis, or code generation skills.")
+            prompt_parts.append("- Focus only on test result analysis, attribution, and report generation.")
+            prompt_parts.append("- Read test execution artifacts produced by the AutoTestAgent from the test_execution directory.")
+            prompt_parts.append("")
+            return "\n".join(prompt_parts)
+
         prompt_parts = []
         prompt_parts.append("=" * 60)
         if is_ui_visual_align:
