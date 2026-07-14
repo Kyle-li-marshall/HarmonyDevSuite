@@ -6,6 +6,8 @@ const routes = [
   { path: '/run/:taskId', name: 'pipeline', component: () => import('../views/PipelineRunView.vue'), props: true },
   { path: '/orchestrate', name: 'orchestrate', component: () => import('../views/CustomOrchestrateView.vue') },
   { path: '/skills', name: 'skills', component: () => import('../views/SkillEditorView.vue') },
+  { path: '/projects', name: 'projects', component: () => import('../views/ProjectManagementView.vue') },
+  { path: '/vibe-coding', name: 'vibe-coding', component: () => import('../views/VibeCodingView.vue') },
   { path: '/history', name: 'history', component: () => import('../views/HistoryView.vue') },
   { path: '/config', name: 'config', component: () => import('../views/EnvironmentConfigView.vue') },
 ]

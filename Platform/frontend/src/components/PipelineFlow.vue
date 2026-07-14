@@ -311,8 +311,8 @@ function fitLeftCenter() {
   for (const edge of flowEdges.value) {
     if (!String(edge.id).startsWith('loop-')) continue
     const route = (edge.data as { route?: 'top' | 'bottom' } | undefined)?.route
-    if (route === 'top') minY -= 70
-    if (route === 'bottom') maxY += 90
+    if (route === 'top') minY -= 65
+    if (route === 'bottom') maxY += 85
   }
 
   const graphWidth = Math.max(1, maxX - minX)
@@ -321,14 +321,14 @@ function fitLeftCenter() {
   const availableHeight = Math.max(1, shell.clientHeight - padding * 2)
   const options = fitViewOptions.value
   const minZoom = options.minZoom ?? 0.2
-  const maxZoom = options.maxZoom ?? 1
+  const maxZoom = options.maxZoom ?? 1.5
   const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
   const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
 
   setViewport({
-    x: centeredX,
-    y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom,
-    zoom,
+    x: centeredX - 150,
+    y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom - 20,
+    zoom: zoom * 1.4,
   })
 }
 
@@ -354,11 +354,7 @@ function refreshGraph() {
   // Only zoom out on first render in fullscreen mode — don't override user zoom afterwards
   if (props.fullscreen && !hasInitialZoom) {
     hasInitialZoom = true
-    nextTick(() => {
-      setTimeout(() => {
-        fitView({ padding: 0.25, maxZoom: 1.0, minZoom: 0.3 })
-      }, 50)
-    })
+    scheduleFitView()
   }
 }
 
@@ -384,7 +380,7 @@ function onNodeClick(params: { node: Node }) {
 /* ── Fit-view options: smaller initial zoom in fullscreen ── */
 const fitViewOptions = computed(() =>
   props.fullscreen
-    ? { padding: 0.15, maxZoom: 1.0, minZoom: 0.3 }
+    ? { padding: 0.1, maxZoom: 3, minZoom: 0.3 }
     : { padding: 0.3, maxZoom: 1, minZoom: 0.5 }
 )
 
