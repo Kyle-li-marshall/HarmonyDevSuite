@@ -124,6 +124,7 @@ export interface TaskExecution {
   batch_test_cases: string | null
   device_sn: string | null
   coding_agent_type: CodingAgentType
+  report_language: 'zh' | 'en'
   created_at: string
   started_at: string | null
   ended_at: string | null

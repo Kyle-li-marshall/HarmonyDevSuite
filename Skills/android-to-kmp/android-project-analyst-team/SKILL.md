@@ -1,106 +1,71 @@
 ---
 name: android-project-analyst-team
-description: |
-  7-role parallel+sequential analysis team for Legacy Android projects (UI + Architecture + Ecosystem + API + Resource + DataFlow + Logic analysts).
-  Use when analyzing a Legacy Android codebase for understanding, migration planning, or architecture assessment.
-  Do NOT use for non-Android projects or single-aspect analysis (use single-agent skills instead).
-version: "0.1"
-kind: team-skill
-roles:
-  - id: ui-analyst
-    purpose: Inventory screens, map UI technology, document navigation patterns
-    skills: []
-    tools: ["grep", "find"]
-  - id: architecture-analyst
-    purpose: Detect architecture patterns, document layering, identify structural risks
-    skills: []
-    tools: ["grep", "find"]
-  - id: ecosystem-analyst
-    purpose: Catalog Gradle config, SDK versions, dependencies, DI, persistence
-    skills: []
-    tools: ["gradle", "grep", "find"]
-  - id: api-analyst
-    purpose: Catalog network APIs, data sources, service contracts, auth mechanisms
-    skills: []
-    tools: ["grep", "find"]
-  - id: resource-analyst
-    purpose: Analyze image/icon/media resources, usage locations, migration implications
-    skills: []
-    tools: ["grep", "find"]
-  - id: dataflow-analyst
-    purpose: Trace data sources, repositories, reactive streams, state propagation
-    skills: []
-    tools: ["grep", "find"]
-  - id: logic-analyst
-    purpose: Analyze business logic, control flow, state management, lifecycle behavior
-    skills: []
-    tools: ["grep", "find"]
+description: Analyze a selected Android feature and its existing KMP target, then compile one source-backed migration_contract.json for incremental UI-to-CMP and logic-to-KMP migration. Use before implementation when there is no reference KMP application.
+metadata:
+  version: "2.0"
+  kind: team-skill
+  roles: source-closure-analyzer,target-capability-analyzer,behavior-contract-analyzer,migration-slice-planner
 ---
 
-# Android Project Analyst Team
+# Android Incremental KMP Contract Compiler
 
-A 7-role analysis team for comprehensive Legacy Android project understanding. Produces a complete SPEC package (prd.md, design.md, verification.md, plan.md) suitable for migration planning.
+Analyze only. Do not edit either the Android source or the target KMP workspace. The only authoritative output is:
 
-**Pattern**: Mixed (B+C) — Phase 1 runs 4 foundation analysts in parallel for wall-clock speedup; Phases 2-4 run sequentially with quality gates for enforced discipline.
+`<output>/.a2c/kmp-migration/migration_contract.json`
 
-**Value over single-agent**: Single-agent serial execution cannot utilize parallel speedup and tends to blur phase boundaries, skipping verification steps. This team enforces quality gates at each phase transition and produces comprehensive, cross-verified analysis.
+The contract describes what the selected Android feature actually does, what the existing KMP project can support, and which vertical slices must be implemented. It is not a speculative redesign and does not assume a reference KMP app.
 
-## Incremental Feature Tree Input
+## Required inputs
 
-If `source_analysis/feature_scope_selection.json` is present, use it as the authoritative analysis scope. The selected subtree may contain multiple levels and multiple feature dimensions; any node without `children` is a leaf feature. Analysts must map selected leaves to concrete source evidence using `raw_identifier`, `source_file`/`source_files`, `source_section`, routes, screens, layouts, ViewModels, repositories, resources, and tests.
+- Android source root.
+- Existing target KMP root.
+- Selected feature scope, preferably `source_analysis/feature_scope_selection.json`.
+- Optional device screenshots or runnable source application for visual baselines.
 
-The final SPEC must include:
+If selection is absent, infer the narrowest user-visible feature requested by the caller and record the assumption in `scope`. Do not silently expand to a whole-app rewrite.
 
-- Selected tree path and selection mode.
-- Expanded leaf feature list.
-- Source file inventory for selected leaves.
-- In-scope, out-of-scope, and required-supporting dependencies.
-- UI/page entry points and the data/state/resource contracts needed by the selected scope.
+## Roles and boundaries
 
-## Workflow
+1. `source-closure-analyzer` follows the selected entry through Activity/Fragment, XML/includes, adapter/ViewHolder, presenter or ViewModel, repository/API/DAO, navigation, resources, lifecycle and platform APIs. It emits evidence facts, never prose claims without paths and symbols.
+2. `target-capability-analyzer` inspects the target before planning: modules, source sets, Gradle tasks, Android/OHOS targets, dependency injection seams, production data implementations, navigation and Compose Multiplatform Resources.
+3. `behavior-contract-analyzer` derives the UI render tree, runtime states, events, navigation effects and business behavior contracts from source evidence.
+4. `migration-slice-planner` compiles those facts into dependency-ordered vertical slices and acceptance items. Every acceptance item must cite source evidence and belong to exactly one slice.
 
-0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.
-   Report missing items: `required: true` = likely fails without it; `required: false` = degraded but functional. **User decides** whether to proceed.
+Read each matching role file before performing that role. Intermediate notes may be held in memory or temporary files, but they are not independent facts and must not be presented as deliverables.
 
-1. **Phase 1: Parallel Foundation Analysis** — Leader dispatches 4 analysts in parallel:
-   - `ui-analyst`: Screen inventory, UI technology mapping, navigation architecture
-   - `architecture-analyst`: Pattern detection, module layering, dependency boundaries
-   - `ecosystem-analyst`: Gradle config, SDK versions, dependencies, DI, persistence
-   - `api-analyst`: Network APIs, data sources, service contracts, auth
-   Quality gate: All 4 outputs present with `Verdict: COMPLETE` or `PARTIAL`. See [workflow.md](workflow.md) Step 1.
+## Procedure
 
-2. **Phase 2: Resource Analysis** — Leader dispatches `resource-analyst` using Phase 1 outputs.
-   Quality gate: Output present with `Verdict: COMPLETE` or `PARTIAL`. See [workflow.md](workflow.md) Step 2.
+Follow [workflow.md](workflow.md). For XML-driven UI, also follow [references/android-xml-analysis.md](references/android-xml-analysis.md).
 
-3. **Phase 3: Data Flow Analysis** — Leader dispatches `dataflow-analyst` using Phase 1 outputs.
-   Quality gate: Output present with `Verdict: COMPLETE` or `PARTIAL`. See [workflow.md](workflow.md) Step 3.
+The final document must conform to the shared schema:
 
-4. **Phase 4: Logic Analysis** — Leader dispatches `logic-analyst` using all prior outputs.
-   Quality gate: Output present with `Verdict: COMPLETE` or `PARTIAL`. See [workflow.md](workflow.md) Step 4.
+`../kmp-migration-orchestrator/assets/migration_contract.schema.json`
 
-5. **Final: Integrate to SPEC** — Leader synthesizes all node outputs into SPEC package (prd.md, design.md, verification.md, plan.md). See [workflow.md](workflow.md) Step 5.
+Validate it before completing:
 
-## Roles
+```bash
+python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
+  --kind contract <output>/.a2c/kmp-migration/migration_contract.json
+```
 
-| id | Purpose | When dispatched | Input | Key dependencies | Role file |
-|---|---|---|---|---|---|
-| ui-analyst | Inventory screens, map UI tech, document navigation | Phase 1 (parallel) | project_path, output_dir | grep, find | [roles/ui-analyst.md](roles/ui-analyst.md) |
-| architecture-analyst | Detect patterns, document layering, identify risks | Phase 1 (parallel) | project_path, output_dir | grep, find | [roles/architecture-analyst.md](roles/architecture-analyst.md) |
-| ecosystem-analyst | Catalog Gradle, SDK, dependencies, DI, persistence | Phase 1 (parallel) | project_path, output_dir | gradle, grep, find | [roles/ecosystem-analyst.md](roles/ecosystem-analyst.md) |
-| api-analyst | Catalog APIs, data sources, service contracts, auth | Phase 1 (parallel) | project_path, output_dir | grep, find | [roles/api-analyst.md](roles/api-analyst.md) |
-| resource-analyst | Analyze resources, usage locations, migration implications | Phase 2 (sequential) | Phase 1 outputs | grep, find | [roles/resource-analyst.md](roles/resource-analyst.md) |
-| dataflow-analyst | Trace data flow, repositories, reactive streams | Phase 3 (sequential) | Phase 1 outputs | grep, find | [roles/dataflow-analyst.md](roles/dataflow-analyst.md) |
-| logic-analyst | Analyze business logic, control flow, lifecycle | Phase 4 (sequential) | All prior outputs | grep, find | [roles/logic-analyst.md](roles/logic-analyst.md) |
+When skill directories are mirrored into `.opencode/skills`, resolve the same paths from `.opencode/skills/kmp-migration-orchestrator`. Reading these shared assets does not activate the orchestrator workflow.
 
-> Before dispatching each teammate, read the corresponding role file and extract the
-> `## Inline Persona for Teammate` section — paste it directly into the dispatch prompt.
-> Most adopting agents do NOT auto-load role files for teammates.
+## Hard gates
 
-## Files
+- Every source-derived claim cites a `sourceEvidence.id` backed by a real path and, where possible, a symbol or resource id.
+- `targetCapabilities.buildCommands` contains a discovered command for every required target; never invent Gradle task names.
+- UI coverage includes loading, content, empty, error, disabled and transient states when observable in source.
+- High-risk XML/View layout behavior is captured in `uiContract.criticalLayoutContracts`, including runtime layout mutations and data/orientation variants; simple screens use an empty array.
+- Behavior coverage includes trigger, inputs, branches, state mutation, side effects, lifecycle/async behavior and expected result.
+- Navigation includes route/action, arguments and the boundary decision for destinations outside the selected scope.
+- Resources distinguish source assets, target reusable assets and assets that require conversion.
+- `platformContracts` closes host behavior for every required platform. For Harmony this includes capability-derived permissions, `module.json5`, explicit `windowPolicy`, system/navigation bars, inset ownership, IME behavior and runtime acceptance checks. Derive dynamic full-screen `transitions` from Android window/player callbacks and orientation evidence; never replace them with `fullscreenSupport: true`.
+- Every external dependency has a structured `dependencyDecisions` entry. Before declaring a JVM/Android-only dependency unavailable, inspect the target, foundation catalog, verified KMP replacements, `expect/actual` feasibility and a bounded port; record each candidate in `alternativesChecked` with evidence.
+- Use `decision: accepted_fixture` only when `allowedBy` cites an explicit scenario contract or user instruction and no checked production alternative is available. Record `preservedCapabilities`, `missingCapabilities`, `userImpact`, `replacementBoundary` and affected acceptance ids. Otherwise choose a production decision or `blocked`; never write an informal “mock for now” decision.
+- A slice crosses the necessary foundation, data/domain, state, CMP UI/resources and integration layers. Do not create layer-only slices.
+- Unknown or dynamic behavior is marked unknown with evidence and a validation need; it is never reported as complete.
+- Schema or semantic validator failure means the analysis is not complete.
 
-| File | What it contains | When to read |
-|---|---|---|
-| [workflow.md](workflow.md) | Mermaid diagram, step-by-step protocol, integration rules, Final Report format | Before first dispatch — the complete playbook |
-| [bind.md](bind.md) | Resource limits, behavioral constraints, failure handling and degraded modes | When hitting limits, handling failures, or needing degraded-mode rules |
-| [roles/*.md](roles/) | Per-role identity, success criteria, output schema, Inline Persona for Teammate | Before dispatching each teammate — extract Inline Persona |
-| [dependencies.yaml](dependencies.yaml) | External skills and tools required to run | **Startup** — verify deps, report missing items, user decides go/no-go |
+## Compatibility projections
+
+Legacy SPEC Markdown, `ui_tree.json`, resource matrices or human summaries may be generated only when a downstream consumer still requires them. Generate them from `migration_contract.json`; never maintain them as parallel authoritative documents.

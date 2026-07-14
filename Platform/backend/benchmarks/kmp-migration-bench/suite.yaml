@@ -18,10 +18,12 @@ default_target_template:
     - ./gradlew :composeApp:tasks
 execution_order:
   - sdk-newpipe-extractor-core
+  - newpipe-live-list-live-detail
   - headline-duel-full-small-app
   - jetcaster-home-detail
   - jetcaster-player-flow
   - nia-topic-bookmark-slice
+  - mifos-mobile-accounts-list-detail-nav
   - goodweather-home-weather
   - funnytranslation-basic-translate-settings
 phases:
@@ -57,8 +59,10 @@ first_pass_policy:
   expand_after:
     condition: all smoke benchmarks are PASS or have only accepted external blockers
     next:
+      - newpipe-live-list-live-detail
       - jetcaster-player-flow
       - nia-topic-bookmark-slice
+      - mifos-mobile-accounts-list-detail-nav
       - goodweather-home-weather
       - funnytranslation-basic-translate-settings
 regression_policy:

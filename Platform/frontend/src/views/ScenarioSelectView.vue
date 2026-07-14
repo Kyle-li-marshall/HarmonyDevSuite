@@ -117,9 +117,11 @@ const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
 const benchmarkCases = [
   { id: 'headline-duel-full-small-app', name: 'Headline Duel · full small app' },
   { id: 'sdk-newpipe-extractor-core', name: 'NewPipeExtractor · SDK core' },
+  { id: 'newpipe-live-list-live-detail', name: 'NewPipe · Live → live detail' },
   { id: 'jetcaster-home-detail', name: 'Jetcaster · home/detail' },
   { id: 'jetcaster-player-flow', name: 'Jetcaster · player flow' },
   { id: 'nia-topic-bookmark-slice', name: 'NowInAndroid · topic/bookmark' },
+  { id: 'mifos-mobile-accounts-list-detail-nav', name: 'Mifos Mobile · XML accounts → CMP/KMP' },
   { id: 'goodweather-home-weather', name: 'GoodWeather · 首页' },
   { id: 'funnytranslation-basic-translate-settings', name: 'FunnyTranslation · translate/settings' },
 ]
@@ -560,6 +562,7 @@ async function doFetchPromptPreview() {
       assets_output_path: req.assets_output_path,
       coding_agent_type: req.coding_agent_type,
       nodes: req.nodes,
+      report_language: locale.value === 'en' ? 'en' : 'zh',
     })
     promptPreviewItems.value = res.data.prompts
     agentAvailable.value = res.data.agent_available
@@ -706,6 +709,7 @@ async function submitTask() {
       coding_agent_type: selectedAgent.value,
       custom_prompt: buildSubmitPrompt() || undefined,
       selected_nodes,
+      report_language: locale.value === 'en' ? 'en' : 'zh',
     })
     showDialog.value = false
     ElMessage.success(t('scenarios.taskCreated'))

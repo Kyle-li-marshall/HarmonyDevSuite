@@ -18,6 +18,72 @@ import services.pipeline_service as pipeline_service_module
 from services.pipeline_service import PipelineService
 
 
+def valid_contract():
+    return {
+        "schemaVersion": "2.0", "scope": {},
+        "sourceEvidence": [{"id": "src.entry", "path": "Entry.kt", "kind": "kotlin"}],
+        "targetCapabilities": {
+            "modules": ["composeApp"], "sourceSets": ["commonMain"],
+            "requiredTargets": ["android"],
+            "buildCommands": {"android": "./gradlew compileKotlinAndroid"},
+            "resourceSystem": "compose-resources", "navigationSystem": "target-navigation",
+        },
+        "uiContract": {"criticalLayoutContracts": []}, "behaviorContracts": [], "dependencyDecisions": [],
+        "platformContracts": [],
+        "slices": [{
+            "id": "slice.entry", "dependsOn": [],
+            "acceptanceIds": ["ac.entry"], "gates": ["android-compile"],
+        }],
+        "acceptanceItems": [{
+            "id": "ac.entry", "kind": "behavior",
+            "sourceEvidenceIds": ["src.entry"], "validation": ["android-compile"],
+        }],
+    }
+
+
+def valid_ledger():
+    return {
+        "schemaVersion": "2.0",
+        "contractRef": "migration_contract.json",
+        "layoutMappings": [],
+        "entries": [{
+            "acceptanceId": "ac.entry",
+            "sliceId": "slice.entry",
+            "status": "implemented",
+            "targets": [{"file": "Feature.kt", "symbol": "Feature", "sourceSet": "commonMain"}],
+            "productionWiring": {"implementationKind": "production", "binding": "FeatureRepository->RealRepository"},
+            "testRefs": ["FeatureTest.kt"],
+            "gateEvidence": ["logs/tests/feature.log"],
+        }],
+    }
+
+
+def validation_result(passed: bool):
+    if not passed:
+        return {
+            "schemaVersion": "2.0", "contractRef": "migration_contract.json",
+            "ledgerRef": "implementation_ledger.json", "finalStatus": "FAIL",
+            "acceptedDifferences": [],
+            "layoutResults": [],
+            "checks": [], "acceptanceResults": [],
+        }
+    return {
+        "schemaVersion": "2.0", "contractRef": "migration_contract.json",
+        "ledgerRef": "implementation_ledger.json", "finalStatus": "PASS",
+        "acceptedDifferences": [],
+        "layoutResults": [],
+        "checks": [{
+            "id": "check.entry", "acceptanceIds": ["ac.entry"], "kind": "test",
+            "command": "./gradlew test", "executed": True, "exitCode": 0,
+            "logPath": "logs/tests/feature.log",
+        }],
+        "acceptanceResults": [{
+            "acceptanceId": "ac.entry", "status": "PASS",
+            "evidenceIds": ["check.entry"], "ownerSlice": "slice.entry",
+        }],
+    }
+
+
 class FakeLoopRunner:
     def __init__(self, verdicts: list[str]):
         self.verdicts = verdicts
@@ -37,6 +103,11 @@ class FakeLoopRunner:
         self.display_rounds.append((nodes[0].id, nodes[0].display_round))
         self.prompts.append((nodes[0].id, custom_prompt or ""))
         artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
+        if nodes[0].id == "incremental-migrate":
+            artifact_root.mkdir(parents=True, exist_ok=True)
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps(valid_ledger()), encoding="utf-8"
+            )
         if nodes[0].id == "validate":
             self.validation_round += 1
             round_num = self.validation_round
@@ -51,6 +122,9 @@ class FakeLoopRunner:
                             "verdict": verdict, "blockingIssues": issues}), encoding="utf-8")
             (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
             (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps(validation_result(verdict == "PASSED")), encoding="utf-8"
+            )
         yield "__PID__:1:e2e"
         for node in nodes:
             yield f"__SKILL__:{node.skill or node.id}"
@@ -69,6 +143,18 @@ class FakePipelineRunner:
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls.append([node.id for node in nodes])
+        if any(node.id == "diff-analyze" for node in nodes):
+            artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True, exist_ok=True)
+            (artifact_root / "migration_contract.json").write_text(
+                json.dumps(valid_contract()), encoding="utf-8"
+            )
+        if any(node.id == "incremental-migrate" for node in nodes):
+            artifact_root = Path(output_path) / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True, exist_ok=True)
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps(valid_ledger()), encoding="utf-8"
+            )
         if any(node.id == "test-design" for node in nodes):
             design = Path(output_path) / "testcase_design"
             design.mkdir(parents=True, exist_ok=True)
@@ -90,6 +176,9 @@ class FakePipelineRunner:
             )
             (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
             (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps(validation_result(True)), encoding="utf-8"
+            )
         yield "__PID__:1:e2e"
         for node in nodes:
             yield f"__SKILL__:{node.skill or node.id}"
@@ -100,12 +189,15 @@ class ConcurrentPipelineRunner(FakePipelineRunner):
     def __init__(self):
         super().__init__()
         self.test_design_active = False
-        self.test_design_started = asyncio.Event()
-        self.loop_started = asyncio.Event()
+        self.test_design_started = None
+        self.loop_started = None
         self.branches_overlapped = False
         self.loop_round = 0
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        if self.test_design_started is None:
+            self.test_design_started = asyncio.Event()
+            self.loop_started = asyncio.Event()
         node_ids = [node.id for node in nodes]
         if node_ids == ["test-design"]:
             self.test_design_active = True
@@ -141,6 +233,9 @@ class ConcurrentPipelineRunner(FakePipelineRunner):
             )
             (round_root / "validation_gap_report.md").write_text("report", encoding="utf-8")
             (round_root / "validation_report.json").write_text("{}", encoding="utf-8")
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps(validation_result(verdict == "PASSED")), encoding="utf-8"
+            )
             yield "__PID__:1:e2e"
             for node in nodes:
                 yield f"__SKILL__:{node.skill or node.id}"
@@ -154,7 +249,19 @@ class ConcurrentPipelineRunner(FakePipelineRunner):
 
 
 class PipelineMigrateValidateLoopTests(unittest.TestCase):
+    def setUp(self):
+        self._test_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._test_loop)
+
+    def tearDown(self):
+        if not self._test_loop.is_closed():
+            self._test_loop.close()
+
     def _write_required_artifacts(self, artifact_root: Path):
+        artifact_root.mkdir(parents=True, exist_ok=True)
+        (artifact_root / "migration_contract.json").write_text(
+            json.dumps(valid_contract()), encoding="utf-8"
+        )
         for candidates in MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS.values():
             path = artifact_root / candidates[0]
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -22,6 +22,7 @@ export const createTask = (data: {
   custom_prompt?: string
   selected_nodes?: string[]
   project_id?: string
+  report_language?: 'zh' | 'en'
 }) => api.post<TaskExecution>('/tasks', data)
 export const createCustomTask = (data: {
   android_project_path: string
@@ -30,6 +31,7 @@ export const createCustomTask = (data: {
   nodes: CustomNodeTemplate[]
   coding_agent_type?: CodingAgentType
   custom_prompt?: string
+  report_language?: 'zh' | 'en'
 }) => api.post<TaskExecution>('/tasks/custom', data)
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
@@ -56,6 +58,7 @@ export const previewPrompt = (data: {
   assets_output_path?: string
   coding_agent_type: CodingAgentType
   nodes: CustomNodeTemplate[]
+  report_language?: 'zh' | 'en'
 }) => api.post<PromptPreviewResponse>('/tasks/preview-prompt', data)
 
 export function createStdoutSSEUrl(taskId: string, nodeId: string) {

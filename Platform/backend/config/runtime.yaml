@@ -6,8 +6,8 @@ autotest:
 feature_tree:
   source_path: ''
 kmp_benchmark:
-  suite_path: E:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
-  workspace_root: E:\Users\zhangpeiyu\Desktop\A2K\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
+  suite_path: benchmarks/kmp-migration-bench/suite.yaml
+  workspace_root: data/kmp-benchmark-runs
 ui_visual_alignment:
   multimodal_model:
     enabled: true

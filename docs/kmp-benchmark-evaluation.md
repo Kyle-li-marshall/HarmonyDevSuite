@@ -27,6 +27,21 @@ It is designed for full migration benchmark runs using a fixed Android source re
 
 The user does not need to manually select Android and KMP paths for this scenario.
 
+## XML UI And Android Logic Benchmark
+
+`mifos-mobile-accounts-list-detail-nav` is the first case that explicitly evaluates both halves of a legacy Android migration:
+
+- Android XML, Fragment, RecyclerView, and adapters to shared Compose Multiplatform UI.
+- Android ViewModel, repository, API, models, mapping, and navigation behavior to shared Kotlin Multiplatform logic.
+
+The case pins historical source and reference commits from `openMF/Mifos-mobile`. Its deterministic contract covers loading, populated, empty, error, and retry states, plus propagation of the selected account id to the detail navigation boundary. The account-detail body, authentication, and live production server are outside the first slice.
+
+## Source-Only Benchmark Cases
+
+`newpipe-live-list-live-detail` declares `reference: null`. The pinned NewPipe Android revision is the sole product oracle, and deterministic fixtures reproduce its Live list and live-detail states. Reference alignment is not applicable and contributes zero weight; absence of reference artifacts is not a failure.
+
+The assessed live detail includes channel information, comments, and related-video presentation. Actual audio/video playback and related-item-to-detail navigation are outside the case boundary.
+
 ## Pipeline
 
 ```text

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2c.local/schemas/android-to-kmp-implementation-ledger-v2.json",
+  "title": "Android to KMP Implementation Ledger",
+  "type": "object",
+  "required": ["schemaVersion", "contractRef", "layoutMappings", "entries"],
+  "properties": {
+    "schemaVersion": { "const": "2.0" },
+    "contractRef": { "type": "string", "minLength": 1 },
+    "layoutMappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "layoutContractId", "status", "targets", "mechanism", "stateHandling",
+          "variantHandling", "scrollHandling", "gateEvidence"
+        ],
+        "properties": {
+          "layoutContractId": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["implemented", "partial", "blocked"] },
+          "targets": { "type": "array", "minItems": 1 },
+          "mechanism": { "type": "string", "minLength": 1 },
+          "stateHandling": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["sourceRuleId", "target", "mechanism"]
+            }
+          },
+          "variantHandling": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["variantId", "target", "mechanism"]
+            }
+          },
+          "scrollHandling": { "type": "string", "minLength": 1 },
+          "gateEvidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "acceptanceId",
+          "sliceId",
+          "status",
+          "targets",
+          "productionWiring",
+          "testRefs",
+          "gateEvidence"
+        ],
+        "properties": {
+          "status": {
+            "enum": ["not_started", "implemented", "partial", "blocked"]
+          },
+          "productionWiring": {
+            "type": "object",
+            "required": ["implementationKind", "binding"],
+            "properties": {
+              "implementationKind": { "type": "string", "minLength": 1 },
+              "dependencyDecisionId": { "type": "string", "minLength": 1 },
+              "binding": { "type": "string", "minLength": 1 }
+            }
+          },
+          "targets": { "type": "array" },
+          "testRefs": { "type": "array" },
+          "gateEvidence": { "type": "array" }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

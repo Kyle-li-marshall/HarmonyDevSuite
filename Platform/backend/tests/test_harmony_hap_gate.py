@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import inspect
 import sys
 import tempfile
 import unittest
@@ -17,25 +18,165 @@ if str(BACKEND_ROOT) not in sys.path:
 from models.models import NodeStatus, Pipeline, PipelineNode, TaskExecution, TaskStatus
 from services.pipeline_service import PipelineService
 from services.hdc_service import HdcError, HdcResolution
+from services.harmony_signing_service import HarmonySigningResult
 
 
 class HarmonyHapGateTests(unittest.TestCase):
+    def test_current_harmony_haps_excludes_unsigned_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            outputs = target_root / "harmonyApp/entry/build/default/outputs/default"
+            outputs.mkdir(parents=True)
+            signed = outputs / "entry-default-signed.hap"
+            unsigned = outputs / "entry-default-unsigned.hap"
+            signed.write_bytes(b"signed")
+            unsigned.write_bytes(b"unsigned")
+
+            haps = PipelineService._current_harmony_haps(target_root, None)
+
+        self.assertEqual([signed], haps)
+
+    def test_hap_generation_cleans_hvigor_native_cache_before_packaging(self):
+        source = inspect.getsource(PipelineService._generate_harmony_hap_package)
+
+        self.assertIn('"hvigor clean"', source)
+        self.assertLess(source.index('"hvigor clean"'), source.index('"hvigor sync"'))
+
+    @patch("services.pipeline_service.HarmonySigningService")
+    def test_hap_generation_prepares_signing_and_verifies_signed_output(self, signing_service):
+        class PackagingPipelineService(PipelineService):
+            async def _run_hap_packaging_command(self, label, command, cwd, env, log_path, timeout_seconds=900):
+                if label == "hvigor assembleHap":
+                    output = cwd / "entry/build/default/outputs/default/entry-default-signed.hap"
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_bytes(b"signed")
+                return 0, "ok"
+
+        signing_service.return_value.prepare_debug_signing.return_value = HarmonySigningResult(
+            True, "injected", "configured"
+        )
+        signing_service.return_value.verify_signed_hap.return_value = HarmonySigningResult(
+            True, "verified", "verified"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            harmony_root = target_root / "harmonyApp"
+            harmony_root.mkdir(parents=True)
+            gradlew = target_root / "gradlew"
+            gradlew.write_bytes(b"wrapper")
+            deveco_home = root / "deveco/Contents"
+            hvigorw = deveco_home / "tools/hvigor/bin/hvigorw.js"
+            hvigorw.parent.mkdir(parents=True)
+            hvigorw.write_bytes(b"hvigor")
+            task = TaskExecution(
+                id="task-test",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(root / "output"),
+                started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = PackagingPipelineService(root / "data")
+
+            with patch.dict(os.environ, {"DEVECO_HOME": str(deveco_home)}, clear=False):
+                generated, detail = asyncio.run(service._generate_harmony_hap_package(task.id, task, None))
+
+            signed = harmony_root / "entry/build/default/outputs/default/entry-default-signed.hap"
+            evidence = root / "output/hap_packaging/signature-evidence"
+
+        self.assertTrue(generated, detail)
+        signing_service.return_value.prepare_debug_signing.assert_called_once_with(harmony_root)
+        signing_service.return_value.verify_signed_hap.assert_called_once_with(signed, evidence)
+
+    @patch("services.pipeline_service.HarmonySigningService")
+    def test_hap_generation_stops_before_build_when_signing_is_unavailable(self, signing_service):
+        signing_service.return_value.prepare_debug_signing.return_value = HarmonySigningResult(
+            False, "blocked", "missing debug signing source"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            (target_root / "harmonyApp").mkdir(parents=True)
+            (target_root / "gradlew").write_bytes(b"wrapper")
+            deveco_home = root / "deveco/Contents"
+            hvigorw = deveco_home / "tools/hvigor/bin/hvigorw.js"
+            hvigorw.parent.mkdir(parents=True)
+            hvigorw.write_bytes(b"hvigor")
+            task = TaskExecution(
+                id="task-test",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+                started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = PipelineService(root / "data")
+
+            with patch.dict(os.environ, {"DEVECO_HOME": str(deveco_home)}, clear=False):
+                generated, detail = asyncio.run(service._generate_harmony_hap_package(task.id, task, None))
+
+        self.assertFalse(generated)
+        self.assertIn("missing debug signing source", detail)
+
+    def test_compose_resource_gate_rejects_source_xml_without_compiled_cvr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            source_values = target_root / "composeApp/src/commonMain/composeResources/values"
+            source_values.mkdir(parents=True)
+            (source_values / "strings.xml").write_text("<resources />", encoding="utf-8")
+            published_values = (
+                target_root
+                / "harmonyApp/entry/src/main/resources/rawfile/composeResources/example.generated.resources/values"
+            )
+            published_values.mkdir(parents=True)
+            (published_values / "strings.xml").write_text("<resources />", encoding="utf-8")
+
+            failure = PipelineService._harmony_compose_resource_gate_failure(target_root)
+
+        self.assertIsNotNone(failure)
+        self.assertIn("source .xml", failure)
+        self.assertIn(".cvr", failure)
+
+    def test_compose_resource_gate_accepts_compiled_cvr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            source_values = target_root / "composeApp/src/commonMain/composeResources/values"
+            source_values.mkdir(parents=True)
+            (source_values / "strings.xml").write_text("<resources />", encoding="utf-8")
+            published_values = (
+                target_root
+                / "harmonyApp/entry/src/main/resources/rawfile/composeResources/example.generated.resources/values"
+            )
+            published_values.mkdir(parents=True)
+            (published_values / "strings.commonMain.cvr").write_bytes(b"compiled")
+
+            failure = PipelineService._harmony_compose_resource_gate_failure(target_root)
+
+        self.assertIsNone(failure)
+
     @patch("services.pipeline_service.install_hap")
+    @patch("services.pipeline_service.HarmonySigningService")
+    @patch("services.pipeline_service.get_device_udid", return_value="profile-udid-a")
     @patch("services.pipeline_service.list_targets", return_value=["device-a"])
     @patch(
         "services.pipeline_service.resolve_hdc",
         return_value=HdcResolution(Path("/sdk/hdc"), "configured_hdc"),
     )
     def test_failed_install_writes_hdc_error_to_packaging_log(
-        self, _resolve, _targets, install
+        self, _resolve, _targets, _udid, signing_service, install
     ):
+        signing_service.return_value.authorize_device.return_value = HarmonySigningResult(
+            True, "profile", "authorized"
+        )
         install.side_effect = HdcError(
             "HAP installation failed (9568423) for device device-a: signing profile unauthorized"
         )
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp) / "target"
             output_root = Path(tmp) / "output"
-            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry-default-signed.hap"
             hap.parent.mkdir(parents=True)
             hap.write_bytes(b"hap")
             task = TaskExecution(
@@ -59,6 +200,50 @@ class HarmonyHapGateTests(unittest.TestCase):
         self.assertIn("9568423", log)
         self.assertIn("device=device-a", log)
 
+    @patch("services.pipeline_service.install_hap")
+    @patch("services.pipeline_service.HarmonySigningService")
+    @patch("services.pipeline_service.get_device_udid", return_value="profile-udid-b")
+    @patch("services.pipeline_service.list_targets", return_value=["device-b"])
+    @patch(
+        "services.pipeline_service.resolve_hdc",
+        return_value=HdcResolution(Path("/sdk/hdc"), "configured_hdc"),
+    )
+    def test_install_stops_before_hdc_when_profile_does_not_authorize_device(
+        self, _resolve, _targets, _udid, signing_service, install
+    ):
+        signing_service.return_value.authorize_device.return_value = HarmonySigningResult(
+            False, "blocked", "device profile-udid-b is not authorized by the debug signing profile"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            output_root = root / "output"
+            hap = target_root / "harmonyApp/entry/build/default/outputs/default/entry-default-signed.hap"
+            profile = output_root / "hap_packaging/signature-evidence/entry-default-signed.profile.p7b"
+            hap.parent.mkdir(parents=True)
+            profile.parent.mkdir(parents=True)
+            hap.write_bytes(b"hap")
+            profile.write_bytes(b"profile")
+            task = TaskExecution(
+                id="task-test",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(output_root),
+                started_at=datetime.now() - timedelta(seconds=1),
+            )
+            service = PipelineService(root / "data")
+
+            installed, detail = asyncio.run(
+                service._install_current_harmony_hap(task.id, task, None)
+            )
+
+        self.assertFalse(installed)
+        self.assertIn("profile-udid-b", detail)
+        signing_service.return_value.authorize_device.assert_called_once_with(profile, "profile-udid-b")
+        install.assert_not_called()
+
     def test_hap_gate_installs_existing_current_hap(self):
         installed = []
         generated = []
@@ -74,7 +259,7 @@ class HarmonyHapGateTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)
-            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry-default-signed.hap"
             hap.parent.mkdir(parents=True)
             hap.write_bytes(b"hap")
             validate_node = PipelineNode(id="validate", name="代码验证", skill="kmp-test-validator-team", description="")
@@ -243,7 +428,7 @@ class HarmonyHapGateTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)
-            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry.hap"
+            hap = target_root / "harmonyApp" / "entry" / "build" / "default" / "outputs" / "default" / "entry-default-signed.hap"
             hap.parent.mkdir(parents=True)
             hap.write_bytes(b"hap")
             validate_node = PipelineNode(id="validate", name="代码验证", skill="kmp-test-validator-team", description="")

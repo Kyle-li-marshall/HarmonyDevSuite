@@ -14,6 +14,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from services.hdc_service import (
     HdcError,
+    get_device_udid,
     install_hap,
     parse_hdc_targets,
     resolve_hdc,
@@ -61,6 +62,27 @@ class HdcResolutionTests(unittest.TestCase):
 
 
 class HdcDeviceTests(unittest.TestCase):
+    @patch("services.hdc_service.subprocess.run")
+    def test_queries_profile_udid_instead_of_using_hdc_target_serial(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0, "udid of current device is :\nABCDEF0123456789\n", ""
+        )
+
+        udid = get_device_udid(Path("/sdk/hdc"), "connection-serial")
+
+        self.assertEqual("ABCDEF0123456789", udid)
+        self.assertEqual(
+            ["/sdk/hdc", "-t", "connection-serial", "shell", "bm", "get", "--udid"],
+            run.call_args.args[0],
+        )
+
+    @patch("services.hdc_service.subprocess.run")
+    def test_rejects_udid_query_without_a_udid_value(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, "udid of current device is :", "")
+
+        with self.assertRaisesRegex(HdcError, "did not return a UDID"):
+            get_device_udid(Path("/sdk/hdc"), "connection-serial")
+
     def test_parses_only_online_targets(self):
         self.assertEqual(
             ["device-a", "device-c"],

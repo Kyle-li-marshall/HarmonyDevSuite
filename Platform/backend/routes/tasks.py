@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
+from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType, ReportLanguageModel
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
@@ -50,6 +50,7 @@ IGNORED_ARTIFACT_PARTS = {
 }
 
 KMP_ANALYZE_DELIVERABLES = (
+    (".a2c/kmp-migration/migration_contract.json", "Migration contract"),
     (".a2c/kmp-migration/spec/prd.md", "PRD"),
     (".a2c/kmp-migration/spec/design.md", "Design"),
     (".a2c/kmp-migration/spec/verification.md", "Verification plan"),
@@ -62,6 +63,7 @@ KMP_PREFLIGHT_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/preflight/scope_binding.json", "Scope binding"),
 )
 KMP_MIGRATION_DELIVERABLES = (
+    (".a2c/kmp-migration/implementation_ledger.json", "Implementation ledger"),
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
     (".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "Logic fill status"),
     (".a2c/kmp-migration/nodes/phase2/resource_fill_status.json", "Resource fill status"),
@@ -70,6 +72,7 @@ KMP_MIGRATION_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/phase2-migration/visual_alignment.md", "Visual alignment note"),
 )
 KMP_VALIDATION_DELIVERABLES = (
+    (".a2c/kmp-migration/validation_result.json", "Validation result"),
     (".a2c/kmp-migration/nodes/phase3-validation/report.md", "Phase 3 validation report"),
     (".a2c/kmp-migration/nodes/phase3-validation/validation-report.md", "Phase 3 validation report"),
     (".a2c/kmp-migration/nodes/phase3-validation/validation_report.md", "Phase 3 validation report"),
@@ -136,7 +139,7 @@ def get_test_execution_service():
     return test_execution_service
 
 
-class PromptPreviewRequest(BaseModel):
+class PromptPreviewRequest(ReportLanguageModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
@@ -569,7 +572,10 @@ async def create_custom_task(
 
 @router.post("/preview-prompt")
 async def preview_prompt(request: PromptPreviewRequest):
-    runner = AgentRunner(coding_agent_type=request.coding_agent_type)
+    runner = AgentRunner(
+        coding_agent_type=request.coding_agent_type,
+        report_language=request.report_language,
+    )
     prompts = []
     # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
     flat_nodes = []

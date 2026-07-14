@@ -17,6 +17,53 @@ from routes.tasks import _build_task_artifacts
 
 
 class TaskArtifactTests(unittest.TestCase):
+    def test_canonical_kmp_facts_are_exposed_on_their_pipeline_nodes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            private_root = target_root / "test_pipeline_outputs" / "task-a"
+            artifact_root = private_root / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            for name in (
+                "migration_contract.json",
+                "implementation_ledger.json",
+                "validation_result.json",
+            ):
+                (artifact_root / name).write_text("{}", encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-a",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(id="diff-analyze", name="差异分析", description=""),
+                        PipelineNode(id="incremental-migrate", name="增量迁移实现", description=""),
+                        PipelineNode(id="validate", name="代码验证", description=""),
+                    ]
+                ),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(private_root),
+                started_at=datetime.now(),
+            )
+
+            artifacts = _build_task_artifacts(task)["artifacts"]
+
+        self.assertEqual(
+            ["Migration contract"],
+            [item["label"] for item in artifacts["diff-analyze"]],
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/migration_contract.json",
+            {item["path"] for item in artifacts["diff-analyze"]},
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/implementation_ledger.json",
+            {item["path"] for item in artifacts["incremental-migrate"]},
+        )
+        self.assertIn(
+            "test_pipeline_outputs/task-a/.a2c/kmp-migration/validation_result.json",
+            {item["path"] for item in artifacts["validate"]},
+        )
+
     def test_archived_task_exposes_node_artifacts_when_original_project_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             history_root = Path(tmp) / "outputs"

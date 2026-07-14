@@ -1,114 +1,61 @@
 ---
 name: kmp-test-validator-team
-description: |
-  9-role specialization pipeline for post-migration KMP validation (workspace state → input contract → fidelity audit → validation plan → build gate → test decomposition → test execution → remediation → report synthesis).
-  Use when validating Android-to-KMP migration output after migration report indicates ready_for_validation.
-  Do NOT use for generic KMP project testing, KMP-only feature development, or non-migration refactors.
-version: "0.1"
-kind: team-skill
-roles:
-  - id: workspace-state-keeper
-    purpose: Maintain validation workflow state, track node status, detect stale inputs, identify next safe operation
-    skills: []
-    tools: []
-  - id: input-contract-validator
-    purpose: Verify migration scenario, normalize paths, confirm KMP/Android evidence, generate validation brief
-    skills: []
-    tools: [git]
-  - id: fidelity-auditor
-    purpose: Compare Android vs KMP across UI/logic/data flow/control flow, assess test trustworthiness
-    skills: [android-project-analyst]
-    tools: [git]
-  - id: validation-planner
-    purpose: Discover KMP structure, resolve build/test entry points, map validation scope to modules
-    skills: []
-    tools: [gradle]
-  - id: build-gate-keeper
-    purpose: Execute build command, capture logs, classify failures, determine build/preview gate status
-    skills: []
-    tools: [gradle, java]
-  - id: test-decomposer
-    purpose: Decompose validation requirements into atomic test cases with preconditions and expected results
-    skills: []
-    tools: []
-  - id: test-executor
-    purpose: Execute atomic test cases, capture evidence, classify pass/fail/skip, create minimal tests if needed
-    skills: []
-    tools: [gradle, kotlin]
-  - id: remediator
-    purpose: Apply targeted fixes for confirmed failures, preserve architecture/API contracts, identify rerun needs
-    skills: []
-    tools: [git]
-  - id: report-synthesizer
-    purpose: Synthesize final validation report from all node outputs, determine final pass/fail/blocked status
-    skills: []
-    tools: []
+description: Independently and read-only validate an incremental Android-to-KMP migration from its contract, implementation ledger, source, target code, tests, builds and UI/device evidence.
+metadata:
+  version: "2.0"
+  kind: team-skill
+  roles: contract-checker,static-migration-auditor,build-test-runner,ui-evidence-runner,gap-router
 ---
 
-# KMP Test Validator Team
+# Independent KMP Migration Validator
 
-A 9-role specialization pipeline that validates Android-to-KMP migration output with enforced quality gates. The team solves the single-agent failure mode where stages are skipped, boundaries blurred, or workspace state refresh omitted — each stage has a strict handoff contract and explicit pass/fail criteria.
+This skill is read-only for Android source and target KMP production/test code. It validates implementation; it does not remediate, add tests, rewrite reports or turn unverifiable claims into PASS.
 
-## Incremental Feature Tree Validation Scope
+## Canonical inputs and output
 
-If `source_analysis/feature_scope_selection.json` exists, validation must use it as the scope boundary. The validator must confirm that every selected leaf feature is either implemented and validated, or explicitly blocked with source-backed evidence.
+- `.a2c/kmp-migration/migration_contract.json`
+- `.a2c/kmp-migration/implementation_ledger.json`
+- Android source root and current target KMP root
+- raw implementation gate logs and optional Android baseline screenshots
+- output: `.a2c/kmp-migration/validation_result.json`
 
-Validation must cover selected-scope completeness:
-
-- UI rendering and data-binding completeness for every selected leaf that has source-backed UI/data evidence.
-- Navigation, state, resource, API/data, and error behavior reachable from the selected subtree.
-- No unrelated sibling feature is required to pass, except shared dependencies needed by the selected scope.
-- Final reports must fail/block when an earlier migration report lists a selected-scope gap as remaining work but no remediation or accepted blocker exists.
-
-## Workflow
-
-0. **Pre-flight: check dependencies** — read [dependencies.yaml](dependencies.yaml) and verify.
-   Report missing items: `required: true` = likely fails without it; `required: false` = degraded but functional. **User decides** whether to proceed.
-   The team can run on inline-persona-only mode if all skills are missing.
-
-1. **Initialize workspace state** — workspace-state-keeper creates initial state file with all nodes in `pending` status. See [workflow.md](workflow.md) Step 1.
-
-2. **Validate input contract** — input-contract-validator verifies migration scenario, normalizes paths, generates validation brief. If `BLOCKED`, halt and report. See [workflow.md](workflow.md) Step 2.
-
-3. **Audit fidelity** — fidelity-auditor compares Android vs KMP across 4 dimensions (UI, logic, data flow, control flow). See [workflow.md](workflow.md) Step 3.
-
-4. **Plan validation** — validation-planner discovers KMP structure, resolves entry points, maps scope. See [workflow.md](workflow.md) Step 4.
-
-5. **Run build gate** — build-gate-keeper executes build, classifies failures. If `FAIL`, route to remediator. Do NOT proceed to tests until gate passes. See [workflow.md](workflow.md) Step 5.
-
-6. **Decompose test cases** — test-decomposer breaks requirements into atomic cases. See [workflow.md](workflow.md) Step 6.
-
-7. **Execute tests** — test-executor runs cases, captures evidence. If failures, route to remediator. See [workflow.md](workflow.md) Step 7.
-
-8. **Remediate (conditional)** — remediator applies fixes, identifies rerun needs. Loop back to affected gate. Max 3 loops. See [workflow.md](workflow.md) Step 8 and [bind.md](bind.md) § Remediation loop limits.
-
-9. **Refresh workspace state** — workspace-state-keeper updates state with all completions, detects stale inputs. See [workflow.md](workflow.md) Step 9.
-
-10. **Synthesize final report** — report-synthesizer produces final validation report with all evidence. See [workflow.md](workflow.md) Step 10.
+The result is the only final validation fact source. Human-readable validation reports are projections of it.
 
 ## Roles
 
-| id | Purpose | When dispatched | Input | Key dependencies | Role file |
-|---|---|---|---|---|---|
-| workspace-state-keeper | Maintain workflow state | Every run (init + refresh) | Validation request, node reports | — | [roles/workspace-state-keeper.md](roles/workspace-state-keeper.md) |
-| input-contract-validator | Verify migration scenario | After workspace init | User request, paths | git | [roles/input-contract-validator.md](roles/input-contract-validator.md) |
-| fidelity-auditor | Compare Android vs KMP | After input contract | Android source, KMP target, SPEC | android-project-analyst, git | [roles/fidelity-auditor.md](roles/fidelity-auditor.md) |
-| validation-planner | Discover KMP structure | After fidelity audit | KMP target, validation brief | gradle | [roles/validation-planner.md](roles/validation-planner.md) |
-| build-gate-keeper | Execute build gate | After validation plan | KMP target, build command | gradle, java | [roles/build-gate-keeper.md](roles/build-gate-keeper.md) |
-| test-decomposer | Decompose test cases | After build gate passes | Validation brief, migration report | — | [roles/test-decomposer.md](roles/test-decomposer.md) |
-| test-executor | Execute tests | After test decomposition | Test cases, test command | gradle, kotlin | [roles/test-executor.md](roles/test-executor.md) |
-| remediator | Apply fixes | On build/test failure | Test results, fidelity audit | git | [roles/remediator.md](roles/remediator.md) |
-| report-synthesizer | Synthesize final report | After workspace refresh | All node outputs | — | [roles/report-synthesizer.md](roles/report-synthesizer.md) |
+1. `contract-checker` validates both inputs and ensures every contract acceptance id has exactly one ledger entry and owning slice.
+2. `static-migration-auditor` traces Android evidence to target symbols, verifies production wiring and scans for stubs/fakes/placeholders, Android APIs in common code, resource shortcuts and missing state/event/navigation paths.
+3. `build-test-runner` executes existing focused tests and the contract's discovered build command for every required target. It records the actual command, execution status, exit code and raw log path.
+4. `ui-evidence-runner` exercises all reachable contracted UI states and navigation paths. It compares screenshots only under matched configuration and never treats compilation as UI proof.
+5. `gap-router` produces acceptance-addressed gaps, responsible layer and rerun commands for the implementation node. It never edits the target.
 
-> Before dispatching each teammate, read the corresponding role file and extract the
-> `## Inline Persona for Teammate` section — paste it directly into the dispatch prompt.
-> Most adopting agents do NOT auto-load role files for teammates.
+## Verdict policy
 
-## Files
+Final `PASS` requires all of the following:
 
-| File | What it contains | When to read |
-|---|---|---|
-| [workflow.md](workflow.md) | Mermaid diagram, step-by-step protocol, integration rules, Final Report format | Before first dispatch — the complete playbook |
-| [bind.md](bind.md) | Resource limits, behavioral constraints, failure handling and degraded modes | When hitting limits, handling failures, or needing degraded-mode rules |
-| [roles/*.md](roles/) | Per-role identity, success criteria, output schema, Inline Persona for Teammate | Before dispatching each teammate — extract Inline Persona |
-| [dependencies.yaml](dependencies.yaml) | External skills and tools required to run | **Startup** — verify deps, report missing items, user decides go/no-go |
+- canonical inputs pass schema and semantic validation;
+- every required acceptance item has a target trace and concrete production binding;
+- all required commands were actually executed, exited zero and retained logs;
+- each behavior acceptance is covered by an executed relevant test or stronger runtime evidence;
+- each UI acceptance has runtime/device/screenshot evidence when the contract requires it;
+- each critical layout contract has one PASS `layoutResults` entry backed by an executed `ui-structure` or `ui-runtime` check that traces actual target topology, state rules and variants;
+- no required acceptance item is failed, skipped, unknown or blocked;
+- no production Stub/fake/sample fallback, placeholder screen, character icon or Android-only common-code dependency invalidates the path, except an `accepted_fixture` authorized by the contract and linked from the ledger by `dependencyDecisionId`;
+- each Harmony host contract has manifest/permission and window-policy traces plus executed `network-smoke`/`window-insets`/`window-fullscreen-transition` device evidence when required; dynamic full-screen must trace to ArkTS `setWindowLayoutFullScreen` and `setWindowSystemBarEnable` enter/restore calls. Compilation or HAP assembly alone is insufficient.
+
+For every authorized fixture, copy `missingCapabilities` and `userImpact` into `acceptedDifferences`, list unavailable checks in `notEvaluatedChecks`, and cite executed fixture-behavior evidence. A contract-scoped fixture may PASS its assessed behavior, but it must never make an unavailable real-network or platform capability appear executed.
+
+`FAIL` means evidence proves nonconformance. `BLOCKED` means required evidence or infrastructure could not be executed, so correctness remains unknown. Missing screenshots must not fail non-visual scopes, but required visual parity without comparable evidence is `BLOCKED`, never PASS.
+
+## Procedure
+
+Follow [workflow.md](workflow.md) and the role files. Preserve all commands and logs even when a later gate fails. Do not reuse a status written by the migrator as validation evidence.
+
+Validate the final result:
+
+```bash
+python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
+  --kind result <target>/.a2c/kmp-migration/validation_result.json
+```
+
+Resolve the shared validator from `.opencode/skills/kmp-migration-orchestrator` when mirrored. A result that fails this validation cannot be published as PASS.
