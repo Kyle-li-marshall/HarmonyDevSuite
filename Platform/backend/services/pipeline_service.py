@@ -70,69 +70,14 @@ class PipelineService:
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
         )
-        # ── 空间站集成 ──────────────────────────────────────────
-        # 如果存在 workspace_service，则使用任务空间站目录作为产物路径
-        task_output_path = None
-        if self._workspace_service:
-            try:
-                # 优先通过 project_id 从工程管理 SQLite 查找空间站路径
-                used_by_path = False
-                if request.project_id:
-                    try:
-                        from routes.projects import _get_db, _row_to_dict
-                        conn = _get_db()
-                        row = conn.execute(
-                            "SELECT * FROM projects WHERE id = ?", (request.project_id,)
-                        ).fetchone()
-                        conn.close()
-                        if row:
-                            p = _row_to_dict(row)
-                            ws_path = p.get("workspace_path") or ""
-                            p_name = p.get("name") or ""
-                            src_path = p.get("path") or ""
-                            if ws_path and p_name:
-                                output_dir = self._workspace_service.create_task_workspace_by_path(
-                                    workspace_path=ws_path,
-                                    project_name=p_name,
-                                    source_project_path=src_path,
-                                    scenario_id=request.scenario_id,
-                                    task_id=task_id,
-                                )
-                                task_output_path = str(output_dir)
-                                logger.info(f"任务空间站已创建(磁盘): {task_id} -> {output_dir}")
-                                used_by_path = True
-                    except Exception as e:
-                        logger.warning(f"通过 project_id 查找空间站失败: {e}")
-
-                # Fallback: 通过内存 _roots 查找
-                if not used_by_path:
-                    result = self._workspace_service.find_project_by_path(request.android_project_path)
-                    if result:
-                        root_ws, project_ws = result
-                        # 初始化场景空间站（含 Agent skill + 权限配置 + sessions）
-                        self._workspace_service.init_scenario(root_ws.id, project_ws.id, request.scenario_id)
-                        # 创建任务空间站
-                        tw = self._workspace_service.create_task_workspace(
-                            root_id=root_ws.id,
-                            project_id=project_ws.id,
-                            scenario_id=request.scenario_id,
-                            task_id=task_id,
-                            coding_agent_type=request.coding_agent_type,
-                        )
-                        task_output_path = tw.output_path
-                        logger.info(f"任务空间站已创建: {tw.id} -> {tw.output_path}")
-            except Exception as e:
-                logger.warning(f"空间站集成失败，回退到旧路径逻辑: {e}")
-
-        # Fallback: 如果空间站不可用或没有 target_project_path，使用默认路径
-        if not task_output_path:
-            if request.target_project_path and request.target_project_path.strip():
-                task_output_path = os.path.join(
-                    request.target_project_path, "test_pipeline_outputs", task_id
-                )
-            else:
-                # Fallback for scenarios without a target project (e.g. e2e-test-execution)
-                task_output_path = os.path.join("data", "test_execution_runs", task_id)
+        # 使用任务输出目录作为产物路径
+        if request.target_project_path and request.target_project_path.strip():
+            task_output_path = os.path.join(
+                request.target_project_path, "test_pipeline_outputs", task_id
+            )
+        else:
+            # Fallback for scenarios without a target project (e.g. e2e-test-execution)
+            task_output_path = os.path.join("data", "test_execution_runs", task_id)
         try:
             os.makedirs(task_output_path, exist_ok=True)
         except Exception as e:
