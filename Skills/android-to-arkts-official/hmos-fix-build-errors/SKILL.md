@@ -1,7 +1,7 @@
 ---
 name: hmos-fix-build-errors
 description: Build a HarmonyOS project via CLI and automatically fix compile errors in a loop until the build succeeds. Default unsigned HAP; pass --signed to build a signed HAP (signing config must already exist in the project's build-profile.json5).
-argument-hint: <harmonyos-project-path> <deveco-studio-path> [--signed]
+argument-hint: <harmony_project_dir> [deveco-studio-path] [--signed]
 allowed-tools: Agent, Read, Write, Edit, Glob, Grep, Bash
 type: tool
 domain: engineering
@@ -11,21 +11,37 @@ domain: engineering
 
 Automatically build a HarmonyOS NEXT project from the command line, parse compile errors, fix them, and retry — repeating until the build succeeds.
 
-- **HarmonyOS Project**: `$ARGUMENTS[0]` (the HarmonyOS project root, e.g. `D:/MyHmosApp`)
-- **DevEco Studio Path**: `$ARGUMENTS[1]` (DevEco Studio installation root, e.g. `D:/DevEco Studio`)
-- **--signed** (optional): `$ARGUMENTS[2]` — if set to `--signed`, the build produces a **signed HAP**. If omitted, the build produces an **unsigned HAP** (default).
+## Inputs
+
+Declare all inputs up front as explicit `snake_case` variables, bound to the positional `$ARGUMENTS`:
+
+| Variable | Positional | Required | Meaning |
+|---|---|---|---|
+| `harmony_project_dir` | `$ARGUMENTS[0]` | yes | HarmonyOS project root, e.g. `D:/MyHmosApp` |
+| `deveco_studio_path` | `$ARGUMENTS[1]` | no | DevEco Studio installation root, e.g. `D:/DevEco Studio`. When omitted, resolved automatically (see Step 0.2) |
+| `signed` | `--signed` flag | no | If any argument equals `--signed`, build a **signed HAP**; otherwise build an **unsigned HAP** (default) |
+
+Note: `--signed` is a positional-order-independent flag — when `deveco_studio_path` is omitted it may appear as `$ARGUMENTS[1]`, and when provided it appears as `$ARGUMENTS[2]`.
 
 ---
 
 ## Step 0: Validate Inputs & Setup Environment
 
-1. **Verify project exists** — Check that `$ARGUMENTS[0]` contains a valid HarmonyOS project (look for `build-profile.json5`, `entry/src` directory, `oh-package.json5`).
+1. **Verify project exists** — Check that `harmony_project_dir` contains a valid HarmonyOS project (look for `build-profile.json5`, `entry/src` directory, `oh-package.json5`).
 
-2. **Verify DevEco installation** — Check that `$ARGUMENTS[1]` contains:
+2. **Resolve `<deveco-path>`** — follow the standard config chain, stopping at the first source that yields a valid path:
+   1. `deveco_studio_path` if provided (and not `--signed`).
+   2. **OS environment variables** (`echo "$VAR"` on macOS/Linux; `$env:VAR` in PowerShell on Windows): `DEVECO_HOME` → parent of `DEVECO_SDK_HOME` → strip the trailing `/sdk/default/openharmony/ets` from `OHOS_SDK_PATH` (legacy).
+   3. **`~/.hometrans/config.json`** — read `env.DEVECO_HOME`, else parent of `env.DEVECO_SDK_HOME` (written by `ht init`).
+   4. **Ask the user** for the DevEco Studio install path (suggest running `ht init` to persist it as an environment variable).
+
+   **Verify the resolved `<deveco-path>`** contains:
    - `tools/node/node.exe`
    - `tools/hvigor/bin/hvigorw.js`
    - `tools/ohpm/bin/ohpm`
    - `sdk/` directory
+
+   If verification fails for an env-sourced path, treat that source as invalid and continue down the list; if it fails for a user-supplied path, report what is missing and ask again.
 
 3. **Set up `local.properties`** — Ensure the project root has `local.properties` with:
    ```properties
@@ -40,7 +56,7 @@ Automatically build a HarmonyOS NEXT project from the command line, parse compil
    "<deveco-path>/tools/ohpm/bin/ohpm" install
    ```
 
-5. **Determine Build Mode** — Check if `$ARGUMENTS[2]` equals `--signed`:
+5. **Determine Build Mode** — Check if any argument equals `--signed` (it may be `$ARGUMENTS[1]` when the DevEco path is omitted, or `$ARGUMENTS[2]` when it is provided):
    - **If NOT `--signed`** → **Unsigned build mode**. Ensure `build-profile.json5` does NOT have `signingConfigs` or `signingConfig` references in products (remove them if present). Go to Step 1.
    - **If `--signed`** → **Signed build mode**. Proceed to Step 0.5 to validate signing config.
 

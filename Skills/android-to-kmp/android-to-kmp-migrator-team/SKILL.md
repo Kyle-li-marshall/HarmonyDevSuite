@@ -45,6 +45,8 @@ There is no reference KMP application. Android source evidence defines required 
 
 - Production wiring must resolve to a real implementation. `Stub`, mock, fixture, preview or sample data cannot satisfy an implemented acceptance item.
 - The only exception is a schema-valid contract decision with `decision: accepted_fixture`. Implement it behind the contract's `replacementBoundary`, preserve the listed capabilities, and set `productionWiring.implementationKind: accepted_fixture` plus the exact `dependencyDecisionId`. Do not expand the fixture beyond affected acceptance ids.
+- An authorized accepted fixture is a behavior-preserving fixture, not a sample screen: keep source-derived models and the real `CMP UI -> state holder -> repository interface` path, including contracted events and navigation identity.
+- Select it through an explicit debug/assessment-only binding. For affected acceptance ids, the implementation must not replace the migrated UI with a primary technical unavailable/error screen; dependency diagnostics belong in canonical artifacts and their generated report.
 - Test doubles belong only in test, preview or explicitly debug-only source sets and must be injected explicitly.
 - Do not replace icons with text characters such as `$`, `!`, arrows or emoji. Use target assets, Compose Multiplatform Resources or a verified vector/icon dependency.
 - Do not hardcode source product strings, colors or dimensions in reusable UI when the target resource/design system can represent them.

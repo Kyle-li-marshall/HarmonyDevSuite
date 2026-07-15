@@ -1,6 +1,6 @@
 ---
 name: hmos-spec-generate
-description: "Generate atomic-scenario requirement specs (markdown) from raw .txt requirement batches for Android-to-HarmonyOS migration. Reads a single .txt holding multiple REQ blocks (blank-line separated), explores the Android code graph via GitNexus, writes per-REQ trace files first then synthesizes specs from the trace. Triggers: spec generation, generate spec, requirement to spec, atomic scenarios, scenario decomposition, decompose scenarios, req to spec, code-trace-first, batch req txt."
+description: "Generate atomic-scenario requirement specs (markdown) from raw .txt requirement batches for Android-to-HarmonyOS migration. Reads a single .txt holding multiple REQ blocks (blank-line separated), explores the Android code graph via homegraph, writes per-REQ trace files first then synthesizes specs from the trace. Triggers: spec generation, generate spec, requirement to spec, atomic scenarios, scenario decomposition, decompose scenarios, req to spec, code-trace-first, batch req txt."
 license: MIT
 allowed-tools:
   - Read
@@ -9,42 +9,43 @@ allowed-tools:
   - Bash
   - Glob
   - Grep
-  - Skill
   - AskUserQuestion
   - TaskCreate
   - TaskList
   - TaskUpdate
-  - mcp__gitnexus__query
-  - mcp__gitnexus__context
-  - mcp__gitnexus__impact
-  - mcp__gitnexus__cypher
-  - mcp__gitnexus__list_repos
+  - mcp__homegraph__search
+  - mcp__homegraph__explore
+  - mcp__homegraph__node
+  - mcp__homegraph__impact
+  - mcp__homegraph__callers
+  - mcp__homegraph__callees
+  - mcp__homegraph__files
 ---
 
 # Spec Generator Skill
 
 Produce atomic-scenario requirement specs from Android source code for Android-to-HarmonyOS migration. The input is a single `.txt` carrying multiple REQ blocks (blank-line separated); each block is processed end-to-end (3.1 → 3.5) before the next block starts.
 
-This skill uses GitNexus as the code-graph backend: the `gitnexus-cli` skill for index management, and `mcp__gitnexus__*` tools for code queries. Spec synthesis MUST go through a trace file written in 3.3 — never synthesize from conversation context.
+This skill uses homegraph as the code-graph backend: the `homegraph` CLI for index management, and `mcp__homegraph__*` tools for code queries. Spec synthesis MUST go through a trace file written in 3.3 — never synthesize from conversation context.
 
 ## Expected Input
 
-- `requirement-description-file`: absolute path to a single `.txt` file containing one or more REQ blocks separated by blank lines. Within each block, the first line is the REQ title (often a dash-separated settings path like `Settings-UserInterface-ImmersionMode`), and the remaining lines are the body (behavior, default values, toggles). Required.
-- `android-project-path`: absolute path to the Android project root (must be inside a Git repo). Required.
-- `spec-output-dir`: absolute path to the directory where spec files will be written (will be created if missing). Required.
+- `requirement_description_file`: absolute path to a single `.txt` file containing one or more REQ blocks separated by blank lines. Within each block, the first line is the REQ title (often a dash-separated settings path like `Settings-UserInterface-ImmersionMode`), and the remaining lines are the body (behavior, default values, toggles). Required.
+- `android_project_dir`: absolute path to the Android project root (must be inside a Git repo). Required.
+- `spec_output_dir`: absolute path to the directory where spec files will be written (will be created if missing). Required.
 
 **Caller example**:
 
 ```
-requirement-description-file: C:\proj\reqs\req-batch2-zh.txt
-android-project-path:         C:\proj\SaltPlayer\
-spec-output-dir:              C:\proj\specs-out\
+requirement_description_file: C:\proj\reqs\req-batch2-zh.txt
+android_project_dir:         C:\proj\SaltPlayer\
+spec_output_dir:              C:\proj\specs-out\
 ```
 
 ## Expected Output
 
-- One markdown spec per REQ block, written to `<spec-output-dir>/<feature>-SPEC.md`. `<feature>` is the ≤ 20-character slug distilled in 3.1 (use the REQ's own language for the slug; ASCII / kebab-case acceptable when shorter).
-- One intermediate code-trace file per REQ block, written to `<spec-output-dir>/.trace/<feature>.md` (same slug). 3.5 synthesis MUST `Read` this file rather than recalling from conversation context.
+- One markdown spec per REQ block, written to `<spec_output_dir>/<feature>-SPEC.md`. `<feature>` is the ≤ 20-character slug distilled in 3.1 (use the REQ's own language for the slug; ASCII / kebab-case acceptable when shorter).
+- One intermediate code-trace file per REQ block, written to `<spec_output_dir>/.trace/<feature>.md` (same slug). 3.5 synthesis MUST `Read` this file rather than recalling from conversation context.
 - Both files overwrite if they already exist.
 
 ---
@@ -82,9 +83,9 @@ Android source layers:
 
 ### Replayable fact
 
-**Rule**: Every fact in the trace MUST be **replayable verbatim** from a tool response. `file:line` anchors come from `mcp__gitnexus__context` / `cypher` results or the line-number prefix of a `Read` output. Phrases with counts or ordering ("called N times", "first X then Y", "synchronously then asynchronously", "again") MUST be derivable from precise tool-driven counting and sequencing (e.g. `mcp__gitnexus__cypher` aggregating callers, or repeated `mcp__gitnexus__impact` calls). Delete any fact that cannot be replayed.
+**Rule**: Every fact in the trace MUST be **replayable verbatim** from a tool response. `file:line` anchors come from `mcp__homegraph__explore` / `node` results or the line-number prefix of a `Read` output. Phrases with counts or ordering ("called N times", "first X then Y", "synchronously then asynchronously", "again") MUST be derivable from precise tool-driven counting and sequencing (e.g. `mcp__homegraph__callers` / `callees` enumeration, or repeated `mcp__homegraph__impact` calls). Delete any fact that cannot be replayed.
 
-**Common failure mode**: Hallucinate detail by analogy with common patterns ("synchronous write then asynchronous overwrite", "set X again"); estimate a line number from a `mcp__gitnexus__context` snippet and drift to a neighbouring symbol; make negative assertions from intuition instead of reverse-lookup with `mcp__gitnexus__impact` / `cypher` / `Grep`.
+**Common failure mode**: Hallucinate detail by analogy with common patterns ("synchronous write then asynchronous overwrite", "set X again"); estimate a line number from a `mcp__homegraph__node` / `explore` snippet and drift to a neighbouring symbol; make negative assertions from intuition instead of reverse-lookup with `mcp__homegraph__impact` / `callers` / `Grep`.
 
 ---
 
@@ -108,9 +109,9 @@ Mimic the samples' voice, scenario granularity, and structure — NOT their voca
 
 ### Step 0 — Validate inputs and parse REQ blocks
 
-1. Verify `requirement-description-file` exists and is a file. If not, stop and report.
-2. Verify `android-project-path` exists and is a directory. If not, stop and report.
-3. Ensure `spec-output-dir` exists (create if missing). Ensure `<spec-output-dir>/.trace/` exists (create if missing).
+1. Verify `requirement_description_file` exists and is a file. If not, stop and report.
+2. Verify `android_project_dir` exists and is a directory. If not, stop and report.
+3. Ensure `spec_output_dir` exists (create if missing). Ensure `<spec_output_dir>/.trace/` exists (create if missing).
 4. **Parse the input `.txt`** (UTF-8):
    - Split into REQ blocks by blank lines. Each block: first non-blank line = `title`, remaining non-blank lines = `body`.
    - If a block has empty `body`, mark it for skip with reason `empty body`; do not abort the whole batch.
@@ -125,45 +126,33 @@ Step 0 output: an ordered list of `(title, body, feature)` tuples plus a skip li
 
 ### Step 1 — Confirm the Android project is a Git repo
 
-Run `git rev-parse --is-inside-work-tree` inside `android-project-path`.
+`git rev-parse --is-inside-work-tree` in `android_project_dir`: `true` → Step 2; otherwise STOP — tell the user to `git init` the project first, then re-invoke. Do NOT auto-init / modify the user's repo.
 
-- Output is `true` → proceed to Step 2.
-- Otherwise → STOP. Tell the user:
+### Step 2 — Ensure homegraph has a fresh index for the project
 
-  > `android-project-path` is not a Git repository. GitNexus indexes by Git identity. Please run:
-  >
-  > ```
-  > cd <android-project-path>
-  > git init && git add . && git commit -m "init"
-  > ```
-  >
-  > then re-invoke this skill.
+homegraph exposes two surfaces:
 
-Do NOT auto-`init` / `add` / `commit` the user's project. Do NOT modify `git config`.
+- **Index management** (`init`, `index`, `sync`, `status`) → run the `homegraph` CLI via `Bash`.
+- **Code queries** (`search`, `explore`, `node`, `impact`, `callers`, `callees`, `files`) → call `mcp__homegraph__*` tools directly.
 
-### Step 2 — Ensure GitNexus has a fresh index for the project
-
-GitNexus exposes two surfaces:
-
-- **Index management** (`status`, `analyze`) → invoke the `gitnexus-cli` skill (CLI wrapper, returns text).
-- **Code queries** (`query`, `context`, `impact`, `cypher`, `list_repos`) → call `mcp__gitnexus__*` tools directly.
+homegraph indexes per-project into a local `.homegraph/` directory; there is no central repo registry. Scope every MCP call to the Android project with `projectPath: "<android_project_dir>"` (the skill's working directory is the spec project, NOT the Android project, so the parameter is mandatory — omitting it queries the wrong project).
 
 Procedure:
 
-1. Invoke `gitnexus-cli` skill with `status` against `android-project-path`.
+1. Run `homegraph status <android_project_dir>` to check index state.
 2. Decide based on the output:
-   - **Not registered** or **stale** → invoke `gitnexus-cli` with `analyze`, wait for completion.
+   - **Not indexed** (no `.homegraph/`) → run `homegraph init -i <android_project_dir>`, wait for completion.
+   - **Stale** → run `homegraph sync <android_project_dir>` (incremental; use `homegraph index <android_project_dir> --force` for a full rebuild), wait for completion.
    - **Fresh** → proceed.
-3. Obtain `<repo-id>` via `mcp__gitnexus__list_repos()`; find the entry whose `path` matches `android-project-path`; take its `repo` (or equivalent identifier) field.
 
 **Hard fail policy** — any of the following stops the skill and surfaces the error to the user; do NOT degrade to `Read` + `Grep`:
 
-- `gitnexus-cli` skill is unavailable → ask the user to run `/setup` first.
-- `gitnexus-cli status` or `analyze` returns an error → surface the error verbatim.
-- `mcp__gitnexus__list_repos` returns no matching entry → ask the user to verify that `analyze` registered the project.
-- Any `mcp__gitnexus__*` call in Step 3 fails unexpectedly → surface the error; stop the skill.
+- `homegraph` CLI is not found on PATH → ask the user to install it (`npm install -g homegraph`).
+- `homegraph status`, `init`, `sync`, or `index` returns an error → surface the error verbatim.
+- Any `mcp__homegraph__*` call reports the project is not indexed → verify `init -i` ran against `android_project_dir`.
+- Any `mcp__homegraph__*` call in Step 3 fails unexpectedly → surface the error; stop the skill.
 
-> All `mcp__gitnexus__*` calls in Step 3 MUST carry `repo=<repo-id>` (or equivalent scope parameter). Cross-repo results poison the trace.
+> All `mcp__homegraph__*` calls in Step 3 MUST carry `projectPath: "<android_project_dir>"`. A missing or wrong `projectPath` poisons the trace.
 
 ### Step 3 — Process each REQ block end-to-end
 
@@ -179,22 +168,22 @@ Order matters: build the trace from Android source first, then synthesize the sp
 
 #### 3.2 Recall — Locate entry points (dual-path union)
 
-Run both paths in parallel within the same turn (emit all mcp calls together); the deduplicated union is the recall result. All mcp calls MUST carry `repo=<repo-id>`.
+Run both paths in parallel within the same turn (emit all mcp calls together); the deduplicated union is the recall result. All mcp calls MUST carry `projectPath: "<android_project_dir>"`.
 
 | Path | Approach | Value |
 |---|---|---|
-| **Path 1 · By-concept lookup** | For each entity / UI anchor / intent verb from 3.1, call `mcp__gitnexus__query({ query: "<concept>", repo: "<repo-id>" })` and `mcp__gitnexus__context({ name: "<symbol>", repo: "<repo-id>" })` to find candidate symbols (Activities / Fragments / Composables / ViewModels / Services / Repositories / DAOs). Cross-validate symbol name, file path, and context against `REQ_DESC`. | Direct hits: pages obviously implementing the REQ; data models named after REQ entities. |
-| **Path 2 · Reverse-by-usage** | Take the most discriminative keyword (a settings key literal, a persistence column / preference key, a unique business term). `query` → candidate symbol → `mcp__gitnexus__impact({ name: "<symbol>", repo: "<repo-id>" })` returns callers (nested). Walk callers upward until hitting an `Activity` / `Fragment` / `@Composable` host. That host is an entry point. If the walk passes through intermediate dialog / popup / bottom-sheet / inner-composable components that directly reference the target key, record each as a **separate entry point** — these represent distinct user-facing surfaces within the host. | Covers structural blind spots Path 1 misses: deeply nested consumers, pass-through navigation pages, manifest-declared receivers. |
+| **Path 1 · By-concept lookup** | For each entity / UI anchor / intent verb from 3.1, call `mcp__homegraph__search({ query: "<concept>", projectPath: "<android_project_dir>" })` to locate candidate symbols, then `mcp__homegraph__explore({ query: "<symbols / file names>", projectPath: "<android_project_dir>" })` to pull their source + call relations (Activities / Fragments / Composables / ViewModels / Services / Repositories / DAOs). Cross-validate symbol name, file path, and context against `REQ_DESC`. | Direct hits: pages obviously implementing the REQ; data models named after REQ entities. |
+| **Path 2 · Reverse-by-usage** | Take the most discriminative keyword (a settings key literal, a persistence column / preference key, a unique business term). `search` → candidate symbol → `mcp__homegraph__callers({ symbol: "<symbol>", projectPath: "<android_project_dir>" })` (or `mcp__homegraph__impact` for the wider blast radius) returns who reaches it. Walk callers upward until hitting an `Activity` / `Fragment` / `@Composable` host. That host is an entry point. If the walk passes through intermediate dialog / popup / bottom-sheet / inner-composable components that directly reference the target key, record each as a **separate entry point** — these represent distinct user-facing surfaces within the host. | Covers structural blind spots Path 1 misses: deeply nested consumers, pass-through navigation pages, manifest-declared receivers. |
 
-**Behavioral REQ anchor extraction**: when `REQ_DESC` has no explicit literal keyword (e.g. "after track-change X refreshes synchronously"), extract anchors as `(action verb, affected entity)` tuples — e.g. `(track-change, X)` — and feed both into Path 1's `query` and Path 2's seed symbol search.
+**Behavioral REQ anchor extraction**: when `REQ_DESC` has no explicit literal keyword (e.g. "after track-change X refreshes synchronously"), extract anchors as `(action verb, affected entity)` tuples — e.g. `(track-change, X)` — and feed both into Path 1's `search` and Path 2's seed symbol search.
 
 **Both paths hit zero** → ask the user via `AskUserQuestion` whether to manually specify an entry point. If declined → write `status: no_recall` in the trace, skip 3.3 / 3.4 / 3.5, flag in Step 4 report. Do NOT fabricate entry points.
 
 **Terse REQ handling** — if the REQ body has fewer than ~20 substantive characters, OR contains only topical keywords (e.g. "multi-device", "landscape/portrait") with no concrete action verb / entity:
 
 1. **MUST** run two broad enumeration passes (both mandatory, not optional):
-   - **Pass A · Feature code**: `mcp__gitnexus__cypher` enumeration — find all Activity / Fragment / Composable hosts whose `configChanges` manifest attribute is non-default (for orientation / resize cases) or whose layout has a resource qualifier matching the REQ topic (e.g. `-land`, `-sw600dp`, `-night`).
-   - **Pass B · Settings breadth**: For EACH distinct keyword in the REQ body, run `mcp__gitnexus__query` + `Grep` to enumerate ALL settings / configuration screens that reference that keyword or a semantically related term. Terse REQs frequently span multiple unrelated settings pages; anchoring on the single most obvious page is the primary failure mode. The union of Pass A and Pass B is the recall result.
+   - **Pass A · Feature code**: enumerate hosts via `mcp__homegraph__search({ kind: "class" | "component", projectPath })` (Activities / Fragments / Composables), then `Grep` `AndroidManifest.xml` for non-default `configChanges` (orientation / resize cases) and `mcp__homegraph__files({ pattern, projectPath })` / `Grep` over `res/` for layout resource qualifiers matching the REQ topic (e.g. `-land`, `-sw600dp`, `-night`). Manifest attributes and resource qualifiers live outside the code graph, so `Grep` is authoritative there.
+   - **Pass B · Settings breadth**: For EACH distinct keyword in the REQ body, run `mcp__homegraph__search` + `Grep` to enumerate ALL settings / configuration screens that reference that keyword or a semantically related term. Terse REQs frequently span multiple unrelated settings pages; anchoring on the single most obvious page is the primary failure mode. The union of Pass A and Pass B is the recall result.
 2. If ≥3 plausible candidates → list them in the trace's `Status` section as `candidate_hosts: [...]` and proceed normally.
 3. If <3 candidates → invoke `AskUserQuestion`: show the candidate list, ask which are in-scope for this REQ. Do NOT silently guess.
 4. Mark in trace `Status` block: `terse_req: true` (this signal feeds 3.4 review).
@@ -206,19 +195,23 @@ Run both paths in parallel within the same turn (emit all mcp calls together); t
 - Path 1 + Path 2 both return zero, before writing `no_recall`.
 - Deviations from `REQ_DESC` exceed five AND touch core behavior (REQ may be stale; confirm before proceeding).
 
-#### 3.3 Trace — Explore code and write `<spec-output-dir>/.trace/<feature>.md`
+#### 3.3 Trace — Explore code and write `<spec_output_dir>/.trace/<feature>.md`
 
 The trace file is the sole machine-readable contract delivered to 3.5. Exploration and writing form a single unit.
 
-**Exploration checklist — execution order** (all mcp calls carry `repo: "<repo-id>"`):
+**Exploration checklist — execution order** (all mcp calls carry `projectPath: "<android_project_dir>"`):
 
 | Step | Action | Tool |
 |---|---|---|
-| 1 | Survey candidate symbols for each anchor from 3.1 | `mcp__gitnexus__query` / `context` |
-| 2 | Full call chain (callers / callees, up and down) | `mcp__gitnexus__impact` |
-| 3 | Cross-class graph traversal / reverse-lookup state writers / aggregation | `mcp__gitnexus__cypher` |
+| 1 | Survey candidate symbols for each anchor from 3.1 | `mcp__homegraph__search` → `mcp__homegraph__explore` / `node` |
+| 2 | Full call chain (callers / callees, up and down) | `mcp__homegraph__callers` / `callees` / `impact` |
+| 3 | Cross-class traversal / reverse-lookup state writers / aggregation | `mcp__homegraph__impact` (deep reverse closure; raise `depth`), then `Grep` for literal keys |
 | 4 | Exact literal positioning (settings keys, DAO columns, intent actions, preference `android:key`) | `Grep` |
 | 5 | Final `file:line` verification / zero-hit counter-evidence | `Read` (small window) / `Grep` |
+
+> **homegraph has no `cypher`.** Split its two roles by whether you have a seed symbol:
+> - **Reverse-lookup from a known symbol** (who writes / reaches this state, cross-class closure, aggregation) → prefer `mcp__homegraph__impact({ symbol, depth, projectPath })` and raise `depth` for multi-hop. It traverses the full reverse-dependency closure — deeper than `callers` (depth-1). Use `callers` / `callees` only for a single hop.
+> - **Seedless enumeration** (all hosts of a kind, anything matching a pattern / manifest attribute / resource qualifier) → `impact` cannot help (it needs a starting symbol); use `mcp__homegraph__search({ kind })` + `mcp__homegraph__files` + `Grep`.
 
 **Exploration dimensions — information coverage** (orthogonal to the checklist; checklist = order, dimensions = what to capture). Apply each to every recall entry:
 
@@ -231,15 +224,15 @@ The trace file is the sole machine-readable contract delivered to 3.5. Explorati
 - **Application scope / boundary · Exhaustive entry enumeration** — ALL UI paths touching this feature / state, beyond REQ text. For state keys: reverse-lookup writers + lift to UI hosts. For readers: enumerate consumers + non-consumers. One field block per entry; omitted here = scenario omitted in spec.
 - **Consumer list & non-consumers** — who reads this state, plus which UI surfaces explicitly do NOT. Non-consumer claims use the structured field block (`claim` / `closure_layers` / `tools` / `zero_hits`).
 
-**Trace file template** (write to `<spec-output-dir>/.trace/<feature>.md`):
+**Trace file template** (write to `<spec_output_dir>/.trace/<feature>.md`):
 
 ```markdown
 # Code trace · <feature>
 
 ## Status
 status: ok | no_recall | error
-repo-id: <repo-id>
-backend: gitnexus
+project-path: <android_project_dir>
+backend: homegraph
 
 ## Recalled entry points (Path 1 + Path 2 union, deduplicated)
 - Entry 1: <UI path / page name> — file:line — recalled by: path 1 | path 2 | both
@@ -285,7 +278,7 @@ backend: gitnexus
 ### Non-consumers (boundary counter-examples with evidence)
 - claim:          <e.g. "App widget does not read this key">
   closure_layers: [code, resource, manifest]
-  tools:          [Grep "<pattern>", mcp__gitnexus__cypher "<...>", Read "<path>"]
+  tools:          [Grep "<pattern>", mcp__homegraph__impact "<symbol>", Read "<path>"]
   zero_hits:      <verbatim zero-hit evidence — file globs searched, regex used, hit count>
 
 ## Same-source cross-reference (if applicable)
@@ -298,9 +291,9 @@ backend: gitnexus
 
 Run the checks below against the trace from 3.3; every check must pass before proceeding to 3.5.
 
-- **No fabrication** — every declared `file:line` actually exists (sample-verify via `mcp__gitnexus__context` or `Read`); every behavioral claim is source-supported; every boundary claim has tool evidence.
+- **No fabrication** — every declared `file:line` actually exists (sample-verify via `mcp__homegraph__node` or `Read`); every behavioral claim is source-supported; every boundary claim has tool evidence.
 - **No omission** — every detail in `REQ_DESC` has a counterpart in the trace (Entry / behavior / deviation). If REQ mentions a feature code does not implement, record as deviation, not omission.
-- **Method-discipline compliance** (Multi-layer claim + Replayable fact) — sample-verify random `file:line` anchors via `mcp__gitnexus__context` / `Read` (≥1 line drift → fail); sample-verify every count / ordering phrase against source (unreplayable → fail); every Entry / Touched-entry has all three layer fields filled (hit or `N/A: <reason>`); every Non-consumer claim has all four structured fields (`claim` / `closure_layers` / `tools` / `zero_hits`).
+- **Method-discipline compliance** (Multi-layer claim + Replayable fact) — sample-verify random `file:line` anchors via `mcp__homegraph__node` / `Read` (≥1 line drift → fail); sample-verify every count / ordering phrase against source (unreplayable → fail); every Entry / Touched-entry has all three layer fields filled (hit or `N/A: <reason>`); every Non-consumer claim has all four structured fields (`claim` / `closure_layers` / `tools` / `zero_hits`).
 - **Implicit triggers coverage** — the trace's `Implicit triggers` section is present and explicitly filled (≥1 trigger OR `None`). Absence of the section = fail review.
 - **Trace section presence audit** — every trace MUST contain these H2 sections (with `None` if truly empty; absence = fail): `Status` / `Recalled entry points` / per `Entry` (all 4 fields: `claim` / `layers` / `interaction` / `data_flow`) / `Implicit triggers` / `Core business entities` / `Cross-entry shared declarations` / `Deviations from REQ_DESC` / `Scope / Boundary` / `Same-source cross-reference`.
 
@@ -308,7 +301,7 @@ Any check failing → return to 3.3 (rewrite / supplement / fix). Judge converge
 
 #### 3.5 Synthesize — Write the final spec
 
-`Read` the trace from 3.3 / 3.4, then synthesize the spec following `## Principles` and the style references under `references/`. Write to `<spec-output-dir>/<feature>-SPEC.md` (overwrite if exists).
+`Read` the trace from 3.3 / 3.4, then synthesize the spec following `## Principles` and the style references under `references/`. Write to `<spec_output_dir>/<feature>-SPEC.md` (overwrite if exists).
 
 **Synthesis discipline**:
 
@@ -328,5 +321,5 @@ Once all REQ blocks are processed (or skipped with warnings), produce a brief re
 
 ## Forbidden
 
-- **No nested LLM-agent skill calls** — no `gitnexus-exploring`, no `gitnexus-debugging`, no `gitnexus-refactoring`, no `gitnexus-impact-analysis`. They override this SKILL's instructions and cause role drift. **Exception**: `gitnexus-cli` is a CLI wrapper (not an LLM agent); using it for index management is allowed.
+- **No nested LLM-agent skill calls** — no `homegraph-exploring`, no `homegraph-debugging`, no `homegraph-refactoring`, no `homegraph-impact-analysis`. They override this SKILL's instructions and cause role drift. Index management uses the `homegraph` CLI directly (`Bash`), not a skill.
 - **No modification of the Android project** — `.gradle`, `AndroidManifest.xml`, source files. This skill is read-only.

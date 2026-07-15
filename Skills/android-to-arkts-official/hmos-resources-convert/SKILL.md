@@ -5,22 +5,28 @@ description: Convert Android project resources to HarmonyOS project resources. U
 
 # Android to HarmonyOS Resource Converter
 
-This skill converts resource files from an Android project into the resource format used by HarmonyOS projects. It attempts to build the Android APK and decompile it with apktool to get the complete merged resource set (including all library dependencies). If the build fails or no APK is available, it falls back to converting directly from the project's source `res/` directory — which may be missing library-provided resources, but still produces a useful conversion with clear reporting of what's missing and why. In addition to the standard conversion report, it also produces a dedicated Android resources ↔ HarmonyOS resources mapping markdown document at the user-provided `resource_mapping_path`.
+This skill converts resource files from an Android project into the resource format used by HarmonyOS projects. It attempts to build the Android APK and decode it with the `a2h-resource` npm package (a pure-Node.js resource decoder) to get the complete merged resource set (including all library dependencies). If the build fails or no APK is available, it falls back to converting directly from the project's source `res/` directory — which may be missing library-provided resources, but still produces a useful conversion with clear reporting of what's missing and why. In addition to the standard conversion report, it also produces a dedicated Android resources ↔ HarmonyOS resources mapping markdown document at the user-provided `resource_mapping_path`.
 
 ## Inputs
 
-1. **Android project path** — root directory of the Android project (contains `build.gradle` or `build.gradle.kts`)
-2. **HarmonyOS project output path** — where the new HarmonyOS project will be created
-3. **resource_mapping_path** — full output path of the markdown file that records the Android resource inventory and the Android ↔ HarmonyOS mapping details. Please write this file in 中文.
-4. **Android apk path** (optional) — full path of the apk file corresponding to the "Android project path" above. If this is provided, then start the workflow below from step 3. 
+Declare all inputs up front as explicit `snake_case` variables — do not rely on semantically guessing natural-language phrases:
+
+| Variable | Required | Meaning | Typical Phrases |
+|---|---|---|---|
+| `android_project_dir` | yes | Root directory of the Android project (contains `build.gradle` or `build.gradle.kts`) | "Android project path", "安卓项目", "source project" |
+| `harmony_project_dir` | yes | HarmonyOS project output path — where the new HarmonyOS project will be created, or an existing HarmonyOS project to convert into | "HarmonyOS project output path", "鸿蒙项目", "output project" |
+| `resource_mapping_path` | yes | Full output path of the markdown file that records the Android resource inventory and the Android ↔ HarmonyOS mapping details. Write this file in 中文. | "resource mapping path", "资源映射文档" |
+| `apk_path` | no | Full path of the APK corresponding to `android_project_dir`. When provided, skip the Gradle build and start the workflow from Step 3 (decode this APK directly). | "APK path", "apk文件", "安卓apk" |
+
+If any required input cannot be determined from the invocation, ask the user — do not guess.
 
 ## Workflow
 
 ### Step 1: Initialize HarmonyOS Project
 
-**Skip condition**: Before copying, check if the HarmonyOS output path already exists and is non-empty (i.e., it contains files or directories such as `AppScope/`, `entry/`, `build-profile.json5`, etc.). If it does, this is an existing HarmonyOS project — skip template initialization entirely and proceed directly to Step 2. Only copy the template when the output path doesn't exist or is empty.
+**Skip condition**: Before copying, check if `harmony_project_dir` already exists and is non-empty (i.e., it contains files or directories such as `AppScope/`, `entry/`, `build-profile.json5`, etc.). If it does, this is an existing HarmonyOS project — skip template initialization entirely and proceed directly to Step 2. Only copy the template when `harmony_project_dir` doesn't exist or is empty.
 
-When initialization is needed, copy the bundled HarmonyOS project template to the output path:
+When initialization is needed, copy the bundled HarmonyOS project template to `harmony_project_dir`:
 
 ```
 Template source: <skill_dir>/template/
@@ -28,46 +34,71 @@ Template source: <skill_dir>/template/
 
 - Copy the entire template directory to the target path
 - Preserve the template's directory structure (AppScope, entry, hvigor, etc.)
-- The main resource target directory is: `<output>/entry/src/main/resources/`
+- The main resource target directory is: `<harmony_project_dir>/entry/src/main/resources/`
 
 ### Step 2: Attempt to Build the Android APK
 
-Try to build the Android project to produce an APK containing all merged resources (source + library dependencies + generated resources). The decompiled APK is the ideal source because it contains everything — but building is not always possible.
+Try to build the Android project to produce an APK containing all merged resources (source + library dependencies + generated resources). The decoded APK is the ideal source because it contains everything — but building is not always possible.
 
 1. Ask the user which Gradle build variant to use (e.g., `assembleDebug`, `assembleRelease`, `assembleFossDebug`). Default to `assembleDebug` if the user has no preference — debug builds include all resources without optimization.
 
 2. Run the build:
 ```bash
-cd <android_project>
+cd <android_project_dir>
 ./gradlew <variant>
 ```
 
-3. **If the build succeeds**: locate the APK in `<android_project>/app/build/outputs/apk/`. If multiple APKs exist, prefer the debug variant. Record `build_status = "success"` and proceed to Step 3 (decompile).
+3. **If the build succeeds**: locate the APK in `<android_project_dir>/app/build/outputs/apk/`. If multiple APKs exist, prefer the debug variant. Record `build_status = "success"` and proceed to Step 3 (decode).
 
-4. **If the build fails**: record the build error output and `build_status = "failed"`. Also check if a previously-built APK already exists at `<android_project>/app/build/outputs/apk/`. If an existing APK is found, use it and record `build_status = "failed_using_cached_apk"`. If no APK exists at all, skip Step 3 entirely and proceed to Step 4 using the source `res/` directory. Set `resource_source = "source_res"`.
+4. **If the build fails**: record the build error output and `build_status = "failed"`. Also check if a previously-built APK already exists at `<android_project_dir>/app/build/outputs/apk/`. If an existing APK is found, use it and record `build_status = "failed_using_cached_apk"`. If no APK exists at all, skip Step 3 entirely and proceed to Step 4 using the source `res/` directory. Set `resource_source = "source_res"`.
 
-The reason we prefer the decompiled APK: it contains all merged resources from source code AND library dependencies (AARs, Maven artifacts). When falling back to source `res/`, library resources are missing, which means some resource references may be unresolvable. The conversion report will clearly flag this.
+The reason we prefer the decoded APK: it contains all merged resources from source code AND library dependencies (AARs, Maven artifacts). When falling back to source `res/`, library resources are missing, which means some resource references may be unresolvable. The conversion report will clearly flag this.
 
-### Step 3: Decompile the APK with apktool (skip if no APK)
+### Step 3: Decode the APK's resources (skip if no APK)
 
-If an APK is available (from a successful build or a cached previous build), decompile it:
+If an APK is available (from a successful build or a cached previous build), decode its resources into `<decoded_output_path>` with the `a2h-resource` decoder.
+
+First make sure the `a2h-resource` CLI is installed (published to npm). Install it once, globally:
 
 ```bash
-java -jar <skill_dir>/tools/apktool_3.0.1.jar d <apk_path> -o <decompiled_output_path>
+npm install -g a2h-resource
 ```
 
-The skill bundles `apktool_3.0.1.jar` in its `tools/` directory. Java must be available in the system PATH.
+Then run it directly:
 
-The decompiled output at `<decompiled_output_path>/res/` contains the **complete merged resource set**. Set `resource_source = "decompiled_apk"` and use this as the conversion source.
+```bash
+a2h-resource <apk_path> -o <decoded_output_path>
+```
 
-If no APK is available, skip this step. The conversion source will be the project's source `res/` directory (typically `<android_project>/app/src/main/res/`). Set `resource_source = "source_res"`.
+Alternatively, if you prefer not to install globally, run it on-demand with `npx` (which fetches the package automatically):
+
+```bash
+npx a2h-resource <apk_path> -o <decoded_output_path>
+```
+
+`a2h-resource` is a pure-Node.js resource decoder distributed as an npm package and requires only Node.js `>= 20`. It reads the APK's `resources.arsc` — the fully-merged resource table produced at build time — so its output at `<decoded_output_path>/res/` is the **complete merged resource set** (source + all library/AAR resources merged in at build time). It produces:
+
+- `<decoded_output_path>/AndroidManifest.xml` — decoded, id references resolved (`@id/…`, `@string/…`, `@android:…`).
+- `<decoded_output_path>/res/` — qualifier directories with **real resource names** and decoded content:
+  - `values*/`: `strings`, `colors`, `dimens`, `bools`, `integers`, `ids`, `<string-array>`/`<integer-array>`/`<array>`, `plurals` (plus `styles`/`attrs`, which this skill logs as unmappable).
+  - `drawable*/`, `mipmap*/`, `layout*/`, `menu/`, `xml/`, `color/`: binary XML decoded to text — `<vector>`, `<shape>`, `<selector>`, `<layer-list>`, `<adaptive-icon>`, layouts, menus — ready for the Step 4 conversions.
+  - `.9.png`: restored to **source form** (1-px border with stretch/padding markers).
+  - `raw/`, `font/`, and other file resources placed under their qualifier dirs.
+- passthrough directories (`assets/`, `lib/`, `classes.dex`, …) copied as-is.
+- `<decoded_output_path>/svg/` — VectorDrawables pre-converted to SVG. **This skill runs its own SVG conversion** per `references/xml-drawable-to-svg-rules.md`, so this directory is supplementary; ignore it and use the decoded XML under `res/drawable*/` as the conversion source.
+
+On success, set `resource_source = "decoded_apk"` and use `<decoded_output_path>/res/` as the conversion source.
+
+**If decoding fails** (the command errors out — e.g. a rare APK `a2h-resource` cannot parse, or a multi-package/split APK where only the first package is decoded): record the error, then fall back to the project's source `res/` directory just as in the no-APK case below. Set `resource_source = "source_res"` and note in the report that decoding failed so the developer knows library-merged resources may be missing.
+
+If no APK is available, skip this step. The conversion source will be the project's source `res/` directory (typically `<android_project_dir>/app/src/main/res/`). Set `resource_source = "source_res"`.
 
 ### Step 4: Convert Resources
 
-Read the detailed conversion rules from `references/conversion-rules.md` before performing conversions. Convert all resources found in the resource source directory (either decompiled `res/` or source `res/`). Read `references/resource-mapping-rules.md` before conversion as well — every conversion, skip, fallback, and unmappable case must also append structured mapping metadata for the final markdown written to `resource_mapping_path`.
+Read the detailed conversion rules from `references/conversion-rules.md` before performing conversions. Convert all resources found in the resource source directory (either decoded `res/` or source `res/`). Read `references/resource-mapping-rules.md` before conversion as well — every conversion, skip, fallback, and unmappable case must also append structured mapping metadata for the final markdown written to `resource_mapping_path`.
 
 **Determining the source `res/` directory when using source fallback:**
-- Check `<android_project>/app/src/main/res/`
+- Check `<android_project_dir>/app/src/main/res/`
 - If multi-module, also check other module directories
 - If the project uses flavor source sets, include those too (e.g., `app/src/debug/res/`, `app/src/flavor/res/`)
 
@@ -271,7 +302,7 @@ When converting `values/*.xml` to HarmonyOS JSON format:
 
 ### Step 5: Analyze and Resolve Resource Dependencies
 
-Android resources often reference other resources using `@type/name` syntax (e.g., `@color/primary`, `@drawable/icon`). Dependency analysis runs regardless of whether resources came from a decompiled APK or source `res/` — the difference is that source-based conversion may have more unresolvable references because library resources are absent.
+Android resources often reference other resources using `@type/name` syntax (e.g., `@color/primary`, `@drawable/icon`). Dependency analysis runs regardless of whether resources came from a decoded APK or source `res/` — the difference is that source-based conversion may have more unresolvable references because library resources are absent.
 
 Read `references/dependency-analysis-rules.md` for the complete dependency extraction patterns. Also use `references/resource-mapping-rules.md` during this step to infer resource function, screen ownership, source category, and type category for the mapping document.
 
@@ -326,7 +357,7 @@ These reference Android framework built-in resources that do NOT exist in Harmon
 | `@android:color/tertiary_text_light` | `#54000000` |
 | `@android:color/widget_edittext_dark` | `#ff000000` |
 
-For `@android:color/*` values not in this table: if converting from a decompiled APK, look up the color in the decompiled framework resources (`res/values/colors.xml` from the APK). Otherwise, log a warning and use `#ff000000` (black) as a safe fallback.
+For `@android:color/*` values not in this table: if converting from a decoded APK, look up the color in the decoded framework resources (`res/values/colors.xml` from the APK). Otherwise, log a warning and use `#ff000000` (black) as a safe fallback.
 
 For `@android:dimen/*` system dimensions: use the following common values:
 
@@ -381,7 +412,7 @@ For any other `@android:type/*` not covered by the tables above, log a warning i
 
 After completing the reference resolution pass, scan all element JSON files for any remaining unresolved `$type:xxx` references. These MUST be replaced with concrete fallback values — leaving unresolved references in the output will cause HarmonyOS compilation errors.
 
-- When the resource source is a **decompiled APK** (which contains the complete merged resource set), unresolved references indicate a bug in the resolution logic. Still apply fallbacks, but log prominently as errors.
+- When the resource source is a **decoded APK** (which contains the complete merged resource set), unresolved references indicate a bug in the resolution logic. Still apply fallbacks, but log prominently as errors.
 - When the resource source is **source `res/`**, unresolved references are expected for library resources. Apply fallbacks and log as warnings.
 
 **Fallback values by type:**
@@ -429,7 +460,7 @@ After conversion and dependency resolution, verify the output:
 5. Flag any resources that were missed
 6. Verify all dependencies from converted resources are satisfied (all references resolved to true values)
 7. Verify all dependencies from layout and menu files are satisfied — any missing resources should appear in the Unsatisfied Dependencies section of the report
-8. **Cross-validate with existing HarmonyOS UI code**: If the HarmonyOS output path already contains `.ets` source files (i.e., it's an existing project with UI code already converted), scan ALL `.ets` files for `$r('app.media.xxx')` resource references and cross-check against the converted `media/` resources:
+8. **Cross-validate with existing HarmonyOS UI code**: If `harmony_project_dir` already contains `.ets` source files (i.e., it's an existing project with UI code already converted), scan ALL `.ets` files for `$r('app.media.xxx')` resource references and cross-check against the converted `media/` resources:
    a. For each `$r('app.media.xxx')` reference found in `.ets` files, verify that a corresponding file `xxx.*` (any extension: .png, .svg, .jpg, etc.) exists in the output `resources/base/media/` directory
    b. For any referenced but missing media resource, **create a placeholder SVG** file: a simple 24x24 SVG with a colored rectangle and the resource name as text, placed in `base/media/`. This ensures the project compiles.
    c. Log all placeholder-created resources prominently in the conversion report under a dedicated "Placeholder Resources Created" section, so the developer knows these need to be replaced with real assets
@@ -457,7 +488,7 @@ Output the standard conversion report with these sections:
 - Build result: Success / Failed / Skipped
 - Build error (if failed): <error summary>
 - APK source: <"freshly built" / "cached previous build" / "none — using source res/">
-- Resource source: <"decompiled APK (complete)" / "source res/ (may be missing library resources)">
+- Resource source: <"decoded APK (complete)" / "source res/ (may be missing library resources)">
 - Resource source path: <path>
 
 ⚠️ **Note** (if source res/ was used): Resources were converted from the project's source `res/` directory because no APK was available. Library-provided resources (from Maven dependencies, AARs) are NOT included. References to library resources will appear as unsatisfied dependencies below. To get a complete conversion with all library resources, fix the build and re-run.
@@ -473,7 +504,7 @@ Libraries declared in the project's build.gradle that may provide resources:
 (This section helps identify which unsatisfied dependencies come from which libraries.)
 
 ## Summary
-- Resource source: <decompiled APK / source res/>
+- Resource source: <decoded APK / source res/>
 - Total Android resource files found: <count>
 - Successfully converted: <count>
 - Unmappable (no HarmonyOS equivalent): <count>
@@ -579,8 +610,8 @@ After the standard conversion report is written, generate a second markdown docu
 Read `references/resource-mapping-rules.md` and write the mapping markdown with these required sections:
 
 1. **Metadata**
-   - Android project path
-   - HarmonyOS project output path
+   - `android_project_dir`
+   - `harmony_project_dir`
    - Resource source
    - Resource source path
    - Build result
@@ -598,7 +629,7 @@ Read `references/resource-mapping-rules.md` and write the mapping markdown with 
    - Explicitly list resources with no direct HarmonyOS target, Android framework resources, library-only resources inferred from the APK or dependency graph, and runtime remote resources
 
 5. **Quick Findings**
-   - Summarize important review findings such as launcher icons from `mipmap`, probable third-party library assets (`abc_*`, `mtrl_*`, `design_*`), and resources present only in the decompiled APK but not in source `res/`
+   - Summarize important review findings such as launcher icons from `mipmap`, probable third-party library assets (`abc_*`, `mtrl_*`, `design_*`), and resources present only in the decoded APK but not in source `res/`
 
 **Hard requirements for the mapping markdown:**
 - Never omit an Android resource silently
@@ -612,10 +643,10 @@ Read `references/resource-mapping-rules.md` and write the mapping markdown with 
 
 - Always read `references/conversion-rules.md` for the complete, detailed conversion rules before starting conversions. The tables above are summaries.
 - Always read `references/resource-mapping-rules.md` before producing `resource_mapping_path`. It defines the inventory schema, mapping schema, screen attribution rules, source categorization rules, type categorization rules, and markdown output format.
-- **Build is best-effort**: The APK build + decompilation is attempted first because the decompiled APK is the most complete resource source (it includes library dependencies). But if the build fails, conversion proceeds from source `res/` — a partial conversion with clear reporting is far more useful than no conversion at all.
+- **Build is best-effort**: The APK build + decoding is attempted first because the decoded APK is the most complete resource source (it includes library dependencies). But if the build fails, conversion proceeds from source `res/` — a partial conversion with clear reporting is far more useful than no conversion at all.
 - **XML drawable conversion is critical**: Android XML drawables (`<vector>`, `<shape>`, `<layer-list>`, `<selector>`) must be converted to SVG format, not skipped. HarmonyOS supports SVG in `media/`. Read `references/xml-drawable-to-svg-rules.md` for the detailed conversion rules for each drawable type.
 - **Dependency analysis always runs**: Read `references/dependency-analysis-rules.md` for the complete dependency extraction patterns and reference formats. Even when converting from source `res/` with missing library resources, dependency analysis is essential — it tells the developer exactly which references are broken and why, so they can address them manually or fix the build.
-- **APK decompilation**: The skill bundles `apktool_3.0.1.jar` in the `tools/` directory. Java must be available in the system PATH.
+- **APK decoding**: The decoder is `a2h-resource`, a pure-Node.js resource decoder published to npm (requires Node.js `>= 20`; no other runtime). Install it with `npm install -g a2h-resource` and run `a2h-resource <apk> -o <out>`, or run it on-demand with `npx a2h-resource <apk> -o <out>`. It covers resource extraction only — it does not disassemble `classes.dex` or repackage APKs, neither of which this skill needs. It decodes a single resource package (the app's); if it errors out or the APK is a rare multi-package/split APK, fall back to converting from the project's source `res/` directory (as in Step 3).
 - When parsing Android XML resource files, handle XML namespaces, comments, and attributes correctly.
 - For `values/` XML files, each `<resources>` element can contain multiple resource entries — extract ALL of them.
 - When multiple Android value files contribute to the same HarmonyOS JSON file (e.g., both `strings.xml` and custom `app_strings.xml` both contain `<string>` entries), merge them into a single JSON file.

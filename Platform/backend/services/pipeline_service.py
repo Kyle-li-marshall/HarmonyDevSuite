@@ -2039,6 +2039,8 @@ class PipelineService:
         if task.scenario_id in {
             "incremental-android-to-kmp",
             "full-migration-android-to-kmp-benchmark",
+            "full-migration-android-to-arkts",
+            "incremental-android-to-arkts",
         }:
             effective_prompt_override = self._build_node_scoped_prompt(
                 runner,
@@ -2053,7 +2055,9 @@ class PipelineService:
             effective_prompt_override = selection_block if selection_block else None
 
         boundary_service = NodeBoundaryService()
-        enforce_analysis_boundary = node.id == "diff-analyze"
+        enforce_analysis_boundary = node.id == "diff-analyze" or (
+            node.id == "analyze" and node.skill == "hmos-spec-generate"
+        )
         source_snapshot = (
             boundary_service.snapshot_target_sources(Path(task.target_project_path))
             if enforce_analysis_boundary
@@ -2451,6 +2455,9 @@ class PipelineService:
         generated = runner.build_e2e_prompt(
             [node], android_path, target_path, output_path
         )
+        is_analysis_node = node.id == "diff-analyze" or (
+            node.id == "analyze" and node.skill == "hmos-spec-generate"
+        )
         if node.id == "diff-analyze":
             generated = PipelineService._remove_prompt_sections(generated, {
                 "KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT:",
@@ -2471,9 +2478,9 @@ class PipelineService:
             "Execute only this node. Do not activate or perform later pipeline phases.",
             "Stop immediately after the current node artifacts are complete.",
         ]
-        if node.id == "diff-analyze":
+        if is_analysis_node:
             boundary_lines.extend([
-                "本节点只执行 Phase 1 差异分析和契约产物生成。",
+                "本节点只执行需求/源码分析和契约产物生成。",
                 "不得修改目标工程源码、资源、Gradle 或 HarmonyOS 工程配置。",
                 "不得运行 Gradle compile/build/assemble/publish/test。",
                 "不得运行 ohpm、hvigor、HAP 签名、安装或设备测试。",
@@ -2636,7 +2643,8 @@ class PipelineService:
             "When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.",
             f"Record dependency decisions and their source/API evidence in `{canonical}/migration_contract.json`; record the selected target coordinates, files, implementation status, and blockers in `{canonical}/implementation_ledger.json`.",
             "Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.",
-            "For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.",
+            "For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, accepted_fixture, out_of_scope, or blocked.",
+            "An explicit deterministic fixture requirement in scenario scope, acceptance criteria, or known risks authorizes accepted_fixture with allowedBy: scenario_contract; an explicit user instruction authorizes it with allowedBy: user_instruction. Authorization is valid only after every checked production alternative is unavailable or out of scope with evidence.",
             "For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.",
             "Do not silently downgrade in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior to final in-memory repositories, fake API clients, manual service locators, placeholders, or unverified stubs when the foundation reference lists a compatible production library.",
             "Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.",
@@ -2656,6 +2664,10 @@ class PipelineService:
             "For UI-bearing benchmark scopes, Phase 2 must not stop at screenshot alignment.",
             "Implement the selected UI and its real source-backed state, navigation, networking/cache/persistence, resources, permissions, system-bar/full-screen behavior, and HarmonyOS capabilities as one production vertical slice.",
             "Do not add sample, mock, fixture, placeholder, or hardcoded success data unless migration_contract.json contains an evidence-backed accepted_fixture decision authorized by the scenario/user. Authorized fixtures must remain behind replacementBoundary and be linked by dependencyDecisionId; otherwise record the item as BLOCKED.",
+            "An authorized accepted_fixture is a behavior-preserving fixture: keep source-derived models and wire CMP UI -> state holder -> repository interface -> fixture behind replacementBoundary, selected only for the debug/assessment runtime.",
+            "Preserve every declared loading, content, empty, error, retry, refresh, pagination, and navigation-identity behavior through the real state/event path; do not hardcode fixture content in Composables.",
+            "When an authorized fixture exists, implementation must not replace the migrated UI with a primary technical unavailable/error screen. Keep dependency diagnostics in the three canonical facts and generated report instead.",
+            "Record missing production capabilities in validation_result.json acceptedDifferences and notEvaluatedChecks; never claim real network, extraction, persistence, or playback checks passed through fixture data.",
             "",
         ]
         if visual_references:

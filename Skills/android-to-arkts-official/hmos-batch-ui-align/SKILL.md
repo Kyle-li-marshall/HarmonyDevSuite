@@ -7,6 +7,16 @@ description: Batch-convert multiple Android Activity UI snapshots to HarmonyOS A
 
 Batch-convert a set of Android page snapshots (each snapshot is a `page_NNNN_ActivityName/` directory containing `meta.json` + `view.xml` + optional `screenshot.png`) into HarmonyOS ArkTS pages following MVVM architecture.
 
+## Step 0 — Environment Variables Check (run first)
+
+The final build (Step 6, via `hmos_fix_build_errors`) resolves the DevEco location along the standard chain — **OS environment variable first, then `~/.hometrans/config.json`, then ask the user** (read env vars with `echo "$VAR"` on macOS/Linux; `$env:VAR` in PowerShell on Windows):
+
+| Variable | config.json fallback | Needed for | Valid when |
+|---|---|---|---|
+| `DEVECO_HOME` *(or `DEVECO_SDK_HOME`)* | `env.DEVECO_HOME` / `env.DEVECO_SDK_HOME` | Step 6 unified build | resolves to a valid DevEco install |
+
+If neither the env var nor `~/.hometrans/config.json` yields a valid DevEco install, **ask the user** for the DevEco Studio install path before proceeding (suggest running `ht init` to persist it as a machine environment variable).
+
 ## Step 1 — Parse User Request
 
 Extract 4 paths from the user's message (natural language, no fixed format):
@@ -17,6 +27,7 @@ Extract 4 paths from the user's message (natural language, no fixed format):
 | `harmony_project_dir` | HarmonyOS target project root | "target Harmony project", "鸿蒙项目", "output project" |
 | `ui_info_root` | **Parent directory containing all `page_NNNN_*` subdirectories** | "page screenshots and view tree", "page snapshots", "page folder" |
 | `pages` (optional) | User-explicitly listed page subset | When user lists `1. .../page_0001_X` ... take these |
+| `apk_path` (optional) | Full path of the Android APK corresponding to `android_project_dir`. Passed through to `hmos-resources-convert` in Step 2 to skip the Gradle build and decompile this APK directly with apktool to extract resources | "APK path", "apk文件", "安卓apk" |
 
 **`references_dir` and MVVM document directories always use skill-bundled relative paths** — **do not** accept user-provided overrides:
 
@@ -27,10 +38,11 @@ If any required path cannot be extracted from the user's message, **ask the user
 
 ## Step 2 — Resource Conversion
 
-Invoke the `hmos-resources-convert` skill with the following parameters:
-1. **Android project path** = `android_project_dir`
-2. **HarmonyOS project output path** = `harmony_project_dir`
-3. **resource_mapping_path** = generate the resource mapping document under `harmony_project_dir` at `${harmony_project_dir}/resource_mapping.md`
+Invoke the `hmos-resources-convert` skill with the following parameters (all snake_case, matching that skill's declared inputs):
+1. `android_project_dir` = `android_project_dir`
+2. `harmony_project_dir` = `harmony_project_dir`
+3. `resource_mapping_path` = generate the resource mapping document under `harmony_project_dir` at `${harmony_project_dir}/resource_mapping.md`
+4. `apk_path` = `apk_path` — **only if the user provided it**. When passed through, `hmos-resources-convert` skips the Gradle build and decodes this APK directly to extract resources. Omit this parameter entirely when `apk_path` was not provided.
 
 This skill batch-converts Android resources (strings, colors, drawables, images, etc.) to HarmonyOS resource format and generates the mapping document.
 
@@ -38,9 +50,9 @@ This skill batch-converts Android resources (strings, colors, drawables, images,
 
 1. Check if `ui_info_root` already contains `page_*` subdirectories. If yes, inform the user "N page snapshots already exist, skipping exploration" and skip this step.
 2. Otherwise, determine the target App package name (`package`). If the user didn't provide it, extract the `package` attribute from `AndroidManifest.xml` in `android_project_dir`; if still unavailable, ask the user.
-3. Execute with Bash:
+3. Execute with Bash (TypeScript version, run directly with Node ≥ 22.18 / 23.6 which natively strips types — no build step, no dependencies):
    ```
-   python ./scripts/android_parse_fast.py --package <package_name> --output <ui_info_root_absolute_path>
+   node ./scripts/android_parse_fast.ts --package <package_name> --output <ui_info_root_absolute_path>
    ```
    This script connects to the Android emulator via ADB, BFS-traverses all reachable pages in the App, and for each page saves `screenshot.png`, `view.xml`, `meta.json` into `page_NNNN_ActivityName/` subdirectories. It also generates `index.json` and `report.html` under `ui_info_root`.
 4. After execution, confirm that `index.json` has been generated under `ui_info_root`. If not, report an error and abort.

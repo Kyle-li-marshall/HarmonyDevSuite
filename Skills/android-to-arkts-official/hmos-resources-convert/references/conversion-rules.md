@@ -464,7 +464,7 @@ Suppose `@color/md_orange_700` resolves to `#F57C00`. Generate `base/media/md_or
 }
 ```
 
-Note: The `monochrome` element has no HarmonyOS `layered-image` equivalent, so omit it from the JSON output. But do not ignore it entirely — the drawable it references (e.g., `@drawable/ic_launcher_monochrome`) is a real resource that should be converted as a normal drawable and included in dependency analysis. If it's missing from the source `res/` directory (i.e., it comes from a library), record it as an unsatisfied dependency and attempt to recover it via APK decompilation in Step 5, just like any other missing resource.
+Note: The `monochrome` element has no HarmonyOS `layered-image` equivalent, so omit it from the JSON output. But do not ignore it entirely — the drawable it references (e.g., `@drawable/ic_launcher_monochrome`) is a real resource that should be converted as a normal drawable and included in dependency analysis. If it's missing from the source `res/` directory (i.e., it comes from a library), record it as an unsatisfied dependency and attempt to recover it via APK decoding in Step 5, just like any other missing resource.
 - **VectorDrawable XML files** (if found in mipmap directories with `<vector>` root element) → convert to SVG, same as drawable vectors
 
 **Common pattern**: `mipmap-anydpi-v26/` is extremely common in Android projects. The qualifier `anydpi-v26` should be parsed as `anydpi` (→ `base`) + `v26` (→ strip). The files inside are typically `<adaptive-icon>` XMLs — process them by reading the XML root element to classify the content type, not by rejecting based on the directory qualifier.
@@ -642,7 +642,7 @@ References like `@android:color/black` or `@android:string/ok` are Android syste
 - `@android:string/*` — resolve to the known English string value. Common: `@android:string/ok` → `"OK"`, `@android:string/cancel` → `"Cancel"`.
 - `@android:integer/*` — resolve to the known integer value.
 - For any `@android:type/name` not found in the lookup tables, log a warning in the report and substitute a type-appropriate default (colors → `#ff000000`, dimens → `0vp`, integers → `0`, strings → `""`).
-- When converting from a decompiled APK, the framework resource values can also be found in the decompiled output — use those as a secondary source.
+- When converting from a decoded APK, the framework resource values can also be found in the decoded output — use those as a secondary source.
 
 **NEVER leave `@android:` references in the final HarmonyOS output.** They will cause compilation errors since HarmonyOS has no concept of Android system resources.
 

@@ -176,6 +176,28 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("shared contract assets", prompt)
         self.assertNotIn("governing migration contract", prompt)
 
+    def test_incremental_prompt_defines_behavioral_fixture_ui_continuity(self):
+        nodes = [
+            PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team"),
+            PipelineNode(id="incremental-migrate", name="增量迁移", skill="android-to-kmp-migrator-team"),
+            PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team"),
+        ]
+
+        prompt = AgentRunner().build_e2e_prompt(nodes, "/android", "/target", "/output")
+
+        self.assertIn(
+            "reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, "
+            "accepted_fixture, out_of_scope, or blocked",
+            prompt,
+        )
+        self.assertIn("behavior-preserving fixture", prompt)
+        self.assertIn("replacementBoundary", prompt)
+        self.assertIn("notEvaluatedChecks", prompt)
+        self.assertIn(
+            "must not replace the migrated UI with a primary technical unavailable/error screen",
+            prompt,
+        )
+
     def test_pipeline_artifact_gate_requires_canonical_migration_facts(self):
         self.assertEqual(
             {"migration-contract": ["migration_contract.json"]},

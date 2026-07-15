@@ -1,6 +1,6 @@
 # Android Resource Dependency Analysis Rules
 
-This document defines how to extract, track, and resolve inter-resource dependencies during Android-to-HarmonyOS resource conversion. Dependency analysis runs regardless of resource source — whether from a decompiled APK (complete resource set) or from the project's source `res/` directory (potentially missing library resources). When working from source `res/`, more references will be unresolvable, but the analysis is still essential to identify exactly what's missing and why. It also provides the evidence used to infer screen ownership, source ownership, and review-oriented function descriptions for the markdown written to `resource_mapping_path`.
+This document defines how to extract, track, and resolve inter-resource dependencies during Android-to-HarmonyOS resource conversion. Dependency analysis runs regardless of resource source — whether from a decoded APK (complete resource set) or from the project's source `res/` directory (potentially missing library resources). When working from source `res/`, more references will be unresolvable, but the analysis is still essential to identify exactly what's missing and why. It also provides the evidence used to infer screen ownership, source ownership, and review-oriented function descriptions for the markdown written to `resource_mapping_path`.
 
 ## Table of Contents
 1. [Resource Reference Patterns](#resource-reference-patterns)
@@ -33,11 +33,11 @@ This captures:
 References prefixed with `@android:` (e.g., `@android:color/black`, `@android:drawable/ic_menu_close`) are Android framework resources provided by the OS. These resources do NOT exist in HarmonyOS and MUST be resolved to concrete values during conversion — they cannot be left as-is in the output.
 
 **Resolution rules for system resources:**
-- `@android:color/*` — resolve using the built-in Android system color lookup table (defined in SKILL.md Step 5.2). NEVER leave `@android:color/*` references in the converted output. If a color is not in the lookup table, use the decompiled APK's framework resources or fall back to `#ff000000` with a warning.
+- `@android:color/*` — resolve using the built-in Android system color lookup table (defined in SKILL.md Step 5.2). NEVER leave `@android:color/*` references in the converted output. If a color is not in the lookup table, use the decoded APK's framework resources or fall back to `#ff000000` with a warning.
 - `@android:dimen/*` — resolve using the built-in Android system dimension lookup table (defined in SKILL.md Step 5.2). Fall back to `0vp` with a warning if not found.
 - `@android:string/*` — resolve to the known English string value if available, otherwise use `""` with a warning.
 - `@android:integer/*` — resolve to the known value if available, otherwise use `0` with a warning.
-- `@android:drawable/*` — these are Android framework drawables (icons, backgrounds). Log as "system drawable — requires manual replacement" in the report. If converting from a decompiled APK, extract and convert the drawable. Otherwise, create a placeholder SVG.
+- `@android:drawable/*` — these are Android framework drawables (icons, backgrounds). Log as "system drawable — requires manual replacement" in the report. If converting from a decoded APK, extract and convert the drawable. Otherwise, create a placeholder SVG.
 
 In the conversion report, list all resolved system resource references in a dedicated section so the developer can verify the resolved values are correct.
 
@@ -120,7 +120,7 @@ Collect evidence from:
 
 Collect evidence from:
 - Actual source path (`app/src/...`, local module `src/...`)
-- Decompiled APK presence without a matching source resource
+- Decoded APK presence without a matching source resource
 - Resource naming prefixes such as `abc_*`, `mtrl_*`, `design_*`, `material_*`
 - Declared Gradle dependencies
 - Android framework reference prefix `@android:`
@@ -139,7 +139,7 @@ Do not overstate certainty. If the conclusion is inferred, retain that explanati
 ---
 
 
-Before resolving references, build a complete lookup table from the resource source directory (either decompiled `res/` or source `res/`). When using the decompiled APK, this table will be comprehensive. When using source `res/`, it will only contain app-defined resources — library resources will be absent, and references to them will be flagged during verification.
+Before resolving references, build a complete lookup table from the resource source directory (either decoded `res/` or source `res/`). When using the decoded APK, this table will be comprehensive. When using source `res/`, it will only contain app-defined resources — library resources will be absent, and references to them will be flagged during verification.
 
 ### Value Resources
 
@@ -376,7 +376,7 @@ When a reference cannot be resolved because the target resource is not in the lo
    - The likely library source (if identifiable from naming patterns)
    - The reason: "Library resource not available in source res/ — fallback applied"
 3. **Why fallback instead of keeping the reference**: Keeping `$color:name` references in the output causes HarmonyOS compilation errors. Applying a safe default ensures the project compiles and the developer can identify and fix the fallback values by searching for the logged warnings. The conversion report provides a complete list of all fallbacks applied.
-4. **When converting from a decompiled APK**: unresolved references should be very rare (the APK contains all merged resources). If they occur, log them as errors rather than warnings — they indicate a bug in the resolution logic.
+4. **When converting from a decoded APK**: unresolved references should be very rare (the APK contains all merged resources). If they occur, log them as errors rather than warnings — they indicate a bug in the resolution logic.
 
 ### Categorizing Unresolved References
 

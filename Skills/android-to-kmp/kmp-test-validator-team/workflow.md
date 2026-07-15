@@ -26,7 +26,7 @@ The `static-migration-auditor` independently traces each acceptance item:
 
 Search relevant production source sets for stubs, fakes, fallback demo data, TODO/placeholder paths, character icons and Android-only APIs in common code. Record findings against acceptance ids.
 
-For each detected fixture, require a matching `accepted_fixture` dependency decision and ledger `dependencyDecisionId`. Verify its binding stays behind `replacementBoundary`, covers only authorized acceptance ids and preserves the declared capabilities. An unreferenced fixture is a failure.
+For each detected fixture, require a matching `accepted_fixture` dependency decision and ledger `dependencyDecisionId`. Verify its behavior-preserving fixture binding stays behind `replacementBoundary`, is selected only for debug/assessment runtime, covers only authorized acceptance ids and preserves the declared capabilities through the real UI/state/repository path. Reject direct Composable sample data or a primary technical unavailable/error screen that bypasses that path. An unreferenced fixture is a failure.
 
 ## 3. Execute behavior and target gates
 

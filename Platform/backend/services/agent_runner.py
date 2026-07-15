@@ -1353,6 +1353,8 @@ class AgentRunner:
         # Filter to only the required skills when a list is provided
         if required_skills:
             required_set = set(required_skills)
+            if "hmos-batch-ui-align" in required_set:
+                required_set.add("hmos-resources-convert")
             all_skills = {
                 name: path for name, path in all_skills.items()
                 if name in required_set
@@ -1395,7 +1397,53 @@ class AgentRunner:
                         pass
             count += 1
 
+        if required_skills and "hmos-convert-pipeline" in required_skills:
+            count += self._install_hometrans_agents(opencode_roots)
+
         return count
+
+    def _hometrans_bundle_path(self) -> Path:
+        return self.SKILLS_DIR / "android-to-arkts-official" / "_hometrans"
+
+    @staticmethod
+    def _replace_with_link_or_copy(source: Path, destination: Path) -> None:
+        if destination.is_symlink() or destination.is_file():
+            destination.unlink()
+        elif destination.is_dir():
+            shutil.rmtree(destination, ignore_errors=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink(str(source.resolve()), str(destination))
+        except Exception:
+            if source.is_dir():
+                shutil.copytree(source, destination)
+            else:
+                shutil.copy2(source, destination)
+
+    def _install_hometrans_agents(self, roots: List[Path]) -> int:
+        bundle = self._hometrans_bundle_path()
+        manifest_path = bundle / "manifest.json"
+        if not manifest_path.is_file():
+            return 0
+        try:
+            agent_names = json.loads(manifest_path.read_text(encoding="utf-8"))["agents"]
+        except (KeyError, TypeError, ValueError, OSError):
+            return 0
+
+        installed = 0
+        for root in roots:
+            agents_dir = root / ".opencode" / "agents"
+            for name in agent_names:
+                source = bundle / "agents" / f"{name}.md"
+                if not source.is_file():
+                    continue
+                self._replace_with_link_or_copy(source, agents_dir / f"{name}.md")
+                installed += 1
+            scripts = bundle / "agents" / "scripts"
+            if scripts.is_dir():
+                self._replace_with_link_or_copy(scripts, agents_dir / "scripts")
+                installed += 1
+        return installed
 
     @staticmethod
     def _agent_execution_dir(android_path: str, target_path: str) -> str:
@@ -1592,6 +1640,20 @@ class AgentRunner:
             else:
                 flat_nodes.append(node)
 
+        hometrans_skills = {
+            "hmos-spec-generate",
+            "hmos-batch-ui-align",
+            "hmos-convert-pipeline",
+            "hmos-fix-build-errors",
+        }
+        if (
+            len(flat_nodes) == 1
+            and flat_nodes[0].skill in hometrans_skills
+        ):
+            return self._build_hometrans_node_prompt(
+                flat_nodes[0], android_path, target_path, output_path, execution_dir
+            )
+
         skill_names = [n.skill for n in flat_nodes if n.skill]
         has_feature_scope = any(n.id == "feature-scope" for n in flat_nodes)
         is_kmp_migration = any(
@@ -1779,8 +1841,12 @@ class AgentRunner:
             if current.id == "incremental-migrate":
                 prompt_parts.append("A mock/fixture may satisfy an implemented item only when migration_contract.json contains an evidence-backed `decision: accepted_fixture` for that acceptance id.")
                 prompt_parts.append("In that case record `implementationKind: accepted_fixture` and the exact `dependencyDecisionId`; otherwise use production wiring or BLOCKED.")
+                prompt_parts.append("Implement an authorized accepted_fixture as a behavior-preserving fixture behind replacementBoundary: CMP UI -> state holder -> repository interface -> fixture, using source-derived models and real events/navigation.")
+                prompt_parts.append("For its affected acceptance ids, preserve declared loading/content/empty/error/retry/refresh/pagination states; do not hardcode Composables and implementation must not replace the migrated UI with a primary technical unavailable/error screen.")
             if current.id in {"validate", "phase3-validate"}:
                 prompt_parts.append("Require every fixture to reference an authorized `dependencyDecisionId` and surface it in validation_result.json acceptedDifferences; reject false success for checks listed in notEvaluatedChecks.")
+            if current.id == "diff-analyze":
+                prompt_parts.append("For each dependency, accepted_fixture is a valid decision alongside production decisions and blocked. Explicit deterministic fixture requirements in scenario scope/acceptance/known risks map to allowedBy: scenario_contract; explicit user approval maps to allowedBy: user_instruction.")
             prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
             node_outputs: list[str] = []
             if current.id == "diff-analyze":
@@ -1857,7 +1923,8 @@ class AgentRunner:
             prompt_parts.append("When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.")
             prompt_parts.append(f"Keep dependency inventory, alternatives, selected foundation APIs, and user impact in {kmp_artifact_root}/migration_contract.json dependencyDecisions; keep concrete target coordinates/files/status in implementation_ledger.json. Do not create a parallel dependency report.")
             prompt_parts.append("Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.")
-            prompt_parts.append("For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.")
+            prompt_parts.append("For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, accepted_fixture, out_of_scope, or blocked.")
+            prompt_parts.append("An explicit deterministic fixture requirement in scenario scope, acceptance criteria, or known risks authorizes accepted_fixture with allowedBy: scenario_contract; an explicit user instruction authorizes it with allowedBy: user_instruction. Authorization is valid only after every checked production alternative is unavailable or out of scope with evidence.")
             prompt_parts.append("For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.")
             prompt_parts.append("Do not silently downgrade in-scope persistence, networking, image loading, DI, logging, paging, protobuf, or stream-test behavior to final in-memory repositories, fake API clients, manual service locators, placeholders, or unverified stubs when the foundation reference lists a compatible production library.")
             prompt_parts.append("Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.")
@@ -1880,12 +1947,15 @@ class AgentRunner:
             prompt_parts.append("Use this order inside the migration implementation phase:")
             prompt_parts.append("  1. State contract: define the screen state, events, navigation parameters, and minimal data models needed to render the selected UI.")
             prompt_parts.append("  2. Production vertical slice: implement Compose UI together with its state holder and real source-backed repository/platform path. Do not add sample, mock, fixture, placeholder, or hardcoded success data unless an evidence-backed contract decision explicitly authorizes accepted_fixture.")
+            prompt_parts.append("     An authorized accepted_fixture is a behavior-preserving fixture selected only for debug/assessment runtime: keep source-derived models and wire CMP UI -> state holder -> repository interface -> fixture behind replacementBoundary.")
+            prompt_parts.append("     Preserve declared loading/content/empty/error/retry/refresh/pagination/navigation-identity behavior through real state and event paths; do not hardcode fixture content in Composables.")
             prompt_parts.append("  3. Early compile gate: run a narrow Gradle/source-set compile check before visual or deep logic work.")
             prompt_parts.append("  4. Complete behavior: wire API/cache/persistence/platform adapters, permissions, navigation, loading/error/empty states, and HarmonyOS capabilities required by the contract.")
             prompt_parts.append("  5. Evidence: update implementation_ledger.json for each contract item with actual target files, status, blockers, and narrow compile/test evidence.")
             prompt_parts.append("  6. Regression gate: rerun compile and relevant tests; when screenshots exist, rerun screenshot scoring after logic is wired.")
             prompt_parts.append("Do not mark a UI-bearing slice complete if the UI is hardcoded without state surfaces, or if full logic rewires the UI without a regression screenshot/visual note.")
             prompt_parts.append("When a production dependency or platform capability is unavailable, mark the affected ledger item PARTIAL or BLOCKED with exact evidence instead of hiding the gap behind a fake implementation.")
+            prompt_parts.append("When accepted_fixture is authorized for affected acceptance ids, implementation must not replace the migrated UI with a primary technical unavailable/error screen; report the dependency gap through acceptedDifferences and notEvaluatedChecks without claiming production parity.")
             prompt_parts.append("")
 
         if has_feature_scope:
@@ -2187,6 +2257,67 @@ class AgentRunner:
 
         return "\n".join(prompt_parts)
 
+    def _build_hometrans_node_prompt(
+        self,
+        node: PipelineNode,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        execution_dir: Optional[str] = None,
+    ) -> str:
+        artifact_root = f"{output_path}/.a2c/hometrans"
+        skill_path = f"{target_path}/.opencode/skills/{node.skill}/SKILL.md"
+        if execution_dir:
+            skill_path = f"{execution_dir}/.opencode/skills/{node.skill}/SKILL.md"
+
+        lines = [
+            "HOMETRANS NODE EXECUTION CONTRACT",
+            "----------------------------------------",
+            f"Current node: {node.id}",
+            f"Allowed skill: {node.skill}",
+            f"Android source project: {android_path}",
+            f"HarmonyOS target project: {target_path}",
+            f"Task artifact root: {artifact_root}",
+            f"Read and follow the project-local skill: {skill_path}",
+            "Execute only this node, write its required artifacts, then return control to the platform.",
+            "Do not activate later pipeline nodes and do not use KMP or KS migration skills.",
+            f"Before work, output exactly: ▶ [SKILL:{node.skill}]",
+            "",
+        ]
+
+        if node.skill == "hmos-spec-generate":
+            lines.extend([
+                "本节点只分析迁移需求与 Android 源码，禁止修改 HarmonyOS 目标工程。",
+                f"将 SPEC 写入 {artifact_root}/spec，并将 trace 写入 {artifact_root}/spec/.trace。",
+                f"将范围和覆盖摘要写入 {artifact_root}/migration_scope.json。",
+                "不得运行构建、代码生成、设备命令或后续迁移阶段。",
+            ])
+        elif node.skill == "hmos-batch-ui-align":
+            lines.extend([
+                "本节点只执行工程初始化、资源和 ArkTS UI 生码。",
+                "允许使用项目本地 hmos-resources-convert 作为 HomeTrans 内部依赖。",
+                f"读取 {artifact_root}/migration_scope.json 并只实现其中页面、组件、路由和资源。",
+                "不得执行设备截图、ADB/HDC、双端视觉比较或视觉修复循环。",
+                f"将 UI 迁移报告和资源映射写入 {artifact_root}。",
+            ])
+        elif node.skill == "hmos-convert-pipeline":
+            lines.extend([
+                "本节点只执行 HomeTrans 业务逻辑生码、内部构建和代码审查修复。",
+                f"读取 {artifact_root}/spec 下本次迁移 SPEC，并在 HarmonyOS 目标工程中实现业务逻辑。",
+                f"所有 HomeTrans pipeline 输出写入 {artifact_root}。",
+                "调用 hmos-convert-pipeline 时必须显式传入 skip_test=true。",
+                "不得调用 self-tester、self-test-fixer、hmos-integration-test 或 AutoTestAgent。",
+                "不得执行真机安装、设备测试或 UI 截图对齐。",
+            ])
+        elif node.skill == "hmos-fix-build-errors":
+            lines.extend([
+                "本节点只执行最终编译与错误修复，并产出最终构建证据。",
+                "不得回到迁移节点，不得执行自动化测试或设备操作。",
+                f"将最终构建日志和结果写入 {artifact_root}/validation。",
+            ])
+
+        return "\n".join(lines)
+
     def _detect_skill(self, text: str, known_skills: list) -> Optional[str]:
         """Detect skill activation from AI text output or tool_use events."""
         rendered_match = re.search(r'^\s*[│|]\s*Skill:\s*([a-zA-Z0-9_-]+)\s*$', text.strip())
@@ -2269,18 +2400,30 @@ class AgentRunner:
             return None
         return parsed if isinstance(parsed, dict) else None
 
-    def _materialize_feature_scope_selection(self, target_path: str, output_path: str, custom_prompt: Optional[str]) -> Optional[dict]:
+    def _scope_artifact_root(self, target_path: str, output_path: str, artifact_family: str) -> Path:
+        if artifact_family == "hometrans":
+            base = Path(output_path) if output_path else Path(target_path)
+            return base / ".a2c" / "hometrans"
+        return self._kmp_artifact_root_path(target_path, output_path)
+
+    def _materialize_feature_scope_selection(
+        self,
+        target_path: str,
+        output_path: str,
+        custom_prompt: Optional[str],
+        artifact_family: str = "kmp",
+    ) -> Optional[dict]:
         selection = self._parse_feature_selection(custom_prompt)
         if not selection:
             return None
 
         source_tree = self._feature_tree_source_path()
         task_scope_dir = Path(output_path) / "feature-scope" if output_path else None
-        artifact_root = self._kmp_artifact_root_path(target_path, output_path)
+        artifact_root = self._scope_artifact_root(target_path, output_path, artifact_family)
         preflight_dir = artifact_root / "nodes" / "preflight"
-        kmp_scope_dir = artifact_root / "source_analysis"
+        scope_dir = artifact_root / "source_analysis"
         preflight_dir.mkdir(parents=True, exist_ok=True)
-        kmp_scope_dir.mkdir(parents=True, exist_ok=True)
+        scope_dir.mkdir(parents=True, exist_ok=True)
         if task_scope_dir:
             task_scope_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2298,7 +2441,7 @@ class AgentRunner:
         for path in self._unique_paths([
             task_scope_dir / "feature_scope_selection.json" if task_scope_dir else None,
             preflight_dir / "feature_scope_selection.json",
-            kmp_scope_dir / "feature_scope_selection.json",
+            scope_dir / "feature_scope_selection.json",
         ]):
             path.write_text(selection_text + "\n", encoding="utf-8")
             written.append(str(path))
@@ -2351,7 +2494,9 @@ class AgentRunner:
         except Exception:
             return False
 
-    def _build_scope_binding(self, android_path: str, selection: dict) -> dict:
+    def _build_scope_binding(
+        self, android_path: str, selection: dict, artifact_family: str = "kmp"
+    ) -> dict:
         android_root = Path(android_path).expanduser()
         files: set[str] = set()
         raw_identifiers: List[dict] = []
@@ -2417,6 +2562,7 @@ class AgentRunner:
         binding = {
             "schemaVersion": "1.0",
             "source": "HarmonyAINativeSUITE scope-bind node",
+            "targetPipeline": artifact_family,
             "selectedPaths": selected_paths,
             "selectedLeafPaths": selected_leaf_paths,
             "ancestorContext": ancestor_context,
@@ -2447,13 +2593,22 @@ class AgentRunner:
             },
             "phase3ValidationBoundary": {
                 "defaultMode": "fast_scoped_validation",
-                "requiredChecks": [
-                    "static diagnostics for changed KMP files",
-                    "common/source-set compile checks when available",
-                    "target module build affected by the slice",
-                    "HarmonyOS publish plus HAP packaging when harmonyApp and hvigor/hvigorw are available",
-                    "scoped fidelity audit against migration_contract UI/layout/behavior contracts",
-                ],
+                "requiredChecks": (
+                    [
+                        "static diagnostics for changed ArkTS files",
+                        "Hvigor build for affected HarmonyOS modules",
+                        "HAP packaging when signing and SDK prerequisites are available",
+                        "scoped fidelity audit against HomeTrans SPEC and source evidence",
+                    ]
+                    if artifact_family == "hometrans"
+                    else [
+                        "static diagnostics for changed KMP files",
+                        "common/source-set compile checks when available",
+                        "target module build affected by the slice",
+                        "HarmonyOS publish plus HAP packaging when harmonyApp and hvigor/hvigorw are available",
+                        "scoped fidelity audit against migration_contract UI/layout/behavior contracts",
+                    ]
+                ),
                 "fullValidationTriggers": [
                     "shared platform wiring changed",
                     "final complete migration status is claimed",
@@ -2465,7 +2620,7 @@ class AgentRunner:
             "missingSourceFiles": missing,
             "notes": [
                 "Generated before LLM execution to prevent full-project wandering.",
-                "Use this file as the hard boundary for scoped incremental KMP migration.",
+                f"Use this file as the hard boundary for scoped incremental {artifact_family} migration.",
             ],
         }
         if broad_scope:
@@ -2474,13 +2629,23 @@ class AgentRunner:
             )
         return binding
 
-    def _materialize_scope_binding(self, android_path: str, target_path: str, output_path: str) -> Optional[dict]:
-        artifact_root = self._kmp_artifact_root_path(target_path, output_path)
+    def _materialize_scope_binding(
+        self,
+        android_path: str,
+        target_path: str,
+        output_path: str,
+        artifact_family: str = "kmp",
+    ) -> Optional[dict]:
+        artifact_root = self._scope_artifact_root(target_path, output_path, artifact_family)
         preflight_dir = artifact_root / "nodes" / "preflight"
-        legacy_preflight_dir = self._legacy_kmp_artifact_root_path(target_path) / "nodes" / "preflight"
+        legacy_preflight_dir = (
+            self._legacy_kmp_artifact_root_path(target_path) / "nodes" / "preflight"
+            if artifact_family == "kmp"
+            else None
+        )
         selection_candidates = self._unique_paths([
             preflight_dir / "feature_scope_selection.json",
-            legacy_preflight_dir / "feature_scope_selection.json",
+            legacy_preflight_dir / "feature_scope_selection.json" if legacy_preflight_dir else None,
         ])
         selection_path = next((path for path in selection_candidates if path.is_file()), None)
         if not selection_path:
@@ -2490,12 +2655,12 @@ class AgentRunner:
         if not isinstance(selection, dict):
             return None
 
-        binding = self._build_scope_binding(android_path, selection)
+        binding = self._build_scope_binding(android_path, selection, artifact_family)
         binding_text = json.dumps(binding, ensure_ascii=False, indent=2)
         task_scope_dir = Path(output_path) / "scope-bind" if output_path else None
-        kmp_scope_dir = artifact_root / "source_analysis"
+        scope_dir = artifact_root / "source_analysis"
         preflight_dir.mkdir(parents=True, exist_ok=True)
-        kmp_scope_dir.mkdir(parents=True, exist_ok=True)
+        scope_dir.mkdir(parents=True, exist_ok=True)
         if task_scope_dir:
             task_scope_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2503,7 +2668,8 @@ class AgentRunner:
         for path in self._unique_paths([
             task_scope_dir / "scope_binding.json" if task_scope_dir else None,
             preflight_dir / "scope_binding.json",
-            kmp_scope_dir / "scope_binding.json",
+            scope_dir / "scope_binding.json",
+            artifact_root / "scope_binding.json" if artifact_family == "hometrans" else None,
         ]):
             path.write_text(binding_text + "\n", encoding="utf-8")
             written.append(str(path))
@@ -2748,8 +2914,13 @@ class AgentRunner:
                 agent_nodes = [node for node in nodes if node.id != "feature-scope"]
                 yield f"[{ts()}] Skipping LLM execution for feature-scope; next pre-flight node starts at scope-bind/diff-analyze"
 
-        has_scope_bind_node = any(node.id == "scope-bind" for node in nodes)
-        if has_scope_bind_node:
+        scope_bind_node = next((node for node in nodes if node.id == "scope-bind"), None)
+        if scope_bind_node:
+            artifact_family = (
+                "hometrans"
+                if scope_bind_node.execution_mode == "hometrans-scope-bind"
+                else "kmp"
+            )
             # A pipeline may start directly at scope-bind without a visible
             # feature-scope node. Persist the UI selection first so deterministic
             # binding never falls back to an LLM scan.
@@ -2759,12 +2930,14 @@ class AgentRunner:
                     target_path,
                     output_path,
                     custom_prompt,
+                    artifact_family,
                 )
                 scope_bound = await asyncio.to_thread(
                     self._materialize_scope_binding,
                     effective_android_path,
                     target_path,
                     output_path,
+                    artifact_family,
                 )
             except Exception as e:
                 scope_bound = None

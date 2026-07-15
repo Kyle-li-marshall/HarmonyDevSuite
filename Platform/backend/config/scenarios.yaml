@@ -131,55 +131,26 @@ scenarios:
     outputs: ["arkts_project"]
     pipeline:
       nodes:
-        - id: logic-dev
-          name: "逻辑开发(上下文构建)"
+        - id: analyze
+          name: "需求与源码分析"
+          skill: hmos-spec-generate
+          description: "从迁移需求和Android源码生成HomeTrans SPEC、trace与功能覆盖清单；只写任务产物，不修改目标工程"
+        - id: ui-migrate
+          name: "工程资源与UI生码"
+          skill: hmos-batch-ui-align
+          description: "初始化HarmonyOS工程并生成资源、ArkTS页面、组件与路由；不执行设备截图或视觉对齐"
+        - id: migrate
+          name: "业务逻辑生码"
           skill: hmos-convert-pipeline
-          description: "构建逻辑决策契约"
-        - id: logic-coding
-          name: "逻辑编码"
-          skill: hmos-convert-pipeline
-          description: "将业务逻辑转换为ArkTS"
-        - id: build
-          name: "编译构建"
+          description: "执行HomeTrans上下文构建、ArkTS逻辑迁移、构建和代码审查修复；固定skip_test=true"
+        - id: validate
+          name: "最终编译验证"
           skill: hmos-fix-build-errors
-          description: "编译HarmonyOS项目"
-        - id: review-loop
-          name: "代码审查循环"
-          is_loop: true
-          max_rounds: 2
-          description: "审查→修复→重编译 循环"
-          sub_nodes:
-            - id: review
-              name: "代码审查"
-              skill: null
-              description: "审查HarmonyOS代码质量"
-            - id: review-fix
-              name: "审查修复"
-              skill: null
-              description: "修复代码审查发现的问题"
-            - id: rebuild-review
-              name: "重编译"
-              skill: hmos-fix-build-errors
-              description: "修复后重新编译"
-        - id: test-loop
-          name: "自测循环"
-          is_loop: true
-          max_rounds: 2
-          description: "自测→修复→重编译 循环"
-          sub_nodes:
-            - id: self-test
-              name: "自测执行"
-              skill: null
-              subagent_type: AutoTestAgent
-              description: "执行设备端自动化测试"
-            - id: self-test-fix
-              name: "自测修复"
-              skill: null
-              description: "修复自测发现的问题"
-            - id: rebuild-test
-              name: "重编译"
-              skill: hmos-fix-build-errors
-              description: "修复后重新编译"
+          description: "执行最终HarmonyOS构建并修复编译错误；失败时串行终止，不回迁移节点"
+        - id: report
+          name: "生码结果报告"
+          skill: null
+          description: "确定性汇总SPEC、资源、UI、逻辑、构建与HAP产物；不执行自动化测试"
 
   # ================================================================
   # 2. 增量迁移场景
@@ -249,23 +220,31 @@ scenarios:
     outputs: ["arkts_project"]
     pipeline:
       nodes:
-        - id: diff-analyze
-          name: "差异分析"
-          skill: android-project-analyst-team
-          description: "分析安卓与鸿蒙工程差异"
-        - id: incremental-convert
-          name: "增量转换"
-          skill: hmos-convert-pipeline
-          description: "增量转换业务逻辑到ArkTS"
-        - id: build
-          name: "编译构建"
-          skill: hmos-fix-build-errors
-          description: "编译HarmonyOS项目"
-        - id: validate
-          name: "测试验证"
+        - id: scope-bind
+          name: "功能范围绑定"
           skill: null
-          subagent_type: AutoTestAgent
-          description: "执行自动化测试验证"
+          execution_mode: hometrans-scope-bind
+          description: "绑定本次增量迁移的Android入口、导航、逻辑与资源边界，生成scope_binding.json；不修改目标工程"
+        - id: diff-analyze
+          name: "增量需求与源码分析"
+          skill: hmos-spec-generate
+          description: "按scope_binding.json限定范围生成HomeTrans SPEC、trace与功能覆盖清单；只写任务产物"
+        - id: ui-migrate
+          name: "资源与UI增量生码"
+          skill: hmos-batch-ui-align
+          description: "在已有HarmonyOS工程中仅生成绑定范围内的资源、ArkTS页面、组件与路由；不重新初始化工程"
+        - id: incremental-migrate
+          name: "业务逻辑增量生码"
+          skill: hmos-convert-pipeline
+          description: "按增量SPEC迁移ArkTS业务逻辑并执行HomeTrans构建与代码审查修复；固定skip_test=true"
+        - id: validate
+          name: "最终编译验证"
+          skill: hmos-fix-build-errors
+          description: "执行最终HarmonyOS构建并修复编译错误；失败时串行终止，不回迁移节点"
+        - id: report
+          name: "增量生码报告"
+          skill: null
+          description: "确定性汇总增量修改、范围外变更、构建与HAP产物；不执行自动化测试"
 
   # ================================================================
   # 3. 增量功能生成场景

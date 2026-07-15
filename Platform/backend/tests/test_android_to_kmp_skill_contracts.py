@@ -905,6 +905,37 @@ class SkillStructureTests(unittest.TestCase):
         ):
             self.assertIn(phrase, combined)
 
+    def test_skills_define_behavioral_fixture_runtime_and_reporting_policy(self):
+        roots = (
+            ROOT / "Skills/android-to-kmp/android-project-analyst-team",
+            ROOT / "Skills/android-to-kmp/android-to-kmp-migrator-team",
+            ROOT / "Skills/android-to-kmp/kmp-test-validator-team",
+        )
+        combined = "\n".join(
+            path.read_text(encoding="utf-8")
+            for root in roots
+            for path in (root / "SKILL.md", root / "workflow.md")
+        )
+        production_policy = (
+            ROOT
+            / "Skills/android-to-kmp/android-to-kmp-migrator-team/references/production-wiring-policy.md"
+        ).read_text(encoding="utf-8")
+
+        for phrase in (
+            "behavior-preserving fixture",
+            "scenario_contract",
+            "user_instruction",
+            "replacementBoundary",
+            "primary technical unavailable/error screen",
+            "notEvaluatedChecks",
+        ):
+            self.assertIn(phrase, combined)
+        self.assertIn(
+            "CMP UI -> state holder -> repository interface -> accepted fixture",
+            production_policy,
+        )
+        self.assertIn("debug/assessment-only", production_policy)
+
     def test_orchestrator_is_a_shared_contract_owner_not_a_duplicate_pipeline(self):
         root = ROOT / "Skills/android-to-kmp/kmp-migration-orchestrator"
         skill = (root / "SKILL.md").read_text(encoding="utf-8")

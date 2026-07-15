@@ -15,6 +15,12 @@ Test doubles are allowed only under test sources, preview-only code or an explic
 
 The sole assessed-runtime exception is a contract-authorized `accepted_fixture` for an unavailable JVM/Android dependency. It must cite `dependencyDecisionId`, stay behind the declared `replacementBoundary`, cover only linked acceptance ids and preserve the capabilities listed by the contract. It is an accepted difference, never production parity.
 
+## Behavioral fixture binding
+
+The required runtime path is `CMP UI -> state holder -> repository interface -> accepted fixture`. Use source-derived models and implement every preserved loading, content, empty, error, retry, refresh, pagination and navigation-identity behavior named by the contract. Do not write fixture values directly in Composables.
+
+The fixture must use an explicit debug/assessment-only factory, DI binding or source-set selection. It must not become a silent fallback after a production adapter fails. When this binding is authorized, render the migrated product UI and keep internal dependency diagnostics in canonical artifacts rather than using a technical unavailable screen as the primary UI.
+
 ## Required evidence
 
 Trace the application entry to the screen, state holder and concrete repository/service. Record the binding in `productionWiring`, cite target symbols, execute focused tests and build every required target. For an authorized fixture, test every preserved behavior and retain evidence while leaving `missingCapabilities` unevaluated. If real wiring depends on unavailable external input and no fixture is authorized, mark the acceptance item blocked with the missing prerequisite and user-visible impact.

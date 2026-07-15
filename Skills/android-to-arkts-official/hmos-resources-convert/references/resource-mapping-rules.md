@@ -251,7 +251,7 @@ Typical evidence:
 Use when the resource likely comes from an external dependency.
 
 Typical evidence:
-- resource exists only in the decompiled APK, not in project source modules
+- resource exists only in the decoded APK, not in project source modules
 - resource prefix matches common library conventions such as `abc_*`, `mtrl_*`, `design_*`, `material_*`
 - build dependencies indicate a matching library
 
@@ -385,8 +385,8 @@ The markdown written to `resource_mapping_path` MUST contain the following secti
 ### 11.2 Metadata
 
 Include bullets for:
-- Android project path
-- HarmonyOS project output path
+- `android_project_dir` (Android project path)
+- `harmony_project_dir` (HarmonyOS project output path)
 - Resource source
 - Resource source path
 - Build result
@@ -430,7 +430,7 @@ Include a compact summary table or grouped bullets covering:
 Provide short bullets highlighting review-relevant findings, such as:
 - launcher icons coming from `mipmap`
 - probable third-party library assets such as `abc_*` / `mtrl_*`
-- resources found only in the decompiled APK
+- resources found only in the decoded APK
 - likely causes of icon or logo mismatches
 
 ---

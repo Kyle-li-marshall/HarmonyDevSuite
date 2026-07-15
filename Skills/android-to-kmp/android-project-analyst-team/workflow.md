@@ -24,7 +24,7 @@ Start at each selected entry and recursively follow UI inflation/binding, includ
 
 Inspect the real target KMP project before proposing mappings. Discover modules/source sets, existing libraries, DI/production wiring, resources, navigation, required targets and executable Gradle tasks. Record limitations such as missing OHOS implementations.
 
-For each JVM/Android-only dependency, check target reuse, the Harmony KMP foundation catalog, verified KMP replacements, an `expect/actual` implementation and a bounded port. Put evidence and outcomes in `alternativesChecked`. `accepted_fixture` is valid only with explicit `scenario_contract` or `user_instruction` authorization; it must report `missingCapabilities`, `userImpact` and the interface named by `replacementBoundary`.
+For each JVM/Android-only dependency, check target reuse, the Harmony KMP foundation catalog, verified KMP replacements, an `expect/actual` implementation and a bounded port. Put evidence and outcomes in `alternativesChecked`. `accepted_fixture` is valid only with explicit `scenario_contract` or `user_instruction` authorization; deterministic-fixture requirements in scenario scope, acceptance criteria or known risks are scenario authorization, while explicit caller approval is user authorization. It must report preserved behavior, `missingCapabilities`, `userImpact` and the interface named by `replacementBoundary`.
 
 Gate: every required target has a source set decision and a discovered build command.
 
@@ -56,7 +56,7 @@ An acceptance item must include:
 - screenshot/device evidence when UI fidelity cannot be established statically.
 
 Do not use “file exists”, “report says complete”, or JSON field presence as feature acceptance.
-When a dependency uses `accepted_fixture`, assign every affected acceptance id to that decision so implementation and validation can report the accepted difference mechanically.
+When a dependency uses `accepted_fixture`, assign every affected acceptance id to that decision so implementation and validation can report the accepted difference mechanically. Acceptance items must exercise the behavior-preserving fixture through the same state, event and navigation contracts as the future production adapter; a static sample render is not preserved behavior.
 
 ## 5. Compile and validate
 

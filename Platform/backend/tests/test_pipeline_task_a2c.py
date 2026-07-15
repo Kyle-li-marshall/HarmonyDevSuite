@@ -38,6 +38,19 @@ class PipelineTaskA2CTests(unittest.TestCase):
         self.assertIn(f"Canonical KMP artifact root: {private_root}", prompt)
         self.assertIn(f"All `.a2c/kmp-migration` artifacts MUST be written under: {private_root}", prompt)
         self.assertNotIn(f"Canonical KMP artifact root: {shared_root}", prompt)
+        self.assertIn(
+            "reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, "
+            "accepted_fixture, out_of_scope, or blocked",
+            prompt,
+        )
+        self.assertIn("behavior-preserving fixture", prompt)
+        self.assertIn("allowedBy: scenario_contract", prompt)
+        self.assertIn("replacementBoundary", prompt)
+        self.assertIn("notEvaluatedChecks", prompt)
+        self.assertIn(
+            "must not replace the migrated UI with a primary technical unavailable/error screen",
+            prompt,
+        )
 
     def test_benchmark_score_reads_task_private_evidence_before_shared_a2c(self):
         with tempfile.TemporaryDirectory() as tmp:

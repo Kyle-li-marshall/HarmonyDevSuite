@@ -244,7 +244,8 @@ const allNodesSelected = computed(() => {
 })
 
 const showFeatureTreePicker = computed(() => {
-  return selectedScenario.value?.id === 'incremental-android-to-kmp' && selectedNodeIds.value.has('scope-bind')
+  return ['incremental-android-to-kmp', 'incremental-android-to-arkts'].includes(selectedScenario.value?.id)
+    && selectedNodeIds.value.has('scope-bind')
 })
 
 const featureTreeProps = { label: 'label', children: 'children' }
@@ -389,7 +390,7 @@ watch(locale, () => {
   }
 })
 
-// Watch android_project_path: reload feature tree when the path changes (for incremental-android-to-kmp scenario)
+// Watch android_project_path: reload feature tree for incremental migration scenarios.
 watch(() => form.value.android_project_path, (newPath) => {
   if (!showFeatureTreePicker.value) return
   if (!newPath?.trim()) {
@@ -404,6 +405,60 @@ watch(() => form.value.android_project_path, (newPath) => {
 
 function triggerFeatureTreeImport() {
   featureTreeFileInput.value?.click()
+}
+
+function stopFeatureTreePolling() {
+  if (featureTreePollTimer) {
+    clearInterval(featureTreePollTimer)
+    featureTreePollTimer = null
+  }
+}
+
+async function generateFeatureTree() {
+  const androidPath = form.value.android_project_path?.trim()
+  const project = sourceProjects.value.find(item => item.path === androidPath)
+  if (!project) {
+    ElMessage.warning(t('scenarios.selectSourceProjectFirst'))
+    return
+  }
+
+  stopFeatureTreePolling()
+  generatingFeatureTree.value = true
+  featureTreeError.value = ''
+  try {
+    const response = await axios.post(`/api/projects/${project.id}/generate-tree`)
+    generatedTaskId.value = response.data?.function_tree_task_id || null
+    if (!generatedTaskId.value) throw new Error(t('scenarios.generateTreeFailed'))
+    ElMessage.success(t('scenarios.generateTreeStarted'))
+
+    featureTreePollTimer = setInterval(async () => {
+      if (!generatedTaskId.value) return
+      try {
+        const taskResponse = await getTask(generatedTaskId.value)
+        const status = taskResponse.data?.status
+        if (status === 'completed') {
+          stopFeatureTreePolling()
+          generatingFeatureTree.value = false
+          await loadFeatureTree(true)
+          ElMessage.success(t('scenarios.generateTreeCompleted'))
+        } else if (['failed', 'cancelled'].includes(status)) {
+          stopFeatureTreePolling()
+          generatingFeatureTree.value = false
+          featureTreeError.value = t('scenarios.generateTreeFailed')
+          ElMessage.error(featureTreeError.value)
+        }
+      } catch (error: any) {
+        stopFeatureTreePolling()
+        generatingFeatureTree.value = false
+        featureTreeError.value = error?.response?.data?.detail || error?.message || t('scenarios.generateTreeFailed')
+        ElMessage.error(featureTreeError.value)
+      }
+    }, 1500)
+  } catch (error: any) {
+    generatingFeatureTree.value = false
+    featureTreeError.value = error?.response?.data?.detail || error?.message || t('scenarios.generateTreeFailed')
+    ElMessage.error(featureTreeError.value)
+  }
 }
 
 async function onBatchTestCaseFileChange(event: Event) {
@@ -590,6 +645,7 @@ watch(showDialog, (v) => {
 
 onUnmounted(() => {
   stopFeatureTreeLoadingTimer()
+  stopFeatureTreePolling()
   featureTreeLoadSeq++
 })
 
@@ -651,7 +707,7 @@ function selectScenario(s: any) {
   selectedFeatureKeys.value = []
   resetFeatureTreeState()
   featureTreeLoading.value = false
-  if (s.id === 'incremental-android-to-kmp') scheduleFeatureTreeLoad(false, 0)
+  if (['incremental-android-to-kmp', 'incremental-android-to-arkts'].includes(s.id)) scheduleFeatureTreeLoad(false, 0)
   showDialog.value = true
 }
 
@@ -880,6 +936,8 @@ async function submitTask() {
               v-model="form.android_project_path"
               :placeholder="t('scenarios.androidPathPlaceholder')"
               filterable
+              allow-create
+              default-first-option
               class="w-full"
               @change="onSourceProjectChange"
             >
@@ -905,6 +963,8 @@ async function submitTask() {
               v-model="form.target_project_path"
               :placeholder="t('scenarios.targetPathPlaceholder')"
               filterable
+              allow-create
+              default-first-option
               class="w-full"
               @change="onTargetProjectChange"
             >
@@ -1003,6 +1063,13 @@ async function submitTask() {
           <div class="flex items-center gap-2">
             <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectMigrationPages') }}</span>
             <span class="text-[11px] text-[var(--text-muted)]">{{ t('scenarios.selectedCount', { selected: selectedFeatureNodes.length, leaves: selectedLeafFeatures.length }) }}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="triggerFeatureTreeImport">{{ t('scenarios.importFeatureTree') }}</el-button>
+            <el-button size="small" type="primary" :loading="generatingFeatureTree" @click="generateFeatureTree">
+              {{ t('scenarios.autoGenerateFeatureTree') }}
+            </el-button>
+            <input ref="featureTreeFileInput" type="file" accept=".json,application/json" class="hidden" @change="onFeatureTreeFileChange" />
           </div>
         </div>
         <div class="border border-[var(--border-card)] rounded-lg overflow-hidden bg-white">
