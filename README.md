@@ -92,7 +92,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 ```bash
 # 1. 安装后端依赖
 cd Platform/backend
-pip install fastapi uvicorn pydantic pyyaml websockets
+pip install -r requestments.txt
 
 # 1.1安装测试执行环境依赖
 pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
