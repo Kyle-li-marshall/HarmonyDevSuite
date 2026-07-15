@@ -2,7 +2,7 @@ id: bifrosteco-kmp-shell
 version: 1
 status: active
 description: Default BiFrostEco-KMP shell project template for Android-to-KMP benchmark target projects.
-template_zip: BiFrostEco-KMP-template-0.2.0-OH.zip
+template_zip: BiFrostEco-KMP-template-0.3.0-OH.zip
 original_user_zip: kmp-shell.original.zip
 unpack_dir_name: kmp-shell
 generated_template_path: ../../BiFrostEco-KMP-template
@@ -13,7 +13,7 @@ generator:
   smoke_test: npm run smoke
 plugin:
   name: BifrostEco-KMP
-  version: 0.2.0-OH
+  version: 0.3.0-OH
   plugin_id: com.eazytec.www.intellijpluginsforandroidstudio
   installed_plugin_jar: not_required_for_remote_runs
   verified_features:
@@ -28,9 +28,9 @@ targets:
 generated_project:
   name: MyApplication
   package_name: com.example.kmp.myapplication
-  source_zip: kmp-shell.original.zip
+  source_zip: MyApplication61
   cleaned_zip_size: 1.4M
-  original_zip_size: 2.8M
+  original_zip_size: 9.1M
   removed_from_clean_zip:
     - __MACOSX
     - .gradle
@@ -67,7 +67,7 @@ validation:
       - Kotlin hierarchy template warning is currently non-blocking.
       - CInterop commonization warning for ohosMain is currently non-blocking.
 bench_usage:
-  clone_policy: Unzip templates/BiFrostEco-KMP-template-0.2.0-OH.zip into a fresh target directory for each benchmark run.
+  clone_policy: Unzip templates/BiFrostEco-KMP-template-0.3.0-OH.zip into a fresh target directory for each benchmark run.
   overwrite_policy: Never generate over a non-empty migrated project unless the run directory is disposable.
   migration_policy:
     - Place shared UI, state, models, and platform-neutral logic in composeApp/src/commonMain.
