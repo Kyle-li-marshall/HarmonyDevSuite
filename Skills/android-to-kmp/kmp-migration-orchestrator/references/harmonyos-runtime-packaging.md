@@ -79,6 +79,8 @@ If HAP packaging cannot run, record `hap_packaging_status: BLOCKED` or `SKIPPED_
 | C4 | Transitive runtime dependency contract passes for Android/high-level APIs reachable on HarmonyOS; known cases: WorkManager is not kept reachable without verified Room support; Ktor `CIO` is not kept reachable for native `https://` without exact HarmonyOS TLS evidence | `transitive_runtime_dependency_mismatch` / `native_networking_engine_mismatch` | Replace with expect/actual platform implementation, target-aware networking engine, verify dependency chain/TLS support, or report blocker with dependency evidence |
 | C5 | Native system library contract passes for all native/cinterop dependencies; known case: SQLite link does not rely on unavailable sysroot `libsqlite3` | `native_system_library_mismatch` | Bundle verified native library, replace dependency, disable optional capability with justification, or report blocker; rerun native link/package |
 | C6 | HAP packaging is attempted when `harmonyApp` exists and `hvigorw`/`hvigor` is available; produced `.hap` artifacts are collected or an exact blocker is recorded | `hap_packaging_failed` / `hap_packaging_blocked` | Fix build-profile/signing/SDK/tooling issue when actionable, rerun publish and HAP packaging, or record external blocker with command evidence |
+| C7 | Capability-derived permissions are declared in the real entry `module.json5`; production networking includes `ohos.permission.INTERNET` and an installed-HAP `network-smoke` result | `harmony_permission_mismatch` / `harmony_network_runtime_failed` | Repair manifest/runtime authorization handling, reinstall, then rerun the production network path including HTTPS and offline behavior |
+| C8 | Explicit `windowPolicy` is implemented consistently by EntryAbility/window setup and CMP inset consumption; `window-insets` covers status/navigation bars and IME | `harmony_window_policy_mismatch` / `harmony_inset_mismatch` | Align host full-screen policy and single inset owner, reinstall, and recapture device evidence |
 
 The gate output must be written to:
 
@@ -102,5 +104,7 @@ Migration and validation reports must include:
 - Transitive runtime dependency strategy for Android/high-level APIs, including scheduler strategy when source uses WorkManager or periodic/background jobs.
 - Native networking engine strategy when HTTP/Ktor/Retrofit/OkHttp/API clients are reachable, including per-target engine choice and HarmonyOS HTTPS/TLS evidence or blocker.
 - Native system library strategy for C/C++/interop dependencies, including SQLite link strategy when SQLDelight, Room, AndroidX SQLite, or native SQLite is reachable on HarmonyOS.
+- Harmony host permission closure and device `network-smoke` evidence for production networking.
+- `windowPolicy` (`fit_system_bars` or `edge_to_edge`), status/navigation bar behavior, inset owner, IME policy and `window-insets` evidence.
 
 If a self-healing action is applied, rerun the affected publish/build gate and cite both the failing and passing evidence.

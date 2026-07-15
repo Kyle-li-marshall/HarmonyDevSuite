@@ -15,11 +15,11 @@ const activeMenu = computed(() => route.name as string)
 
 const navItems = computed(() => [
   { name: 'dashboard', icon: HomeFilled, label: t('nav.dashboard'), disabled: false },
-  { name: 'scenarios', icon: Grid, label: t('nav.scenarios'), disabled: false },
-  { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate'), disabled: true },
-  { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
   { name: 'project-management', icon: FolderOpened, label: t('nav.projectManagement'), disabled: false },
+  { name: 'scenarios', icon: Grid, label: t('nav.scenarios'), disabled: false },
   { name: 'vibe-coding', icon: Cpu, label: t('nav.vibeCoding'), disabled: false },
+  { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
+  { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate'), disabled: true },
   { name: 'history', icon: Document, label: t('nav.history'), disabled: false },
   { name: 'config', icon: Setting, label: t('nav.config'), disabled: false },
 ])

@@ -108,12 +108,15 @@ class TestExecutionService:
             return
 
         if sys.platform == "win32":
-            killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await killer.wait()
+            try:
+                await asyncio.to_thread(
+                    subprocess.run,
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    timeout=5,
+                )
+            except Exception:
+                pass
             return
 
         try:
@@ -260,6 +263,150 @@ class TestExecutionService:
                 broadcast_ws,
                 pipeline_service,
                 override_config_file,
+                node_id="test-execution",
+            )
+        )
+
+        return {"status": "started", "total_cases": stats["total"], "stats": stats}
+
+    def _build_testcases_from_input(
+        self,
+        single_test_case: Optional[str],
+        batch_test_cases: Optional[str],
+        output_path: Path,
+        app_package: str = "",
+        ability_name: str = "EntryAbility",
+    ) -> dict:
+        """Convert raw user-input test cases to testcases.jsonl format."""
+        testcases: List[dict] = []
+        idx = 0
+
+        def make_case_name(steps: str) -> str:
+            """Use first 30 chars of test steps as case name."""
+            steps = steps.strip().replace("\n", " ")
+            return steps[:30] + ("..." if len(steps) > 30 else "")
+
+        # Add single test case
+        if single_test_case and single_test_case.strip():
+            idx += 1
+            steps = single_test_case.strip()
+            testcases.append({
+                "uuid": f"user-case-{idx}",
+                "case_name": make_case_name(steps),
+                "app_package": app_package,
+                "ability_name": ability_name,
+                "setup": "",
+                "test_steps": steps,
+            })
+
+        # Add batch test cases (one per line)
+        if batch_test_cases and batch_test_cases.strip():
+            for line in batch_test_cases.strip().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                idx += 1
+                testcases.append({
+                    "uuid": f"user-case-{idx}",
+                    "case_name": make_case_name(line),
+                    "app_package": app_package,
+                    "ability_name": ability_name,
+                    "setup": "",
+                    "test_steps": line,
+                })
+
+        with open(output_path, "w", encoding="utf-8") as f:
+            for tc in testcases:
+                f.write(json.dumps(tc, ensure_ascii=False) + "\n")
+
+        return {"total": len(testcases), "independent": len(testcases), "setup_dependent": 0, "skipped_blocked": 0}
+
+    async def start_execution_from_testcases(
+        self,
+        task_id: str,
+        android_path: str,
+        single_test_case: Optional[str] = None,
+        batch_test_cases: Optional[str] = None,
+        device_sn_override: Optional[str] = None,
+        model_override: Optional[dict] = None,
+        broadcast_ws=None,
+        pipeline_service=None,
+    ) -> dict:
+        """Execute test cases directly from user input (no intents file needed)."""
+        if task_id in self._executions and self._executions[task_id].get("status") == "running":
+            raise RuntimeError(f"Task {task_id} already has a running execution")
+
+        # Use task assets_output_path if android_path is empty
+        effective_path = android_path if android_path and android_path.strip() else ""
+        if effective_path:
+            # If the path already ends with task_id, it's already a task output dir
+            if Path(effective_path).name == task_id:
+                task_output_dir = Path(effective_path).resolve()
+            else:
+                task_output_dir = (Path(effective_path) / "test_pipeline_outputs" / task_id).resolve()
+        else:
+            # Fallback to a data directory relative to backend
+            task_output_dir = Path("data", "test_execution_runs", task_id).resolve()
+        testcases_dir = task_output_dir / "test_execution"
+        testcases_dir.mkdir(parents=True, exist_ok=True)
+        testcases_file = testcases_dir / "testcases.jsonl"
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        reports_dir = testcases_dir / "reports" / timestamp
+        reports_dir.mkdir(parents=True, exist_ok=True)
+
+        launch_config = resolve_harmony_launch_config(effective_path) if effective_path else {}
+        app_package = launch_config.get("bundle_name") or ""
+        ability_name = launch_config.get("ability_name") or "EntryAbility"
+
+        stats = self._build_testcases_from_input(
+            single_test_case, batch_test_cases, testcases_file,
+            app_package=app_package, ability_name=ability_name,
+        )
+        if stats["total"] == 0:
+            raise ValueError("No test cases provided")
+
+        device_sn = device_sn_override or self._detect_hdc_device()
+        # Always write a config override so AutoTest gets the platform's model config
+        override_config_file = self._write_autotest_config_override(reports_dir, model_override)
+
+        exec_record = {
+            "task_id": task_id,
+            "status": "running",
+            "testcases_file": str(testcases_file),
+            "reports_dir": str(reports_dir),
+            "total_cases": stats["total"],
+            "stats": stats,
+            "started_at": datetime.now().isoformat(),
+            "ended_at": None,
+            "process": None,
+            "cancel_requested": False,
+            "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
+            "stdout_lines": [],
+            "device_sn": device_sn,
+            "bundle_name": app_package,
+            "ability_name": ability_name,
+        }
+        self._executions[task_id] = exec_record
+        self._completion_events[task_id] = asyncio.Event()
+
+        node_id = "case-exec"
+        if pipeline_service:
+            try:
+                await pipeline_service.activate_node_by_id(task_id, node_id)
+            except Exception:
+                self._executions.pop(task_id, None)
+                self._completion_events.pop(task_id, None)
+                raise
+
+        asyncio.create_task(
+            self._run_batch(
+                task_id,
+                testcases_file,
+                reports_dir,
+                broadcast_ws,
+                pipeline_service,
+                override_config_file,
+                node_id=node_id,
             )
         )
 
@@ -273,6 +420,7 @@ class TestExecutionService:
         broadcast_ws=None,
         pipeline_service=None,
         override_config_file: Optional[Path] = None,
+        node_id: str = "test-execution",
     ):
         exec_record = self._executions[task_id]
 
@@ -283,8 +431,8 @@ class TestExecutionService:
                 err = f"AutoTest work directory not found: {AUTOTEST_WORK_DIR}"
                 exec_record["stdout_lines"].append(f"[ERROR] {err}")
                 if pipeline_service:
-                    await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {err}")
-                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", err)
+                    await pipeline_service.write_node_stdout(task_id, node_id, f"[ERROR] {err}")
+                    await pipeline_service.complete_node_by_id(task_id, node_id, "failed", err)
                 if broadcast_ws:
                     await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": err})
                 return
@@ -322,28 +470,30 @@ class TestExecutionService:
                 msg = "[WARN] No HDC device detected; AutoTest will use its default device config"
             exec_record["stdout_lines"].append(msg)
             if pipeline_service:
-                await pipeline_service.write_node_stdout(task_id, "test-execution", msg)
+                await pipeline_service.write_node_stdout(task_id, node_id, msg)
 
             python_msg = f"[INFO] Using AutoTest Python: {autotest_python}"
             exec_record["stdout_lines"].append(python_msg)
             if pipeline_service:
-                await pipeline_service.write_node_stdout(task_id, "test-execution", python_msg)
+                await pipeline_service.write_node_stdout(task_id, node_id, python_msg)
 
             if override_config_file:
                 override_msg = f"[INFO] Using test execution model override: {override_config_file}"
                 exec_record["stdout_lines"].append(override_msg)
                 if pipeline_service:
-                    await pipeline_service.write_node_stdout(task_id, "test-execution", override_msg)
+                    await pipeline_service.write_node_stdout(task_id, node_id, override_msg)
 
             proc = None
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
+                # Use subprocess.Popen instead of asyncio.create_subprocess_exec
+                # to avoid NotImplementedError on Windows SelectorEventLoop
+                proc = await asyncio.to_thread(
+                    subprocess.Popen,
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                     cwd=str(AUTOTEST_DIR),
                     env=env,
-                    **self._subprocess_session_kwargs(),
                 )
                 exec_record["process"] = proc
                 exec_record["pid"] = proc.pid
@@ -357,10 +507,10 @@ class TestExecutionService:
                     })
 
                 stdout_task = asyncio.create_task(
-                    self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service)
+                    self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service, node_id)
                 )
 
-                returncode = await proc.wait()
+                returncode = await asyncio.to_thread(proc.wait)
 
                 try:
                     await asyncio.wait_for(stdout_task, timeout=5.0)
@@ -373,10 +523,11 @@ class TestExecutionService:
 
                 if sys.platform == "win32":
                     try:
-                        await asyncio.create_subprocess_exec(
-                            "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                            stdout=asyncio.subprocess.DEVNULL,
-                            stderr=asyncio.subprocess.DEVNULL,
+                        await asyncio.to_thread(
+                            subprocess.run,
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            capture_output=True,
+                            timeout=5,
                         )
                     except Exception:
                         pass
@@ -386,7 +537,7 @@ class TestExecutionService:
                     exec_record["ended_at"] = exec_record.get("ended_at") or datetime.now().isoformat()
                     exec_record["return_code"] = returncode
                     if pipeline_service:
-                        await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
+                        await pipeline_service.complete_node_by_id(task_id, node_id, "failed", "cancelled")
                     if broadcast_ws:
                         await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
                     return
@@ -408,7 +559,7 @@ class TestExecutionService:
 
                 if pipeline_service:
                     node_status = "completed" if exec_record["status"] == "completed" else "failed"
-                    await pipeline_service.complete_node_by_id(task_id, "test-execution", node_status)
+                    await pipeline_service.complete_node_by_id(task_id, node_id, node_status)
 
                 if broadcast_ws:
                     await broadcast_ws(task_id, {
@@ -428,35 +579,40 @@ class TestExecutionService:
                     except Exception:
                         pass
                 if pipeline_service:
-                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", "cancelled")
+                    await pipeline_service.complete_node_by_id(task_id, node_id, "failed", "cancelled")
                 if broadcast_ws:
                     await broadcast_ws(task_id, {"type": "test_execution_cancelled", "task_id": task_id})
 
             except Exception as e:
+                import traceback
+                error_detail = f"{type(e).__name__}: {str(e)}" if str(e) else type(e).__name__
+                tb_str = traceback.format_exc()
                 exec_record["status"] = "failed"
                 exec_record["ended_at"] = datetime.now().isoformat()
-                exec_record["stdout_lines"].append(f"[ERROR] {str(e)}")
+                exec_record["stdout_lines"].append(f"[ERROR] {error_detail}")
+                exec_record["stdout_lines"].append(tb_str)
                 if pipeline_service:
-                    await pipeline_service.write_node_stdout(task_id, "test-execution", f"[ERROR] {str(e)}")
-                    await pipeline_service.complete_node_by_id(task_id, "test-execution", "failed", str(e))
+                    await pipeline_service.write_node_stdout(task_id, node_id, f"[ERROR] {error_detail}")
+                    await pipeline_service.write_node_stdout(task_id, node_id, tb_str)
+                    await pipeline_service.complete_node_by_id(task_id, node_id, "failed", error_detail)
                 if broadcast_ws:
-                    await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": str(e)})
+                    await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": error_detail})
         finally:
             event = self._completion_events.pop(task_id, None)
             if event:
                 event.set()
 
-    async def _read_stdout(self, proc, exec_record, task_id, broadcast_ws, pipeline_service):
+    async def _read_stdout(self, proc, exec_record, task_id, broadcast_ws, pipeline_service, node_id: str = "test-execution"):
         while True:
-            line = await proc.stdout.readline()
-            if not line:
+            line_bytes = await asyncio.to_thread(proc.stdout.readline)
+            if not line_bytes:
                 break
-            text = line.decode("utf-8", errors="replace").rstrip()
+            text = line_bytes.decode("utf-8", errors="replace").rstrip()
             if text:
                 exec_record["stdout_lines"].append(text)
                 self._parse_progress(text, exec_record)
                 if pipeline_service:
-                    await pipeline_service.write_node_stdout(task_id, "test-execution", text)
+                    await pipeline_service.write_node_stdout(task_id, node_id, text)
                 if broadcast_ws:
                     await broadcast_ws(task_id, {
                         "type": "test_execution_progress",
@@ -673,13 +829,63 @@ class TestExecutionService:
             yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
         return override_file
 
+    def _write_autotest_config_override(self, reports_dir: Path, model_override: Optional[dict]) -> Path:
+        """Write a config override file for AutoTest, using platform config as base."""
+        config = get_autotest_config()
+        config["agent_mode"] = "single"
+
+        # Fill in api_key from environment variable if empty
+        env_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
+        for section_name in ("execute_model", "decision_model", "unified_model"):
+            section = config.get(section_name)
+            if isinstance(section, dict) and not section.get("api_key"):
+                section["api_key"] = env_api_key
+
+        # If model_override is provided, merge it on top
+        if isinstance(model_override, dict) and model_override:
+            override_unified = model_override.get("unified_model")
+            if not isinstance(override_unified, dict):
+                override_unified = model_override
+            name = str(override_unified.get("name") or "").strip()
+            base_url = str(override_unified.get("base_url") or "").strip()
+            if name and base_url:
+                current_unified = config.get("unified_model") if isinstance(config.get("unified_model"), dict) else {}
+                config["unified_model"] = {
+                    **current_unified,
+                    "name": name,
+                    "base_url": base_url,
+                    "api_key": str(override_unified.get("api_key") or env_api_key or current_unified.get("api_key", "")).strip(),
+                    "provider": str(override_unified.get("provider") or "openai").strip() or "openai",
+                    "temperature": override_unified.get("temperature", current_unified.get("temperature", 0.1)),
+                    "top_p": override_unified.get("top_p", current_unified.get("top_p", 0.9)),
+                    "frequency_penalty": override_unified.get("frequency_penalty", current_unified.get("frequency_penalty", 0.5)),
+                }
+
+        override_file = reports_dir / "autotest_config.override.yaml"
+        with open(override_file, "w", encoding="utf-8") as f:
+            yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
+        return override_file
+
     def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
-        project_reports = Path(android_path) / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
         archived_reports = (
             Path(__file__).resolve().parents[1]
             / "data" / "task_history" / task_id / "outputs" / "test_execution" / "reports"
         )
-        return archived_reports if archived_reports.is_dir() else project_reports
+        if archived_reports.is_dir():
+            return archived_reports
+
+        if android_path:
+            p = Path(android_path)
+            # If the path already ends with task_id, it's the task output dir
+            # (e.g. data/test_execution_runs/task-xxx) — reports are directly
+            # under test_execution/reports, not test_pipeline_outputs/task_id/...
+            if p.name == task_id:
+                return p / "test_execution" / "reports"
+            project_reports = p / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
+            return project_reports
+
+        # Fallback to default data directory
+        return Path("data", "test_execution_runs", task_id, "test_execution", "reports")
 
     def list_reports(self, task_id: str, android_path: str) -> List[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path)

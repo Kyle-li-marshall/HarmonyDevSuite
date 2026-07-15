@@ -22,6 +22,16 @@ from services.migrate_validate_loop import (
 
 
 class MigrateValidateLoopServiceTests(unittest.TestCase):
+    def test_required_phase_artifacts_are_only_the_three_canonical_fact_sources(self):
+        self.assertEqual(
+            {
+                "migration_contract": ["migration_contract.json"],
+                "implementation_ledger": ["implementation_ledger.json"],
+                "validation_result": ["validation_result.json"],
+            },
+            MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS,
+        )
+
     def test_missing_gap_report_returns_missing_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = MigrateValidateLoopService()
@@ -227,9 +237,11 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             blockers = MigrateValidateLoopService().required_phase_artifact_blockers(Path(tmp))
 
         ids = {issue.id for issue in blockers}
-        self.assertIn("missing-phase1-prd", ids)
-        self.assertIn("missing-phase1-logic-behavior-contract", ids)
-        self.assertIn("missing-phase2-logic-fill-status", ids)
+        self.assertEqual({
+            "missing-migration-contract",
+            "missing-implementation-ledger",
+            "missing-validation-result",
+        }, ids)
 
     def test_required_phase_contracts_pass_when_files_exist(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2c.local/schemas/android-to-kmp-migration-contract-v2.json",
+  "title": "Android to KMP Migration Contract",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "scope",
+    "sourceEvidence",
+    "targetCapabilities",
+    "uiContract",
+    "behaviorContracts",
+    "dependencyDecisions",
+    "platformContracts",
+    "slices",
+    "acceptanceItems"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "2.0" },
+    "scope": {
+      "type": "object",
+      "required": ["mode", "entries", "required", "supporting", "boundaries", "outOfScope"]
+    },
+    "sourceEvidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "kind"]
+      }
+    },
+    "targetCapabilities": {
+      "type": "object",
+      "required": [
+        "modules",
+        "sourceSets",
+        "requiredTargets",
+        "buildCommands",
+        "resourceSystem",
+        "navigationSystem"
+      ]
+    },
+    "uiContract": {
+      "type": "object",
+      "required": ["uiScope", "screens", "renderTree", "stateMatrix", "resources", "bindings", "events", "navigation", "criticalLayoutContracts"],
+      "properties": {
+        "criticalLayoutContracts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id", "screenId", "kind", "subjects", "sourceEvidenceIds", "acceptanceIds",
+              "targetRequirements", "forbiddenPatterns", "stateRules", "variants"
+            ],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "screenId": { "type": "string", "minLength": 1 },
+              "kind": {
+                "enum": [
+                  "viewport_anchor", "overlay", "sibling_constraint", "scroll_topology",
+                  "collapsing_region", "adaptive_variant", "composite"
+                ]
+              },
+              "subjects": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "sourceEvidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "acceptanceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "targetRequirements": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "forbiddenPatterns": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "stateRules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "when", "result", "sourceEvidenceIds"],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "when": { "type": "string", "minLength": 1 },
+                    "result": { "type": "string", "minLength": 1 },
+                    "sourceEvidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                  }
+                }
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "when", "targetRequirements", "sourceEvidenceIds"],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "when": { "type": "string", "minLength": 1 },
+                    "targetRequirements": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                    "sourceEvidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "behaviorContracts": { "type": "array" },
+    "dependencyDecisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "dependency",
+          "sourceEvidenceIds",
+          "compatibility",
+          "decision",
+          "reason",
+          "alternativesChecked",
+          "acceptanceIds"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "dependency": { "type": "string", "minLength": 1 },
+          "sourceEvidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "compatibility": { "enum": ["compatible", "jvm_only", "android_only", "target_unsupported", "unknown"] },
+          "decision": {
+            "enum": [
+              "reuse_existing",
+              "replace_with_foundation_library",
+              "wrap_with_expect_actual",
+              "bounded_port",
+              "accepted_fixture",
+              "out_of_scope",
+              "blocked"
+            ]
+          },
+          "reason": { "type": "string", "minLength": 1 },
+          "alternativesChecked": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["kind", "candidate", "outcome", "evidence"],
+              "properties": {
+                "kind": { "type": "string", "minLength": 1 },
+                "candidate": { "type": "string", "minLength": 1 },
+                "outcome": { "enum": ["selected", "available", "unavailable", "insufficient", "out_of_scope"] },
+                "evidence": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "acceptanceIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "allowedBy": { "enum": ["scenario_contract", "user_instruction"] },
+          "preservedCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "missingCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "userImpact": { "type": "string", "minLength": 1 },
+          "replacementBoundary": { "type": "string", "minLength": 1 }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "decision": { "const": "accepted_fixture" } } },
+            "then": {
+              "required": [
+                "allowedBy",
+                "preservedCapabilities",
+                "missingCapabilities",
+                "userImpact",
+                "replacementBoundary"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "platformContracts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "host",
+          "manifestPath",
+          "capabilities",
+          "permissions",
+          "windowPolicy",
+          "runtimeChecks",
+          "acceptanceIds"
+        ],
+        "properties": {
+          "target": { "type": "string", "minLength": 1 },
+          "host": { "type": "string", "minLength": 1 },
+          "manifestPath": { "type": "string", "minLength": 1 },
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "permissions": { "type": "array" },
+          "windowPolicy": {
+            "type": "object",
+            "required": ["mode", "systemBars", "insetOwnership", "imePolicy", "transitions"],
+            "properties": {
+              "mode": { "enum": ["fit_system_bars", "edge_to_edge"] },
+              "systemBars": {
+                "type": "array",
+                "items": { "enum": ["status", "navigation"] }
+              },
+              "insetOwnership": { "type": "string", "minLength": 1 },
+              "imePolicy": { "type": "string", "minLength": 1 },
+              "transitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "phase",
+                    "trigger",
+                    "layoutFullScreen",
+                    "visibleSystemBars",
+                    "orientation",
+                    "sourceEvidenceIds"
+                  ],
+                  "properties": {
+                    "phase": { "enum": ["enter", "exit"] },
+                    "trigger": { "type": "string", "minLength": 1 },
+                    "layoutFullScreen": { "type": "boolean" },
+                    "visibleSystemBars": {
+                      "type": "array",
+                      "items": { "enum": ["status", "navigation"] }
+                    },
+                    "orientation": { "type": "string", "minLength": 1 },
+                    "sourceEvidenceIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                }
+              },
+              "fullscreenSupport": false
+            }
+          },
+          "runtimeChecks": { "type": "array", "items": { "type": "string" } },
+          "acceptanceIds": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
+    "slices": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "dependsOn", "acceptanceIds", "gates"]
+      }
+    },
+    "acceptanceItems": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "sourceEvidenceIds", "validation"],
+        "properties": {
+          "layoutContractIds": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

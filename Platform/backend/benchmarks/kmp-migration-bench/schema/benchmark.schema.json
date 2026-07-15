@@ -21,7 +21,12 @@
     "layer": { "enum": ["L0_SDK", "L1_SMALL_APP", "L2_MEDIUM_APP", "L3_MULTI_MODULE", "L4_COMPLEX_REAL_APP"] },
     "status": { "enum": ["draft", "active", "quarantine", "retired"] },
     "source": { "$ref": "#/$defs/repository" },
-    "reference": { "$ref": "#/$defs/repository" },
+    "reference": {
+      "oneOf": [
+        { "$ref": "#/$defs/repository" },
+        { "type": "null" }
+      ]
+    },
     "scope": {
       "type": "object",
       "required": ["type", "name", "description", "in_scope", "out_of_scope"],
@@ -65,10 +70,20 @@
       "properties": {
         "repo": { "type": "string" },
         "default_branch": { "type": "string" },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "subdir": { "type": "string" },
-        "pin_policy": { "enum": ["pin_before_run", "floating_allowed_for_discovery"] },
+        "pin_policy": { "enum": ["pinned_commit", "pin_before_run", "floating_allowed_for_discovery"] },
         "known_reference": { "type": "string" }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "pin_policy": { "const": "pinned_commit" } },
+            "required": ["pin_policy"]
+          },
+          "then": { "required": ["commit"] }
+        }
+      ]
     }
   }
 }

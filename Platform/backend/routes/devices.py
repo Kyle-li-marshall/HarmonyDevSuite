@@ -170,6 +170,20 @@ def _run_hdc(args: list, timeout: int = 15) -> subprocess.CompletedProcess:
     )
 
 
+def _hdc_kill_and_restart():
+    """Kill and restart hdc server to recover from stale connections."""
+    hdc_path = _find_hdc_path()
+    if not hdc_path:
+        return
+    try:
+        subprocess.run([hdc_path, "kill"], capture_output=True, text=True, timeout=5, creationflags=WIN_FLAGS)
+        time.sleep(1)
+        subprocess.run([hdc_path, "start"], capture_output=True, text=True, timeout=5, creationflags=WIN_FLAGS)
+        time.sleep(1)
+    except Exception:
+        pass
+
+
 @router.get("")
 async def list_devices():
     devices = []
@@ -182,6 +196,13 @@ async def list_devices():
         if result.returncode == 0:
             hdc_available = True
             output = result.stdout.strip()
+
+            # If no devices found, try restarting hdc server once
+            if not output or output == "[Empty]":
+                logger.info("No devices found, restarting hdc server...")
+                await asyncio.to_thread(_hdc_kill_and_restart)
+                result = await asyncio.to_thread(_run_hdc, ["hdc", "list", "targets"])
+                output = result.stdout.strip() if result.returncode == 0 else ""
 
             if output and output != "[Empty]":
                 lines = [l.strip() for l in output.split("\n") if l.strip() and l.strip() != "[Empty]"]

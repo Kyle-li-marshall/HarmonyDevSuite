@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -104,6 +105,25 @@ def select_device(targets: List[str], requested_device: str = "") -> str:
     if len(targets) > 1:
         raise HdcError(f"multiple online devices found ({', '.join(targets)}); select a device explicitly")
     return targets[0]
+
+
+def get_device_udid(hdc_path: Path, device_sn: str, timeout: int = 10) -> str:
+    """Return the profile UDID; the HDC target serial is a different identifier."""
+    command = [str(hdc_path), "-t", device_sn, "shell", "bm", "get", "--udid"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise HdcError(f"HDC UDID query timed out for device {device_sn}") from exc
+    except OSError as exc:
+        raise HdcError(f"HDC UDID query could not start for device {device_sn}: {exc}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "unknown error").strip()
+        raise HdcError(f"HDC UDID query failed for device {device_sn}: {detail}")
+    output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+    match = re.search(r"udid of current device is\s*:\s*([A-Za-z0-9]+)", output, re.IGNORECASE)
+    if not match:
+        raise HdcError(f"HDC UDID query did not return a UDID for device {device_sn}")
+    return match.group(1)
 
 
 def install_hap(hdc_path: Path, device_sn: str, hap_path: Path, timeout: int = 120) -> HdcInstallResult:

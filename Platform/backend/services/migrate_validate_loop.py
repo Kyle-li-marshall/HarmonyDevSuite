@@ -101,18 +101,13 @@ class LoopDecision:
 
 
 class MigrateValidateLoopService:
+    def __init__(self, report_language: str = "en"):
+        self.report_language = "en" if str(report_language).lower().startswith("en") else "zh"
+
     REQUIRED_PHASE_ARTIFACTS: ClassVar[dict[str, list[str]]] = {
-        "phase1_prd": ["spec/prd.md"],
-        "phase1_design": ["spec/design.md"],
-        "phase1_verification": ["spec/verification.md"],
-        "phase1_migration_plan": ["spec/migration-plan.md"],
-        "phase1_ui_tree": ["nodes/phase1/ui_tree.json"],
-        "phase1_ui_parity_matrix": ["nodes/phase1/ui_parity_matrix.json"],
-        "phase1_resource_parity_matrix": ["nodes/phase1/resource_parity_matrix.json"],
-        "phase1_logic_behavior_contract": ["nodes/phase1/logic_behavior_contract.json"],
-        "phase2_logic_fill_status": ["nodes/phase2/logic_fill_status.json"],
-        "phase2_resource_fill_status": ["nodes/phase2/resource_fill_status.json"],
-        "phase2_post_visual_logic_fill_report": ["nodes/phase2/post_visual_logic_fill_report.md"],
+        "migration_contract": ["migration_contract.json"],
+        "implementation_ledger": ["implementation_ledger.json"],
+        "validation_result": ["validation_result.json"],
     }
 
     ARTIFACT_REF_KEYS: ClassVar[set[str]] = {
@@ -169,53 +164,54 @@ class MigrateValidateLoopService:
 
     def render_gap_report_markdown(self, report: ValidationGapReport) -> str:
         data = report.model_dump()
+        zh = self.report_language == "zh"
         lines = [
-            "# Validation Gap Report",
+            "# 验证差距报告" if zh else "# Validation Gap Report",
             "",
-            f"- Task: `{report.taskId or '-'}`",
-            f"- Round: `{report.round}`",
-            f"- Verdict: `{report.verdict}`",
+            f"- {'任务' if zh else 'Task'}: `{report.taskId or '-'}`",
+            f"- {'轮次' if zh else 'Round'}: `{report.round}`",
+            f"- {'结论' if zh else 'Verdict'}: `{report.verdict}`",
             "",
-            "## Summary",
+            "## 摘要" if zh else "## Summary",
             "",
             self._format_markdown_value(report.summary) or "-",
             "",
         ]
         build_results = data.get("buildResults")
         if isinstance(build_results, dict) and build_results:
-            lines.extend(["## Build Results", ""])
+            lines.extend(["## 构建结果" if zh else "## Build Results", ""])
             for key, value in build_results.items():
                 lines.append(f"- `{key}`: {self._format_inline(value)}")
             lines.append("")
 
         if report.blockingIssues:
-            lines.extend(["## Blocking Issues", ""])
+            lines.extend(["## 阻断问题" if zh else "## Blocking Issues", ""])
             for issue in report.blockingIssues:
                 lines.extend([
                     f"### {issue.id} ({issue.severity})",
                     "",
-                    f"- Type: `{issue.type}`",
-                    f"- Contract: {self._format_inline(issue.contractRef)}",
-                    f"- Source: {self._format_inline(issue.sourceRef)}",
-                    f"- Target: {self._format_inline(issue.targetRef)}",
-                    f"- Evidence: {self._format_inline(issue.evidence)}",
-                    f"- Expected: {self._format_inline(issue.expected)}",
-                    f"- Actual: {self._format_inline(issue.actual)}",
-                    f"- Rerun Required: {', '.join(f'`{item}`' for item in issue.rerunRequired) or '-'}",
+                    f"- {'类型' if zh else 'Type'}: `{issue.type}`",
+                    f"- {'契约' if zh else 'Contract'}: {self._format_inline(issue.contractRef)}",
+                    f"- {'源端' if zh else 'Source'}: {self._format_inline(issue.sourceRef)}",
+                    f"- {'目标端' if zh else 'Target'}: {self._format_inline(issue.targetRef)}",
+                    f"- {'证据' if zh else 'Evidence'}: {self._format_inline(issue.evidence)}",
+                    f"- {'预期' if zh else 'Expected'}: {self._format_inline(issue.expected)}",
+                    f"- {'实际' if zh else 'Actual'}: {self._format_inline(issue.actual)}",
+                    f"- {'需要重新运行' if zh else 'Rerun Required'}: {', '.join(f'`{item}`' for item in issue.rerunRequired) or '-'}",
                     "",
                 ])
         else:
-            lines.extend(["## Blocking Issues", "", "None.", ""])
+            lines.extend(["## 阻断问题" if zh else "## Blocking Issues", "", "无。" if zh else "None.", ""])
 
         if report.acceptedDifferences:
-            lines.extend(["## Accepted Differences", ""])
+            lines.extend(["## 已接受差异" if zh else "## Accepted Differences", ""])
             for item in report.acceptedDifferences:
                 lines.append(f"- {self._format_inline(item)}")
             lines.append("")
 
         feature_checks = data.get("featureParityChecks")
         if isinstance(feature_checks, list) and feature_checks:
-            lines.extend(["## Feature Parity Checks", ""])
+            lines.extend(["## 功能一致性检查" if zh else "## Feature Parity Checks", ""])
             for item in feature_checks:
                 if isinstance(item, dict):
                     name = item.get("featureKey") or item.get("id") or item.get("name") or "feature"
@@ -228,7 +224,7 @@ class MigrateValidateLoopService:
 
         refs = report.artifactRefs or {}
         if refs:
-            lines.extend(["## Artifact References", ""])
+            lines.extend(["## 产物引用" if zh else "## Artifact References", ""])
             for key, value in refs.items():
                 lines.append(f"- `{key}`: `{value}`")
             lines.append("")
@@ -236,7 +232,7 @@ class MigrateValidateLoopService:
         lines.extend([
             "---",
             "",
-            "Machine-readable source: `validation_gap_report.json`",
+            "机器可读源文件：`validation_gap_report.json`" if zh else "Machine-readable source: `validation_gap_report.json`",
             "",
         ])
         return "\n".join(lines)

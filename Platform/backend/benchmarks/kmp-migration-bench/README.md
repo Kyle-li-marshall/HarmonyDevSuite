@@ -45,11 +45,15 @@ evaluation-grade-assessment.md
 | ID | Layer | Android Source | KMP/CMP Reference | Scope |
 |---|---|---|---|---|
 | `sdk-newpipe-extractor-core` | L0 SDK | `teamnewpipe/newpipeextractor` | `yushosei/NewPipeExtractor-KMP` | search, suggestions, stream info |
+| `newpipe-live-list-live-detail` | L3 multi-module | pinned `TeamNewPipe/NewPipe` dev revision | none (source-only) | Live kiosk → live detail, including channel information, comments, and related videos; playback excluded |
 | `headline-duel-full-small-app` | L1 app | `GemmaLaraSavill/headline-duel` | `GemmaLaraSavill/headline-duel-kmp` | full small app |
 | `jetcaster-home-detail` | L2 app | `android/compose-samples/Jetcaster` | `kotlin-hands-on/jetcaster-kmp-migration` | home and podcast detail |
 | `jetcaster-player-flow` | L2 app | `android/compose-samples/Jetcaster` | `kotlin-hands-on/jetcaster-kmp-migration` | player flow |
 | `nia-topic-bookmark-slice` | L3 multi-module | `android/nowinandroid` | `lihenggui/nowinkmp` | topic and bookmark slice |
+| `mifos-mobile-accounts-list-detail-nav` | L3 multi-module | pinned `openMF/Mifos-mobile` XML revision | pinned same-repository CMP/KMP revision | accounts list, shared state/repository logic, and detail navigation boundary |
 | `funnytranslation-basic-translate-settings` | L4 real app | `FunnySaltyFish/FunnyTranslation` | `FunnySaltyFish/Transtation-KMP` | translate page and settings |
+
+`reference: null` is intentional for source-only cases. Their pinned Android source and deterministic behavioral evidence are the evaluation oracle; a missing KMP reference checkout is not a failure.
 
 ## Default Target Template
 

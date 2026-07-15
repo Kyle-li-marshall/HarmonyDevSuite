@@ -2,7 +2,7 @@ from __future__ import annotations
 from enum import Enum
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class CodingAgentType(str, Enum):
@@ -132,11 +132,25 @@ class Scenario(BaseModel):
     pipeline: Pipeline
 
 
-class TaskRequest(BaseModel):
+class ReportLanguageModel(BaseModel):
+    report_language: str = "zh"
+
+    @field_validator("report_language", mode="before")
+    @classmethod
+    def normalize_report_language(cls, value):
+        normalized = str(value or "zh").strip().lower()
+        return "en" if normalized.startswith("en") else "zh"
+
+
+class TaskRequest(ReportLanguageModel):
     scenario_id: str
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
+    report_output_path: Optional[str] = None
+    single_test_case: Optional[str] = None
+    batch_test_cases: Optional[str] = None
+    device_sn: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
@@ -146,7 +160,7 @@ class TaskRequest(BaseModel):
     project_id: Optional[str] = None  # 工程管理项目ID，用于查找绑定的空间站路径
 
 
-class CustomTaskRequest(BaseModel):
+class CustomTaskRequest(ReportLanguageModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
@@ -155,7 +169,7 @@ class CustomTaskRequest(BaseModel):
     custom_prompt: Optional[str] = None
 
 
-class TaskExecution(BaseModel):
+class TaskExecution(ReportLanguageModel):
     id: str
     scenario_id: Optional[str] = None
     scenario_name: Optional[str] = None
@@ -164,6 +178,10 @@ class TaskExecution(BaseModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
+    report_output_path: Optional[str] = None
+    single_test_case: Optional[str] = None
+    batch_test_cases: Optional[str] = None
+    device_sn: Optional[str] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False

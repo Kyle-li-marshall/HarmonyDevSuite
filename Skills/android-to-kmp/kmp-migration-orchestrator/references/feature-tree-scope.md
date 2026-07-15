@@ -6,7 +6,7 @@ Read this reference during pre-flight when a `feature_tree.json` artifact is ava
 
 `feature_tree.json` is the user-facing selectable feature tree. In the current workflow this node may be mocked: the tree can be produced by an external generator or supplied as an existing artifact. The migration orchestrator consumes it; it does not need to implement feature discovery itself.
 
-The tree is a scope-selection artifact, not a replacement for source analysis, `ui_tree.json`, `ui_parity_matrix.json`, or `logic_behavior_contract.json`.
+The tree is a scope-selection artifact, not a replacement for the source-backed facts compiled into `migration_contract.json`.
 
 ## Required Artifacts
 
@@ -80,6 +80,6 @@ If `featureCount` is large, the binding may mark `scopeMode: too_broad_review_re
 - `raw_identifier` entries are source anchors. Use them to locate likely owners, UI nodes, behavior bindings, data fields, and navigation targets, but verify against source code before marking mappings confirmed.
 - Phase 2 must preserve feature status as `implemented`, `reused_existing`, `blocked`, `out_of_scope`, or `accepted_difference`.
 - Phase 2 must implement only selected feature leaves plus required ancestor context and direct dependencies recorded in `scope_binding.json`.
-- Phase 3 must generate or map validation cases from selected feature leaves plus `ui_parity_matrix.json` and `logic_behavior_contract.json`.
+- Phase 3 must map validation cases from selected feature leaves plus the UI and behavior acceptance items in `migration_contract.json`.
 - Phase 3 defaults to scoped fast validation unless shared platform wiring, platform actuals, or final completion status require full target validation.
 - Final reports must summarize selected feature coverage and unresolved selected features.

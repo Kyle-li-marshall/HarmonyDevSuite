@@ -1,0 +1,89 @@
+id: newpipe-live-list-live-detail
+version: 1
+status: draft
+layer: L3_MULTI_MODULE
+source:
+  repo: https://github.com/TeamNewPipe/NewPipe.git
+  default_branch: dev
+  commit: 3155aab7eae3168978013d6991746d8b1982117e
+  pin_policy: pinned_commit
+reference: null
+scope:
+  type: project_slice
+  name: live_kiosk_and_live_detail
+  description: Migrate NewPipe's Live kiosk and the live-detail page reached from each live entry, including channel information, comments, and related-video presentation, without implementing real playback.
+  in_scope:
+    - Original Live kiosk list/grid layout and live-stream row metadata
+    - Live kiosk loading, populated, no-live-streams empty, error, retry, refresh, pagination, and append-failure behavior
+    - Navigation from every Live kiosk item to live-detail with the correct service id, URL, title, and stream identity
+    - Live-detail player/header visual and interaction boundary without actual playback
+    - Live-detail title, live status, metadata, description, and source-visible actions
+    - Live-detail embedded channel identity and channel information with channel navigation boundary
+    - Live-detail comments loading, populated, disabled or unavailable, empty, error, retry, and pagination states
+    - Live-detail related-video loading, populated, empty or unavailable, error, retry, and supported pagination states
+    - State restoration and section visibility rules observable at the pinned source commit
+    - Deterministic extractor or repository fixtures preserving original models and behavior
+  out_of_scope:
+    - Media3 or ExoPlayer integration and actual audio/video rendering
+    - Media-source resolution, live protocols, playback services, background playback, popup playback, and live-edge synchronization
+    - Authentication, subscriptions, downloads, history persistence, and unrelated settings
+    - Complete channel page body beyond the channel navigation boundary
+    - Related-item-to-detail navigation
+    - A KMP reference repository or preimplemented KMP result
+  entry_points:
+    - app/src/main/java/org/schabi/newpipe/fragments/list/kiosk/KioskFragment.java
+    - app/src/main/res/layout/fragment_kiosk.xml
+    - app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+    - app/src/main/res/layout/fragment_video_detail.xml
+    - app/src/main/res/layout-large-land/fragment_video_detail.xml
+    - app/src/main/java/org/schabi/newpipe/fragments/list/comments/CommentsFragment.java
+    - app/src/main/res/layout/fragment_comments.xml
+    - app/src/main/java/org/schabi/newpipe/fragments/list/videos/RelatedItemsFragment.java
+    - app/src/main/java/org/schabi/newpipe/info_list/InfoListAdapter.java
+    - app/src/main/java/org/schabi/newpipe/info_list/holder/CommentInfoItemHolder.java
+    - app/src/main/java/org/schabi/newpipe/util/NavigationHelper.java
+  reference_paths: []
+targets:
+  android: optional
+  ios: optional
+  desktop: not_applicable
+  web: not_applicable
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew assembleDebug
+  source_tests: ./gradlew testDebugUnitTest
+  target_build_android: ./gradlew :cmp-android:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_tests: ./gradlew allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 15
+    dependency_migration: 10
+    api_and_logic_parity: 25
+    ui_parity: 25
+    reference_alignment: 0
+    code_quality: 5
+  evidence:
+    - Source-to-target mapping for Live kiosk, stream rows, live-detail shell, channel block, comments, related videos, and navigation
+    - Deterministic UI evidence for Live loading, populated, empty, error, retry, refresh, pagination, and append-failure states
+    - Deterministic live-detail evidence for metadata, channel information, comments, related videos, and their supported states
+    - Tests proving every selected Live item passes the correct service id and stream identity to live-detail
+    - Evidence that the player boundary is visually present without claiming actual playback support
+    - Evidence that no static list or hard-coded detail replaces extractor or repository behavior
+hard_gates:
+  - pinned_source_commit_verified
+  - null_reference_supported
+  - slicing_plan_exists_before_phase2
+  - required_targets_compile
+  - shared_ui_and_logic_live_in_commonMain
+  - deterministic_live_list_states_pass
+  - selected_live_item_passes_correct_identity
+  - live_detail_sections_preserve_source_behavior
+  - no_static_content_replaces_source_behavior
+  - playback_not_required
+known_risks:
+  - Live network content changes over time, so reproducible evaluation requires deterministic extractor or repository fixtures.
+  - The Android source is the only implementation oracle because no KMP reference repository is declared.
+  - Playback dependencies must be isolated behind the assessed player-region interaction boundary.

@@ -34,8 +34,13 @@ class AgentRunner:
         return {**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0",
                 "SUITE_ROOT": str(self.SUITE_ROOT)}
 
-    def __init__(self, coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE):
+    def __init__(
+        self,
+        coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE,
+        report_language: str = "zh",
+    ):
         self.coding_agent_type = coding_agent_type
+        self.report_language = "en" if str(report_language).lower().startswith("en") else "zh"
         # Guard _setup_target_skills against parallel stage races — two nodes
         # in the same stage both call run_e2e which calls _setup_target_skills
         # on the same target_path, causing WinError 145 rmtree/symlink races.
@@ -885,6 +890,32 @@ class AgentRunner:
                     if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch"]):
                         yield f"[{self._ts()}] {raw.strip()[:300]}"
 
+    @staticmethod
+    def _normalize_opencode_stderr(raw: str) -> Optional[str]:
+        """Drop internal startup chatter and remove OpenCode's duplicate timestamp."""
+        stripped = raw.strip()
+        lower = stripped.lower()
+        is_info = bool(re.search(r"\blevel=info\b", lower))
+        if is_info:
+            noisy_message = (
+                "message=loading" in lower
+                or 'message="all lsps are disabled"' in lower
+                or 'message="all formatters are disabled"' in lower
+                or bool(re.search(r"\bmessage=(?:\"init\"|init)(?:\s|$)", lower))
+            )
+            if noisy_message:
+                return None
+
+        # The platform prepends its own short timestamp to every displayed line.
+        stripped = re.sub(
+            r'^timestamp=(?:"[^"]*"|\S+)\s*',
+            "",
+            stripped,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        return stripped or None
+
     async def _stream_opencode_merged(self, proc: asyncio.subprocess.Process):
         """Stream stdout (JSON events) and stderr (logs) interleaved via a queue.
 
@@ -979,9 +1010,12 @@ class AgentRunner:
                 # --print-logs output: show as [LOG] for subagent progress
                 # stderr logs indicate the process is alive (LLM thinking, permissions, etc.)
                 last_real_output = asyncio.get_event_loop().time()
-                lower = raw.lower()
+                normalized = self._normalize_opencode_stderr(raw)
+                if not normalized:
+                    continue
+                lower = normalized.lower()
                 if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch", "tool", "message"]):
-                    yield f"[{self._ts()}] 📋 {raw.strip()[:300]}"
+                    yield f"[{self._ts()}] 📋 {normalized[:300]}"
             else:
                 # stdout: real output from the agent — reset inactivity timer
                 last_real_output = asyncio.get_event_loop().time()
@@ -1000,18 +1034,118 @@ class AgentRunner:
         stdout_task.cancel()
         stderr_task.cancel()
 
+    _SENSITIVE_TOOL_INPUT_KEYS = re.compile(
+        r"(?:authorization|cookie|password|passwd|secret|token|api[_-]?key)",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _redact_tool_value(cls, value: Any, key: str = "") -> Any:
+        if key and cls._SENSITIVE_TOOL_INPUT_KEYS.search(key):
+            return "[REDACTED]"
+        if isinstance(value, dict):
+            return {str(k): cls._redact_tool_value(v, str(k)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [cls._redact_tool_value(item) for item in value]
+        return value
+
+    @staticmethod
+    def _tool_output_preview(value: Any, head: int = 30, tail: int = 10) -> List[str]:
+        if value is None or value == "":
+            return []
+        if not isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=False, indent=2)
+        lines = value.splitlines() or [value]
+        byte_count = len(value.encode("utf-8"))
+        if len(value) > 12000 and len(lines) <= head + tail:
+            leading = value[:8000].splitlines() or [value[:8000]]
+            trailing = value[-2000:].splitlines() or [value[-2000:]]
+            omitted = len(value) - 10000
+            preview = [f"  │ {line}" for line in leading]
+            preview.append(f"  │ … {omitted} characters omitted …")
+            preview.extend(f"  │ {line}" for line in trailing)
+            preview.append(f"  │ Output truncated · {len(lines)} lines / {byte_count} bytes")
+            return preview
+        if len(lines) <= head + tail:
+            return [f"  │ {line}" for line in lines]
+        omitted = len(lines) - head - tail
+        preview = [f"  │ {line}" for line in lines[:head]]
+        preview.append(f"  │ … {omitted} lines omitted …")
+        preview.extend(f"  │ {line}" for line in lines[-tail:])
+        preview.append(f"  │ Output truncated · {len(lines)} lines / {byte_count} bytes")
+        return preview
+
+    @classmethod
+    def _tool_input_lines(cls, tool_name: str, tool_input: Any) -> List[str]:
+        if not isinstance(tool_input, dict) or not tool_input:
+            return []
+        clean_input = cls._redact_tool_value(tool_input)
+        field_labels = {
+            "filePath": "File", "filepath": "File", "file_path": "File",
+            "path": "Path", "command": "Command", "cmd": "Command",
+            "pattern": "Pattern", "query": "Query", "name": "Skill",
+        }
+        lines: List[str] = []
+        rendered_keys = set()
+        for key, label in field_labels.items():
+            if key in clean_input and clean_input[key] not in (None, ""):
+                value = clean_input[key]
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False)
+                lines.append(f"  │ {label}: {value}")
+                rendered_keys.add(key)
+
+        # Write/edit content is useful context even when the tool has no output.
+        if tool_name.lower() in {"write", "edit", "patch"} and clean_input.get("content"):
+            lines.append("  │")
+            lines.extend(cls._tool_output_preview(clean_input["content"]))
+            rendered_keys.add("content")
+
+        remaining = {k: v for k, v in clean_input.items() if k not in rendered_keys}
+        if remaining:
+            lines.append("  │ Input:")
+            rendered = json.dumps(remaining, ensure_ascii=False, indent=2)
+            lines.extend(f"  │ {line}" for line in rendered.splitlines())
+        return lines
+
+    @staticmethod
+    def _tool_display_name(tool_name: str) -> str:
+        aliases = {"grep": "Search", "glob": "Search"}
+        return aliases.get(tool_name.lower(), tool_name.replace("_", " ").title() or "Tool")
+
     def _format_opencode_event(self, event: dict, raw: str):
         """Format a single opencode JSON event into display lines.
 
-        Shows full model inputs/outputs (tool calls, tool results, text responses)
-        without truncation so users can see exactly what was sent to and received
-        from the LLM.
+        Shows model inputs/outputs in a readable form. Modern tool_use output is
+        bounded so one large tool result cannot overwhelm the pipeline log.
         """
         event_type = event.get("type", "")
         part = event.get("part", {})
         ts = self._ts()
 
-        if event_type == "text":
+        if event_type == "tool_use":
+            tool_name = str(part.get("tool") or part.get("name") or "unknown")
+            state = part.get("state") or {}
+            status = str(state.get("status") or "requested")
+            yield f"[{ts}] 🔧 {self._tool_display_name(tool_name)} · {status}"
+
+            tool_input = state.get("input") or part.get("input") or {}
+            yield from self._tool_input_lines(tool_name, tool_input)
+
+            error = state.get("error")
+            if error:
+                if isinstance(error, dict):
+                    error = error.get("message") or json.dumps(error, ensure_ascii=False)
+                yield f"  │ ✗ {error}"
+
+            output = state.get("output")
+            if output in (None, ""):
+                output = (state.get("metadata") or {}).get("output")
+            if output not in (None, ""):
+                yield "  │"
+                yield from self._tool_output_preview(output)
+
+        elif event_type == "text":
             # Model output — the LLM's response text
             text = part.get("text", "") or part.get("content", "")
             if text:
@@ -1489,6 +1623,57 @@ class AgentRunner:
         legacy_kmp_artifact_root = str(self._legacy_kmp_artifact_root_path(target_path))
         has_task_private_a2c = bool(output_path)
 
+        # ── Test execution scenario: build a simplified prompt ──
+        is_test_execution = all(
+            n.id in {"case-exec", "intelligent-attribution", "report"}
+            for n in flat_nodes
+        ) and not skill_names
+        if is_test_execution:
+            prompt_parts = []
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("TEST EXECUTION TASK")
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("")
+            if output_path:
+                prompt_parts.append(f"Output directory: {output_path}")
+            prompt_parts.append("")
+            prompt_parts.append("EXECUTION PIPELINE:")
+            prompt_parts.append("-" * 40)
+            for i, node in enumerate(flat_nodes, 1):
+                prompt_parts.append(f"  Step {i}: [{node.id}] {node.name}")
+                if node.description:
+                    prompt_parts.append(f"          {node.description}")
+            prompt_parts.append("")
+            prompt_parts.append("STEP ACTIVATION PROTOCOL:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append("Before starting EACH step, output a marker line:")
+            for node in flat_nodes:
+                prompt_parts.append(f"  ▶ [NODE:{node.id}]  ← {node.name}")
+            prompt_parts.append("")
+            prompt_parts.append("OUTPUT REQUIREMENTS:")
+            prompt_parts.append("-" * 40)
+            if output_path:
+                prompt_parts.append(f"  ★ Your output directory: {output_path}")
+            for i, node in enumerate(flat_nodes, 1):
+                if node.id == "intelligent-attribution":
+                    prompt_parts.append(f"  Step {i} [{node.id}]:")
+                    prompt_parts.append(f"    - Read test execution results from the test execution node")
+                    prompt_parts.append(f"    - Analyze failed test cases and identify root causes")
+                    prompt_parts.append(f"    - Write attribution report to: {output_path}/attribution/attribution_report.md")
+                elif node.id == "report":
+                    prompt_parts.append(f"  Step {i} [{node.id}]:")
+                    prompt_parts.append(f"    - Read test execution results and attribution analysis")
+                    prompt_parts.append(f"    - Generate a comprehensive test report")
+                    prompt_parts.append(f"    - Write final report to: {output_path}/reports/test_report.md")
+            prompt_parts.append("")
+            prompt_parts.append("CRITICAL:")
+            prompt_parts.append("- This is a test execution task, NOT a code migration task.")
+            prompt_parts.append("- Do NOT run any migration, analysis, or code generation skills.")
+            prompt_parts.append("- Focus only on test result analysis, attribution, and report generation.")
+            prompt_parts.append("- Read test execution artifacts produced by the AutoTestAgent from the test_execution directory.")
+            prompt_parts.append("")
+            return "\n".join(prompt_parts)
+
         prompt_parts = []
         prompt_parts.append("=" * 60)
         if is_ui_visual_align:
@@ -1496,6 +1681,16 @@ class AgentRunner:
         else:
             prompt_parts.append("E2E MIGRATION TASK — FULL-LINK EXECUTION")
         prompt_parts.append("=" * 60)
+        prompt_parts.append("")
+        prompt_parts.append("REPORT LANGUAGE CONTRACT:")
+        prompt_parts.append("-" * 40)
+        if self.report_language == "en":
+            prompt_parts.append("- Write all natural-language prose in user-facing Markdown reports in English.")
+        else:
+            prompt_parts.append("- 所有面向用户的 Markdown 报告必须使用中文书写自然语言内容。")
+        prompt_parts.append("- This applies to specifications, node reports, migration reports, validation reports, and final reports.")
+        prompt_parts.append("- Do not translate filenames, paths, commands, source code, JSON keys, schema fields, identifiers, status enum values, or quoted source evidence.")
+        prompt_parts.append("- Runtime logs are not report artifacts and do not need language localization.")
         prompt_parts.append("")
         if is_ui_visual_align:
             platform_config = get_platform_config()
@@ -1574,47 +1769,31 @@ class AgentRunner:
             prompt_parts.append(f"Allowed skill: {allowed_skill}")
             prompt_parts.append("Execute only this node and return control to the platform when its artifacts are complete.")
             prompt_parts.append("Do not activate any governing pipeline/orchestration skill or any later node skill.")
+            prompt_parts.append("You may read the shared contract assets (schemas and validator only) from the project-local kmp-migration-orchestrator skill; do not invoke its workflow.")
             prompt_parts.append("Do not rely on prior agent conversation or logs. Read upstream context only from these task artifacts:")
             prompt_parts.append(f"  - {scope_binding_path}")
             if current.id in {"incremental-migrate", "validate", "phase3-validate"}:
-                prompt_parts.extend([
-                    f"  - {kmp_artifact_root}/spec/prd.md",
-                    f"  - {kmp_artifact_root}/spec/design.md",
-                    f"  - {kmp_artifact_root}/spec/verification.md",
-                    f"  - {kmp_artifact_root}/spec/migration-plan.md",
-                    f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json",
-                    f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
-                    f"  - {kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
-                    f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
-                ])
+                prompt_parts.append(f"  - {kmp_artifact_root}/migration_contract.json")
             if current.id in {"validate", "phase3-validate"}:
-                prompt_parts.extend([
-                    f"  - {kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
-                    f"  - {kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
-                    f"  - {kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
-                    f"  - {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
-                ])
+                prompt_parts.append(f"  - {kmp_artifact_root}/implementation_ledger.json")
+            if current.id == "incremental-migrate":
+                prompt_parts.append("A mock/fixture may satisfy an implemented item only when migration_contract.json contains an evidence-backed `decision: accepted_fixture` for that acceptance id.")
+                prompt_parts.append("In that case record `implementationKind: accepted_fixture` and the exact `dependencyDecisionId`; otherwise use production wiring or BLOCKED.")
+            if current.id in {"validate", "phase3-validate"}:
+                prompt_parts.append("Require every fixture to reference an authorized `dependencyDecisionId` and surface it in validation_result.json acceptedDifferences; reject false success for checks listed in notEvaluatedChecks.")
             prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
             node_outputs: list[str] = []
             if current.id == "diff-analyze":
                 node_outputs = [
-                    f"{kmp_artifact_root}/spec/prd.md",
-                    f"{kmp_artifact_root}/spec/design.md",
-                    f"{kmp_artifact_root}/spec/verification.md",
-                    f"{kmp_artifact_root}/spec/migration-plan.md",
-                    f"{kmp_artifact_root}/nodes/phase1/ui_tree.json",
-                    f"{kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json",
-                    f"{kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json",
-                    f"{kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json",
-                    f"{kmp_artifact_root}/nodes/phase1/source_analysis_report.md",
+                    f"{kmp_artifact_root}/migration_contract.json",
                 ]
             elif current.id == "incremental-migrate":
                 node_outputs = [
-                    f"{kmp_artifact_root}/nodes/phase2/dependency_resolution.json",
-                    f"{kmp_artifact_root}/nodes/phase2/logic_fill_status.json",
-                    f"{kmp_artifact_root}/nodes/phase2/resource_fill_status.json",
-                    f"{kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md",
-                    f"{kmp_artifact_root}/reports/migration-report.md",
+                    f"{kmp_artifact_root}/implementation_ledger.json",
+                ]
+            elif current.id in {"validate", "phase3-validate"}:
+                node_outputs = [
+                    f"{kmp_artifact_root}/validation_result.json",
                 ]
             if node_outputs:
                 prompt_parts.append("Required outputs for this node (absolute canonical paths):")
@@ -1676,10 +1855,7 @@ class AgentRunner:
             prompt_parts.append("It MUST also use the fixed API knowledge base for selected foundation-library APIs; do not infer APIs from library names and do not probe Maven during normal migration:")
             prompt_parts.append(f"  {foundation_api_knowledge_path}")
             prompt_parts.append("When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.")
-            prompt_parts.append("Before implementation, write dependency artifacts under:")
-            prompt_parts.append(f"  {kmp_artifact_root}/nodes/phase2/dependency_resolution.json")
-            prompt_parts.append(f"  {kmp_artifact_root}/nodes/phase2/dependency_resolution_report.md")
-            prompt_parts.append("Those artifacts MUST include `Source Dependency Inventory`, `Foundation Library Replacement Plan`, and `Foundation API Knowledge` sections.")
+            prompt_parts.append(f"Keep dependency inventory, alternatives, selected foundation APIs, and user impact in {kmp_artifact_root}/migration_contract.json dependencyDecisions; keep concrete target coordinates/files/status in implementation_ledger.json. Do not create a parallel dependency report.")
             prompt_parts.append("Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.")
             prompt_parts.append("For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, out_of_scope, or blocked.")
             prompt_parts.append("For every selected foundation coordinate, record the matching API knowledge entry, linked cookbook path when present, or `api_knowledge_missing`; if missing, block or choose another known coordinate instead of guessing imports/signatures.")
@@ -1687,26 +1863,15 @@ class AgentRunner:
             prompt_parts.append("Use the listed KMP/HarmonyOS library or record a concrete build/API blocker with user-visible impact. Final validation must check this plan was followed.")
             prompt_parts.append("")
 
-            prompt_parts.append("KMP PHASE 1 REQUIRED ARTIFACT CONTRACT:")
+            prompt_parts.append("KMP CANONICAL FACT SOURCE CONTRACT:")
             prompt_parts.append("-" * 40)
-            prompt_parts.append("Phase 1 MUST NOT collapse analysis, PRD, UI tree, and parity contracts into a single Markdown file.")
-            prompt_parts.append("Before marking the Phase 1/analyze step complete, write these canonical files under the KMP artifact root:")
-            prompt_parts.append(f"  - {kmp_artifact_root}/spec/prd.md")
-            prompt_parts.append(f"  - {kmp_artifact_root}/spec/design.md")
-            prompt_parts.append(f"  - {kmp_artifact_root}/spec/verification.md")
-            prompt_parts.append(f"  - {kmp_artifact_root}/spec/migration-plan.md")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.json")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_tree.schema.json")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/ui_parity_matrix.json")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/resource_parity_matrix.json")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/logic_behavior_contract.json")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1/source_analysis_report.md")
-            prompt_parts.append(f"  - {kmp_artifact_root}/nodes/phase1-analysis/report.md")
-            prompt_parts.append("If UI is in scope, `ui_tree.json` and `ui_parity_matrix.json` are required even when visual screenshots are absent.")
-            prompt_parts.append("For UI nodes that render images, icons, backgrounds, styles, colors, text appearances, or dimens, `ui_tree.json` must include lightweight `resource_refs`; if a value is assigned in code, include `runtime_binding` with the source method/field.")
-            prompt_parts.append("`resource_parity_matrix.json` must map each in-scope Android resource reference to a source file/path, usage site, target resource path, required/optional status, and migration decision. Include drawable/mipmap/color/style/dimen/font/string resources used by first-viewport UI.")
-            prompt_parts.append("If no UI is in scope, write an explicit `ui_tree.json` with `ui_scope: not_applicable` and the reason.")
-            prompt_parts.append("Final migration/validation must consume these files by path; do not rely on prose-only source_analysis_spec.md.")
+            prompt_parts.append("The pipeline has exactly three required, machine-readable facts. Do not generate duplicate PRD/design/plan/parity/status Markdown artifacts.")
+            prompt_parts.append(f"  - Analyze owns {kmp_artifact_root}/migration_contract.json")
+            prompt_parts.append(f"  - Migrate owns {kmp_artifact_root}/implementation_ledger.json")
+            prompt_parts.append(f"  - Validate owns {kmp_artifact_root}/validation_result.json")
+            prompt_parts.append("Keep UI structure/resources, critical layout contracts, logic behavior, dependency decisions, platform capabilities, source evidence, and acceptance criteria inside migration_contract.json.")
+            prompt_parts.append("Keep per-item target files, critical layout mappings, implementation status, blockers, and evidence inside implementation_ledger.json.")
+            prompt_parts.append("Keep machine-executed build/test/package results, critical layout results, and contract-item verdicts inside validation_result.json.")
             prompt_parts.append("")
 
             prompt_parts.append("KMP INCREMENTAL IMPLEMENTATION ORDER:")
@@ -1714,17 +1879,13 @@ class AgentRunner:
             prompt_parts.append("For UI-bearing incremental scopes, do not implement pure static UI first and do not attempt full UI+full logic in one pass.")
             prompt_parts.append("Use this order inside the migration implementation phase:")
             prompt_parts.append("  1. State contract: define the screen state, events, navigation parameters, and minimal data models needed to render the selected UI.")
-            prompt_parts.append("  2. Thin logic + UI: implement the Compose UI together with a minimal ViewModel/state holder and mock or fixture repository so the screen renders from state, not hardcoded literals.")
+            prompt_parts.append("  2. Production vertical slice: implement Compose UI together with its state holder and real source-backed repository/platform path. Do not add sample, mock, fixture, placeholder, or hardcoded success data unless an evidence-backed contract decision explicitly authorizes accepted_fixture.")
             prompt_parts.append("  3. Early compile gate: run a narrow Gradle/source-set compile check before visual or deep logic work.")
-            prompt_parts.append("  4. Visual alignment: if Android reference screenshots are provided in the user prompt or artifact contract, generate KMP screenshots and run the UI visual aligner workflow before deep logic fill. If no screenshots are provided, record `visual_alignment_status: SKIPPED_NO_REFERENCE_SCREENSHOT`.")
-            prompt_parts.append("  5. Full logic fill: replace fixtures with source-backed repositories, API/cache/persistence/platform adapters, permissions, and navigation effects while preserving the already-aligned UI state contract.")
-            prompt_parts.append(f"     Before leaving Phase 2, write {kmp_artifact_root}/nodes/phase2/logic_fill_status.json with status COMPLETE/PARTIAL/BLOCKED, replaced_fixtures, retained_fixtures_with_scope_reason, source_backed_components, and remaining_gaps.")
-            prompt_parts.append(f"     Also write {kmp_artifact_root}/nodes/phase2/resource_fill_status.json with migrated_resources, substituted_resources, missing_resources, blockers, and visual_impact.")
-            prompt_parts.append(f"     Also write {kmp_artifact_root}/nodes/phase2/post_visual_logic_fill_report.md explaining what logic was filled after visual alignment and why any fixture/mock remains.")
-            prompt_parts.append("  6. Regression gate: rerun compile and, when screenshots exist, rerun screenshot scoring after full logic is wired.")
-            prompt_parts.append("  7. Final validation/package gate: only then run broader validation, HAP packaging, and final report synthesis.")
+            prompt_parts.append("  4. Complete behavior: wire API/cache/persistence/platform adapters, permissions, navigation, loading/error/empty states, and HarmonyOS capabilities required by the contract.")
+            prompt_parts.append("  5. Evidence: update implementation_ledger.json for each contract item with actual target files, status, blockers, and narrow compile/test evidence.")
+            prompt_parts.append("  6. Regression gate: rerun compile and relevant tests; when screenshots exist, rerun screenshot scoring after logic is wired.")
             prompt_parts.append("Do not mark a UI-bearing slice complete if the UI is hardcoded without state surfaces, or if full logic rewires the UI without a regression screenshot/visual note.")
-            prompt_parts.append("Do not proceed from visual alignment directly to validation without the post-visual logic fill artifacts above.")
+            prompt_parts.append("When a production dependency or platform capability is unavailable, mark the affected ledger item PARTIAL or BLOCKED with exact evidence instead of hiding the gap behind a fake implementation.")
             prompt_parts.append("")
 
         if has_feature_scope:
@@ -1821,21 +1982,18 @@ class AgentRunner:
             prompt_parts.append("")
 
         if has_kmp_validator:
-            prompt_parts.append("VALIDATION GAP REPORT CONTRACT:")
+            prompt_parts.append("VALIDATION RESULT CONTRACT:")
             prompt_parts.append("-" * 40)
-            prompt_parts.append("Every validate run MUST write a machine-readable validation gap report under the migrate/validate loop round directory:")
+            prompt_parts.append(f"Every validate run MUST write the canonical machine-readable result to {kmp_artifact_root}/validation_result.json.")
+            prompt_parts.append("When the platform migrate/validate loop is enabled, also write its machine-readable control report under the current round directory:")
             prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/validation_gap_report.json")
-            prompt_parts.append("Also write a human-readable Markdown report with the same final verdict, evidence, blockers, accepted differences, and build/package status:")
-            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/validation_gap_report.md")
-            prompt_parts.append("Also write the full validation evidence report at:")
-            prompt_parts.append(f"  {kmp_artifact_root}/loops/migrate-validate/round-<round>/validation_report.json")
-            prompt_parts.append("Use JSON for AI/platform follow-up, and Markdown for people reviewing the task in the Suite UI.")
+            prompt_parts.append("The loop report is operational scratch data, not a fourth canonical fact source. Do not generate duplicate validation Markdown.")
             prompt_parts.append("The validation_gap_report.json verdict MUST be exactly one of: PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED.")
-            prompt_parts.append("Use PASSED only when prd.md, design.md, verification.md, migration-plan.md, ui_tree.json, ui_parity_matrix.json, resource_parity_matrix.json, logic_behavior_contract.json, logic_fill_status.json, resource_fill_status.json, and the actual target tree all agree.")
+            prompt_parts.append("Use PASSED only when migration_contract.json, implementation_ledger.json, validation_result.json, and the actual target tree agree, with successful required machine checks.")
             prompt_parts.append("Use NEEDS_MIGRATION_FIX when UI parity, logic behavior, resources, target files, or placeholder-data checks are partial/missing/different but can be repaired by the migration agent.")
             prompt_parts.append("Use BLOCKED for missing source evidence or missing environment prerequisites. Use FAILED for non-repairable validation/build failures.")
             prompt_parts.append("Each blockingIssues item MUST include id, type, severity, contractRef, sourceRef, targetRef, evidence, expected, actual, suggestedFixScope, and rerunRequired when known.")
-            prompt_parts.append("acceptedDifferences MUST be an array of objects, not strings. Each item should include at least description; include reason/status/sourceRef/targetRef when known.")
+            prompt_parts.append("validation_result.json acceptedDifferences MUST follow the canonical schema: dependencyDecisionId, kind=accepted_fixture, missingCapabilities, userImpact, notEvaluatedChecks, and evidenceIds. The loop report may add display metadata but must not contradict those facts.")
             prompt_parts.append("blockingIssues[].suggestedFixScope MUST be a JSON string array, e.g. [\"Update PlaylistScreen.kt\"]. blockingIssues[].rerunRequired MUST be a JSON string array of node ids, e.g. [\"incremental-migrate\", \"validate\"], or [] for non-code/environment-only blockers.")
             prompt_parts.append("")
 
@@ -2031,6 +2189,12 @@ class AgentRunner:
 
     def _detect_skill(self, text: str, known_skills: list) -> Optional[str]:
         """Detect skill activation from AI text output or tool_use events."""
+        rendered_match = re.search(r'^\s*[│|]\s*Skill:\s*([a-zA-Z0-9_-]+)\s*$', text.strip())
+        if rendered_match:
+            skill = rendered_match.group(1)
+            if skill in known_skills:
+                return skill
+
         tool_match = re.search(r'\[tool_use\]\s*(\{.*\})\s*$', text.strip())
         if tool_match:
             try:
@@ -2288,7 +2452,7 @@ class AgentRunner:
                     "common/source-set compile checks when available",
                     "target module build affected by the slice",
                     "HarmonyOS publish plus HAP packaging when harmonyApp and hvigor/hvigorw are available",
-                    "scoped fidelity audit against ui_tree/ui_parity/logic contracts",
+                    "scoped fidelity audit against migration_contract UI/layout/behavior contracts",
                 ],
                 "fullValidationTriggers": [
                     "shared platform wiring changed",

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType
+from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType, ReportLanguageModel
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
@@ -50,6 +50,7 @@ IGNORED_ARTIFACT_PARTS = {
 }
 
 KMP_ANALYZE_DELIVERABLES = (
+    (".a2c/kmp-migration/migration_contract.json", "Migration contract"),
     (".a2c/kmp-migration/spec/prd.md", "PRD"),
     (".a2c/kmp-migration/spec/design.md", "Design"),
     (".a2c/kmp-migration/spec/verification.md", "Verification plan"),
@@ -62,6 +63,7 @@ KMP_PREFLIGHT_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/preflight/scope_binding.json", "Scope binding"),
 )
 KMP_MIGRATION_DELIVERABLES = (
+    (".a2c/kmp-migration/implementation_ledger.json", "Implementation ledger"),
     (".a2c/kmp-migration/reports/migration-report.md", "Migration report"),
     (".a2c/kmp-migration/nodes/phase2/logic_fill_status.json", "Logic fill status"),
     (".a2c/kmp-migration/nodes/phase2/resource_fill_status.json", "Resource fill status"),
@@ -70,6 +72,7 @@ KMP_MIGRATION_DELIVERABLES = (
     (".a2c/kmp-migration/nodes/phase2-migration/visual_alignment.md", "Visual alignment note"),
 )
 KMP_VALIDATION_DELIVERABLES = (
+    (".a2c/kmp-migration/validation_result.json", "Validation result"),
     (".a2c/kmp-migration/nodes/phase3-validation/report.md", "Phase 3 validation report"),
     (".a2c/kmp-migration/nodes/phase3-validation/validation-report.md", "Phase 3 validation report"),
     (".a2c/kmp-migration/nodes/phase3-validation/validation_report.md", "Phase 3 validation report"),
@@ -136,7 +139,7 @@ def get_test_execution_service():
     return test_execution_service
 
 
-class PromptPreviewRequest(BaseModel):
+class PromptPreviewRequest(ReportLanguageModel):
     android_project_path: str
     target_project_path: str
     assets_output_path: Optional[str] = None
@@ -560,7 +563,10 @@ async def create_custom_task(
 
 @router.post("/preview-prompt")
 async def preview_prompt(request: PromptPreviewRequest):
-    runner = AgentRunner(coding_agent_type=request.coding_agent_type)
+    runner = AgentRunner(
+        coding_agent_type=request.coding_agent_type,
+        report_language=request.report_language,
+    )
     prompts = []
     # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
     flat_nodes = []
@@ -871,6 +877,34 @@ async def get_test_intents(
     filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
     intents_path = _find_task_output_file(task, filenames)
     if not intents_path:
+        # Fallback for e2e-test-execution: return user-input test cases
+        if task.scenario_id == "e2e-test-execution" and (task.single_test_case or task.batch_test_cases):
+            import json
+            test_cases = []
+            idx = 0
+            if task.single_test_case:
+                idx += 1
+                test_cases.append({
+                    "id": f"user-case-{idx}",
+                    "title": f"用户输入用例-{idx}",
+                    "steps": task.single_test_case.strip(),
+                    "feature_path": "",
+                    "source_file": "",
+                })
+            if task.batch_test_cases:
+                for line in task.batch_test_cases.strip().splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    idx += 1
+                    test_cases.append({
+                        "id": f"user-case-{idx}",
+                        "title": f"导入用例-{idx}",
+                        "steps": line,
+                        "feature_path": "",
+                        "source_file": "",
+                    })
+            return {"statistics": {"independent": len(test_cases), "total": len(test_cases)}, "independent_intents": test_cases}
         raise HTTPException(status_code=404, detail="Test intents not found")
     from fastapi.responses import Response
     content = intents_path.read_text(encoding="utf-8")
@@ -916,7 +950,41 @@ async def get_execution_intents(
         summary = tes.get_intents(task_id, task.target_project_path, lang)
         return summary
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="test_intents.json not found")
+        # Fallback: build a synthetic summary from user-provided test cases
+        single = (task.single_test_case or "").strip()
+        batch = (task.batch_test_cases or "").strip()
+        items = []
+        if single:
+            items.append({"id": "user-case-1", "steps_preview": single, "description": single})
+        if batch:
+            for idx, line in enumerate(batch.splitlines(), 1):
+                line = line.strip()
+                if line:
+                    items.append({
+                        "id": f"user-case-{len(items) + 1}",
+                        "steps_preview": line,
+                        "description": line,
+                    })
+        if not items:
+            raise HTTPException(status_code=404, detail="test_intents.json not found")
+        return {
+            "statistics": {
+                "total": len(items),
+                "independent": len(items),
+                "setup": 0,
+                "dependent": 0,
+                "blocked": 0,
+                "function_points": 0,
+            },
+            "app_package_name": "",
+            "domains": [{
+                "domain": "用户输入用例" if lang != "en" else "User Test Cases",
+                "independent": items,
+                "setup": [],
+                "dependent": [],
+                "blocked": [],
+            }],
+        }
 
 
 @router.post("/{task_id}/test-execution/start")
@@ -946,6 +1014,19 @@ async def start_test_execution(
         )
         return result
     except FileNotFoundError:
+        # No test_intents.json — fall back to user-provided test cases
+        if task.single_test_case or task.batch_test_cases:
+            result = await tes.start_execution_from_testcases(
+                task_id=task_id,
+                android_path=task.target_project_path or task.assets_output_path or "",
+                single_test_case=task.single_test_case,
+                batch_test_cases=task.batch_test_cases,
+                device_sn_override=task.device_sn,
+                model_override=request.model_override,
+                broadcast_ws=broadcast_ws,
+                pipeline_service=ps,
+            )
+            return result
         raise HTTPException(status_code=404, detail="test_intents.json not found")
     except (RuntimeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -986,7 +1067,7 @@ async def list_test_reports(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    return tes.list_reports(task_id, task.target_project_path)
+    return tes.list_reports(task_id, task.target_project_path or task.assets_output_path or "")
 
 
 @router.get("/{task_id}/test-execution/reports/{exec_id}")
@@ -999,7 +1080,7 @@ async def get_test_report_detail(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    detail = tes.get_report_detail(task_id, task.target_project_path, exec_id)
+    detail = tes.get_report_detail(task_id, task.target_project_path or task.assets_output_path or "", exec_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Report not found")
     return detail
@@ -1016,7 +1097,7 @@ async def get_case_html_report(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    html = tes.get_case_html(task_id, task.target_project_path, exec_id, case_dir)
+    html = tes.get_case_html(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir)
     if html is None:
         raise HTTPException(status_code=404, detail="Case HTML report not found")
     from fastapi.responses import HTMLResponse
@@ -1035,7 +1116,7 @@ async def get_case_asset(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    asset = tes.get_case_asset(task_id, task.target_project_path, exec_id, case_dir, p)
+    asset = tes.get_case_asset(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, p)
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     data, mime = asset

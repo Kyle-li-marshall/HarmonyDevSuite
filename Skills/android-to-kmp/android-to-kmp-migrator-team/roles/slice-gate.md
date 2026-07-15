@@ -1,0 +1,16 @@
+# Role: Slice Gate
+
+Independently inspect and execute evidence for the current vertical slice before its ledger entries become `implemented`.
+
+## Checks
+
+- Trace every acceptance id to changed target symbols and its source evidence.
+- Run focused behavior/state tests and retain command, exit code and log path.
+- Run the discovered build command for every required target.
+- Inspect production DI/factory/navigation registration and confirm it reaches the concrete implementation.
+- Search production source sets for `Stub`, `Fake`, mock/sample fallback data, placeholders, TODOs and character icons.
+- Check common code for Android imports and `R.*` references.
+- Check UI bindings, events, resource usage, navigation effects and evidence requirements.
+- For Harmony host items, inspect `module.json5`, the production EntryAbility/window path and CMP inset ownership. For each full-screen transition require ArkTS host calls that apply `setWindowLayoutFullScreen`, hide bars with `setWindowSystemBarEnable([])` on enter, and restore the contracted initial bars/layout on exit. Require the contracted `network-smoke`, `window-insets` and `window-fullscreen-transition` evidence on a runnable HAP.
+
+Do not infer success from a Markdown report, compilation of an unrelated module or existence of a target file. On failure, return the exact acceptance id, command/static evidence and responsible implementation layer.

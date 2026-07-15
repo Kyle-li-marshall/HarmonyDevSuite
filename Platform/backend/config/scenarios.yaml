@@ -69,27 +69,37 @@ scenarios:
           skill: null
           execution_mode: benchmark-prepare
           description: "读取benchmark契约，自动clone Android源仓并解压BiFrostEco KMP目标模板"
-        - id: analyze
-          name: "需求分析"
+        - id: scope-bind
+          name: "Bench范围绑定"
+          skill: null
+          depends_on: [benchmark-prepare]
+          description: "复用增量迁移的确定性范围绑定节点，将benchmark scope转换为scope_binding.json"
+        - id: diff-analyze
+          name: "差异分析"
           skill: android-project-analyst-team
-          description: "7角色并行分析Android项目"
-        - id: migrate
-          name: "方案设计 & 迁移实现"
+          depends_on: [scope-bind]
+          description: "复用增量迁移分析节点，按scope_binding.json限定范围分析Android源工程"
+        - id: incremental-migrate
+          name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "按全量转换场景迁移到KMP目标工程，不直接调用单一orchestrator入口"
+          depends_on: [diff-analyze]
+          description: "复用增量迁移实现节点，按scope_binding.json限定范围迁移到KMP目标工程"
         - id: validate
-          name: "测试执行 & 验证"
+          name: "代码验证"
           skill: kmp-test-validator-team
-          description: "执行KMP目标工程验证、构建和迁移结果审计"
+          depends_on: [incremental-migrate]
+          description: "复用增量迁移验证节点执行一次代码验证；Bench暂不启用回迁循环"
         - id: benchmark-artifact-normalize
           name: "Bench证据归档"
           skill: null
           execution_mode: benchmark-artifact-normalize
+          depends_on: [validate]
           description: "将迁移/验证结果归一化为.a2c/kmp-migration证据树，并生成代码级UI parity"
         - id: benchmark-score
           name: "Benchmark评分"
           skill: null
           execution_mode: benchmark-score
+          depends_on: [benchmark-artifact-normalize]
           description: "读取benchmark契约、迁移产物和构建证据，生成evaluation-report.json与evaluation-summary.md"
 
   - id: kmp-ui-visual-align-debug
@@ -507,19 +517,22 @@ scenarios:
     outputs: ["test_report"]
     pipeline:
       nodes:
-        - id: case-load
-          name: "用例加载"
-          skill: null
-          description: "加载测试用例"
-        - id: case-run
+        - id: case-exec
           name: "用例执行"
           skill: null
           subagent_type: AutoTestAgent
-          description: "在设备上执行测试用例"
+          execution_mode: direct
+          description: "循环调用用例执行Agent，逐条执行输入或导入的测试用例"
+        - id: intelligent-attribution
+          name: "智能归因"
+          skill: null
+          depends_on: [case-exec]
+          description: "对失败用例进行智能归因分析，定位问题根因"
         - id: report
           name: "报告生成"
           skill: null
-          description: "汇总测试结果生成报告"
+          depends_on: [intelligent-attribution]
+          description: "汇总测试结果与归因分析，生成测试报告"
 
   # ================================================================
   # 7. DFX智能定位&修复

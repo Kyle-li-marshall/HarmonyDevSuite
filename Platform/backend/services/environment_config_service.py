@@ -27,6 +27,9 @@ DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
         "suite_path": str(BACKEND_DIR / "benchmarks" / "kmp-migration-bench" / "suite.yaml"),
         "workspace_root": str(BACKEND_DIR / "data" / "kmp-benchmark-runs"),
     },
+    "harmony_signing": {
+        "debug_source": "",
+    },
     "ui_visual_alignment": {
         "multimodal_model": {
             "enabled": True,
@@ -109,6 +112,10 @@ def get_runtime_config() -> Dict[str, Any]:
         value = kmp_benchmark.get(key)
         if isinstance(value, str) and value and not Path(value).is_absolute():
             kmp_benchmark[key] = str((BACKEND_DIR / value).resolve())
+    harmony_signing = config.get("harmony_signing", {})
+    debug_source = harmony_signing.get("debug_source")
+    if isinstance(debug_source, str) and debug_source and not Path(debug_source).is_absolute():
+        harmony_signing["debug_source"] = str((PROJECT_ROOT / debug_source).resolve())
     return config
 
 

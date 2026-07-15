@@ -8,7 +8,7 @@ import { createTask, startTask, previewPrompt } from '../api'
 import axios from 'axios'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const props = defineProps<{
   modelValue: boolean
   scenario: Scenario | null
@@ -131,6 +131,7 @@ async function doFetchPromptPreview() {
       target_project_path: pathForPreview,
       coding_agent_type: props.selectedAgent,
       nodes: props.scenario.pipeline.nodes,
+      report_language: locale.value === 'en' ? 'en' : 'zh',
     })
     promptPreviewItems.value = res.data.prompts
     agentAvailable.value = res.data.agent_available
@@ -261,6 +262,7 @@ async function submit() {
       custom_prompt: e2ePrompt.value || undefined,
       selected_nodes,
       project_id: selectedProjectId.value,
+      report_language: locale.value === 'en' ? 'en' : 'zh',
     })
     visible.value = false
     ElMessage.success(t('scenarios.taskCreated'))

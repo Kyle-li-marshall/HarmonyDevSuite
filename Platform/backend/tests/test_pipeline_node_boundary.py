@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,34 @@ if str(BACKEND_ROOT) not in sys.path:
 from models.models import NodeStatus, Pipeline, PipelineNode, TaskExecution, TaskStatus
 from services.pipeline_service import PipelineService
 from services.agent_runner import AgentRunner
+
+
+def valid_migration_contract():
+    return {
+        "schemaVersion": "2.0",
+        "scope": {},
+        "sourceEvidence": [{"id": "src.entry", "path": "Entry.kt", "kind": "kotlin"}],
+        "targetCapabilities": {
+            "modules": ["composeApp"],
+            "sourceSets": ["commonMain"],
+            "requiredTargets": ["android"],
+            "buildCommands": {"android": "./gradlew compileKotlinAndroid"},
+            "resourceSystem": "compose-resources",
+            "navigationSystem": "target-navigation",
+        },
+        "uiContract": {"criticalLayoutContracts": []},
+        "behaviorContracts": [],
+        "dependencyDecisions": [],
+        "platformContracts": [],
+        "slices": [{
+            "id": "slice.entry", "dependsOn": [],
+            "acceptanceIds": ["ac.entry"], "gates": ["android-compile"],
+        }],
+        "acceptanceItems": [{
+            "id": "ac.entry", "kind": "behavior",
+            "sourceEvidenceIds": ["src.entry"], "validation": ["android-compile"],
+        }],
+    }
 
 
 class PromptRunner:
@@ -47,26 +76,34 @@ class ArtifactRepairRunner(PromptRunner):
     def __init__(self, output_root: Path):
         self.output_root = output_root
         self.calls = 0
+        self.prompts = []
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls += 1
+        self.prompts.append(custom_prompt or "")
         yield "__SKILL__:android-project-analyst-team"
         if self.calls == 2:
             root = self.output_root / ".a2c/kmp-migration"
-            files = [
-                "spec/prd.md", "spec/design.md", "spec/verification.md", "spec/migration-plan.md",
-                "nodes/phase1/ui_tree.json", "nodes/phase1/ui_parity_matrix.json",
-                "nodes/phase1/resource_parity_matrix.json", "nodes/phase1/logic_behavior_contract.json",
-                "nodes/phase1/source_analysis_report.md",
-            ]
+            files = ["migration_contract.json"]
             for rel in files:
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("{}" if path.suffix == ".json" else "complete", encoding="utf-8")
+                if rel == "migration_contract.json":
+                    path.write_text(json.dumps(valid_migration_contract()), encoding="utf-8")
+                else:
+                    path.write_text("{}" if path.suffix == ".json" else "complete", encoding="utf-8")
         yield "analysis artifacts done"
 
 
 class PipelineNodeBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self._test_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._test_loop)
+
+    def tearDown(self):
+        if not self._test_loop.is_closed():
+            self._test_loop.close()
+
     def test_diff_prompt_is_single_node_scoped_and_keeps_selection(self):
         service = PipelineService(Path(tempfile.gettempdir()) / "boundary-data")
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
@@ -102,10 +139,11 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("Allowed skill: android-project-analyst-team", prompt)
         self.assertIn("/output/.a2c/kmp-migration/nodes/preflight/scope_binding.json", prompt)
         self.assertIn("Required outputs for this node", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/spec/prd.md", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/source_analysis_report.md", prompt)
-        self.assertNotIn("kmp-migration-orchestrator", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/migration_contract.json", prompt)
+        self.assertNotIn("/output/.a2c/kmp-migration/spec/prd.md", prompt)
+        self.assertNotIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
+        self.assertIn("shared contract assets", prompt)
+        self.assertNotIn("governing migration contract", prompt)
         self.assertNotIn("Phase 2", prompt)
         self.assertNotIn("Phase 3", prompt)
 
@@ -115,9 +153,14 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
 
         self.assertIn("Allowed skill: android-to-kmp-migrator-team", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/logic_behavior_contract.json", prompt)
-        self.assertNotIn("kmp-migration-orchestrator", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/migration_contract.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", prompt)
+        self.assertNotIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
+        self.assertNotIn("mock or fixture repository", prompt)
+        self.assertIn("accepted_fixture", prompt)
+        self.assertIn("dependencyDecisionId", prompt)
+        self.assertIn("shared contract assets", prompt)
+        self.assertNotIn("governing migration contract", prompt)
 
     def test_validation_agent_consumes_phase1_and_phase2_contracts(self):
         node = PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team")
@@ -125,9 +168,27 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
 
         self.assertIn("Allowed skill: kmp-test-validator-team", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", prompt)
-        self.assertIn("/output/.a2c/kmp-migration/nodes/phase2/logic_fill_status.json", prompt)
-        self.assertNotIn("kmp-migration-orchestrator", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/migration_contract.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", prompt)
+        self.assertIn("/output/.a2c/kmp-migration/validation_result.json", prompt)
+        self.assertNotIn("/output/.a2c/kmp-migration/nodes/phase1/ui_parity_matrix.json", prompt)
+        self.assertNotIn("/output/.a2c/kmp-migration/nodes/phase2/logic_fill_status.json", prompt)
+        self.assertIn("shared contract assets", prompt)
+        self.assertNotIn("governing migration contract", prompt)
+
+    def test_pipeline_artifact_gate_requires_canonical_migration_facts(self):
+        self.assertEqual(
+            {"migration-contract": ["migration_contract.json"]},
+            PipelineService._node_artifact_requirements("diff-analyze"),
+        )
+        self.assertEqual(
+            {"implementation-ledger": ["implementation_ledger.json"]},
+            PipelineService._node_artifact_requirements("incremental-migrate"),
+        )
+        self.assertEqual(
+            {"validation-result": ["validation_result.json"]},
+            PipelineService._node_artifact_requirements("validate"),
+        )
 
     def test_testcase_agent_generates_chinese_and_english_artifacts_in_one_run(self):
         node = PipelineNode(id="test-design", name="测试用例生成", skill="testcase-gen")
@@ -138,10 +199,15 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("/output/testcase_design/test_intents_en.json", prompt)
         self.assertIn("same agent execution", prompt)
 
-    def _run_diff(self, root: Path, runner: MutatingRunner):
+    def _run_diff(
+        self,
+        root: Path,
+        runner: MutatingRunner,
+        scenario_id: str = "incremental-android-to-kmp",
+    ):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
         task = TaskExecution(
-            id="task-boundary", scenario_id="incremental-android-to-kmp",
+            id="task-boundary", scenario_id=scenario_id,
             status=TaskStatus.RUNNING, pipeline=Pipeline(nodes=[node]),
             android_project_path=str(root / "android"), target_project_path=str(root / "target"),
             assets_output_path=str(root / "output"),
@@ -155,6 +221,20 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             "FULL PIPELINE\nFEATURE TREE SELECTION", [],
         ))
         return task, node, runner
+
+    def test_benchmark_diff_uses_incremental_node_scoped_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = MutatingRunner(root / "target", mutate_source=True)
+            _, _, runner = self._run_diff(
+                root,
+                runner,
+                scenario_id="full-migration-android-to-kmp-benchmark",
+            )
+
+        self.assertIn("CURRENT NODE EXECUTION BOUNDARY", runner.custom_prompt or "")
+        self.assertIn("diff-analyze", runner.custom_prompt or "")
+        self.assertNotIn("FULL PIPELINE", runner.custom_prompt or "")
 
     def test_diff_source_mutation_fails_node_and_task(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -188,6 +268,8 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertEqual(NodeStatus.COMPLETED, node.status)
         self.assertEqual(TaskStatus.RUNNING, task.status)
         self.assertTrue(any("artifact-gate" in line for line in node.stdout_lines))
+        self.assertIn("migration_contract.schema.json", runner.prompts[-1])
+        self.assertIn("validate_migration_artifacts.py --kind contract", runner.prompts[-1])
 
 
 if __name__ == "__main__":

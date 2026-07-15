@@ -1,0 +1,79 @@
+id: mifos-mobile-accounts-list-detail-nav
+version: 1
+status: draft
+layer: L3_MULTI_MODULE
+source:
+  repo: https://github.com/openMF/Mifos-mobile.git
+  default_branch: development
+  commit: baa45b7ab0955d19b447632ec3b08f103609387b
+  pin_policy: pinned_commit
+reference:
+  repo: https://github.com/openMF/Mifos-mobile.git
+  default_branch: development
+  commit: 3d073c47b1eab82b2f7de15972f4f3e79fb9a3e4
+  pin_policy: pinned_commit
+scope:
+  type: project_slice
+  name: accounts_list_and_detail_navigation
+  description: Migrate the Android XML accounts list and its application logic to shared CMP UI and KMP logic, stopping at the detail navigation boundary.
+  in_scope:
+    - Android XML fragment_accounts and account row layouts with RecyclerView adapters
+    - CMP commonMain accounts screen and LazyColumn item rendering
+    - Loading, populated, empty, error, and retry UI states
+    - Shared commonMain ViewModel or state holder and coroutine state
+    - Accounts repository, network boundary, DTO/domain mapping, and user-visible error mapping
+    - Account selection event and correct account id passed to detail navigation
+    - Deterministic account fixtures for success, empty, failure, and retry tests
+  out_of_scope:
+    - Account detail page body
+    - Authentication and production session acquisition
+    - Transfers, beneficiaries, transaction history, and offline synchronization
+    - Live production server availability
+  entry_points:
+    - app/src/main/java/org/mifos/mobile/ui/fragments/AccountsFragment.kt
+    - app/src/main/res/layout/fragment_accounts.xml
+    - feature/accounts/src/commonMain/kotlin/org/mifos/mobile/feature/accounts/screen/AccountsScreen.kt
+    - feature/accounts/src/commonMain/kotlin/org/mifos/mobile/feature/accounts/viewmodel/AccountsViewModel.kt
+  reference_paths:
+    - feature/accounts/src/commonMain
+    - core/data/src/commonMain
+    - core/model/src/commonMain
+    - core/network/src/commonMain
+targets:
+  android: optional
+  ios: optional
+  desktop: not_applicable
+  web: not_applicable
+  harmonyos: optional
+  ohosArm64: required
+commands:
+  source_build: ./gradlew :app:assembleDebug
+  source_tests: ./gradlew :app:testDebugUnitTest
+  target_build_android: ./gradlew :cmp-android:assembleDebug
+  target_build_ohosArm64: ./gradlew :composeApp:linkDebugSharedOhosArm64
+  target_build_ios: ./gradlew :feature:accounts:compileKotlinIosSimulatorArm64
+  target_tests: ./gradlew :feature:accounts:allTests
+evaluation:
+  weights:
+    build_and_target_readiness: 20
+    source_set_correctness: 15
+    dependency_migration: 10
+    api_and_logic_parity: 25
+    ui_parity: 25
+    code_quality: 5
+  evidence:
+    - Source-to-target mapping for XML, Fragment, adapters, ViewModel, repository, API, models, and navigation
+    - UI evidence for loading, populated, empty, error, and retry states
+    - Deterministic tests for loading success, empty results, failure followed by retry, and account id navigation
+    - Mapping tests for every account field visible in the migrated row
+hard_gates:
+  - pinned_source_and_reference_commits_verified
+  - slicing_plan_exists_before_phase2
+  - required_targets_compile
+  - shared_ui_and_logic_live_in_commonMain
+  - deterministic_accounts_state_tests_pass
+  - account_selection_passes_correct_account_id
+  - no_static_accounts_replace_repository_behavior
+known_risks:
+  - The source and reference revisions span product evolution; evaluation is restricted to the documented behavior intersection.
+  - Authentication and live backend access must be isolated with deterministic fixtures.

@@ -8,7 +8,7 @@ import type { CustomNodeTemplate, CodingAgentType, AgentStatus } from '../types'
 import NodeLibrary from '../components/NodeLibrary.vue'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const customNodes = ref<CustomNodeTemplate[]>([])
 const selectedNode = ref<CustomNodeTemplate | null>(null)
@@ -84,6 +84,7 @@ async function submitCustomTask() {
       assets_output_path: form.value.assets_output_path || undefined,
       nodes: customNodes.value,
       coding_agent_type: selectedAgent.value,
+      report_language: locale.value === 'en' ? 'en' : 'zh',
     })
     // Close dialog and navigate immediately for better UX
     showConfigDialog.value = false
