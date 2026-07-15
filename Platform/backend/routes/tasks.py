@@ -487,53 +487,44 @@ def _get_file_modified_time(path: Path) -> str | None:
         return None
 
 
-def _find_project_workspace_dir(android_path: str) -> Path | None:
-    """通过 workspace_service 查找 android_path 对应的项目空间站目录。"""
-    try:
-        from main import workspace_service as ws
-        result = ws.find_project_by_path(android_path)
-        if result:
-            root, pw = result
-            project_dir = Path(root.root_path) / pw.name
-            if project_dir.is_dir():
-                return project_dir
-    except Exception:
-        pass
-    return None
-
-
 @router.get("/feature-tree-from-project")
 async def get_feature_tree_from_project(
     android_path: str = Query(..., description="Absolute path to the Android project"),
     lang: str = Query("zh", description="Language preference: 'en' for English, otherwise Chinese"),
 ):
-    """从项目空间站中查找 feature_tree[_en].json。
-
-    通过 workspace_service 查找 android_path 对应的项目空间站目录，
-    在项目空间站根目录下查找 feature_tree.json / feature_tree_en.json。
-    """
+    """从项目的 test_pipeline_outputs 目录查找 feature_tree[_en].json。"""
     if not android_path:
         raise HTTPException(status_code=400, detail="android_path is required")
 
-    # 通过 workspace_service 查找项目空间站目录
-    project_dir = await asyncio.to_thread(_find_project_workspace_dir, android_path)
-    if not project_dir or not project_dir.is_dir():
-        raise HTTPException(status_code=404, detail=f"项目空间站未找到，请先添加工程到空间站")
+    # 从 test_pipeline_outputs 目录查找 feature_tree
+    test_output_dir = Path(android_path) / "test_pipeline_outputs"
+    if not test_output_dir.is_dir():
+        raise HTTPException(status_code=404, detail="未找到功能树文件，请先生成")
 
     if lang == "en":
         preferred_names = ["feature_tree_en.json", "feature_tree.json"]
     else:
         preferred_names = ["feature_tree.json"]
 
+    # 递归在 test_pipeline_outputs 目录下查找 feature_tree 文件
     latest_path = None
+    latest_mtime = None
     for fname in preferred_names:
-        candidate = project_dir / fname
-        if candidate.is_file():
-            latest_path = candidate
+        for candidate in test_output_dir.rglob(fname):
+            if not candidate.is_file():
+                continue
+            try:
+                mtime = candidate.stat().st_mtime
+            except OSError:
+                continue
+            if latest_mtime is None or mtime > latest_mtime:
+                latest_path = candidate
+                latest_mtime = mtime
+        if latest_path:
             break
 
     if not latest_path:
-        raise HTTPException(status_code=404, detail=f"项目空间站中未找到功能树文件")
+        raise HTTPException(status_code=404, detail="未找到功能树文件，请先生成")
 
     try:
         data = json.loads(latest_path.read_text(encoding="utf-8"))

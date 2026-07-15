@@ -42,10 +42,9 @@ class PipelineService:
     _ws_subscribers: Dict[str, list] = {}
     _sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
 
-    def __init__(self, data_dir: Path, workspace_service=None):
+    def __init__(self, data_dir: Path):
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        self._workspace_service = workspace_service
 
     @staticmethod
     def _task_kmp_artifact_root(task: TaskExecution) -> Path:
@@ -69,95 +68,39 @@ class PipelineService:
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
         )
-        # ── 空间站集成 ──────────────────────────────────────────
-        # 如果存在 workspace_service，则使用任务空间站目录作为产物路径
-        task_output_path = None
-        if self._workspace_service:
-            try:
-                # 优先通过 project_id 从工程管理 SQLite 查找空间站路径
-                used_by_path = False
-                if request.project_id:
-                    try:
-                        from routes.projects import _get_db, _row_to_dict
-                        conn = _get_db()
-                        row = conn.execute(
-                            "SELECT * FROM projects WHERE id = ?", (request.project_id,)
-                        ).fetchone()
-                        conn.close()
-                        if row:
-                            p = _row_to_dict(row)
-                            ws_path = p.get("workspace_path") or ""
-                            p_name = p.get("name") or ""
-                            src_path = p.get("path") or ""
-                            if ws_path and p_name:
-                                output_dir = self._workspace_service.create_task_workspace_by_path(
-                                    workspace_path=ws_path,
-                                    project_name=p_name,
-                                    source_project_path=src_path,
-                                    scenario_id=request.scenario_id,
-                                    task_id=task_id,
-                                )
-                                task_output_path = str(output_dir)
-                                logger.info(f"任务空间站已创建(磁盘): {task_id} -> {output_dir}")
-                                used_by_path = True
-                    except Exception as e:
-                        logger.warning(f"通过 project_id 查找空间站失败: {e}")
-
-                # Fallback: 通过内存 _roots 查找
-                if not used_by_path:
-                    result = self._workspace_service.find_project_by_path(request.android_project_path)
-                    if result:
-                        root_ws, project_ws = result
-                        # 初始化场景空间站（含 Agent skill + 权限配置 + sessions）
-                        self._workspace_service.init_scenario(root_ws.id, project_ws.id, request.scenario_id)
-                        # 创建任务空间站
-                        tw = self._workspace_service.create_task_workspace(
-                            root_id=root_ws.id,
-                            project_id=project_ws.id,
-                            scenario_id=request.scenario_id,
-                            task_id=task_id,
-                            coding_agent_type=request.coding_agent_type,
-                        )
-                        task_output_path = tw.output_path
-                        logger.info(f"任务空间站已创建: {tw.id} -> {tw.output_path}")
-            except Exception as e:
-                logger.warning(f"空间站集成失败，回退到旧路径逻辑: {e}")
-
-        # Fallback: 如果空间站不可用，使用旧的 test_pipeline_outputs 路径
-        if not task_output_path:
-            task_output_path = os.path.join(
-                request.target_project_path, "test_pipeline_outputs", task_id
+        task_output_path = os.path.join(
+            request.target_project_path, "test_pipeline_outputs", task_id
+        )
+        try:
+            os.makedirs(task_output_path, exist_ok=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
             )
+            # Try using subprocess to bypass potential sandbox restrictions
+            import subprocess
             try:
-                os.makedirs(task_output_path, exist_ok=True)
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(
-                    f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
+                subprocess.run(
+                    ["cmd", "/c", "mkdir", task_output_path],
+                    capture_output=True, timeout=5
                 )
-                # Try using subprocess to bypass potential sandbox restrictions
-                import subprocess
-                try:
-                    subprocess.run(
-                        ["cmd", "/c", "mkdir", task_output_path],
-                        capture_output=True, timeout=5
+                if os.path.isdir(task_output_path):
+                    logging.getLogger(__name__).info(
+                        f"Created task output dir via subprocess: {task_output_path}"
                     )
-                    if os.path.isdir(task_output_path):
-                        logging.getLogger(__name__).info(
-                            f"Created task output dir via subprocess: {task_output_path}"
-                        )
-                    else:
-                        raise RuntimeError("subprocess mkdir also failed")
-                except Exception:
-                    # Last resort: fallback to temp directory
-                    import tempfile
-                    task_output_path = os.path.join(
-                        tempfile.gettempdir(), "opencode_test_pipeline", task_id
-                    )
-                    os.makedirs(task_output_path, exist_ok=True)
-                    logging.getLogger(__name__).warning(
-                        f"Falling back to temp directory: {task_output_path}"
-                    )
+                else:
+                    raise RuntimeError("subprocess mkdir also failed")
+            except Exception:
+                # Last resort: fallback to temp directory
+                import tempfile
+                task_output_path = os.path.join(
+                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
+                )
+                os.makedirs(task_output_path, exist_ok=True)
+                logging.getLogger(__name__).warning(
+                    f"Falling back to temp directory: {task_output_path}"
+                )
 
         task = TaskExecution(
             id=task_id,
@@ -185,53 +128,30 @@ class PipelineService:
             nodes=[self._deep_copy_node(n) for n in request.nodes],
             custom=True,
         )
-        # 尝试使用任务空间站目录
-        task_output_path = None
-        if self._workspace_service:
-            try:
-                result = self._workspace_service.find_project_by_path(request.android_project_path)
-                if result:
-                    root_ws, project_ws = result
-                    # 自定义编排场景使用 "custom-orchestrate" 作为 scenario_id
-                    # 从节点列表提取所需的 skill 名称
-                    custom_skills = list(set(n.skill for n in request.nodes if n.skill))
-                    self._workspace_service.init_scenario(root_ws.id, project_ws.id, "custom-orchestrate", custom_skills=custom_skills)
-                    tw = self._workspace_service.create_task_workspace(
-                        root_id=root_ws.id,
-                        project_id=project_ws.id,
-                        scenario_id="custom-orchestrate",
-                        task_id=task_id,
-                        coding_agent_type=request.coding_agent_type,
-                    )
-                    task_output_path = tw.output_path
-            except Exception as e:
-                logger.warning(f"自定义任务空间站集成失败，回退到旧路径: {e}")
-
-        if not task_output_path:
-            task_output_path = os.path.join(
-                request.target_project_path, "test_pipeline_outputs", task_id
+        task_output_path = os.path.join(
+            request.target_project_path, "test_pipeline_outputs", task_id
+        )
+        try:
+            os.makedirs(task_output_path, exist_ok=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
             )
+            import subprocess
             try:
-                os.makedirs(task_output_path, exist_ok=True)
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(
-                    f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
+                subprocess.run(
+                    ["cmd", "/c", "mkdir", task_output_path],
+                    capture_output=True, timeout=5
                 )
-                import subprocess
-                try:
-                    subprocess.run(
-                        ["cmd", "/c", "mkdir", task_output_path],
-                        capture_output=True, timeout=5
-                    )
-                    if not os.path.isdir(task_output_path):
-                        raise RuntimeError("subprocess mkdir also failed")
-                except Exception:
-                    import tempfile
-                    task_output_path = os.path.join(
-                        tempfile.gettempdir(), "opencode_test_pipeline", task_id
-                    )
-                    os.makedirs(task_output_path, exist_ok=True)
+                if not os.path.isdir(task_output_path):
+                    raise RuntimeError("subprocess mkdir also failed")
+            except Exception:
+                import tempfile
+                task_output_path = os.path.join(
+                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
+                )
+                os.makedirs(task_output_path, exist_ok=True)
 
         task = TaskExecution(
             id=task_id,
