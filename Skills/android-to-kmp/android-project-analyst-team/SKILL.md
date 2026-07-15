@@ -37,18 +37,16 @@ Read each matching role file before performing that role. Intermediate notes may
 
 Follow [workflow.md](workflow.md). For XML-driven UI, also follow [references/android-xml-analysis.md](references/android-xml-analysis.md).
 
-The final document must conform to the shared schema:
+When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, those task-local directories are authoritative. Read the foundation catalog and `foundation-api-knowledge/index.json` before making dependency decisions.
 
-`../kmp-migration-orchestrator/assets/migration_contract.schema.json`
+The final document must conform to `migration_contract.schema.json` under `KMP shared contracts`, and must be validated with `validate_migration_artifacts.py` from that same directory:
 
-Validate it before completing:
-
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
+```text
+python3 <KMP shared contracts>/validate_migration_artifacts.py \
   --kind contract <output>/.a2c/kmp-migration/migration_contract.json
 ```
 
-When skill directories are mirrored into `.opencode/skills`, resolve the same paths from `.opencode/skills/kmp-migration-orchestrator`. Reading these shared assets does not activate the orchestrator workflow.
+For local development without prompt-provided paths, fall back to `../kmp-migration-orchestrator/assets`, `../kmp-migration-orchestrator/scripts`, and the migrator skill's `references` directory. Reading shared assets does not activate the orchestrator workflow.
 
 ## Hard gates
 

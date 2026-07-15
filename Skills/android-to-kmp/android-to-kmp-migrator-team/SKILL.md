@@ -28,6 +28,8 @@ There is no reference KMP application. Android source evidence defines required 
 - [references/harmony-host-runtime-contract.md](references/harmony-host-runtime-contract.md) when `ohosMain`, `ohosArm64` or `harmonyApp` is present
 - [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) only when a real target gap requires a library compatible with OHOS/HarmonyOS
 
+When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, prefer those task-local directories over repository-relative or globally installed copies. Before adding or replacing a dependency, read the shared foundation catalog, `foundation-api-knowledge/index.json`, and the selected cookbook. The links above are the local-development fallback.
+
 ## Execution rules
 
 - Implement contract slices in dependency order. A slice is a user-observable vertical capability, not a UI-only or repository-only batch.
@@ -65,13 +67,13 @@ Create one entry per acceptance item. `implemented` requires:
 
 The ledger describes implementation readiness, not final migration PASS. Final verification belongs to `kmp-test-validator-team`.
 
-Before completion run:
+Before completion, run the validator from the prompt-provided `KMP shared contracts` directory:
 
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
+```text
+python3 <KMP shared contracts>/validate_migration_artifacts.py \
   --kind ledger <target>/.a2c/kmp-migration/implementation_ledger.json
 ```
 
-Resolve the validator from `.opencode/skills/kmp-migration-orchestrator` when skills are mirrored there. Validator failure means the implementation node is incomplete.
+Without a prompt-provided path, fall back to `../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py`. Validator failure means the implementation node is incomplete.
 
 Legacy reports may be rendered from the contract and ledger for UI compatibility, but they must never be used to override code evidence or ledger status.

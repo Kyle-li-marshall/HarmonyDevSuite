@@ -51,11 +51,13 @@ For every authorized behavior-preserving fixture, trace `CMP UI -> state holder 
 
 Follow [workflow.md](workflow.md) and the role files. Preserve all commands and logs even when a later gate fails. Do not reuse a status written by the migrator as validation evidence.
 
-Validate the final result:
+When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, use those task-local copies as authoritative. Use the foundation catalog and API index when auditing whether dependency decisions and imports are real rather than guessed.
 
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
+Validate the final result with the validator from `KMP shared contracts`:
+
+```text
+python3 <KMP shared contracts>/validate_migration_artifacts.py \
   --kind result <target>/.a2c/kmp-migration/validation_result.json
 ```
 
-Resolve the shared validator from `.opencode/skills/kmp-migration-orchestrator` when mirrored. A result that fails this validation cannot be published as PASS.
+Without a prompt-provided path, fall back to `../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py`. A result that fails this validation cannot be published as PASS.

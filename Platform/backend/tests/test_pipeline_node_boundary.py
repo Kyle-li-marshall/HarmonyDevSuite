@@ -147,6 +147,25 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertNotIn("Phase 2", prompt)
         self.assertNotIn("Phase 3", prompt)
 
+    def test_isolated_kmp_nodes_receive_task_local_shared_asset_paths(self):
+        nodes = (
+            PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team"),
+            PipelineNode(id="incremental-migrate", name="增量迁移", skill="android-to-kmp-migrator-team"),
+            PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team"),
+        )
+
+        for node in nodes:
+            with self.subTest(node=node.id):
+                prompt = AgentRunner().build_e2e_prompt(
+                    [node], "/android", "/target", "/output", "/output/agent_workspace"
+                )
+                shared = "/output/agent_workspace/.a2c/agent-assets/kmp-shared"
+                self.assertIn(f"KMP shared contracts: {shared}/contracts", prompt)
+                self.assertIn(
+                    f"KMP foundation knowledge: {shared}/foundation-knowledge",
+                    prompt,
+                )
+
     def test_migration_agent_consumes_phase1_contracts_without_orchestrator(self):
         node = PipelineNode(id="incremental-migrate", name="增量迁移", skill="android-to-kmp-migrator-team")
 

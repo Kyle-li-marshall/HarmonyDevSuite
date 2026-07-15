@@ -28,6 +28,12 @@ class AgentRunner:
     SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
     SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
     SUITE_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+    KMP_NODE_SKILLS = frozenset({
+        "android-project-analyst-team",
+        "android-to-kmp-migrator-team",
+        "kmp-test-validator-team",
+    })
+    KMP_SHARED_ASSET_PATH = Path(".a2c") / "agent-assets" / "kmp-shared"
 
     def _agent_env(self) -> dict:
         """Build env dict for agent subprocesses, includes SUITE_ROOT."""
@@ -1334,6 +1340,57 @@ class AgentRunner:
         except Exception:
             pass
 
+    def _setup_kmp_shared_assets(self, roots: List[Path]) -> None:
+        """Materialize tool-neutral KMP contracts and foundation knowledge."""
+        orchestrator = self.SKILLS_DIR / "android-to-kmp" / "kmp-migration-orchestrator"
+        migrator_refs = (
+            self.SKILLS_DIR
+            / "android-to-kmp"
+            / "android-to-kmp-migrator-team"
+            / "references"
+        )
+        sources = {
+            "contracts/migration_contract.schema.json": orchestrator / "assets" / "migration_contract.schema.json",
+            "contracts/implementation_ledger.schema.json": orchestrator / "assets" / "implementation_ledger.schema.json",
+            "contracts/validation_result.schema.json": orchestrator / "assets" / "validation_result.schema.json",
+            "contracts/validate_migration_artifacts.py": orchestrator / "scripts" / "validate_migration_artifacts.py",
+            "foundation-knowledge/harmonyos-kmp-foundation-libraries.md": migrator_refs / "harmonyos-kmp-foundation-libraries.md",
+        }
+        knowledge_source = migrator_refs / "foundation-api-knowledge"
+
+        missing_sources = [str(path) for path in [*sources.values(), knowledge_source] if not path.exists()]
+        if missing_sources:
+            raise RuntimeError(
+                "KMP shared asset source is missing: " + ", ".join(missing_sources)
+            )
+
+        for root in roots:
+            shared_root = root / self.KMP_SHARED_ASSET_PATH
+            if shared_root.is_symlink() or shared_root.is_file():
+                shared_root.unlink()
+            elif shared_root.is_dir():
+                shutil.rmtree(shared_root)
+            for relative_path, source in sources.items():
+                destination = shared_root / relative_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+            shutil.copytree(
+                knowledge_source,
+                shared_root / "foundation-knowledge" / "foundation-api-knowledge",
+                dirs_exist_ok=True,
+            )
+
+            required_outputs = [
+                *(shared_root / relative_path for relative_path in sources),
+                shared_root / "foundation-knowledge" / "foundation-api-knowledge" / "index.json",
+            ]
+            missing_outputs = [str(path) for path in required_outputs if not path.is_file()]
+            if missing_outputs:
+                raise RuntimeError(
+                    "KMP shared asset installation is incomplete: "
+                    + ", ".join(missing_outputs)
+                )
+
     def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None, required_skills: Optional[List[str]] = None) -> int:
         """Setup skills in target project for OpenCode.
 
@@ -1351,8 +1408,8 @@ class AgentRunner:
         target = Path(target_path)
         all_skills = self._get_all_skills()
         # Filter to only the required skills when a list is provided
+        required_set = set(required_skills or [])
         if required_skills:
-            required_set = set(required_skills)
             if "hmos-batch-ui-align" in required_set:
                 required_set.add("hmos-resources-convert")
             all_skills = {
@@ -1393,9 +1450,18 @@ class AgentRunner:
                 except Exception:
                     try:
                         shutil.copytree(str(skill_path), str(link_path))
-                    except Exception:
-                        pass
+                    except Exception as copy_error:
+                        raise RuntimeError(
+                            f"Failed to install skill {skill_name} at {link_path}"
+                        ) from copy_error
+                if not (link_path / "SKILL.md").is_file():
+                    raise RuntimeError(
+                        f"Failed to install skill {skill_name} at {link_path}: SKILL.md is missing"
+                    )
             count += 1
+
+        if set(all_skills) & self.KMP_NODE_SKILLS:
+            self._setup_kmp_shared_assets(opencode_roots)
 
         if required_skills and "hmos-convert-pipeline" in required_skills:
             count += self._install_hometrans_agents(opencode_roots)
@@ -1825,13 +1891,17 @@ class AgentRunner:
             current = flat_nodes[0]
             allowed_skill = current.skill or current.id
             scope_binding_path = f"{kmp_artifact_root}/nodes/preflight/scope_binding.json"
+            shared_asset_base = Path(execution_dir or target_path).expanduser() / self.KMP_SHARED_ASSET_PATH
             prompt_parts.append("SINGLE KMP NODE EXECUTION CONTRACT:")
             prompt_parts.append("-" * 40)
             prompt_parts.append(f"Current node: {current.id}")
             prompt_parts.append(f"Allowed skill: {allowed_skill}")
             prompt_parts.append("Execute only this node and return control to the platform when its artifacts are complete.")
             prompt_parts.append("Do not activate any governing pipeline/orchestration skill or any later node skill.")
-            prompt_parts.append("You may read the shared contract assets (schemas and validator only) from the project-local kmp-migration-orchestrator skill; do not invoke its workflow.")
+            prompt_parts.append(f"KMP shared contracts: {shared_asset_base}/contracts")
+            prompt_parts.append(f"KMP foundation knowledge: {shared_asset_base}/foundation-knowledge")
+            prompt_parts.append("Read these task-local assets before dependency decisions; do not rely on stale global or tool-specific skill links.")
+            prompt_parts.append("The shared contract assets are data and validation assets only; do not invoke the kmp-migration-orchestrator workflow.")
             prompt_parts.append("Do not rely on prior agent conversation or logs. Read upstream context only from these task artifacts:")
             prompt_parts.append(f"  - {scope_binding_path}")
             if current.id in {"incremental-migrate", "validate", "phase3-validate"}:

@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -10,6 +11,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from services.agent_runner import AgentRunner
+from models.models import CodingAgentType
 
 
 class HomeTransAgentInstallTests(unittest.TestCase):
@@ -59,6 +61,40 @@ class HomeTransAgentInstallTests(unittest.TestCase):
             self.assertTrue(
                 (target / ".opencode/skills/hmos-resources-convert/SKILL.md").is_file()
             )
+
+    def test_kmp_analysis_installs_shared_assets_for_both_agent_types(self):
+        for agent_type in (CodingAgentType.OPENCODE, CodingAgentType.DEVECO_CODER):
+            with self.subTest(agent_type=agent_type), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "target"
+                execution = Path(tmp) / "execution"
+
+                AgentRunner(coding_agent_type=agent_type)._setup_target_skills(
+                    str(target),
+                    [str(execution)],
+                    required_skills=["android-project-analyst-team"],
+                )
+
+                for root in (target, execution):
+                    shared = root / ".a2c/agent-assets/kmp-shared"
+                    self.assertTrue((shared / "contracts/migration_contract.schema.json").is_file())
+                    self.assertTrue((shared / "contracts/validate_migration_artifacts.py").is_file())
+                    self.assertTrue(
+                        (shared / "foundation-knowledge/harmonyos-kmp-foundation-libraries.md").is_file()
+                    )
+                    self.assertTrue(
+                        (shared / "foundation-knowledge/foundation-api-knowledge/index.json").is_file()
+                    )
+
+    def test_skill_installation_reports_link_and_copy_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            with patch("services.agent_runner.os.symlink", side_effect=OSError("no symlink")), patch(
+                "services.agent_runner.shutil.copytree", side_effect=OSError("no copy")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "android-project-analyst-team"):
+                    AgentRunner()._setup_target_skills(
+                        str(target), required_skills=["android-project-analyst-team"]
+                    )
 
 
 if __name__ == "__main__":
