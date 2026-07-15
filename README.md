@@ -94,6 +94,10 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 cd Platform/backend
 pip install fastapi uvicorn pydantic pyyaml websockets
 
+# 1.1安装测试执行环境依赖
+pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
+pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
+
 # 2. 启动后端（端口 21002）
 python -m uvicorn main:app --host 127.0.0.1 --port 21002
 
