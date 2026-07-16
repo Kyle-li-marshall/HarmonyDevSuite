@@ -2759,6 +2759,62 @@ class PipelineService:
         if "$schema" not in config:
             config["$schema"] = "https://opencode.ai/config.json"
 
+        # ── 注入多模态视觉模型，让 fidelity-analysis skill 可以读取截图 ──
+        # 优先使用 runtime.yaml 中 ui_visual_alignment.multimodal_model 配置的模型
+        # （它支持图像理解）。如未配置或 disabled，则不覆盖顶层 model 字段，
+        # opencode 将回退到默认模型（可能不支持图像，但至少能跑分析）。
+        try:
+            from services.environment_config_service import get_platform_config
+            mm = (get_platform_config().get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+            mm_enabled = bool(mm.get("enabled", True))
+            mm_name = (mm.get("name") or "").strip()
+            mm_base_url = (mm.get("base_url") or "").strip()
+            mm_api_key = (mm.get("api_key") or "").strip()
+            mm_provider = (mm.get("provider") or "openai").strip().lower()
+        except Exception:
+            mm_enabled, mm_name, mm_base_url, mm_api_key, mm_provider = False, "", "", "", "openai"
+
+        if mm_enabled and mm_name and mm_base_url and mm_api_key:
+            # 注入一个 OpenAI 兼容的自定义 provider，让 opencode 能直接调用
+            # 多模态模型。provider id 与 model id 区分，避免与全局配置冲突。
+            provider_id = "fidelity-vision"
+            provider_cfg = config.setdefault("provider", {})
+            # 仅在用户未自定义同 id provider 时写入，避免覆盖既有配置
+            if provider_id not in provider_cfg:
+                provider_cfg[provider_id] = {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "name": "Fidelity Vision (multimodal)",
+                    # opencode 从 options.apiKey 直接读取凭据，
+                    # 不依赖环境变量；这样无需修改 spawn opencode 的环境
+                    "options": {
+                        "baseURL": mm_base_url,
+                        "apiKey": mm_api_key,
+                    },
+                    "models": {
+                        mm_name: {
+                            "name": mm_name,
+                            "options": {
+                                "temperature": float(mm.get("temperature", 0.1)),
+                                "maxTokens": int(mm.get("max_tokens", 4096)),
+                            },
+                        },
+                    },
+                }
+            # 顶层 model 字段设为 provider_id/model_id，opencode 优先级：
+            # --model CLI > 项目 opencode.json.model > 全局配置
+            # 我们只覆盖项目配置，不动全局，其他任务不受影响
+            config["model"] = f"{provider_id}/{mm_name}"
+            logger.info(
+                "Injected multimodal model %s (provider=%s, base=%s)",
+                config["model"], mm_provider, mm_base_url,
+            )
+        else:
+            logger.info(
+                "Multimodal model not fully configured (enabled=%s, name=%s), "
+                "falling back to default opencode model",
+                mm_enabled, mm_name or "<empty>",
+            )
+
         config_path.write_text(
             json.dumps(config, indent=2, ensure_ascii=False),
             encoding="utf-8",

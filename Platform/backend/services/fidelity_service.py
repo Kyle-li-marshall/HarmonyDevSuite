@@ -248,11 +248,16 @@ class FidelityService:
             src_screenshot = params.get("figma_screenshot", "")
             src_layout = params.get("figma_layout_tree", "")
 
-            # Copy screenshot
+            # Copy screenshot — 总是把 figma 截图拷贝到 figma_dir/figma_screenshot.png
+            # 这样 _build_fidelity_prompt_override 给 LLM 的路径始终有效。
+            # 同时也避免上传的源文件被 _cleanup_uploaded_files 删除后 LLM 读不到。
+            figma_screenshot = figma_dir / "figma_screenshot.png"
             if src_screenshot and Path(src_screenshot).exists():
-                figma_screenshot = Path(src_screenshot)
-            else:
-                figma_screenshot = figma_dir / "figma_screenshot.png"
+                try:
+                    shutil.copy2(src_screenshot, figma_screenshot)
+                    logs.append(f"复制 Figma 截图: {src_screenshot} -> {figma_screenshot}")
+                except Exception as exc:
+                    logs.append(f"警告: 复制 Figma 截图失败: {exc}")
 
             # Copy and clean layout tree
             if src_layout and Path(src_layout).exists():
@@ -274,6 +279,19 @@ class FidelityService:
         # ── Resolve Harmony data files (from user upload) ──
         harmony_inspector_path = params.get("harmony_inspector_tree", "")
         harmony_screenshot_src = params.get("harmony_screenshot", "")
+
+        # 标准化拷贝 harmony 截图到 comparison_dir/harmony_screenshot.png
+        # 这样 _build_fidelity_prompt_override 给 LLM 的路径始终有效，
+        # 也避免上传源文件被清理后 LLM 读不到。
+        harmony_screenshot = comparison_dir / "harmony_screenshot.png"
+        if harmony_screenshot_src and Path(harmony_screenshot_src).exists():
+            try:
+                shutil.copy2(harmony_screenshot_src, harmony_screenshot)
+                logs.append(f"复制鸿蒙截图: {harmony_screenshot_src} -> {harmony_screenshot}")
+            except Exception as exc:
+                logs.append(f"警告: 复制鸿蒙截图失败: {exc}")
+        # 后续代码继续用 harmony_screenshot_src 作为原图路径（用于视觉对比），
+        # 同时 harmony_screenshot 是 LLM 视角的标准路径
 
         # Step 1: simplify harmony inspector tree
         harmony_simplified_json = comparison_dir / "harmony_simplified.json"

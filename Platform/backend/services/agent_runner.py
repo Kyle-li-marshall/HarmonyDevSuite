@@ -3142,7 +3142,27 @@ class AgentRunner:
             "--log-level", "INFO",  # INFO level shows subagent dispatch/completion
         ]
         if self.coding_agent_type == CodingAgentType.OPENCODE:
-            run_args += ["--model", self._get_opencode_model(target_path)]
+            # 检查 execution_dir 自身的 .opencode/opencode.json 是否显式指定了
+            # model 字段（fidelity 工作区会注入多模态视觉模型到此处）。
+            # 若有，跳过 --model CLI，让 opencode 按配置优先级加载：
+            #   --model CLI > 项目 opencode.json.model > 全局配置
+            # 这样仅在显式覆盖时才生效，其他场景仍走 _get_opencode_model。
+            workspace_model = None
+            try:
+                ws_cfg_path = Path(execution_dir) / ".opencode" / "opencode.json"
+                if ws_cfg_path.exists():
+                    ws_cfg = json.loads(ws_cfg_path.read_text(encoding="utf-8"))
+                    m = ws_cfg.get("model")
+                    if isinstance(m, str) and m.strip():
+                        workspace_model = m.strip()
+            except Exception:
+                workspace_model = None
+
+            if workspace_model:
+                # 走配置文件加载顺序，不传 --model
+                pass
+            else:
+                run_args += ["--model", self._get_opencode_model(target_path)]
         cmd_args = self._build_agent_cmd(run_args)
 
         MAX_RETRIES = 2
