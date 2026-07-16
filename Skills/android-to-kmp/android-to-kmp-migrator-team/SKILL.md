@@ -46,7 +46,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 ## Production safety gate
 
 - Production wiring must resolve to a real implementation. `Stub`, mock, fixture, preview or sample data cannot satisfy an implemented acceptance item.
-- The only exception is a schema-valid contract decision with `decision: accepted_fixture`. Implement it behind the contract's `replacementBoundary`, preserve the listed capabilities, and set `productionWiring.implementationKind: accepted_fixture` plus the exact `dependencyDecisionId`. Do not expand the fixture beyond affected acceptance ids.
+- The assessed-runtime exception is a schema-valid contract decision with `decision: accepted_fixture`. Implement it behind the contract's `replacementBoundary`, preserve the listed capabilities, and set `productionWiring.implementationKind: accepted_fixture` plus the exact `dependencyDecisionId`. Do not expand the fixture beyond affected acceptance ids.
 - An authorized accepted fixture is a behavior-preserving fixture, not a sample screen: keep source-derived models and the real `CMP UI -> state holder -> repository interface` path, including contracted events and navigation identity.
 - Select it through an explicit debug/assessment-only binding. For affected acceptance ids, the implementation must not replace the migrated UI with a primary technical unavailable/error screen; dependency diagnostics belong in canonical artifacts and their generated report.
 - Test doubles belong only in test, preview or explicitly debug-only source sets and must be injected explicitly.
@@ -55,6 +55,9 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 - If an out-of-scope destination is invoked, emit/integrate the contracted navigation effect. Do not add a placeholder screen that falsely appears migrated.
 - If production data, credentials, a platform adapter or target support is unavailable, mark the acceptance item `blocked` with evidence. Do not conceal the gap behind fallback demo data.
 - An unreferenced Sample/Fake/Mock/Stub/fixture remains forbidden. Authorization must come from the contract, never from implementation convenience.
+- For an incremental blocked dependency with a schema-valid `migrationFallback`, implement a source-derived Repository/UseCase adapter behind its `replacementBoundary`. It must return the same domain models as the future production adapter and drive the real ViewModel/state/UI/navigation path; do not hardcode fallback values in Composables or ViewModels.
+- For fallback-authorized renderable acceptance ids, set `productionWiring.implementationKind: source_derived_fallback`, cite the blocked `dependencyDecisionId`, and set `productionReadiness: blocked_by_dependency`. Keep the real data/platform acceptance item `blocked`.
+- Do not create or bind `BlockedRepository`, fixed `NotImplementedError`/`UnsupportedOperationException`, or another always-failing implementation as the migrated app's default path. Technical dependency diagnostics belong in canonical artifacts, while the default migrated UI renders the contracted product states.
 
 ## Ledger rules
 
@@ -62,6 +65,7 @@ Create one entry per acceptance item. `implemented` requires:
 
 - exact target file/symbol/source-set references;
 - `productionWiring.implementationKind: production` and the concrete binding, or `accepted_fixture` with an authorized `dependencyDecisionId`;
+- for an incremental migration fallback, `source_derived_fallback` with its blocked `dependencyDecisionId` and `productionReadiness: blocked_by_dependency`;
 - relevant test references;
 - logs from gates actually executed for that slice.
 

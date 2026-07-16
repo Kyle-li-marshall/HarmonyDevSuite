@@ -275,6 +275,74 @@ def accepted_fixture_result() -> dict:
     return result
 
 
+def migration_fallback_contract() -> dict:
+    contract = valid_contract()
+    contract["dependencyDecisions"] = [
+        {
+            "id": "dep.newpipe.extractor",
+            "dependency": "NewPipeExtractor",
+            "sourceEvidenceIds": ["src.accounts.load"],
+            "compatibility": "jvm_only",
+            "decision": "blocked",
+            "reason": "No verified KMP/OHOS extractor is available in the current scope",
+            "alternativesChecked": [
+                {
+                    "kind": "foundation_library",
+                    "candidate": "Harmony KMP foundation catalog",
+                    "outcome": "unavailable",
+                    "evidence": "foundation catalog contains HTTP transport but no extractor",
+                },
+                {
+                    "kind": "bounded_port",
+                    "candidate": "Live kiosk extractor subset",
+                    "outcome": "out_of_scope",
+                    "evidence": "the native extractor port is a deferred production adapter",
+                },
+            ],
+            "acceptanceIds": ["ac.accounts.load", "ac.harmony.network"],
+            "migrationFallback": {
+                "kind": "source_derived",
+                "acceptanceIds": ["ac.accounts.load"],
+                "sourceEvidenceIds": ["src.accounts.load"],
+                "preservedCapabilities": ["models", "loading", "content", "empty", "error", "retry"],
+                "missingCapabilities": ["real network requests", "site extraction"],
+                "userImpact": "The migrated UI uses source-derived content until the native extractor is available",
+                "replacementBoundary": "AccountsRepository",
+                "replacementRequired": True,
+            },
+        }
+    ]
+    return contract
+
+
+def migration_fallback_ledger() -> dict:
+    ledger = valid_ledger()
+    ledger["entries"][0]["productionWiring"] = {
+        "implementationKind": "source_derived_fallback",
+        "dependencyDecisionId": "dep.newpipe.extractor",
+        "binding": "AccountsRepository->SourceDerivedAccountsRepository",
+    }
+    ledger["entries"][0]["productionReadiness"] = "blocked_by_dependency"
+    return ledger
+
+
+def migration_fallback_result() -> dict:
+    result = valid_result()
+    result["finalStatus"] = "PARTIAL"
+    result["migrationFallbacks"] = [
+        {
+            "dependencyDecisionId": "dep.newpipe.extractor",
+            "kind": "source_derived_fallback",
+            "missingCapabilities": ["real network requests", "site extraction"],
+            "userImpact": "The migrated UI uses source-derived content until the native extractor is available",
+            "notEvaluatedChecks": ["network-smoke"],
+            "evidenceIds": ["check.common-test"],
+            "replacementRequired": True,
+        }
+    ]
+    return result
+
+
 class MigrationArtifactValidatorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -622,6 +690,51 @@ class MigrationArtifactValidatorTests(unittest.TestCase):
         self.assertNotEqual(0, completed.returncode)
         self.assertIn("not authorized", completed.stdout)
 
+    def test_source_derived_migration_fallback_keeps_ui_renderable_but_not_production_ready(self):
+        contract = migration_fallback_contract()
+        ledger = migration_fallback_ledger()
+        result = migration_fallback_result()
+
+        self.assertEqual([], self.validator.validate_artifact("contract", contract))
+        self.assertEqual([], self.validator.validate_artifact("ledger", ledger, contract=contract))
+        self.assertEqual(
+            [],
+            self.validator.validate_artifact("result", result, contract=contract, ledger=ledger),
+        )
+
+    def test_source_derived_migration_fallback_requires_explicit_binding_and_readiness(self):
+        contract = migration_fallback_contract()
+        ledger = migration_fallback_ledger()
+        ledger["entries"][0].pop("productionReadiness")
+        ledger["entries"][0]["productionWiring"]["binding"] = (
+            "AccountsRepository->BlockedRepository(NotImplementedError)"
+        )
+
+        errors = self.validator.validate_artifact("ledger", ledger, contract=contract)
+
+        self.assertTrue(any("productionReadiness" in error for error in errors), errors)
+        self.assertTrue(any("technical unavailable" in error for error in errors), errors)
+
+    def test_source_derived_migration_fallback_cannot_claim_platform_host_capability(self):
+        contract = migration_fallback_contract()
+        contract["dependencyDecisions"][0]["migrationFallback"]["acceptanceIds"].append(
+            "ac.harmony.network"
+        )
+
+        errors = self.validator.validate_artifact("contract", contract)
+
+        self.assertTrue(any("cannot cover platform-host" in error for error in errors), errors)
+
+    def test_source_derived_migration_fallback_cannot_be_reported_as_final_pass(self):
+        contract = migration_fallback_contract()
+        ledger = migration_fallback_ledger()
+        result = migration_fallback_result()
+        result["finalStatus"] = "PASS"
+
+        errors = self.validator.validate_artifact("result", result, contract=contract, ledger=ledger)
+
+        self.assertTrue(any("source-derived migration fallback" in error for error in errors), errors)
+
     def test_pass_requires_fixture_difference_and_rejects_fake_network_smoke(self):
         accepted_result = self._run_bundle_cli(
             contract=accepted_fixture_contract(),
@@ -809,6 +922,13 @@ class SkillStructureTests(unittest.TestCase):
             self.assertIn(phrase, combined)
         self.assertNotIn("fixture-backed state holder or mock repository", combined)
         self.assertNotIn("PRD coverage", combined)
+        for phrase in (
+            "source_derived_fallback",
+            "productionReadiness: blocked_by_dependency",
+            "BlockedRepository",
+            "primary technical unavailable/error screen",
+        ):
+            self.assertIn(phrase, combined)
 
     def test_migrator_has_xml_mapping_production_wiring_and_slice_gate_rules(self):
         root = ROOT / "Skills/android-to-kmp/android-to-kmp-migrator-team"
@@ -902,6 +1022,27 @@ class SkillStructureTests(unittest.TestCase):
             "userImpact",
             "dependencyDecisionId",
             "notEvaluatedChecks",
+        ):
+            self.assertIn(phrase, combined)
+
+    def test_skills_define_source_derived_incremental_fallback_protocol(self):
+        roots = (
+            ROOT / "Skills/android-to-kmp/android-project-analyst-team",
+            ROOT / "Skills/android-to-kmp/android-to-kmp-migrator-team",
+            ROOT / "Skills/android-to-kmp/kmp-test-validator-team",
+        )
+        combined = "\n".join(
+            path.read_text(encoding="utf-8")
+            for root in roots
+            for path in (root / "SKILL.md", root / "workflow.md")
+        )
+        for phrase in (
+            "migrationFallback",
+            "source_derived_fallback",
+            "productionReadiness: blocked_by_dependency",
+            "replacementRequired",
+            "BlockedRepository",
+            "NEEDS_MIGRATION_FIX",
         ):
             self.assertIn(phrase, combined)
 

@@ -336,6 +336,54 @@ def _validate_contract(document: dict[str, Any]) -> list[str]:
             ):
                 errors.append(f"{prefix} cannot use accepted_fixture while an available alternative exists")
 
+        fallback = decision.get("migrationFallback")
+        if fallback is not None:
+            fallback_prefix = f"{prefix}.migrationFallback"
+            if decision.get("decision") != "blocked":
+                errors.append(f"{fallback_prefix} is allowed only for a blocked production dependency")
+            if not isinstance(fallback, dict):
+                errors.append(f"{fallback_prefix} must be an object")
+                continue
+            _require_keys(
+                fallback,
+                (
+                    "kind", "acceptanceIds", "sourceEvidenceIds", "preservedCapabilities",
+                    "missingCapabilities", "userImpact", "replacementBoundary", "replacementRequired",
+                ),
+                fallback_prefix,
+                errors,
+            )
+            if fallback.get("kind") != "source_derived":
+                errors.append(f"{fallback_prefix}.kind must be source_derived")
+            if fallback.get("replacementRequired") is not True:
+                errors.append(f"{fallback_prefix}.replacementRequired must be true")
+            for field in ("acceptanceIds", "sourceEvidenceIds", "preservedCapabilities", "missingCapabilities"):
+                if not _non_empty_list(fallback.get(field)):
+                    errors.append(f"{fallback_prefix}.{field} must be non-empty")
+            if not fallback.get("userImpact"):
+                errors.append(f"{fallback_prefix}.userImpact is required")
+            if not fallback.get("replacementBoundary"):
+                errors.append(f"{fallback_prefix}.replacementBoundary is required")
+            for acceptance_id in fallback.get("acceptanceIds", []):
+                if acceptance_id not in decision.get("acceptanceIds", []):
+                    errors.append(
+                        f"{fallback_prefix} acceptance item {acceptance_id} is not affected by {decision_id}"
+                    )
+                acceptance_item = acceptance_by_id.get(acceptance_id, {})
+                if acceptance_item.get("kind") == "platform-host":
+                    errors.append(
+                        f"{fallback_prefix} cannot cover platform-host acceptance item {acceptance_id}; "
+                        "the real platform capability must remain blocked"
+                    )
+            for evidence_id in fallback.get("sourceEvidenceIds", []):
+                if evidence_id not in evidence_ids:
+                    errors.append(f"{fallback_prefix} references missing source evidence: {evidence_id}")
+            if any(
+                isinstance(alternative, dict) and alternative.get("outcome") in {"available", "selected"}
+                for alternative in alternatives
+            ):
+                errors.append(f"{fallback_prefix} cannot be used while a production alternative is available")
+
     platform_contracts = document.get("platformContracts")
     if not isinstance(platform_contracts, list):
         errors.append("contract.platformContracts must be an array")
@@ -507,6 +555,20 @@ def _accepted_fixture_decisions(contract: dict[str, Any] | None) -> dict[str, di
     }
 
 
+def _migration_fallback_decisions(contract: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Blocked production dependencies with a contract-owned renderable migration seam."""
+    if not isinstance(contract, dict):
+        return {}
+    return {
+        item.get("id"): item
+        for item in contract.get("dependencyDecisions", [])
+        if isinstance(item, dict)
+        and item.get("decision") == "blocked"
+        and isinstance(item.get("migrationFallback"), dict)
+        and item.get("id")
+    }
+
+
 def _critical_layout_contracts(contract: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(contract, dict):
         return {}
@@ -604,6 +666,7 @@ def _validate_ledger(document: dict[str, Any], contract: dict[str, Any] | None =
         return errors
     seen: set[str] = set()
     fixture_decisions = _accepted_fixture_decisions(contract)
+    fallback_decisions = _migration_fallback_decisions(contract)
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             errors.append(f"entries[{index}] must be an object")
@@ -642,6 +705,36 @@ def _validate_ledger(document: dict[str, Any], contract: dict[str, Any] | None =
                     f"dependency decision {dependency_decision_id or '<missing>'}"
                 )
             continue
+        if kind == "source_derived_fallback":
+            dependency_decision_id = wiring.get("dependencyDecisionId")
+            decision = fallback_decisions.get(dependency_decision_id)
+            fallback = decision.get("migrationFallback", {}) if decision else {}
+            if not decision or acceptance_id not in fallback.get("acceptanceIds", []):
+                errors.append(
+                    f"implemented entry {acceptance_id} source_derived_fallback is not authorized by "
+                    f"blocked dependency decision {dependency_decision_id or '<missing>'}"
+                )
+            if entry.get("productionReadiness") != "blocked_by_dependency":
+                errors.append(
+                    f"implemented entry {acceptance_id} source_derived_fallback must set "
+                    "productionReadiness=blocked_by_dependency"
+                )
+            compact_binding = binding.replace(" ", "")
+            technical_tokens = ("notimplementederror", "unsupportedoperationexception", "blockedrepository")
+            if any(token in compact_binding for token in technical_tokens):
+                errors.append(
+                    f"implemented entry {acceptance_id} source_derived_fallback uses a technical unavailable binding"
+                )
+            continue
+        blocking_decisions = [
+            decision for decision in fallback_decisions.values()
+            if acceptance_id in decision.get("migrationFallback", {}).get("acceptanceIds", [])
+        ]
+        if blocking_decisions:
+            errors.append(
+                f"implemented entry {acceptance_id} must cite source_derived_fallback for blocked dependency "
+                f"{blocking_decisions[0].get('id')}"
+            )
         found = sorted(token for token in PRODUCTION_PLACEHOLDERS if token in kind or token in binding)
         if found:
             errors.append(
@@ -780,6 +873,64 @@ def _validate_result(
         for decision_id in used_fixture_decisions:
             if decision_id not in difference_by_decision:
                 errors.append(f"accepted fixture decision {decision_id} is missing an accepted difference")
+
+    migration_fallbacks = document.get("migrationFallbacks", [])
+    if not isinstance(migration_fallbacks, list):
+        errors.append("result.migrationFallbacks must be an array")
+        migration_fallbacks = []
+    fallback_by_decision: dict[str, dict[str, Any]] = {}
+    fallback_decisions = _migration_fallback_decisions(contract)
+    for index, fallback_result in enumerate(migration_fallbacks):
+        prefix = f"migrationFallbacks[{index}]"
+        if not isinstance(fallback_result, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        _require_keys(
+            fallback_result,
+            (
+                "dependencyDecisionId", "kind", "missingCapabilities", "userImpact",
+                "notEvaluatedChecks", "evidenceIds", "replacementRequired",
+            ),
+            prefix,
+            errors,
+        )
+        decision_id = fallback_result.get("dependencyDecisionId")
+        fallback_by_decision[str(decision_id)] = fallback_result
+        decision = fallback_decisions.get(decision_id)
+        contract_fallback = decision.get("migrationFallback", {}) if decision else {}
+        if fallback_result.get("kind") != "source_derived_fallback":
+            errors.append(f"{prefix}.kind must be source_derived_fallback")
+        if not decision:
+            errors.append(f"{prefix} references unauthorized migration fallback decision: {decision_id}")
+        else:
+            if set(fallback_result.get("missingCapabilities", [])) != set(contract_fallback.get("missingCapabilities", [])):
+                errors.append(f"{prefix}.missingCapabilities must match the contract migrationFallback")
+            if fallback_result.get("userImpact") != contract_fallback.get("userImpact"):
+                errors.append(f"{prefix}.userImpact must match the contract migrationFallback")
+        if fallback_result.get("replacementRequired") is not True:
+            errors.append(f"{prefix}.replacementRequired must be true")
+        for field in ("missingCapabilities", "notEvaluatedChecks", "evidenceIds"):
+            if not _non_empty_list(fallback_result.get(field)):
+                errors.append(f"{prefix}.{field} must be non-empty")
+        for evidence_id in fallback_result.get("evidenceIds", []):
+            if evidence_id not in check_by_id:
+                errors.append(f"{prefix} references missing evidence: {evidence_id}")
+
+    used_migration_fallbacks: set[str] = set()
+    if isinstance(ledger, dict):
+        used_migration_fallbacks = {
+            entry.get("productionWiring", {}).get("dependencyDecisionId")
+            for entry in ledger.get("entries", [])
+            if isinstance(entry, dict)
+            and isinstance(entry.get("productionWiring"), dict)
+            and entry["productionWiring"].get("implementationKind") == "source_derived_fallback"
+        }
+        for decision_id in used_migration_fallbacks:
+            if decision_id not in fallback_by_decision:
+                errors.append(f"migration fallback decision {decision_id} is missing migrationFallbacks evidence")
+    if used_migration_fallbacks and document.get("finalStatus") == "PASS":
+        errors.append("final PASS is forbidden while a source-derived migration fallback requires replacement")
+
     if document.get("finalStatus") == "PASS":
         if not checks:
             errors.append("PASS requires executed validation checks")

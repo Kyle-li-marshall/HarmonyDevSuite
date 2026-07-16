@@ -9,6 +9,7 @@ Independently inspect and execute evidence for the current vertical slice before
 - Run the discovered build command for every required target.
 - Inspect production DI/factory/navigation registration and confirm it reaches the concrete implementation.
 - Search production source sets for `Stub`, `Fake`, mock/sample fallback data, placeholders, TODOs and character icons.
+- For `source_derived_fallback`, verify contract authorization, the exact repository/use-case boundary, future production domain models, `productionReadiness: blocked_by_dependency`, and a renderable default UI path. Reject `BlockedRepository`, fixed `NotImplementedError`/`UnsupportedOperationException`, and a primary technical unavailable/error screen.
 - Check common code for Android imports and `R.*` references.
 - Check UI bindings, events, resource usage, navigation effects and evidence requirements.
 - For Harmony host items, inspect `module.json5`, the production EntryAbility/window path and CMP inset ownership. For each full-screen transition require ArkTS host calls that apply `setWindowLayoutFullScreen`, hide bars with `setWindowSystemBarEnable([])` on enter, and restore the contracted initial bars/layout on exit. Require the contracted `network-smoke`, `window-insets` and `window-fullscreen-transition` evidence on a runnable HAP.

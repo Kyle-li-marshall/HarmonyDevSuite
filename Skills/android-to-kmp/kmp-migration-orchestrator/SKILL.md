@@ -33,6 +33,8 @@ Run the semantic validator at every node boundary. JSON parsing or required-fiel
 - Validation failures route back by acceptance id, owning slice, responsible layer and rerun commands. The validator never applies fixes itself.
 - A downstream node never reconstructs or silently repairs an upstream canonical artifact.
 - A fixture is valid only when analysis owns an explicit `accepted_fixture` decision, implementation cites its `dependencyDecisionId`, and validation publishes the matching accepted difference. Otherwise it is an implementation failure.
+- For an incremental UI-bearing slice whose real platform dependency is proven `blocked`, analysis may attach a `migrationFallback` to that blocked decision. This is a source-derived, replacement-required migration seam: implementation may complete only its listed UI/state/navigation acceptance ids through `source_derived_fallback`, must keep production readiness blocked, and validation must publish matching `migrationFallbacks` evidence with a non-PASS final status.
+- A migration fallback never changes the real dependency decision from `blocked`, never satisfies the blocked data/platform acceptance item, and must not surface a technical unavailable/error screen as the default migrated UI.
 - Final PASS can only come from schema-valid `validation_result.json` backed by executed zero-exit checks and PASS for every required acceptance item.
 
 ## Compatibility projections

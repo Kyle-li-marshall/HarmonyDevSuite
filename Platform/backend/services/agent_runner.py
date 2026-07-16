@@ -1947,13 +1947,17 @@ class AgentRunner:
                 prompt_parts.append(f"  - {kmp_artifact_root}/implementation_ledger.json")
             if current.id == "incremental-migrate":
                 prompt_parts.append("A mock/fixture may satisfy an implemented item only when migration_contract.json contains an evidence-backed `decision: accepted_fixture` for that acceptance id.")
-                prompt_parts.append("In that case record `implementationKind: accepted_fixture` and the exact `dependencyDecisionId`; otherwise use production wiring or BLOCKED.")
+                prompt_parts.append("In that case record `implementationKind: accepted_fixture` and the exact `dependencyDecisionId`; otherwise use production wiring, a separately authorized migrationFallback, or BLOCKED.")
                 prompt_parts.append("Implement an authorized accepted_fixture as a behavior-preserving fixture behind replacementBoundary: CMP UI -> state holder -> repository interface -> fixture, using source-derived models and real events/navigation.")
                 prompt_parts.append("For its affected acceptance ids, preserve declared loading/content/empty/error/retry/refresh/pagination states; do not hardcode Composables and implementation must not replace the migrated UI with a primary technical unavailable/error screen.")
+                prompt_parts.append("Separately, a blocked production dependency may authorize `migrationFallback.kind: source_derived` for listed renderable acceptance ids. Implement it behind replacementBoundary through the real domain models and UI/state/navigation path; record `implementationKind: source_derived_fallback`, the blocked `dependencyDecisionId`, and `productionReadiness: blocked_by_dependency`.")
+                prompt_parts.append("Keep the real data/platform acceptance item BLOCKED. Never bind a BlockedRepository, fixed NotImplementedError/UnsupportedOperationException, or primary technical unavailable/error screen as the default migrated UI.")
             if current.id in {"validate", "phase3-validate"}:
                 prompt_parts.append("Require every fixture to reference an authorized `dependencyDecisionId` and surface it in validation_result.json acceptedDifferences; reject false success for checks listed in notEvaluatedChecks.")
+                prompt_parts.append("For source_derived_fallback, require contract authorization, repository-bound source-derived models, productionReadiness=blocked_by_dependency, matching validation_result.json migrationFallbacks evidence, and finalStatus PARTIAL/BLOCKED. Route technical unavailable default bindings back to incremental-migrate.")
             if current.id == "diff-analyze":
                 prompt_parts.append("For each dependency, accepted_fixture is a valid decision alongside production decisions and blocked. Explicit deterministic fixture requirements in scenario scope/acceptance/known risks map to allowedBy: scenario_contract; explicit user approval maps to allowedBy: user_instruction.")
+                prompt_parts.append("For an incremental UI-bearing slice whose production dependency remains blocked after all alternatives, keep decision=blocked and add migrationFallback.kind=source_derived only for UI/state/interaction/navigation acceptance ids that can be driven from source evidence. Keep real data/platform acceptance ids blocked and set replacementRequired=true.")
             prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
             node_outputs: list[str] = []
             if current.id == "diff-analyze":
@@ -2053,7 +2057,7 @@ class AgentRunner:
             prompt_parts.append("For UI-bearing incremental scopes, do not implement pure static UI first and do not attempt full UI+full logic in one pass.")
             prompt_parts.append("Use this order inside the migration implementation phase:")
             prompt_parts.append("  1. State contract: define the screen state, events, navigation parameters, and minimal data models needed to render the selected UI.")
-            prompt_parts.append("  2. Production vertical slice: implement Compose UI together with its state holder and real source-backed repository/platform path. Do not add sample, mock, fixture, placeholder, or hardcoded success data unless an evidence-backed contract decision explicitly authorizes accepted_fixture.")
+            prompt_parts.append("  2. Production-shaped vertical slice: implement Compose UI together with its state holder and repository/platform boundary. Prefer real production wiring. Do not add sample, mock, fixture, placeholder, or hardcoded success data unless the contract authorizes accepted_fixture or a blocked decision owns migrationFallback.kind=source_derived.")
             prompt_parts.append("     An authorized accepted_fixture is a behavior-preserving fixture selected only for debug/assessment runtime: keep source-derived models and wire CMP UI -> state holder -> repository interface -> fixture behind replacementBoundary.")
             prompt_parts.append("     Preserve declared loading/content/empty/error/retry/refresh/pagination/navigation-identity behavior through real state and event paths; do not hardcode fixture content in Composables.")
             prompt_parts.append("  3. Early compile gate: run a narrow Gradle/source-set compile check before visual or deep logic work.")
@@ -2063,6 +2067,8 @@ class AgentRunner:
             prompt_parts.append("Do not mark a UI-bearing slice complete if the UI is hardcoded without state surfaces, or if full logic rewires the UI without a regression screenshot/visual note.")
             prompt_parts.append("When a production dependency or platform capability is unavailable, mark the affected ledger item PARTIAL or BLOCKED with exact evidence instead of hiding the gap behind a fake implementation.")
             prompt_parts.append("When accepted_fixture is authorized for affected acceptance ids, implementation must not replace the migrated UI with a primary technical unavailable/error screen; report the dependency gap through acceptedDifferences and notEvaluatedChecks without claiming production parity.")
+            prompt_parts.append("When migrationFallback is authorized, use source-derived domain models behind its repository/use-case replacementBoundary so the migrated UI and real ViewModel/state/navigation path remain renderable. Mark only listed renderable items implemented with source_derived_fallback; keep production readiness and real platform data items blocked.")
+            prompt_parts.append("Never bind a BlockedRepository, fixed NotImplementedError/UnsupportedOperationException, or a primary technical unavailable/error screen as the default migrated path.")
             prompt_parts.append("")
 
         if has_feature_scope:

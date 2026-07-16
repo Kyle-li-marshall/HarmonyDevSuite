@@ -393,6 +393,42 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         blocker_types = {issue.type for issue in blockers}
         self.assertIn("placeholder_data", blocker_types)
 
+    def test_unavailable_production_binding_routes_back_to_incremental_migrate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            binding_file = (
+                target_root
+                / "composeApp/src/ohosMain/kotlin/example/AppDependencies.ohos.kt"
+            )
+            binding_file.parent.mkdir(parents=True)
+            binding_file.write_text(
+                "class BlockedInfoRepository { fun load(): Nothing = "
+                'throw NotImplementedError("extractor unavailable") }',
+                encoding="utf-8",
+            )
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            for name in ("migration_contract.json", "implementation_ledger.json", "validation_result.json"):
+                (artifact_root / name).write_text("{}", encoding="utf-8")
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            report = MigrateValidateLoopService().with_deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="BLOCKED"),
+            )
+
+        issue = next(item for item in report.blockingIssues if item.type == "production_unavailable_binding")
+        self.assertEqual("NEEDS_MIGRATION_FIX", report.verdict)
+        self.assertEqual(["incremental-migrate", "validate"], issue.rerunRequired)
+
     def test_placeholder_blockers_do_not_flag_legitimate_empty_list_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

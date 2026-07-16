@@ -124,6 +124,12 @@ class MigrateValidateLoopService:
         re.compile(r"\bTODO\b"),
     ]
 
+    UNAVAILABLE_BINDING_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
+        re.compile(r"\bNotImplementedError\s*\("),
+        re.compile(r"\bUnsupportedOperationException\s*\("),
+        re.compile(r"\bclass\s+Blocked\w*(?:Repository|Service|Adapter)\b"),
+    ]
+
     IGNORED_SCAN_DIRS: ClassVar[set[str]] = {
         ".git",
         ".gradle",
@@ -290,6 +296,7 @@ class MigrateValidateLoopService:
         blockers.extend(self._artifact_ref_blockers(artifact_root, report))
         blockers.extend(self._target_ref_blockers(Path(task.target_project_path).expanduser(), report))
         blockers.extend(self._placeholder_blockers(Path(task.target_project_path).expanduser(), artifact_root))
+        blockers.extend(self._unavailable_binding_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._phase2_status_blockers(artifact_root, report))
         return self._dedupe_issues(blockers)
 
@@ -305,7 +312,9 @@ class MigrateValidateLoopService:
             return report
         merged = self._dedupe_issues([*report.blockingIssues, *blockers])
         verdict = report.verdict
-        if verdict.strip().upper() == "PASSED":
+        if any(issue.type == "production_unavailable_binding" for issue in blockers):
+            verdict = "NEEDS_MIGRATION_FIX"
+        elif verdict.strip().upper() == "PASSED":
             verdict = "NEEDS_MIGRATION_FIX"
         return report.model_copy(update={"verdict": verdict, "blockingIssues": merged})
 
@@ -406,23 +415,76 @@ class MigrateValidateLoopService:
                 paths.append(candidate)
         return paths
 
+    def _unavailable_binding_blockers(
+        self,
+        target_root: Path,
+        artifact_root: Path | None = None,
+    ) -> list[ValidationGapIssue]:
+        if not target_root.exists():
+            return []
+        findings: list[str] = []
+        for path in self._placeholder_scan_paths(target_root, artifact_root):
+            lowered_parts = {part.lower() for part in path.parts}
+            if "test" in lowered_parts or any(part.endswith("test") for part in lowered_parts):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if not any(pattern.search(text) for pattern in self.UNAVAILABLE_BINDING_PATTERNS):
+                continue
+            try:
+                findings.append(path.relative_to(target_root).as_posix())
+            except ValueError:
+                findings.append(str(path))
+            if len(findings) >= 20:
+                break
+        if not findings:
+            return []
+        return [
+            ValidationGapIssue(
+                id="production-unavailable-binding",
+                type="production_unavailable_binding",
+                severity="blocker",
+                targetRef=", ".join(findings[:5]),
+                evidence=(
+                    "Production target code contains an always-unavailable repository/service/adapter binding: "
+                    + ", ".join(findings[:5])
+                ),
+                expected=(
+                    "Use real production wiring or a contract-owned source_derived_fallback behind the "
+                    "repository/use-case replacement boundary"
+                ),
+                actual="The default migrated path can deterministically surface a technical unavailable error",
+                suggestedFixScope=findings[:5],
+                rerunRequired=["incremental-migrate", "validate"],
+            )
+        ]
+
     def _scope_target_paths(self, artifact_root: Path | None) -> list[str]:
         if artifact_root is None:
             return []
-        scope = self._read_json(artifact_root / "nodes" / "preflight" / "scope_binding.json")
-        if not isinstance(scope, dict):
-            return []
-        raw_items = scope.get("targetProjectFiles")
-        if not isinstance(raw_items, list):
-            return []
-
         paths: list[str] = []
-        for item in raw_items:
-            if isinstance(item, str):
-                paths.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("path"), str):
-                paths.append(item["path"])
-        return paths
+        scope = self._read_json(artifact_root / "nodes" / "preflight" / "scope_binding.json")
+        raw_items = scope.get("targetProjectFiles", []) if isinstance(scope, dict) else []
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if isinstance(item, str):
+                    paths.append(item)
+                elif isinstance(item, dict) and isinstance(item.get("path"), str):
+                    paths.append(item["path"])
+
+        ledger = self._read_json(artifact_root / "implementation_ledger.json")
+        if isinstance(ledger, dict):
+            for entry in ledger.get("entries", []):
+                if not isinstance(entry, dict):
+                    continue
+                for target in entry.get("targets", []):
+                    if isinstance(target, str):
+                        paths.append(target)
+                    elif isinstance(target, dict) and isinstance(target.get("file"), str):
+                        paths.append(target["file"])
+        return list(dict.fromkeys(paths))
 
     def _phase2_status_blockers(self, artifact_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []

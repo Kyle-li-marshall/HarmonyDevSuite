@@ -66,6 +66,9 @@
               "binding": { "type": "string", "minLength": 1 }
             }
           },
+          "productionReadiness": {
+            "enum": ["ready", "blocked_by_dependency"]
+          },
           "targets": { "type": "array" },
           "testRefs": { "type": "array" },
           "gateEvidence": { "type": "array" }

@@ -12,3 +12,5 @@ For every gap provide:
 - focused rerun commands and required evidence.
 
 Do not propose broad refactors when a bounded acceptance-level correction is sufficient. A subsequent validator run must start from the updated ledger and fresh evidence.
+
+When the production dependency is correctly blocked but a contract-owned `migrationFallback` is missing, incorrectly bound, or replaced by an always-failing technical repository, return `NEEDS_MIGRATION_FIX` with `rerunRequired: ["incremental-migrate", "validate"]`. Keep genuine external production capability gaps blocked without repeatedly asking the migration node to implement the unavailable core library.

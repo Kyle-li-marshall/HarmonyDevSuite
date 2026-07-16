@@ -177,6 +177,8 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertNotIn("/output/.a2c/kmp-migration/nodes/phase1/ui_tree.json", prompt)
         self.assertNotIn("mock or fixture repository", prompt)
         self.assertIn("accepted_fixture", prompt)
+        self.assertIn("source_derived_fallback", prompt)
+        self.assertIn("productionReadiness: blocked_by_dependency", prompt)
         self.assertIn("dependencyDecisionId", prompt)
         self.assertIn("shared contract assets", prompt)
         self.assertNotIn("governing migration contract", prompt)
@@ -216,6 +218,8 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             "must not replace the migrated UI with a primary technical unavailable/error screen",
             prompt,
         )
+        self.assertIn("migrationFallback.kind=source_derived", prompt)
+        self.assertIn("Never bind a BlockedRepository", prompt)
 
     def test_pipeline_artifact_gate_requires_canonical_migration_facts(self):
         self.assertEqual(

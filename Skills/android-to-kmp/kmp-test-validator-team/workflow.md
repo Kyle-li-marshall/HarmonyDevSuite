@@ -28,6 +28,8 @@ Search relevant production source sets for stubs, fakes, fallback demo data, TOD
 
 For each detected fixture, require a matching `accepted_fixture` dependency decision and ledger `dependencyDecisionId`. Verify its behavior-preserving fixture binding stays behind `replacementBoundary`, is selected only for debug/assessment runtime, covers only authorized acceptance ids and preserves the declared capabilities through the real UI/state/repository path. Reject direct Composable sample data or a primary technical unavailable/error screen that bypasses that path. An unreferenced fixture is a failure.
 
+For `source_derived_fallback`, require a blocked dependency decision with a matching `migrationFallback`, ledger `dependencyDecisionId`, `productionReadiness: blocked_by_dependency`, and the exact repository/use-case replacement boundary. Verify the fallback drives source-derived domain models through the real state/UI path and that the blocked production adapter is not represented by an always-throwing default binding. Missing or incorrect fallback wiring is `NEEDS_MIGRATION_FIX`, not an external-only blocker.
+
 ## 3. Execute behavior and target gates
 
 The `build-test-runner` executes, rather than merely quotes:
@@ -52,7 +54,7 @@ The `gap-router` groups static, build, test and UI failures by `acceptanceId`. E
 
 ## 6. Produce and validate the result
 
-Write `.a2c/kmp-migration/validation_result.json` with one acceptance result per contract item, one layout result per critical layout contract, normalized checks containing raw evidence paths, and an `acceptedDifferences` array. Each fixture difference carries `dependencyDecisionId`, `missingCapabilities`, `userImpact`, `notEvaluatedChecks` and evidence ids. Derive `finalStatus` mechanically from the verdict policy; never accept a role's prose verdict as authority.
+Write `.a2c/kmp-migration/validation_result.json` with one acceptance result per contract item, one layout result per critical layout contract, normalized checks containing raw evidence paths, an `acceptedDifferences` array, and `migrationFallbacks` evidence when used. Each migration fallback carries `dependencyDecisionId`, `missingCapabilities`, `userImpact`, `notEvaluatedChecks`, evidence ids and `replacementRequired: true`; its final status cannot be PASS. Derive `finalStatus` mechanically from the verdict policy; never accept a role's prose verdict as authority.
 
 Run:
 

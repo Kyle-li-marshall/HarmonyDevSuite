@@ -180,14 +180,14 @@ scenarios:
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
           depends_on: [diff-analyze]
-          description: "按scope_binding.json限定范围先实现薄逻辑+UI可运行闭环，编译通过后进行可选截图对齐，再补齐完整业务逻辑并构建产物"
+          description: "按scope_binding.json实现Repository契约、ViewModel/状态、CMP UI、导航与平台接线的纵向切片；核心平台依赖暂不可迁时按migrationFallback生成源端派生数据闭环，保留可替换边界与生产阻塞状态"
         - id: validate
           name: "代码验证"
           skill: kmp-test-validator-team
           depends_on: [incremental-migrate]
           loop_back_to: incremental-migrate
           loop_label: "代码验证循环（Agent Loop）"
-          description: "代码层/单元测试验证增量迁移结果，验证失败时回到增量迁移实现修复"
+          description: "验证纵向切片、默认运行路径、迁移fallback替换边界与生产就绪状态；技术错误页、固定失败Repository或其他可修复问题回到增量迁移实现"
         - id: test-design
           name: "测试用例生成"
           skill: testcase-gen

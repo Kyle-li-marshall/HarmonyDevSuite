@@ -18,7 +18,7 @@ Use the three canonical facts defined in `migration_contract.json`, `implementat
 - For UI-bearing slices, build and compile the screen skeleton before filling leaf content: fixed regions, remaining-space content, overlays, scroll owners and adaptive variants.
 - Provide exactly one `layoutMappings` entry for every critical layout contract, with real target file/symbols, mechanism, state handling, scroll handling and gate evidence.
 - Do not mark a mapping implemented when a fixed/anchored element is an ordinary scrolling child, an overlay was flattened, sibling constraints were lost, or arbitrary fixed height hides an unbounded scroll problem.
-- Do not conceal missing production behavior with a mock unless the contract owns an authorized `accepted_fixture` decision.
+- Do not conceal missing production behavior with an uncontracted mock. An authorized `accepted_fixture` is an assessed-runtime difference; an incremental `migrationFallback` is a replacement-required, non-production-ready seam whose real dependency remains blocked.
 
 ## Validation exit
 

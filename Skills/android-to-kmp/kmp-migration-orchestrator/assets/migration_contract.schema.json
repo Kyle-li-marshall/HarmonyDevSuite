@@ -148,7 +148,24 @@
           "preservedCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "missingCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "userImpact": { "type": "string", "minLength": 1 },
-          "replacementBoundary": { "type": "string", "minLength": 1 }
+          "replacementBoundary": { "type": "string", "minLength": 1 },
+          "migrationFallback": {
+            "type": "object",
+            "required": [
+              "kind", "acceptanceIds", "sourceEvidenceIds", "preservedCapabilities",
+              "missingCapabilities", "userImpact", "replacementBoundary", "replacementRequired"
+            ],
+            "properties": {
+              "kind": { "const": "source_derived" },
+              "acceptanceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "sourceEvidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "preservedCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "missingCapabilities": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "userImpact": { "type": "string", "minLength": 1 },
+              "replacementBoundary": { "type": "string", "minLength": 1 },
+              "replacementRequired": { "const": true }
+            }
+          }
         },
         "allOf": [
           {
