@@ -72,6 +72,17 @@ export function createArtifactUrl(taskId: string, path: string) {
   return `/api/tasks/${taskId}/artifacts/file?path=${encodeURIComponent(path)}`
 }
 
+/**
+ * Path-based artifact URL. Use this for HTML files so that relative URLs
+ * inside the HTML (e.g. <img src="assets/figma/1.png">) resolve correctly
+ * against the URL path instead of being interpreted as sibling routes.
+ */
+export function createArtifactRawUrl(taskId: string, path: string) {
+  // Encode each path segment while preserving slashes
+  const encoded = path.split('/').map(encodeURIComponent).join('/')
+  return `/api/tasks/${taskId}/artifacts/raw/${encoded}`
+}
+
 // Skill editor APIs
 export const getSkills = () => api.get<any>('/skills')
 export const getSkillFiles = (category: string, skillName: string) =>

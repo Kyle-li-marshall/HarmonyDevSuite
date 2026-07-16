@@ -352,6 +352,10 @@ export interface EnvironmentConfig {
     ui_visual_alignment?: {
       multimodal_model: ModelRuntimeConfig
     }
+    figma?: {
+      token: string
+      token_configured?: boolean
+    }
   }
   autotest: {
     agent_mode: 'single' | 'layered' | string

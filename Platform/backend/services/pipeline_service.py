@@ -71,7 +71,19 @@ class PipelineService:
             available_subagents=scenario.pipeline.available_subagents,
         )
         # 使用任务输出目录作为产物路径
-        if request.target_project_path and request.target_project_path.strip():
+        # For eval-ui-fidelity with workspace_path, create task directory under workspace
+        workspace_path = None
+        if request.scenario_id == "eval-ui-fidelity" and request.custom_prompt:
+            for line in request.custom_prompt.splitlines():
+                line = line.strip()
+                if line.startswith("WORKSPACE_PATH:"):
+                    workspace_path = line.split(":", 1)[1].strip()
+                    break
+
+        if workspace_path:
+            # Space-station mode: {workspace_path}/{task_id}
+            task_output_path = os.path.join(workspace_path, task_id)
+        elif request.target_project_path and request.target_project_path.strip():
             task_output_path = os.path.join(
                 request.target_project_path, "test_pipeline_outputs", task_id
             )
@@ -131,6 +143,11 @@ class PipelineService:
         self._tasks[task_id] = task
         self._stdout_buffers[task_id] = {}
         self._sse_queues[task_id] = {}
+
+        # Initialize agent workspace (permissions + skills) for fidelity space-station mode
+        if workspace_path:
+            self._init_fidelity_workspace(task, workspace_path)
+
         self._persist_task(task)
         return task
 
@@ -519,20 +536,28 @@ class PipelineService:
         )
 
         async def run() -> None:
-            passed = await self._run_functional_test_remediation_loop(
-                task_id, task, test_execution_service, runner, migrate_node, validate_node,
-                max_rounds=3, prompt_override=task.custom_prompt,
-                initial_result=result.model_dump(),
-            )
-            if not passed:
-                return
-            report_node = next((node for node in flat_nodes if node.id == "report"), None)
-            if report_node and report_node.status != NodeStatus.COMPLETED:
-                await self._complete_node(task_id, task, report_node, NodeStatus.COMPLETED)
-            task.status = TaskStatus.COMPLETED
-            task.ended_at = datetime.now()
-            await self._persist_task_async(task)
-            await self._broadcast_ws(task_id, {"type": "task_completed", "task_id": task_id})
+            try:
+                passed = await self._run_functional_test_remediation_loop(
+                    task_id, task, test_execution_service, runner, migrate_node, validate_node,
+                    max_rounds=3, prompt_override=task.custom_prompt,
+                    initial_result=result.model_dump(),
+                )
+                if not passed:
+                    return
+                report_node = next((node for node in flat_nodes if node.id == "report"), None)
+                if report_node and report_node.status != NodeStatus.COMPLETED:
+                    await self._complete_node(task_id, task, report_node, NodeStatus.COMPLETED)
+                task.status = TaskStatus.COMPLETED
+                task.ended_at = datetime.now()
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {"type": "task_completed", "task_id": task_id})
+            except Exception:
+                task.status = TaskStatus.FAILED
+                task.ended_at = datetime.now()
+                await self._persist_task_async(task)
+                await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id})
+            finally:
+                self._running_async_tasks.pop(task_id, None)
 
         async_task = asyncio.create_task(run())
         self._running_async_tasks[task_id] = async_task
@@ -1370,21 +1395,28 @@ class PipelineService:
         prepare_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-prepare"]
         normalize_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-artifact-normalize"]
         auto_direct_nodes = [n for n in execution_nodes if n.execution_mode == "benchmark-score"]
+        # Fidelity script nodes (platform-side execution, not via coding agent)
+        fidelity_baseline_nodes = [n for n in execution_nodes if n.execution_mode == "fidelity-figma-baseline"]
+        fidelity_compare_nodes = [n for n in execution_nodes if n.execution_mode == "fidelity-compare"]
+        # Fidelity report node has a skill (fidelity-analysis) — it runs the
+        # objective report script first, then proceeds as a normal E2E skill node.
+        fidelity_report_nodes = [n for n in execution_nodes if n.execution_mode == "fidelity-report"]
         # nodes_to_execute includes direct nodes so that _compute_stages can
         # correctly resolve depends_on chains (e.g. report depends on
         # test-execution).  Direct nodes are skipped during stage execution
         # below and triggered via their own logic.
         benchmark_ids = {n.id for n in prepare_nodes + normalize_nodes + auto_direct_nodes}
+        fidelity_script_ids = {n.id for n in fidelity_baseline_nodes + fidelity_compare_nodes}
         nodes_to_execute = [
             n for n in execution_nodes
-            if n.id not in benchmark_ids
+            if n.id not in benchmark_ids and n.id not in fidelity_script_ids
         ]
-        if direct_nodes or prepare_nodes or normalize_nodes or auto_direct_nodes:
-            all_removed_ids = {n.id for n in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes}
+        all_special_ids = benchmark_ids | fidelity_script_ids | {n.id for n in direct_nodes}
+        if all_special_ids:
             for skill_name in list(skill_to_node.keys()):
-                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in all_removed_ids:
+                if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in all_special_ids:
                     del skill_to_node[skill_name]
-            flat_nodes = [n for n in flat_nodes if n.id not in all_removed_ids]
+            flat_nodes = [n for n in flat_nodes if n.id not in all_special_ids]
 
         # Track all active nodes across the pipeline for error handling
         all_active_nodes: List[PipelineNode] = []
@@ -1394,7 +1426,19 @@ class PipelineService:
             for node in prepare_nodes:
                 await self._run_benchmark_prepare_node(task_id, task, node)
 
+            # Fidelity script nodes: baseline extraction → comparison → objective report (before E2E)
+            for node in fidelity_baseline_nodes:
+                await self._run_fidelity_baseline_node(task_id, task, node)
+            for node in fidelity_compare_nodes:
+                await self._run_fidelity_compare_node(task_id, task, node)
+            # Generate objective fidelity report before the LLM analysis node runs
+            for node in fidelity_report_nodes:
+                await self._run_fidelity_report_node(task_id, task, node)
+
             prompt_override = self._build_benchmark_prompt_override(task)
+            # Inject fidelity artifacts paths for the report node (LLM analysis)
+            if fidelity_report_nodes or fidelity_compare_nodes:
+                prompt_override = self._build_fidelity_prompt_override(task, prompt_override)
 
             if not e2e_skill_nodes and (normalize_nodes or auto_direct_nodes):
                 for node in normalize_nodes:
@@ -1891,6 +1935,10 @@ class PipelineService:
             "task_id": task_id,
             "status": task.status.value,
         })
+        # Clean up uploaded fidelity files after task finishes
+        self._cleanup_uploaded_files(task)
+        # Remove from running async tasks so the task can be deleted
+        self._running_async_tasks.pop(task_id, None)
 
     async def _generate_test_report_node(
         self,
@@ -2577,6 +2625,79 @@ class PipelineService:
             await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             raise
 
+    async def _run_fidelity_baseline_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            from services.fidelity_service import FidelityService
+            await self.write_node_stdout(task_id, node.id, "[fidelity-baseline] Extracting Figma design baseline")
+            # Stream logs in real time via a thread-safe queue so the user
+            # can follow progress instead of staring at a single "Extracting"
+            # line for up to ~3 minutes (Figma API + image download).
+            import queue as _queue
+            log_q: "_queue.Queue[Optional[str]]" = _queue.Queue()
+
+            def on_log(line: str) -> None:
+                log_q.put(line)
+
+            async def _drain_logs():
+                while True:
+                    line = await asyncio.to_thread(log_q.get)
+                    if line is None:
+                        break
+                    await self.write_node_stdout(task_id, node.id, f"[fidelity-baseline] {line}")
+
+            drain_task = asyncio.create_task(_drain_logs())
+            try:
+                logs, result = await asyncio.to_thread(
+                    FidelityService().extract_figma_baseline, task, on_log,
+                )
+            finally:
+                log_q.put(None)  # sentinel to stop the drain loop
+                await drain_task
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-baseline] Output: {result.get('output_dir', '')}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-baseline] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_fidelity_compare_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            from services.fidelity_service import FidelityService
+            await self.write_node_stdout(task_id, node.id, "[fidelity-compare] Comparing Figma baseline with HarmonyOS rendering")
+            logs, result = await asyncio.to_thread(FidelityService().compare_fidelity, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[fidelity-compare] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-compare] Metrics: {result.get('metrics_path', '')}")
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-compare] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_fidelity_report_node(self, task_id: str, task: TaskExecution, node: PipelineNode):
+        await self._activate_node(task_id, task, node)
+        try:
+            from services.fidelity_service import FidelityService
+            await self.write_node_stdout(task_id, node.id, "[fidelity-report] Generating objective fidelity report")
+            logs, result = await asyncio.to_thread(FidelityService().generate_report, task)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[fidelity-report] {line}")
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-report] Report: {result.get('report_dir', '')}")
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-report] Summary: {result.get('summary_path', '')}")
+            # Reset the node back to PENDING so the subsequent E2E skill stage
+            # (fidelity-analysis) can pick it up and run the LLM analysis.
+            # The objective report script is only step 1 of 2 for this node.
+            node.status = NodeStatus.PENDING
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[fidelity-report] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
     def _refresh_benchmark_custom_prompt(self, task: TaskExecution, workspace: dict):
         """Replace pre-prepare placeholder paths with the persisted benchmark workspace paths."""
         if not task.custom_prompt:
@@ -2605,6 +2726,108 @@ class PipelineService:
             prompt,
         )
         task.custom_prompt = prompt
+
+    def _init_fidelity_workspace(self, task: TaskExecution, workspace_path: str) -> None:
+        """Initialize agent workspace for fidelity space-station mode.
+
+        Creates {workspace_path}/{task_id} with:
+        - .opencode/opencode.json (permission config)
+        - .opencode/skills/fidelity-analysis -> symlink to skill
+        """
+        task_dir = Path(workspace_path).expanduser() / task.id
+        task_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize .opencode permission config
+        opencode_dir = task_dir / ".opencode"
+        opencode_dir.mkdir(parents=True, exist_ok=True)
+        config_path = opencode_dir / "opencode.json"
+
+        workspace_resolved = str(Path(workspace_path).expanduser().resolve()).replace("\\", "/")
+        config = {}
+        if config_path.exists():
+            try:
+                config = json.loads(config_path.read_text(encoding="utf-8"))
+            except Exception:
+                config = {}
+
+        permission = config.get("permission") or {}
+        ext_dir = permission.get("external_directory") or {}
+        pattern = workspace_resolved + "/**"
+        ext_dir[pattern] = "allow"
+        permission["external_directory"] = ext_dir
+        config["permission"] = permission
+        if "$schema" not in config:
+            config["$schema"] = "https://opencode.ai/config.json"
+
+        config_path.write_text(
+            json.dumps(config, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        logger.info("Initialized opencode config for fidelity workspace: %s", config_path)
+
+        # Setup skill symlinks
+        skills_dir = opencode_dir / "skills"
+        skills_dir.mkdir(parents=True, exist_ok=True)
+
+        # Find fidelity-analysis skill
+        # pipeline_service.py is at Platform/backend/services/, Skills is at project root
+        skills_root = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
+        skill_path = skills_root / "fidelity-analysis"
+        if not skill_path.exists():
+            logger.warning("fidelity-analysis skill not found at %s", skill_path)
+            return
+
+        link_path = skills_dir / "fidelity-analysis"
+        if link_path.is_symlink() or link_path.exists():
+            try:
+                if link_path.is_symlink():
+                    link_path.unlink()
+                elif link_path.is_dir():
+                    shutil.rmtree(link_path, ignore_errors=True)
+            except Exception:
+                pass
+
+        # Always copy (not symlink) so the skill can be modified independently
+        try:
+            shutil.copytree(str(skill_path), str(link_path))
+            logger.info("Copied skill: %s -> %s", skill_path, link_path)
+        except Exception as e:
+            logger.warning("Failed to copy skill: %s", e)
+
+    def _build_fidelity_prompt_override(self, task: TaskExecution, base_prompt: str) -> str:
+        """Inject fidelity artifact paths into the prompt for the report-llm node."""
+        from services.fidelity_service import _task_output_dir
+        params = {}
+        try:
+            from services.fidelity_service import parse_fidelity_params
+            params = parse_fidelity_params(task)
+        except Exception:
+            pass
+        out_dir = _task_output_dir(task, params)
+        report_dir = out_dir / "report"
+        comparison_dir = out_dir / "comparison"
+        figma_input_mode = (params.get("figma_input_mode") or "").strip().lower()
+        if figma_input_mode == "url":
+            figma_dir = out_dir / "figma_baseline"
+        else:
+            figma_dir = comparison_dir / "figma_data"
+        guard = [
+            "",
+            "FIDELITY EVALUATION ARTIFACTS:",
+            "-" * 40,
+            f"Fidelity output root: {out_dir}",
+            f"Figma baseline directory: {figma_dir}",
+            f"Comparison metrics: {comparison_dir}/metrics.json",
+            f"Report directory: {report_dir}",
+            f"Fidelity summary: {report_dir}/fidelity_summary.json",
+            f"Figma screenshot: {figma_dir}/figma_screenshot.png",
+            f"Harmony screenshot: {comparison_dir}/harmony_screenshot.png",
+            "",
+            "Read fidelity_summary.json and metrics.json to understand the evaluation results.",
+            "Analyze the differences and write llm_analysis.json to the report directory.",
+            "",
+        ]
+        return base_prompt + "\n" + "\n".join(guard)
 
     def _build_benchmark_prompt_override(self, task: TaskExecution) -> str:
         prompt = task.custom_prompt or ""
@@ -3240,6 +3463,8 @@ class PipelineService:
                     node.status = NodeStatus.FAILED
                     node.ended_at = datetime.now()
         self._persist_task(task)
+        # Clean up uploaded fidelity files on cancel too
+        self._cleanup_uploaded_files(task)
         await self._broadcast_ws(task_id, {"type": "task_cancelled", "task_id": task_id})
 
     # ------------------------------------------------------------------ #
@@ -3378,18 +3603,33 @@ class PipelineService:
         task = self._tasks.get(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
-        if task.status == TaskStatus.RUNNING or task_id in self._running_async_tasks:
+        if task.status == TaskStatus.RUNNING:
             raise ValueError(f"Task {task_id} is running; cancel it before deletion")
+        # Clean up stale async task entries left by crashes/restarts
+        self._running_async_tasks.pop(task_id, None)
+
+        # Clean up uploaded fidelity files referenced in custom_prompt
+        # (do this early so it still runs even if output_path validation fails)
+        self._cleanup_uploaded_files(task)
 
         output_path = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
         if output_path and output_path.exists():
             is_managed_output = (
                 output_path.name == task_id
-                and output_path.parent.name in {"test_pipeline_outputs", "opencode_test_pipeline"}
+                and output_path.parent.name in {"test_pipeline_outputs", "opencode_test_pipeline", "test_execution_runs"}
             )
-            if not is_managed_output:
+            # Space-station mode: {workspace_path}/{task_id} or legacy {workspace_path}/{task_id}/output
+            is_fidelity_workspace = (
+                output_path.name == task_id
+                or (output_path.name == "output" and output_path.parent.name == task_id)
+            )
+            if not is_managed_output and not is_fidelity_workspace:
                 raise ValueError(f"Refusing to delete unmanaged task output path: {output_path}")
-            shutil.rmtree(output_path)
+            # For fidelity workspace, delete the task_id directory
+            if is_fidelity_workspace and output_path.name == "output":
+                shutil.rmtree(output_path.parent)
+            else:
+                shutil.rmtree(output_path)
 
         task_file = self._data_dir / f"{task_id}.json"
         task_file.unlink(missing_ok=True)
@@ -3397,6 +3637,40 @@ class PipelineService:
         self._stdout_buffers.pop(task_id, None)
         self._sse_queues.pop(task_id, None)
         self._ws_subscribers.pop(task_id, None)
+
+    def _cleanup_uploaded_files(self, task: TaskExecution) -> None:
+        """Delete uploaded files (from data/uploads/) referenced in the task prompt."""
+        upload_dir = (Path(__file__).resolve().parent.parent / "data" / "uploads").resolve()
+        prompt = task.custom_prompt or ""
+        file_keys = (
+            "FIGMA_SCREENSHOT", "FIGMA_LAYOUT_TREE",
+            "HARMONY_SCREENSHOT", "HARMONY_INSPECTOR_TREE",
+        )
+        for line in prompt.splitlines():
+            line = line.strip()
+            if ":" not in line:
+                continue
+            key, _, value = line.partition(":")
+            if key.strip() not in file_keys:
+                continue
+            file_path = value.strip()
+            if not file_path:
+                continue
+            try:
+                resolved = Path(file_path).expanduser().resolve()
+            except Exception:
+                continue
+            # Only delete files inside the uploads directory
+            try:
+                resolved.relative_to(upload_dir)
+            except ValueError:
+                continue
+            if resolved.is_file():
+                try:
+                    resolved.unlink()
+                    logger.info("Cleaned up uploaded file: %s", resolved)
+                except Exception:
+                    logger.warning("Failed to delete uploaded file: %s", resolved, exc_info=True)
 
     def get_stdout(self, task_id: str, node_id: str) -> List[str]:
         """Get stdout lines for a node.

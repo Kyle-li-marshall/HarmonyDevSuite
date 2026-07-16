@@ -10,7 +10,7 @@ import xmlLang from 'highlight.js/lib/languages/xml'
 import bashLang from 'highlight.js/lib/languages/bash'
 import markdownLang from 'highlight.js/lib/languages/markdown'
 import 'highlight.js/styles/github.css'
-import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
+import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl, createArtifactRawUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
 import axios from 'axios'
 import { usePipelineStream } from '../composables/usePipelineStream'
 import type { TaskExecution, NodeStatus, TaskArtifact, PipelineNode } from '../types'
@@ -144,6 +144,7 @@ const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node =>
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution' || node.id === 'case-exec') || false)
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
+const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
@@ -152,13 +153,20 @@ const executionFlowHeight = computed(() => {
   return 'clamp(190px, 22vh, 250px)'
 })
 const artifactFileTitle = computed(() => {
+  if (isFidelityScenario.value) {
+    if (activeNodeId.value === 'report') return t('pipelineRun.artifactTitleFidelityReport')
+    return t('pipelineRun.artifactTitleFidelity')
+  }
   if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')
   const nodeId = activeNodeId.value
   if (nodeId === 'feature-checklist-gen') return t('pipelineRun.artifactTitleChecklist')
   if (nodeId === 'testcase-gen') return t('pipelineRun.artifactTitleTestcase')
   return t('pipelineRun.artifactTitleDefault')
 })
-const artifactEmptyText = computed(() => isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp'))
+const artifactEmptyText = computed(() => {
+  if (isFidelityScenario.value) return t('pipelineRun.artifactEmptyFidelity')
+  return isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp')
+})
 
 watch(directExecutionReady, (ready) => {
   if (ready) {
@@ -531,6 +539,20 @@ function artifactUrl(path: string) {
   return createArtifactUrl(task.value.id, path)
 }
 
+function artifactRawUrl(path: string) {
+  if (!task.value) return '#'
+  return createArtifactRawUrl(task.value.id, path)
+}
+
+function openInNewTabUrl(artifact: TaskArtifact) {
+  const lowerName = artifact.name.toLowerCase()
+  // HTML files need path-based URL so relative resources resolve correctly
+  if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
+    return artifactRawUrl(artifact.path)
+  }
+  return artifactUrl(artifact.path)
+}
+
 const artifactBrowserStyle = computed(() => ({
   '--artifact-sidebar-width': `${artifactSidebarWidth.value}px`,
 }))
@@ -631,7 +653,11 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
   artifactPreviewError.value = ''
   artifactPreviewContent.value = ''
   artifactPreviewHtml.value = ''
-  artifactPreviewUrl.value = artifactUrl(artifact.path)
+  // Use path-based URL for HTML files so relative URLs (img/css) inside
+  // the HTML resolve correctly against the URL path.
+  const lowerName = artifact.name.toLowerCase()
+  const isHtml = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
+  artifactPreviewUrl.value = isHtml ? artifactRawUrl(artifact.path) : artifactUrl(artifact.path)
 
   if (!isArtifactPreviewable(artifact)) {
     artifactPreviewKind.value = 'text'
@@ -639,7 +665,6 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
     return
   }
 
-  const lowerName = artifact.name.toLowerCase()
   if (artifact.type === 'image' || /\.(png|jpe?g|webp)$/i.test(lowerName)) {
     artifactPreviewKind.value = 'image'
     artifactPreviewLoading.value = false
@@ -656,7 +681,33 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
   try {
     const res = await fetch(artifactPreviewUrl.value)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const text = await res.text()
+
+    // Limit preview size to avoid browser freeze on large files
+    const MAX_PREVIEW_BYTES = 512 * 1024 // 512KB
+    let text: string
+    const contentLength = parseInt(res.headers.get('content-length') || '0', 10)
+    if (contentLength > MAX_PREVIEW_BYTES) {
+      // Read only the first 512KB
+      const reader = res.body?.getReader()
+      if (reader) {
+        const chunks: Uint8Array[] = []
+        let total = 0
+        while (total < MAX_PREVIEW_BYTES) {
+          const { done, value } = await reader.read()
+          if (done) break
+          chunks.push(value)
+          total += value.length
+        }
+        const blob = new Blob(chunks, { type: 'text/plain; charset=utf-8' })
+        text = await blob.text()
+        text += `\n\n[... 文件过大，仅显示前 512KB，完整文件请下载查看 ...]`
+      } else {
+        text = await res.text()
+      }
+    } else {
+      text = await res.text()
+    }
+
     if (lowerName.endsWith('.md') || lowerName.endsWith('.markdown')) {
       artifactPreviewKind.value = 'markdown'
       artifactPreviewContent.value = text
@@ -664,16 +715,20 @@ async function loadArtifactPreview(artifact: TaskArtifact) {
     } else if (lowerName.endsWith('.json') || lowerName.endsWith('.json5')) {
       artifactPreviewKind.value = 'json'
       try {
-        const formatted = JSON.stringify(JSON.parse(text), null, 2)
-        artifactPreviewContent.value = formatted
-        artifactPreviewHtml.value = hljs.highlight(formatted, { language: 'json' }).value
+        const parsed = JSON.parse(text)
+        const formatted = JSON.stringify(parsed, null, 2)
+        const truncated = formatted.length > 200000 ? formatted.slice(0, 200000) + '\n  [... truncated ...]' : formatted
+        artifactPreviewContent.value = truncated
+        artifactPreviewHtml.value = hljs.highlight(truncated, { language: 'json' }).value
       } catch {
-        artifactPreviewContent.value = text
-        artifactPreviewHtml.value = hljs.highlight(text, { language: 'json' }).value
+        const truncated = text.length > 200000 ? text.slice(0, 200000) + '\n[... truncated ...]' : text
+        artifactPreviewContent.value = truncated
+        artifactPreviewHtml.value = hljs.highlight(truncated, { language: 'json' }).value
       }
     } else {
       artifactPreviewKind.value = 'text'
-      artifactPreviewContent.value = text
+      const truncated = text.length > 200000 ? text.slice(0, 200000) + '\n[... truncated ...]' : text
+      artifactPreviewContent.value = truncated
     }
   } catch (e: any) {
     artifactPreviewError.value = e?.message || t('pipelineRun.previewFailed')
@@ -1225,7 +1280,7 @@ watch(stdoutLines, () => {
                   >{{ t('pipelineRun.artifactDownload') }}</a>
                   <a
                     class="artifact-open-btn"
-                    :href="artifactUrl(selectedArtifact.path)"
+                    :href="openInNewTabUrl(selectedArtifact)"
                     target="_blank"
                   >{{ t('pipelineRun.artifactOpenNew') }}</a>
                 </div>

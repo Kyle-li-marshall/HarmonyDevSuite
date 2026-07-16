@@ -29,6 +29,9 @@ const form = reactive<EnvironmentConfig>({
         max_tokens: 4096,
       },
     },
+    figma: {
+      token: '',
+    },
   },
   autotest: {
     agent_mode: 'single',
@@ -81,6 +84,9 @@ function assignConfig(data: EnvironmentConfig) {
     }
     Object.assign(form.platform.ui_visual_alignment.multimodal_model, data.platform.ui_visual_alignment.multimodal_model)
   }
+  if (data.platform.figma) {
+    form.platform.figma = { token: data.platform.figma.token || '' }
+  }
   form.autotest.agent_mode = data.autotest.agent_mode
   Object.assign(form.autotest.unified_model, data.autotest.unified_model)
   Object.assign(form.autotest.decision_model, data.autotest.decision_model)
@@ -117,6 +123,10 @@ async function saveConfig() {
 
 function apiKeyPlaceholder(model: ModelRuntimeConfig) {
   return model.api_key_configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
+}
+
+function figmaTokenPlaceholder() {
+  return form.platform.figma?.token_configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
 }
 
 onMounted(loadConfig)
@@ -194,6 +204,26 @@ onMounted(loadConfig)
                 <el-input-number v-model="form.platform.ui_visual_alignment!.multimodal_model.max_tokens" :min="512" :max="32768" :step="512" />
               </el-form-item>
             </div>
+          </el-form>
+        </div>
+      </section>
+
+      <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
+        <div class="px-5 py-4 border-b border-[var(--border-subtle)]">
+          <h3 class="text-[15px] font-semibold">{{ t('envConfig.figmaTokenTitle') }}</h3>
+          <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.figmaTokenDesc') }}</p>
+        </div>
+        <div class="p-5">
+          <el-form label-position="top">
+            <el-form-item :label="t('envConfig.figmaToken')">
+              <el-input
+                v-model="form.platform.figma!.token"
+                type="password"
+                show-password
+                :placeholder="figmaTokenPlaceholder()"
+              />
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.figmaTokenHelp') }}</p>
+            </el-form-item>
           </el-form>
         </div>
       </section>

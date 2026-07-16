@@ -40,7 +40,6 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 const disabledScenarioIds = new Set([
   'kmp-ui-visual-align-debug',
   'eval-functional-completeness',
-  'eval-ui-fidelity',
   'eval-quality',
   'incremental-feature-kmp',
   'incremental-feature-arkts',

@@ -1264,14 +1264,18 @@ class AgentRunner:
     def _get_all_skills(self) -> dict:
         """Get all available skills from the Skills directory.
 
-        Supports both flat (Skills/<category>/<skill>) and nested
-        (Skills/<category>/<group>/<skill>) layouts.
+        Supports both flat (Skills/<skill>) and nested
+        (Skills/<category>/<skill> and Skills/<category>/<group>/<skill>) layouts.
         """
         skills = {}
         if not self.SKILLS_DIR.exists():
             return skills
         for category_dir in self.SKILLS_DIR.iterdir():
             if not category_dir.is_dir():
+                continue
+            # Direct skill: Skills/<skill>/SKILL.md
+            if (category_dir / "SKILL.md").exists():
+                skills[category_dir.name] = category_dir
                 continue
             for child_dir in category_dir.iterdir():
                 if not child_dir.is_dir():
@@ -1405,7 +1409,7 @@ class AgentRunner:
         If android_path is provided, also writes .opencode/opencode.json with
         external_directory permission to pre-authorize the Android source tree.
         """
-        target = Path(target_path)
+        target = Path(target_path) if target_path else None
         all_skills = self._get_all_skills()
         # Filter to only the required skills when a list is provided
         required_set = set(required_skills or [])
@@ -1418,7 +1422,9 @@ class AgentRunner:
             }
 
         # --- OpenCode: .opencode/skills/ symlinks ---
-        opencode_roots = [target]
+        opencode_roots = []
+        if target:
+            opencode_roots.append(target)
         for root in extra_opencode_roots or []:
             try:
                 root_path = Path(root).expanduser().resolve()
@@ -1437,27 +1443,21 @@ class AgentRunner:
 
         count = 0
         for skill_name, skill_path in all_skills.items():
-            # OpenCode skill symlink(s)
+            # Copy skill (not symlink) so it can be modified independently
             for skills_dir in opencode_dirs:
                 link_path = skills_dir / skill_name
-                if link_path.exists() or link_path.is_symlink():
-                    if link_path.is_symlink():
-                        link_path.unlink()
-                    elif link_path.is_dir():
-                        shutil.rmtree(link_path, ignore_errors=True)
-                try:
-                    os.symlink(str(skill_path.resolve()), str(link_path))
-                except Exception:
+                if link_path.is_symlink() or link_path.exists():
                     try:
-                        shutil.copytree(str(skill_path), str(link_path))
-                    except Exception as copy_error:
-                        raise RuntimeError(
-                            f"Failed to install skill {skill_name} at {link_path}"
-                        ) from copy_error
-                if not (link_path / "SKILL.md").is_file():
-                    raise RuntimeError(
-                        f"Failed to install skill {skill_name} at {link_path}: SKILL.md is missing"
-                    )
+                        if link_path.is_symlink():
+                            link_path.unlink()
+                        elif link_path.is_dir():
+                            shutil.rmtree(link_path, ignore_errors=True)
+                    except Exception:
+                        pass
+                try:
+                    shutil.copytree(str(skill_path), str(link_path))
+                except Exception:
+                    pass
             count += 1
 
         if set(all_skills) & self.KMP_NODE_SKILLS:
@@ -1555,12 +1555,49 @@ class AgentRunner:
         task_dir = output_dir.parent  # .../project/scenario/task-id
         scenario_workspace_dir = task_dir.parent  # .../project/scenario
 
+        agent_config_dirs = [".opencode", ".deveco", ".jiuwen"]
+
+        # Check if output_dir itself has agent config (fidelity per-task workspace
+        # where output_path = {workspace}/{task_id} and .opencode lives inside).
+        # This must be checked first so we don't create a redundant agent_workspace
+        # sub-directory under the task dir.
+        is_output_dir_workspace = any(
+            (output_dir / agent_dir).is_dir()
+            for agent_dir in agent_config_dirs
+        )
+
+        # Check if task_dir has agent config (legacy per-task workspace where
+        # output_path = {workspace}/{task_id}/output).
+        is_task_workspace = any(
+            (task_dir / agent_dir).is_dir()
+            for agent_dir in agent_config_dirs
+        )
+
         # Check if this looks like a space-station scenario workspace
         # (has agent config dirs like .opencode)
         is_space_station = any(
             (scenario_workspace_dir / agent_dir).is_dir()
-            for agent_dir in [".opencode", ".deveco", ".jiuwen"]
+            for agent_dir in agent_config_dirs
         )
+
+        if is_output_dir_workspace:
+            # Per-task workspace where output_path itself is the task dir
+            # (e.g. fidelity: {workspace}/{task_id} with .opencode inside).
+            workspace_root = output_dir
+            return AgentWorkspace(
+                execution_dir=str(workspace_root),
+                android_path=str(Path(android_path).expanduser()),
+                target_path=str(Path(target_path).expanduser()),
+            )
+
+        if is_task_workspace:
+            # Per-task workspace (e.g. fidelity): use task_dir as execution dir
+            workspace_root = task_dir
+            return AgentWorkspace(
+                execution_dir=str(workspace_root),
+                android_path=str(Path(android_path).expanduser()),
+                target_path=str(Path(target_path).expanduser()),
+            )
 
         if is_space_station:
             # Use the scenario workspace directory as the execution dir

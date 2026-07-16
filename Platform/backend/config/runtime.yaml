@@ -6,8 +6,10 @@ autotest:
 feature_tree:
   source_path: ''
 kmp_benchmark:
-  suite_path: benchmarks/kmp-migration-bench/suite.yaml
-  workspace_root: data/kmp-benchmark-runs
+  suite_path: D:\code\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
+  workspace_root: D:\code\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
+harmony_signing:
+  debug_source: ''
 ui_visual_alignment:
   multimodal_model:
     enabled: true
@@ -17,3 +19,5 @@ ui_visual_alignment:
     provider: openai
     temperature: 0.1
     max_tokens: 4096
+figma:
+  token: figd_bsL6Md1cVq-9A9uuOPSQwfmJCl5EvobWAnZaxcVy

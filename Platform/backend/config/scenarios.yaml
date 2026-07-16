@@ -415,20 +415,20 @@ scenarios:
         - id: figma-baseline
           name: "Figma基线提取"
           skill: null
+          execution_mode: "fidelity-figma-baseline"
           description: "提取Figma设计稿页面基线"
-        - id: app-capture
-          name: "APP页面截图"
-          skill: null
-          subagent_type: AutoTestAgent
-          description: "运行鸿蒙APP获取页面截图"
         - id: compare
           name: "还原度对比"
           skill: null
+          execution_mode: "fidelity-compare"
+          depends_on: [figma-baseline]
           description: "对比设计稿与实际页面"
         - id: report
           name: "报告生成"
-          skill: null
-          description: "生成还原度评测报告"
+          skill: "fidelity-analysis"
+          execution_mode: "fidelity-report"
+          depends_on: [compare]
+          description: "生成还原度客观指标报告和LLM分析报告"
 
   - id: eval-quality
     name: "专项质量评测"

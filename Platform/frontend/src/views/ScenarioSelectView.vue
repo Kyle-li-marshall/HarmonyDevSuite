@@ -2,8 +2,8 @@
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
+import { Refresh, QuestionFilled } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices } from '../api'
 import type { DeviceInfo } from '../api'
@@ -46,6 +46,10 @@ const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
 const featureTreeFileInput = ref<HTMLInputElement | null>(null)
 const batchTestCaseFileInput = ref<HTMLInputElement | null>(null)
+const figmaScreenshotFileInput = ref<HTMLInputElement | null>(null)
+const figmaLayoutTreeFileInput = ref<HTMLInputElement | null>(null)
+const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
+const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 const generatingFeatureTree = ref(false)
@@ -111,6 +115,14 @@ const form = ref({
   max_rounds_test: 2,
   skip_test: false,
   benchmark_id: 'headline-duel-full-small-app',
+  // eval-ui-fidelity scenario fields
+  figma_url: '',
+  figma_token: '',
+  figma_screenshot: '',
+  figma_layout_tree: '',
+  harmony_screenshot: '',
+  harmony_inspector_tree: '',
+  workspace_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -129,6 +141,68 @@ const benchmarkCases = [
 const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
 const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
 const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
+const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
+
+// Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
+const figmaInputMode = ref<'url' | 'manual'>('url')
+// Whether the Figma token is already configured in the environment config page.
+const figmaTokenConfiguredInEnv = ref(false)
+
+// Sample JSON for Harmony Inspector View Tree (shown in label tooltip)
+const inspectorTreeSampleJson = `{
+  "$type": "root",
+  "width": "1320.000000",
+  "height": "2856.000000",
+  "$resolution": "3.500000",
+  "$children": [
+    {
+      "$type": "Stack",
+      "$ID": 620,
+      "type": "build-in",
+      "$rect": "[0.00, 0.00],[1320.00,2856.00]",
+      "$debugLine": "",
+      "$attrs": { "...": "..." },
+      "$children": [
+        {
+          "$type": "Column",
+          "$ID": 621,
+          "$rect": "[0.00, 0.00],[1320.00,2856.00]",
+          "$attrs": { "...": "..." },
+          "$children": []
+        }
+      ]
+    }
+  ]
+}`
+
+// Sample JSON for Figma layout tree (shown in label tooltip)
+const figmaLayoutTreeSampleJson = `{
+  "id": "8:16229",
+  "name": "消息页",
+  "type": "FRAME",
+  "scrollBehavior": "SCROLLS",
+  "children": [
+    {
+      "id": "8:16232",
+      "name": "消息页列表",
+      "type": "INSTANCE",
+      "scrollBehavior": "SCROLLS",
+      "componentId": "8:15569",
+      "overrides": [
+        { "id": "8:16232", "overriddenFields": ["height", "width"] }
+      ],
+      "children": [
+        {
+          "id": "I8:16232;926:42436",
+          "name": "用户名",
+          "type": "TEXT",
+          "scrollBehavior": "SCROLLS",
+          "children": []
+        }
+      ]
+    }
+  ]
+}`
 
 // Project list from project management
 interface ProjectOption {
@@ -187,13 +261,36 @@ function initSelectedNodes(scenario: any) {
     const table = nodeTableRef.value
     if (!table) return
     table.clearSelection()
-    table.toggleAllSelection()
+
+    // For eval-ui-fidelity: default-select all nodes except figma-baseline (auto-managed by figmaInputMode)
+    if (scenario.id === 'eval-ui-fidelity') {
+      const autoNodeIds = new Set<string>()
+      for (const node of scenario.pipeline.nodes) {
+        if (node.id === 'figma-baseline') {
+          // figma-baseline is only needed in URL mode (fetches via API)
+          if (figmaInputMode.value === 'url') autoNodeIds.add(node.id)
+        } else {
+          autoNodeIds.add(node.id)
+        }
+      }
+      // Apply selection via table API
+      for (const node of scenario.pipeline.nodes) {
+        if (autoNodeIds.has(node.id)) {
+          table.toggleRowSelection(node, true)
+        }
+      }
+      selectedNodeIds.value = autoNodeIds
+    } else {
+      table.toggleAllSelection()
+    }
   })
 }
 
 function toggleNode(nodeId: string) {
   const table = nodeTableRef.value
   if (!table || !selectedScenario.value) return
+  // figma-baseline in eval-ui-fidelity is auto-managed, cannot be toggled manually
+  if (selectedScenario.value.id === 'eval-ui-fidelity' && nodeId === 'figma-baseline') return
   const node = selectedScenario.value.pipeline.nodes.find((n: any) => n.id === nodeId)
   if (!node) return
   const isSelected = selectedNodeIds.value.has(nodeId)
@@ -506,6 +603,35 @@ async function onFeatureTreeFileChange(event: Event) {
   }
 }
 
+// Unified file picker for eval-ui-fidelity scenario fields
+// Uploads the file to the backend and stores the returned absolute path
+async function onFidelityFileChange(event: Event, target: 'figma_screenshot' | 'harmony_screenshot' | 'figma_layout_tree' | 'harmony_inspector_tree') {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  // If Electron file.path is available, use it directly (no upload needed)
+  if ((file as any).path) {
+    form.value[target] = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+
+  // Browser mode: upload to backend and get the stored file path
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value[target] = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
 
 function formatModifiedTime(ts: string | null): string {
   if (!ts) return ''
@@ -583,6 +709,25 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
+  const uiFidelityPrompt = isUiFidelityScenario.value
+    ? [
+        'UI_FIDELITY_INPUT:',
+        `FIGMA_INPUT_MODE: ${figmaInputMode.value}`,
+        figmaInputMode.value === 'url'
+          ? [
+              `FIGMA_URL: ${form.value.figma_url}`,
+              form.value.figma_token ? `FIGMA_TOKEN: ${form.value.figma_token}` : '',
+            ].filter(Boolean).join('\n')
+          : [
+              `FIGMA_SCREENSHOT: ${form.value.figma_screenshot}`,
+              form.value.figma_layout_tree ? `FIGMA_LAYOUT_TREE: ${form.value.figma_layout_tree}` : '',
+            ].filter(Boolean).join('\n'),
+        `HARMONY_SCREENSHOT: ${form.value.harmony_screenshot}`,
+        form.value.harmony_inspector_tree ? `HARMONY_INSPECTOR_TREE: ${form.value.harmony_inspector_tree}` : '',
+        form.value.workspace_path ? `WORKSPACE_PATH: ${form.value.workspace_path}` : '',
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
   const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
     ? `report_output_path: ${form.value.report_output_path}\n`
     : ''
@@ -596,7 +741,7 @@ function buildSubmitPrompt() {
       ].filter(Boolean).join('\n')
     : ''
   const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -638,6 +783,26 @@ watch(showFeatureTreePicker, (visible) => {
   if (visible) loadFeatureTree()
 })
 
+// Auto-sync figma-baseline node selection when figmaInputMode changes (eval-ui-fidelity scenario)
+watch(figmaInputMode, (mode) => {
+  if (!isUiFidelityScenario.value || !selectedScenario.value) return
+  const table = nodeTableRef.value
+  if (!table) return
+  const node = selectedScenario.value.pipeline.nodes.find((n: any) => n.id === 'figma-baseline')
+  if (!node) return
+  if (mode === 'url') {
+    // Auto-select figma-baseline (needed to fetch via API)
+    if (!selectedNodeIds.value.has('figma-baseline')) {
+      table.toggleRowSelection(node, true)
+    }
+  } else {
+    // Auto-deselect figma-baseline (manual mode — no API fetch needed)
+    if (selectedNodeIds.value.has('figma-baseline')) {
+      table.toggleRowSelection(node, false)
+    }
+  }
+})
+
 watch(showDialog, (v) => {
   if (v) { e2ePromptEdited.value = false; schedulePromptPreview() }
   else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
@@ -659,6 +824,8 @@ onMounted(async () => {
     groups.value = scenarioRes.data
     const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
+    const figmaTokenConfigured = configRes?.data?.platform?.figma?.token_configured
+    figmaTokenConfiguredInEnv.value = !!figmaTokenConfigured
     const selectId = route.query.select as string
     if (selectId) {
       for (const g of groups.value) {
@@ -675,7 +842,6 @@ onMounted(async () => {
 const disabledScenarioIds = new Set([
   'kmp-ui-visual-align-debug',
   'eval-functional-completeness',
-  'eval-ui-fidelity',
   'eval-quality',
   'incremental-feature-kmp',
   'incremental-feature-arkts',
@@ -737,8 +903,19 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
+  }
+  if (isUiFidelityScenario.value) {
+    if (figmaInputMode.value === 'url' && !form.value.figma_url) {
+      ElMessage.warning(t('scenarios.figmaUrlRequired')); return
+    }
+    if (figmaInputMode.value === 'manual' && !form.value.figma_screenshot) {
+      ElMessage.warning(t('scenarios.figmaScreenshotRequired')); return
+    }
+    if (!form.value.harmony_screenshot) {
+      ElMessage.warning(t('scenarios.harmonyScreenshotRequired')); return
+    }
   }
   if (selectedNodeIds.value.size === 0) {
     ElMessage.warning(t('scenarios.selectAtLeastOneNode')); return
@@ -912,7 +1089,7 @@ async function submitTask() {
           </el-button>
         </div>
       </template>
-      <el-form label-width="180px">
+      <el-form label-width="220px">
         <template v-if="isBenchmarkScenario">
           <el-form-item :label="t('scenarios.benchmarkCase')" required>
             <el-select v-model="form.benchmark_id" class="w-full" :placeholder="t('scenarios.benchmarkPlaceholder')">
@@ -928,6 +1105,95 @@ async function submitTask() {
               {{ t('scenarios.autoWorkspaceDesc') }}
             </div>
           </div>
+        </template>
+        <template v-else-if="isUiFidelityScenario">
+          <!-- Figma 输入模式切换 -->
+          <el-form-item :label="t('scenarios.figmaInputMode')" required>
+            <el-radio-group v-model="figmaInputMode">
+              <el-radio value="url">{{ t('scenarios.figmaModeUrl') }}</el-radio>
+              <el-radio value="manual">{{ t('scenarios.figmaModeManual') }}</el-radio>
+            </el-radio-group>
+          </el-form-item>
+
+          <!-- 模式1: Figma URL + Token -->
+          <template v-if="figmaInputMode === 'url'">
+            <el-form-item :label="t('scenarios.figmaUrl')" required>
+              <el-input v-model="form.figma_url" :placeholder="t('scenarios.figmaUrlPlaceholder')" />
+            </el-form-item>
+            <el-form-item :label="t('scenarios.figmaToken')">
+              <el-input
+                v-model="form.figma_token"
+                :placeholder="figmaTokenConfiguredInEnv ? t('scenarios.figmaTokenPlaceholderConfigured') : t('scenarios.figmaTokenPlaceholder')"
+                show-password
+              />
+              <p v-if="figmaTokenConfiguredInEnv" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.figmaTokenHintConfigured') }}</p>
+            </el-form-item>
+          </template>
+
+          <!-- 模式2: Figma 截图 + 布局树 -->
+          <template v-else>
+            <el-form-item :label="t('scenarios.figmaScreenshot')" required>
+              <div class="w-full flex gap-2 items-center">
+                <el-input v-model="form.figma_screenshot" class="flex-1" :placeholder="t('scenarios.figmaScreenshotPlaceholder')" />
+                <el-button size="small" @click="figmaScreenshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <span class="inline-flex items-center gap-1">
+                  {{ t('scenarios.figmaLayoutTree') }}
+                  <el-tooltip placement="top" effect="light" :show-after="200">
+                    <template #content>
+                      <pre class="text-[11px] leading-[1.5] font-mono whitespace-pre m-0">{{ figmaLayoutTreeSampleJson }}</pre>
+                    </template>
+                    <el-icon class="text-[var(--text-muted)] cursor-help"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
+              <div class="w-full flex gap-2 items-center">
+                <el-input v-model="form.figma_layout_tree" class="flex-1" :placeholder="t('scenarios.figmaLayoutTreePlaceholder')" />
+                <el-button size="small" @click="figmaLayoutTreeFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              </div>
+            </el-form-item>
+          </template>
+
+          <!-- 鸿蒙渲染图 -->
+          <el-form-item :label="t('scenarios.harmonyScreenshot')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.harmony_screenshot" class="flex-1" :placeholder="t('scenarios.harmonyScreenshotPlaceholder')" />
+              <el-button size="small" @click="harmonyScreenshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+            </div>
+          </el-form-item>
+
+          <!-- 鸿蒙 Inspector View Tree -->
+          <el-form-item label-width="220px">
+            <template #label>
+              <span class="inline-flex items-center gap-1">
+                {{ t('scenarios.harmonyInspectorTree') }}
+                <el-tooltip placement="top" effect="light" :show-after="200">
+                  <template #content>
+                    <pre class="text-[11px] leading-[1.5] font-mono whitespace-pre m-0">{{ inspectorTreeSampleJson }}</pre>
+                  </template>
+                  <el-icon class="text-[var(--text-muted)] cursor-help"><QuestionFilled /></el-icon>
+                </el-tooltip>
+              </span>
+            </template>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.harmony_inspector_tree" class="flex-1" :placeholder="t('scenarios.harmonyInspectorTreePlaceholder')" />
+              <el-button size="small" @click="harmonyInspectorTreeFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+            </div>
+          </el-form-item>
+
+          <!-- 空间站路径（可选） -->
+          <el-form-item :label="t('scenarios.workspacePath')">
+            <el-input v-model="form.workspace_path" :placeholder="t('scenarios.workspacePathPlaceholder')" />
+          </el-form-item>
+
+          <!-- Hidden file inputs for eval-ui-fidelity -->
+          <input ref="figmaScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'figma_screenshot')" />
+          <input ref="figmaLayoutTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'figma_layout_tree')" />
+          <input ref="harmonyScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_screenshot')" />
+          <input ref="harmonyInspectorTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_inspector_tree')" />
         </template>
         <template v-else>
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
@@ -1145,7 +1411,7 @@ async function submitTask() {
           <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}</span>
         </div>
         <el-table ref="nodeTableRef" :data="selectedScenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
-          <el-table-column type="selection" width="40" :selectable="() => true" />
+          <el-table-column type="selection" width="40" :selectable="(row: any) => !(isUiFidelityScenario && row.id === 'figma-baseline')" />
           <el-table-column type="index" :label="t('scenarios.nodeIndex')" width="55" align="center" />
           <el-table-column prop="name" :label="t('scenarios.nodeName')" min-width="120" show-overflow-tooltip>
             <template #default="{ row }">

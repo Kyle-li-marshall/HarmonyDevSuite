@@ -69,6 +69,8 @@ const iconMap: Record<string, any> = {
   'test-design': Tickets,
   'test-execution': VideoPlay,
   report: Document,
+  'figma-baseline': DataAnalysis,
+  'compare': Histogram,
 }
 
 const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
@@ -79,6 +81,8 @@ const accentMap: Record<string, { key: string; color: string; soft: string; ring
   'test-design': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
   'test-execution': { key: 'cyan', color: '#1aa6b7', soft: 'rgba(26,166,183,0.10)', ring: 'rgba(26,166,183,0.18)' },
   report: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+  'figma-baseline': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
+  'compare': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
 }
 
 const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' }
@@ -232,6 +236,12 @@ const mainRowOrder = [
 // Test execution scenario node order
 const testExecOrder = ['case-exec', 'intelligent-attribution', 'report']
 
+// Fidelity evaluation scenario node order
+const fidelityOrder = ['figma-baseline', 'compare', 'report']
+// Unique node IDs that only appear in the fidelity scenario (used for detection;
+// 'report' is shared with KMP and must NOT be used to detect fidelity).
+const fidelityOnlyNodes = ['figma-baseline', 'compare']
+
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220   // horizontal gap between nodes
   const mainY = 0    // main row Y
@@ -239,7 +249,9 @@ function applyManualLayout(nodes: Node[]): Node[] {
 
   // Check if this is a test-execution scenario
   const isTestExec = nodes.some(n => n.id === 'case-exec')
-  const orderList = isTestExec ? testExecOrder : mainRowOrder
+  // Check if this is a fidelity evaluation scenario (use unique nodes only)
+  const isFidelity = nodes.some(n => fidelityOnlyNodes.includes(n.id))
+  const orderList = isTestExec ? testExecOrder : isFidelity ? fidelityOrder : mainRowOrder
 
   // Check if all nodes are on a single row (no branch nodes)
   const allOnMainRow = nodes.every(n => orderList.includes(n.id))

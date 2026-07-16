@@ -41,6 +41,9 @@ DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
             "max_tokens": 4096,
         },
     },
+    "figma": {
+        "token": "",
+    },
 }
 
 DEFAULT_AUTOTEST_CONFIG: Dict[str, Any] = {
@@ -160,6 +163,11 @@ def mask_runtime_api_keys(config: Dict[str, Any]) -> Dict[str, Any]:
         key = model.get("api_key") or ""
         model["api_key_configured"] = bool(key)
         model["api_key"] = ""
+    figma = result.get("figma")
+    if isinstance(figma, dict):
+        token = figma.get("token") or ""
+        figma["token_configured"] = bool(token)
+        figma["token"] = ""
     return result
 
 
@@ -191,4 +199,10 @@ def merge_preserving_blank_runtime_api_keys(incoming: Dict[str, Any]) -> Dict[st
         if model.get("api_key", "") == "":
             current_model = ((current.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
             model["api_key"] = current_model.get("api_key", "")
+    figma = result.get("figma")
+    if isinstance(figma, dict):
+        figma.pop("token_configured", None)
+        if figma.get("token", "") == "":
+            current_figma = current.get("figma") or {}
+            figma["token"] = current_figma.get("token", "")
     return result
