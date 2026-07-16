@@ -10,6 +10,7 @@ import sqlite3
 import json
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
+from services.homegraph_service import get_index_status, update_index
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -458,6 +459,36 @@ async def analyze_project(project_id: str):
     project["composition"] = composition
     project["updated_at"] = time.time()
     return project
+
+
+def _get_project_or_404(project_id: str) -> dict:
+    conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="工程不存在")
+    return _row_to_dict(row)
+
+
+@router.get("/{project_id}/homegraph")
+async def get_project_homegraph(project_id: str):
+    project = _get_project_or_404(project_id)
+    if project.get("app_type") != "AOS":
+        raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
+    return await asyncio.to_thread(get_index_status, project["path"])
+
+
+@router.post("/{project_id}/homegraph/index")
+async def update_project_homegraph(project_id: str):
+    project = _get_project_or_404(project_id)
+    if project.get("app_type") != "AOS":
+        raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
+    try:
+        return await asyncio.to_thread(update_index, project["path"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 def _strip_json5_comments(text: str) -> str:

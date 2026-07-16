@@ -1897,6 +1897,12 @@ class AgentRunner:
         else:
             prompt_parts.append(f"Android source project: {android_path}")
             prompt_parts.append(f"Target project: {target_path}")
+            if is_kmp_migration:
+                prompt_parts.append("")
+                prompt_parts.append("HOMEGRAPH CODE INTELLIGENCE:")
+                prompt_parts.append("- If HomeGraph MCP tools are available, use them for symbol, caller/callee, and impact analysis before broad text search.")
+                prompt_parts.append(f"- Always pass this exact Android projectPath to HomeGraph tools: {android_path}")
+                prompt_parts.append("- If HomeGraph is unavailable, continue with repository-local search and file reads; do not invent graph results.")
         if output_path:
             prompt_parts.append(f"Output directory: {output_path}")
         prompt_parts.append("")

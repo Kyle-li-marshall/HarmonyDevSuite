@@ -49,6 +49,16 @@ DEFAULT_TEMPLATES = [
         {"name": "search_in_files_by_regex", "description": "正则搜索工程"},
         {"name": "search_in_files_by_text", "description": "文本搜索工程"},
     ], "toolCount": 21, "icon": "🛠️"},
+    {"id": "homegraph", "name": "HomeGraph MCP", "category": "code-intelligence", "description": "为 Android/KMP 工程建立本地代码图谱，提供符号、调用链和影响范围查询", "transport": "stdio", "command": "homegraph", "args": ["serve", "--mcp"], "envKeys": [], "tools": [
+        {"name": "homegraph_explore", "description": "探索相关源码与调用路径"},
+        {"name": "homegraph_search", "description": "搜索符号与位置"},
+        {"name": "homegraph_node", "description": "读取符号源码与关系"},
+        {"name": "homegraph_callers", "description": "查询调用方"},
+        {"name": "homegraph_callees", "description": "查询被调用方"},
+        {"name": "homegraph_impact", "description": "分析变更影响范围"},
+        {"name": "homegraph_files", "description": "查看索引文件树"},
+        {"name": "homegraph_status", "description": "检查索引状态"},
+    ], "toolCount": 8, "icon": "🕸️"},
     {"id": "browser", "name": "Browser MCP", "category": "automation", "description": "Browser navigation, inspection and screenshots", "transport": "stdio", "command": "browser-mcp", "args": [], "envKeys": [], "icon": "🌐"},
     {"id": "filesystem", "name": "Filesystem MCP", "category": "utility", "description": "Scoped filesystem resources and file operations", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"], "envKeys": [], "icon": "📁"},
     {"id": "github", "name": "GitHub MCP", "category": "connector", "description": "Repositories, issues, pull requests and code search", "transport": "stdio", "command": "github-mcp-server", "args": ["stdio"], "envKeys": ["GITHUB_TOKEN"], "icon": "🔗"},
@@ -82,6 +92,11 @@ class DevecoInstallPayload(BaseModel):
 
 class AndroidStudioInstallPayload(DevecoInstallPayload):
     endpoint: str = ""
+
+
+class HomeGraphInstallPayload(BaseModel):
+    agent: Literal["opencode", "deveco-code"]
+    force: bool = False
 
 
 def _agent_specs() -> dict[str, dict[str, Any]]:
@@ -144,6 +159,10 @@ def _deveco_mcp_entry(project_path: str) -> dict[str, Any]:
 
 def _android_studio_mcp_entry(endpoint: str) -> dict[str, Any]:
     return {"type": "remote", "url": endpoint, "enabled": True}
+
+
+def _homegraph_mcp_entry() -> dict[str, Any]:
+    return {"type": "local", "command": ["homegraph", "serve", "--mcp"], "enabled": True}
 
 
 def _clean_process_output(value: str) -> str:
@@ -293,6 +312,26 @@ def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
     if not re.search(r"android-studio\s+connected\b", output, flags=re.I):
         return "unavailable", output or "Agent has not connected to Android Studio MCP"
     return "ready", f"{spec['name']} connected to Android Studio MCP"
+
+
+def _probe_homegraph_instance(instance: dict[str, Any]) -> tuple[str, str]:
+    if not shutil.which("homegraph"):
+        return "unavailable", "HomeGraph CLI is not installed"
+    agent_type = instance.get("agentType")
+    spec = _agent_specs().get(agent_type)
+    executable = shutil.which(spec["command"]) if spec else None
+    if not executable:
+        return "unavailable", f"{spec['name'] if spec else agent_type} is not installed"
+    try:
+        probe = subprocess.run(
+            [executable, "mcp", "list"], capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return "unavailable", f"Agent MCP startup check failed: {exc}"
+    output = _clean_process_output((probe.stdout or "") + " " + (probe.stderr or ""))
+    if probe.returncode != 0 or not re.search(r"homegraph\s+connected\b", output, flags=re.I):
+        return "unavailable", output or "Agent did not connect to HomeGraph MCP"
+    return "ready", f"{spec['name']} connected to HomeGraph MCP"
 
 
 def _default_data() -> dict[str, Any]:
@@ -515,6 +554,52 @@ async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
     return _mask_instance(instance)
 
 
+@router.post("/templates/homegraph/install")
+async def install_homegraph_mcp(payload: HomeGraphInstallPayload):
+    if not shutil.which("homegraph"):
+        raise HTTPException(status_code=400, detail="HomeGraph CLI is not installed")
+    spec = _agent_specs()[payload.agent]
+    if not shutil.which(spec["command"]):
+        raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
+    config_path = spec["globalPath"]
+
+    config = _read_jsonc(config_path)
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise HTTPException(status_code=409, detail=f"The mcp field is not an object in {config_path}")
+    desired = _homegraph_mcp_entry()
+    current = mcp.get("homegraph")
+    if current is not None and current != desired and not payload.force:
+        raise HTTPException(status_code=409, detail=f"A different homegraph configuration already exists in {config_path}")
+    mcp["homegraph"] = desired
+    config.setdefault("$schema", "https://opencode.ai/config.json")
+    _write_agent_config(config_path, config)
+
+    data = _load()
+    deployment_key = f"homegraph:{payload.agent}:global"
+    existing = next((item for item in data["instances"] if item.get("deploymentKey") == deployment_key), None)
+    now = time.time()
+    values = {
+        "templateId": "homegraph", "name": f"HomeGraph MCP · {spec['name']}",
+        "description": "HomeGraph code graph tools (global)", "transport": "stdio",
+        "command": "homegraph", "args": ["serve", "--mcp"], "url": "", "env": {},
+        "enabled": True, "scope": "global", "agentType": payload.agent,
+        "projectPath": "", "configPath": str(config_path), "deploymentKey": deployment_key,
+        "healthStatus": "unknown",
+        "healthDetail": f"Configuration written to {config_path}", "updatedAt": now,
+    }
+    if existing:
+        existing.update(values)
+        instance = existing
+    else:
+        instance = {"id": f"mcp-{uuid.uuid4().hex[:8]}", **values, "createdAt": now}
+        data["instances"].append(instance)
+    status, detail = _probe_homegraph_instance(instance)
+    instance.update({"healthStatus": status, "healthDetail": detail, "lastCheckedAt": time.time()})
+    _save(data)
+    return _mask_instance(instance)
+
+
 @router.post("/instances")
 async def create_instance(payload: InstancePayload):
     data = _load()
@@ -564,6 +649,15 @@ async def delete_instance(instance_id: str):
             if not mcp:
                 config.pop("mcp", None)
             _write_agent_config(config_path, config)
+    if removed and removed.get("templateId") == "homegraph" and removed.get("configPath"):
+        config_path = Path(removed["configPath"])
+        config = _read_jsonc(config_path)
+        mcp = config.get("mcp")
+        if isinstance(mcp, dict) and mcp.get("homegraph") == _homegraph_mcp_entry():
+            del mcp["homegraph"]
+            if not mcp:
+                config.pop("mcp", None)
+            _write_agent_config(config_path, config)
     before = len(data["instances"])
     data["instances"] = [item for item in data["instances"] if item["id"] != instance_id]
     if len(data["instances"]) == before:
@@ -582,6 +676,8 @@ async def check_instance_health(instance_id: str):
             continue
         if instance.get("templateId") == "android-studio":
             status, detail = _probe_android_studio_instance(instance)
+        elif instance.get("templateId") == "homegraph":
+            status, detail = _probe_homegraph_instance(instance)
         elif instance["transport"] == "stdio":
             executable = shutil.which(instance.get("command", ""))
             status = "ready" if executable else "unavailable"

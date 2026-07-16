@@ -10,11 +10,13 @@ from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
 from services.test_execution_service import TestExecutionService
 from services.environment_config_service import get_platform_config
+from services.homegraph_service import update_index
 import asyncio
 import json
 from pathlib import Path
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+MCP_LIBRARY_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_library.json"
 TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
 IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv"} | IMAGE_ARTIFACT_SUFFIXES
@@ -688,6 +690,24 @@ async def list_tasks(ps: PipelineService = Depends(get_pipeline_service)):
     return ps.list_tasks()
 
 
+def _task_uses_homegraph(task: TaskExecution) -> bool:
+    """Only manage an index when this migration's selected Agent has HomeGraph enabled."""
+    scenario_id = task.scenario_id or ""
+    if "android-to-kmp" not in scenario_id and "android-to-arkts" not in scenario_id:
+        return False
+    agent_type = "deveco-code" if task.coding_agent_type == CodingAgentType.DEVECO_CODER else task.coding_agent_type.value
+    try:
+        data = json.loads(MCP_LIBRARY_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return any(
+        item.get("templateId") == "homegraph"
+        and item.get("enabled", True)
+        and item.get("agentType") == agent_type
+        for item in data.get("instances", [])
+    )
+
+
 @router.get("/{task_id}", response_model=TaskExecution)
 async def get_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     task = ps.get_task(task_id)
@@ -710,9 +730,12 @@ async def delete_task(task_id: str, ps: PipelineService = Depends(get_pipeline_s
 @router.post("/{task_id}/start")
 async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:
+        task = ps.get_task(task_id)
+        if task and _task_uses_homegraph(task):
+            await asyncio.to_thread(update_index, task.android_project_path)
         await ps.start_task(task_id)
         return {"status": "started", "task_id": task_id}
-    except ValueError as e:
+    except (ValueError, RuntimeError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 

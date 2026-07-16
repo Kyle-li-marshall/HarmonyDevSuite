@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
 import { Refresh, QuestionFilled } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices } from '../api'
+import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
 import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
@@ -53,6 +53,11 @@ const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 const generatingFeatureTree = ref(false)
+const homeGraphLoading = ref(false)
+const homeGraphInstalling = ref(false)
+const homeGraphInstalled = ref(false)
+const homeGraphVersion = ref<string | null>(null)
+const homeGraphError = ref('')
 const generatedTaskId = ref<string | null>(null)
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
@@ -203,6 +208,53 @@ const figmaLayoutTreeSampleJson = `{
     }
   ]
 }`
+const isAndroidToArktsScenario = computed(() => [
+  'full-migration-android-to-arkts',
+  'full-migration-android-to-arkts-benchmark',
+  'incremental-android-to-arkts',
+].includes(selectedScenario.value?.id))
+const usesHomeGraphScenario = computed(() => [
+  'full-migration-android-to-kmp',
+  'full-migration-android-to-kmp-benchmark',
+  'incremental-android-to-kmp',
+  'android-to-kmp-e2e',
+  'full-migration-android-to-arkts',
+  'full-migration-android-to-arkts-benchmark',
+  'incremental-android-to-arkts',
+].includes(selectedScenario.value?.id))
+
+async function checkHomeGraph() {
+  if (!usesHomeGraphScenario.value) return
+  homeGraphLoading.value = true
+  homeGraphError.value = ''
+  try {
+    const res = await getHomeGraphStatus()
+    homeGraphInstalled.value = res.data.installed && (res.data.compatible ?? true)
+    homeGraphVersion.value = res.data.version
+    homeGraphError.value = res.data.detail || ''
+  } catch (e: any) {
+    homeGraphInstalled.value = false
+    const detail = e.response?.data?.detail
+    homeGraphError.value = detail && detail !== 'Not Found' ? detail : ''
+  } finally {
+    homeGraphLoading.value = false
+  }
+}
+
+async function installHomeGraphTool() {
+  homeGraphInstalling.value = true
+  homeGraphError.value = ''
+  try {
+    await installHomeGraph()
+    await checkHomeGraph()
+    ElMessage.success('HomeGraph 安装成功')
+  } catch (e: any) {
+    homeGraphError.value = e.response?.data?.detail || 'HomeGraph 安装失败'
+    ElMessage.error(homeGraphError.value)
+  } finally {
+    homeGraphInstalling.value = false
+  }
+}
 
 // Project list from project management
 interface ProjectOption {
@@ -875,6 +927,7 @@ function selectScenario(s: any) {
   featureTreeLoading.value = false
   if (['incremental-android-to-kmp', 'incremental-android-to-arkts'].includes(s.id)) scheduleFeatureTreeLoad(false, 0)
   showDialog.value = true
+  if (usesHomeGraphScenario.value) checkHomeGraph()
 }
 
 function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
@@ -1312,6 +1365,27 @@ async function submitTask() {
             </div>
           </div>
         </el-form-item>
+        <el-form-item v-if="usesHomeGraphScenario" label="工程分析工具">
+          <div class="w-full min-h-12 rounded-md border border-[var(--border-card)] bg-white px-3 py-2 flex items-center gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 leading-none">
+                <span class="w-2 h-2 rounded-full shrink-0" :class="homeGraphInstalled ? 'bg-[var(--accent-green)]' : homeGraphLoading ? 'bg-[#94a3b8] animate-pulse' : 'bg-[#f59e0b]'" />
+                <span class="text-[12px] font-medium text-[var(--text-primary)]">HomeGraph</span>
+                <span class="text-[10px] text-[var(--text-muted)]">
+                  {{ homeGraphLoading ? '检查中' : homeGraphInstalled ? (homeGraphVersion || '已安装') : '未安装' }}
+                </span>
+              </div>
+              <div class="text-[10px] text-[var(--text-muted)] mt-1.5 leading-relaxed">
+                分析工程结构、调用链和业务关系，提升 KMP / ArkTS 转换准确度
+              </div>
+              <div v-if="homeGraphError" class="text-[10px] text-red-500 mt-1 truncate" :title="homeGraphError">{{ homeGraphError }}</div>
+            </div>
+            <el-button v-if="!homeGraphInstalled && !homeGraphLoading" size="small" plain :loading="homeGraphInstalling" @click="installHomeGraphTool">
+              安装
+            </el-button>
+            <el-button v-else-if="homeGraphInstalled" text size="small" :loading="homeGraphLoading" @click="checkHomeGraph">重新检查</el-button>
+          </div>
+        </el-form-item>
         <div v-if="selectedScenario?.id === 'full-migration-android-to-arkts'" class="grid grid-cols-2 gap-4 mt-2">
           <el-form-item :label="t('scenarios.reviewRounds')">
             <el-input v-model.number="form.max_rounds_review" type="number" :min="1" />
@@ -1528,3 +1602,8 @@ textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 textarea::-webkit-scrollbar-track { background: #1a1a2e; }
 </style>
+const isAndroidToArktsScenario = computed(() => [
+  'full-migration-android-to-arkts',
+  'full-migration-android-to-arkts-benchmark',
+  'incremental-android-to-arkts',
+].includes(selectedScenario.value?.id))

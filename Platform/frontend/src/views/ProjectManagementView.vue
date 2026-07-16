@@ -29,6 +29,8 @@ const editingId = ref('')
 const saving = ref(false)
 const analyzingIds = ref<Set<string>>(new Set())
 const treeGeneratingIds = ref<Set<string>>(new Set())
+const homegraphStatuses = ref<Record<string, { installed: boolean; indexed: boolean; status: string; detail: string }>>({})
+const homegraphLoadingIds = ref<Set<string>>(new Set())
 const router = useRouter()
 
 // Tree viewer dialog
@@ -181,10 +183,36 @@ async function loadProjects() {
   try {
     const res = await axios.get('/api/projects')
     projects.value = res.data
+    void loadHomegraphStatuses()
   } catch (e) {
     console.error(e)
   } finally {
     loading.value = false
+  }
+}
+
+async function loadHomegraphStatuses() {
+  const androidProjects = projects.value.filter(project => project.app_type === 'AOS')
+  await Promise.all(androidProjects.map(async project => {
+    try {
+      const res = await axios.get(`/api/projects/${project.id}/homegraph`)
+      homegraphStatuses.value[project.id] = res.data
+    } catch (error: any) {
+      homegraphStatuses.value[project.id] = { installed: false, indexed: false, status: 'unavailable', detail: error?.response?.data?.detail || '无法检查索引' }
+    }
+  }))
+}
+
+async function updateHomegraphIndex(project: Project) {
+  homegraphLoadingIds.value.add(project.id)
+  try {
+    const res = await axios.post(`/api/projects/${project.id}/homegraph/index`)
+    homegraphStatuses.value[project.id] = res.data
+    ElMessage.success(res.data.action === 'synced' ? 'HomeGraph 索引已同步' : 'HomeGraph 索引已建立')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || 'HomeGraph 索引操作失败')
+  } finally {
+    homegraphLoadingIds.value.delete(project.id)
   }
 }
 
@@ -758,6 +786,29 @@ function allLanguages(comp: any) {
                 <el-icon class="is-loading"><Loading /></el-icon>
                 分析中...
               </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="代码索引" width="150" resizable>
+            <template #default="{ row }">
+              <div v-if="row.app_type === 'AOS'" class="flex items-center gap-2">
+                <el-tag
+                  size="small"
+                  effect="plain"
+                  :type="homegraphStatuses[row.id]?.indexed ? 'success' : 'info'"
+                >
+                  {{ homegraphStatuses[row.id]?.indexed ? '已建立' : '未建立' }}
+                </el-tag>
+                <el-button
+                  link
+                  type="primary"
+                  :loading="homegraphLoadingIds.has(row.id)"
+                  @click="updateHomegraphIndex(row)"
+                >
+                  {{ homegraphStatuses[row.id]?.indexed ? '同步' : '建立' }}
+                </el-button>
+              </div>
+              <span v-else class="text-[12px] text-[#9ca3af]">—</span>
             </template>
           </el-table-column>
 

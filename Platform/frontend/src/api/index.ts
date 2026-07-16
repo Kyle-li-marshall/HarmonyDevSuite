@@ -139,6 +139,15 @@ export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: 
 
 export const getEnvironmentConfig = () => api.get<EnvironmentConfig>('/config')
 export const updateEnvironmentConfig = (data: EnvironmentConfig) => api.put<EnvironmentConfig>('/config', data)
+export interface HomeGraphStatus {
+  installed: boolean
+  compatible?: boolean
+  version: string | null
+  detail?: string | null
+}
+export const getHomeGraphStatus = () => api.get<HomeGraphStatus>('/config/homegraph')
+export const installHomeGraph = () => api.post<HomeGraphStatus>('/config/homegraph/install')
+
 export type McpInstancePayload = Omit<McpInstance, 'id' | 'healthStatus' | 'healthDetail' | 'lastCheckedAt' | 'configuredEnvKeys'>
 export const getMcpLibrary = () => api.get<McpLibraryData>('/mcp-library')
 export const getMcpAgentTargets = () => api.get<McpAgentTarget[]>('/mcp-library/agents')
@@ -148,6 +157,8 @@ export const installDevecoMcp = (data: { agent: 'opencode' | 'deveco-code'; scop
 export const getAndroidStudioMcpStatus = () => api.get<{ running: boolean; endpoint: string; detail: string }>('/mcp-library/android-studio/status')
 export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; endpoint?: string; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/android-studio/install', data)
+export const installHomeGraphMcp = (data: { agent: 'opencode' | 'deveco-code'; force?: boolean }) =>
+  api.post<McpInstance>('/mcp-library/templates/homegraph/install', data)
 export const createMcpInstance = (data: McpInstancePayload) => api.post<McpInstance>('/mcp-library/instances', data)
 export const updateMcpInstance = (id: string, data: McpInstancePayload) => api.put<McpInstance>(`/mcp-library/instances/${id}`, data)
 export const deleteMcpInstance = (id: string) => api.delete(`/mcp-library/instances/${id}`)

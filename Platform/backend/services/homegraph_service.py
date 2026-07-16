@@ -1,0 +1,83 @@
+"""HomeGraph project-index lifecycle helpers shared by routes and task startup."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+
+def _clean_output(value: str) -> str:
+    value = re.sub(r"\x1b\[[0-9;]*m", "", value or "")
+    return " ".join(value.split())
+
+
+def _project_root(project_path: str) -> Path:
+    root = Path(project_path).expanduser().resolve()
+    markers = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+    if not root.is_dir() or not any((root / marker).exists() for marker in markers):
+        raise ValueError("请选择包含 Gradle 配置的 Android 工程根目录")
+    return root
+
+
+def _run(args: list[str], project_path: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    executable = shutil.which("homegraph")
+    if not executable:
+        raise ValueError("未安装 HomeGraph CLI，请先在 MCP 库中安装")
+    root = _project_root(project_path)
+    try:
+        return subprocess.run(
+            [executable, *args], cwd=str(root), capture_output=True, text=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("HomeGraph 操作超时") from exc
+    except OSError as exc:
+        raise RuntimeError(f"HomeGraph 启动失败：{exc}") from exc
+
+
+def get_index_status(project_path: str) -> dict[str, Any]:
+    """Return project index state without mutating it."""
+    if not shutil.which("homegraph"):
+        return {"installed": False, "indexed": False, "status": "cli_missing", "detail": "未安装 HomeGraph CLI"}
+    try:
+        result = _run(["status", str(_project_root(project_path))], project_path, 30)
+    except (ValueError, RuntimeError) as exc:
+        return {"installed": True, "indexed": False, "status": "unavailable", "detail": str(exc)}
+    detail = _clean_output(result.stdout or result.stderr)
+    needs_rebuild = result.returncode != 0 and any(
+        marker in detail.lower() for marker in ("duplicate column", "schema", "migration")
+    )
+    return {
+        "installed": True,
+        "indexed": result.returncode == 0,
+        "status": "ready" if result.returncode == 0 else ("needs_rebuild" if needs_rebuild else "not_initialized"),
+        "detail": detail or ("索引已就绪" if result.returncode == 0 else "尚未建立索引"),
+    }
+
+
+def update_index(project_path: str, *, force_init: bool = False) -> dict[str, Any]:
+    """Initialize an absent index, otherwise incrementally synchronize it."""
+    root = _project_root(project_path)
+    current = get_index_status(str(root))
+    if not current["installed"]:
+        raise ValueError(current["detail"])
+    rebuild = current.get("status") == "needs_rebuild"
+    if rebuild:
+        removed = _run(["uninit", str(root)], str(root), 60)
+        if removed.returncode != 0:
+            detail = _clean_output(removed.stderr or removed.stdout)
+            raise RuntimeError(detail or "旧版 HomeGraph 索引清理失败")
+    initialize = force_init or not current["indexed"]
+    args = ["init", "-i", str(root)] if initialize else ["sync", str(root)]
+    result = _run(args, str(root), 300)
+    if result.returncode != 0:
+        detail = _clean_output(result.stderr or result.stdout)
+        raise RuntimeError(detail or "HomeGraph 索引操作失败")
+    return {
+        "installed": True,
+        "indexed": True,
+        "status": "ready",
+        "action": "reinitialized" if rebuild else ("initialized" if initialize else "synced"),
+        "detail": _clean_output(result.stdout or result.stderr) or ("索引已建立" if initialize else "索引已同步"),
+    }

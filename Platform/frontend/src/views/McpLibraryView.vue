@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled } from '@element-plus/icons-vue'
-import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, installAndroidStudioMcp, installDevecoCli, installDevecoMcp, updateMcpBinding, updateMcpInstance } from '../api'
+import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, installAndroidStudioMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
 import type { McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'
 
 const activeTab = ref('market')
@@ -17,10 +17,14 @@ const devecoInstalling = ref(false)
 const androidDialogVisible = ref(false)
 const androidInstalling = ref(false)
 const androidStatus = ref({ running: false, endpoint: '', detail: '' })
+const homegraphDialogVisible = ref(false)
+const homegraphInstalling = ref(false)
+const homegraphStatus = ref({ installed: false, compatible: false, version: null as string | null, detail: '' as string | null })
 const agentTargets = ref<McpAgentTarget[]>([])
 const projectOptions = ref<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>([])
 const devecoForm = reactive({ agent: 'deveco-code' as 'opencode' | 'deveco-code', scope: 'project' as 'global' | 'project', projectPath: '' })
 const androidForm = reactive({ agent: 'opencode' as 'opencode' | 'deveco-code', scope: 'project' as 'global' | 'project', projectPath: '' })
+const homegraphForm = reactive({ agent: 'opencode' as 'opencode' | 'deveco-code' })
 const devecoCompatibility = computed(() => agentTargets.value[0] ? { ready: agentTargets.value[0].devecoReady, detail: agentTargets.value[0].devecoDetail } : null)
 const devecoCliInstalled = computed(() => agentTargets.value[0]?.devecoCliInstalled ?? true)
 const compatibilityVersions = computed(() => {
@@ -40,9 +44,10 @@ const form = reactive({
 
 const enabledCount = computed(() => instances.value.filter(item => item.enabled).length)
 const readyCount = computed(() => instances.value.filter(item => ['ready', 'configured'].includes(item.healthStatus)).length)
-const marketTemplates = computed(() => templates.value.filter(item => ['deveco-cli', 'android-studio'].includes(item.id)))
+const marketTemplates = computed(() => templates.value.filter(item => ['deveco-cli', 'android-studio', 'homegraph'].includes(item.id)))
 const devecoTools = computed(() => templates.value.find(item => item.id === 'deveco-cli')?.tools || [])
 const androidTools = computed(() => templates.value.find(item => item.id === 'android-studio')?.tools || [])
+const homegraphTools = computed(() => templates.value.find(item => item.id === 'homegraph')?.tools || [])
 const androidProjectOptions = computed(() => projectOptions.value.filter(project => project.app_type === 'AOS'))
 
 onMounted(loadData)
@@ -75,10 +80,62 @@ function openTemplate(template: McpTemplate) {
     openAndroidSetup()
     return
   }
+  if (template.id === 'homegraph') {
+    openHomeGraphSetup()
+    return
+  }
   resetForm()
   Object.assign(form, { templateId: template.id, name: template.name, description: template.description, transport: template.transport, command: template.command, argsText: template.args.join('\n') })
   envRows.value = template.envKeys.map(key => ({ key, value: '' }))
   dialogVisible.value = true
+}
+
+async function openHomeGraphSetup() {
+  homegraphDialogVisible.value = true
+  try {
+    const [agents, status] = await Promise.all([getMcpAgentTargets(), getHomeGraphStatus()])
+    agentTargets.value = agents.data
+    homegraphStatus.value = { ...status.data, compatible: status.data.compatible ?? true, detail: status.data.detail || '' }
+    const preferred = agentTargets.value.find(item => item.id === 'opencode' && item.installed)
+      || agentTargets.value.find(item => item.installed)
+    if (preferred) homegraphForm.agent = preferred.id
+  } catch {
+    ElMessage.error('自动检测 HomeGraph 或 Agent 失败')
+  }
+}
+
+async function installMissingHomeGraph() {
+  homegraphInstalling.value = true
+  try {
+    await installHomeGraph()
+    const status = await getHomeGraphStatus()
+    homegraphStatus.value = { ...status.data, compatible: status.data.compatible ?? true, detail: status.data.detail || '' }
+    if (homegraphStatus.value.compatible) ElMessage.success('HomeGraph CLI 已更新，可以继续配置 MCP')
+    else ElMessage.warning(homegraphStatus.value.detail || '升级完成，但当前版本仍不可用')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || 'HomeGraph CLI 安装失败')
+  } finally { homegraphInstalling.value = false }
+}
+
+async function configureHomeGraph() {
+  const target = agentTargets.value.find(item => item.id === homegraphForm.agent)
+  if (!target?.installed) return ElMessage.warning(`未检测到 ${target?.name || '目标 Agent'}`)
+  if (!homegraphStatus.value.compatible) return ElMessage.warning('请先升级 HomeGraph CLI')
+  homegraphInstalling.value = true
+  try {
+    const result = await installHomeGraphMcp({ ...homegraphForm })
+    homegraphDialogVisible.value = false
+    if (result.data.healthStatus === 'ready') ElMessage.success(`${target.name} 已连接 HomeGraph MCP`)
+    else ElMessage.warning(`配置已写入，但 MCP 尚不可用：${result.data.healthDetail}`)
+    await loadData(); activeTab.value = 'instances'
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || 'HomeGraph MCP 配置失败')
+  } finally { homegraphInstalling.value = false }
+}
+
+function handleHomeGraphPrimaryAction() {
+  if (!homegraphStatus.value.installed || !homegraphStatus.value.compatible) return installMissingHomeGraph()
+  return configureHomeGraph()
 }
 
 async function openAndroidSetup() {
@@ -257,7 +314,7 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
             <div class="card-top"><span class="template-icon">{{ item.icon }}</span><el-tag size="small" effect="plain">{{ item.category }}</el-tag></div>
             <h3>{{ item.name }}</h3><p>{{ item.description }}</p>
             <div class="meta"><span>{{ item.transport === 'sse' ? 'SSE' : item.transport }}</span><span>{{ item.toolCount || item.tools?.length || 0 }} 个工具</span></div>
-            <el-button plain type="primary" @click="openTemplate(item)">{{ ['deveco-cli', 'android-studio'].includes(item.id) ? '快速配置' : '配置实例' }}</el-button>
+            <el-button plain type="primary" @click="openTemplate(item)">{{ ['deveco-cli', 'android-studio', 'homegraph'].includes(item.id) ? '快速配置' : '配置实例' }}</el-button>
           </article>
         </div>
       </el-tab-pane>
@@ -370,6 +427,39 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
         </div>
       </section>
       <template #footer><el-button @click="androidDialogVisible=false">取消</el-button><el-button type="primary" :loading="androidInstalling" :disabled="!androidStatus.running" @click="installAndroidStudio">配置并启用</el-button></template>
+    </el-dialog>
+
+    <el-dialog v-model="homegraphDialogVisible" title="配置 HomeGraph MCP" width="640px" class="quick-setup-dialog">
+      <p class="dialog-subtitle">将 HomeGraph 代码图谱工具提供给所选 Agent。工程索引在工程管理中维护。</p>
+
+      <div v-if="!homegraphStatus.installed" class="compatibility-card missing-cli-card">
+        <span class="compatibility-icon"><el-icon><WarningFilled /></el-icon></span>
+        <div class="compatibility-copy"><strong>未安装 HomeGraph CLI</strong><p>需要先安装本地索引和 MCP 服务程序。</p></div>
+      </div>
+      <div v-else-if="!homegraphStatus.compatible" class="compatibility-card">
+        <span class="compatibility-icon"><el-icon><WarningFilled /></el-icon></span>
+        <div class="compatibility-copy"><strong>HomeGraph CLI 版本过低</strong><p>当前 {{ homegraphStatus.version || '未知' }}，建议升级到 1.4.0 或更高版本。</p></div>
+        <el-button type="warning" plain size="small" :loading="homegraphInstalling" @click="installMissingHomeGraph">立即升级</el-button>
+      </div>
+
+      <section class="setup-section">
+        <div class="section-heading"><strong>目标 Agent</strong><span>选择要写入 MCP 配置的客户端</span></div>
+        <el-radio-group v-model="homegraphForm.agent" class="agent-options">
+          <el-radio v-for="agent in agentTargets" :key="agent.id" :value="agent.id" border :disabled="!agent.installed">
+            <span class="agent-name">{{ agent.name }}</span><span class="agent-status" :class="{ offline: !agent.installed }"><i/>{{ agent.installed ? '本机可用' : '本机未找到' }}</span>
+          </el-radio>
+        </el-radio-group>
+      </section>
+
+      <div class="setup-summary"><span><small>MCP 启动</small><code>homegraph serve --mcp</code></span><span><small>CLI 版本</small><code>{{ homegraphStatus.version || '未安装' }}</code></span><span><small>配置范围</small><code>Agent 全局</code></span></div>
+
+      <section class="tool-section">
+        <div class="section-heading"><strong>代码图谱工具</strong><span>调用时由迁移任务携带 Android 工程路径</span></div>
+        <div class="android-tools">
+          <span v-for="tool in homegraphTools" :key="tool.name"><code>{{ tool.name }}</code><small>{{ tool.description }}</small></span>
+        </div>
+      </section>
+      <template #footer><el-button @click="homegraphDialogVisible=false">取消</el-button><el-button type="primary" :loading="homegraphInstalling" :disabled="homegraphStatus.installed && !homegraphStatus.compatible" @click="handleHomeGraphPrimaryAction">{{ !homegraphStatus.installed ? '安装 HomeGraph CLI' : !homegraphStatus.compatible ? '请先升级' : '配置并启用' }}</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑 MCP 实例' : '配置 MCP 实例'" width="640px">

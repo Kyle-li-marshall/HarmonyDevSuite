@@ -167,6 +167,35 @@ def test_android_studio_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
     assert config["mcp"]["android-studio"]["url"] == "http://example.test"
 
 
+def test_install_homegraph_mcp_configures_agent_globally(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_probe_homegraph_instance", lambda instance: ("ready", "connected"))
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/homegraph/install", json={
+        "agent": "deveco-code",
+    })
+
+    assert response.status_code == 200
+    instance = response.json()
+    assert instance["healthStatus"] == "ready"
+    assert instance["scope"] == "global"
+    assert instance["projectPath"] == ""
+    config_path = tmp_path / "home/.config/deveco/deveco.jsonc"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["homegraph"] == {
+        "type": "local",
+        "command": ["homegraph", "serve", "--mcp"],
+        "enabled": True,
+    }
+
+    deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
+    assert deleted.status_code == 200
+    assert "mcp" not in json.loads(config_path.read_text(encoding="utf-8"))
+
+
 def test_install_deveco_cli_on_explicit_request(tmp_path, monkeypatch):
     installed = {"value": False}
 
