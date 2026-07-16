@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from services.homegraph_service import homegraph_command
 
 router = APIRouter(prefix="/api/mcp-library", tags=["mcp-library"])
 
@@ -162,7 +163,7 @@ def _android_studio_mcp_entry(endpoint: str) -> dict[str, Any]:
 
 
 def _homegraph_mcp_entry() -> dict[str, Any]:
-    return {"type": "local", "command": ["homegraph", "serve", "--mcp"], "enabled": True}
+    return {"type": "local", "command": [*homegraph_command(), "serve", "--mcp"], "enabled": True}
 
 
 def _clean_process_output(value: str) -> str:
@@ -579,10 +580,11 @@ async def install_homegraph_mcp(payload: HomeGraphInstallPayload):
     deployment_key = f"homegraph:{payload.agent}:global"
     existing = next((item for item in data["instances"] if item.get("deploymentKey") == deployment_key), None)
     now = time.time()
+    runtime_command = homegraph_command()
     values = {
         "templateId": "homegraph", "name": f"HomeGraph MCP · {spec['name']}",
         "description": "HomeGraph code graph tools (global)", "transport": "stdio",
-        "command": "homegraph", "args": ["serve", "--mcp"], "url": "", "env": {},
+        "command": runtime_command[0], "args": [*runtime_command[1:], "serve", "--mcp"], "url": "", "env": {},
         "enabled": True, "scope": "global", "agentType": payload.agent,
         "projectPath": "", "configPath": str(config_path), "deploymentKey": deployment_key,
         "healthStatus": "unknown",

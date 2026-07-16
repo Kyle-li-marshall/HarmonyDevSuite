@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import re
 import shutil
+import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
+from functools import lru_cache
 
 
 def _clean_output(value: str) -> str:
-    value = re.sub(r"\x1b\[[0-9;]*m", "", value or "")
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value or "")
     return " ".join(value.split())
 
 
@@ -21,17 +24,56 @@ def _project_root(project_path: str) -> Path:
     return root
 
 
-def _run(args: list[str], project_path: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def _has_fts5(node_command: str) -> bool:
+    probe = (
+        "const {DatabaseSync}=require('node:sqlite');"
+        "const d=new DatabaseSync(':memory:');"
+        "d.exec('create virtual table x using fts5(v)')"
+    )
+    try:
+        result = subprocess.run([node_command, "-e", probe], capture_output=True, text=True, timeout=15)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+@lru_cache(maxsize=1)
+def homegraph_command() -> list[str]:
+    """Return a HomeGraph command backed by a Node runtime with SQLite FTS5."""
     executable = shutil.which("homegraph")
     if not executable:
         raise ValueError("未安装 HomeGraph CLI，请先在 MCP 库中安装")
+    node = shutil.which("node")
+    if node and _has_fts5(node):
+        return [executable]
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx:
+        raise ValueError("当前 Node.js 缺少 SQLite FTS5，且未找到 npx 兼容运行时")
+    # HomeGraph 1.4.x supports Node <25. The npm-distributed Node 24 binary
+    # includes SQLite FTS5 and stays isolated from the user's system Node.
+    return [npx, "-y", "node@24", executable]
+
+
+def _run(args: list[str], project_path: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    command = homegraph_command()
     root = _project_root(project_path)
     try:
-        return subprocess.run(
-            [executable, *args], cwd=str(root), capture_output=True, text=True, timeout=timeout,
+        process = subprocess.Popen(
+            [*command, *args], cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("HomeGraph 操作超时") from exc
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            # HomeGraph starts Node worker children. Terminate the whole process
+            # group so a timed-out request does not leave locks or workers behind.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise RuntimeError(f"HomeGraph 操作超过 {timeout} 秒，已停止后台进程") from exc
+        return subprocess.CompletedProcess([*command, *args], process.returncode, stdout, stderr)
     except OSError as exc:
         raise RuntimeError(f"HomeGraph 启动失败：{exc}") from exc
 
@@ -64,13 +106,19 @@ def update_index(project_path: str, *, force_init: bool = False) -> dict[str, An
         raise ValueError(current["detail"])
     rebuild = current.get("status") == "needs_rebuild"
     if rebuild:
-        removed = _run(["uninit", str(root)], str(root), 60)
+        removed = _run(["uninit", "--force", str(root)], str(root), 60)
         if removed.returncode != 0:
             detail = _clean_output(removed.stderr or removed.stdout)
-            raise RuntimeError(detail or "旧版 HomeGraph 索引清理失败")
+            # Some legacy schemas fail during HomeGraph's own pre-uninit DB
+            # migration. The directory contains generated index data only, so
+            # remove it directly and let init build a clean current schema.
+            if "duplicate column" in detail.lower() or "schema" in detail.lower():
+                shutil.rmtree(root / ".homegraph", ignore_errors=False)
+            else:
+                raise RuntimeError(detail or "旧版 HomeGraph 索引清理失败")
     initialize = force_init or not current["indexed"]
     args = ["init", "-i", str(root)] if initialize else ["sync", str(root)]
-    result = _run(args, str(root), 300)
+    result = _run(args, str(root), 900)
     if result.returncode != 0:
         detail = _clean_output(result.stderr or result.stdout)
         raise RuntimeError(detail or "HomeGraph 索引操作失败")

@@ -171,6 +171,7 @@ def test_install_homegraph_mcp_configures_agent_globally(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
     monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
     monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "homegraph_command", lambda: ["homegraph"])
     monkeypatch.setattr(mcp_library, "_probe_homegraph_instance", lambda instance: ("ready", "connected"))
     client = TestClient(app)
 
