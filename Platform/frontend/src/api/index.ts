@@ -1,9 +1,10 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
 export const getScenarios = () => api.get<Scenario[]>('/scenarios')
+export const getProjects = () => api.get<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>('/projects')
 export const getScenarioGroups = () => api.get<ScenarioGroup[]>('/scenarios/groups')
 export const getScenario = (id: string) => api.get<Scenario>(`/scenarios/${id}`)
 export const createTask = (data: {
@@ -138,6 +139,21 @@ export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: 
 
 export const getEnvironmentConfig = () => api.get<EnvironmentConfig>('/config')
 export const updateEnvironmentConfig = (data: EnvironmentConfig) => api.put<EnvironmentConfig>('/config', data)
+export type McpInstancePayload = Omit<McpInstance, 'id' | 'healthStatus' | 'healthDetail' | 'lastCheckedAt' | 'configuredEnvKeys'>
+export const getMcpLibrary = () => api.get<McpLibraryData>('/mcp-library')
+export const getMcpAgentTargets = () => api.get<McpAgentTarget[]>('/mcp-library/agents')
+export const installDevecoCli = () => api.post<{ installed: boolean; executable: string; compatible: boolean; detail: string }>('/mcp-library/deveco-cli/install')
+export const installDevecoMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; force?: boolean }) =>
+  api.post<McpInstance>('/mcp-library/templates/deveco-cli/install', data)
+export const getAndroidStudioMcpStatus = () => api.get<{ running: boolean; endpoint: string; detail: string }>('/mcp-library/android-studio/status')
+export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; endpoint?: string; force?: boolean }) =>
+  api.post<McpInstance>('/mcp-library/templates/android-studio/install', data)
+export const createMcpInstance = (data: McpInstancePayload) => api.post<McpInstance>('/mcp-library/instances', data)
+export const updateMcpInstance = (id: string, data: McpInstancePayload) => api.put<McpInstance>(`/mcp-library/instances/${id}`, data)
+export const deleteMcpInstance = (id: string) => api.delete(`/mcp-library/instances/${id}`)
+export const checkMcpHealth = (id: string) => api.post<McpInstance>(`/mcp-library/instances/${id}/health`)
+export const updateMcpBinding = (scenarioId: string, instanceIds: string[]) =>
+  api.put(`/mcp-library/bindings/${scenarioId}`, { scenarioId, instanceIds })
 
 export function createScreencastWsUrl(deviceSn: string) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'

@@ -1,0 +1,198 @@
+import json
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from main import app
+from routes import mcp_library
+
+
+def test_mcp_instance_lifecycle_and_secret_masking(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    client = TestClient(app)
+
+    library = client.get("/api/mcp-library")
+    assert library.status_code == 200
+    assert any(item["id"] == "hypium" for item in library.json()["templates"])
+
+    created = client.post("/api/mcp-library/instances", json={
+        "templateId": "hypium",
+        "name": "Local Hypium",
+        "transport": "stdio",
+        "command": "python3",
+        "args": ["server.py"],
+        "env": {"DEVICE_TOKEN": "secret"},
+        "enabled": True,
+        "scope": "scenario",
+    })
+    assert created.status_code == 200
+    instance = created.json()
+    assert instance["env"]["DEVICE_TOKEN"] == "••••••••"
+    assert instance["configuredEnvKeys"] == ["DEVICE_TOKEN"]
+
+    health = client.post(f"/api/mcp-library/instances/{instance['id']}/health")
+    assert health.status_code == 200
+    assert health.json()["healthStatus"] == "ready"
+
+    binding = client.put("/api/mcp-library/bindings/demo", json={
+        "scenarioId": "demo",
+        "instanceIds": [instance["id"]],
+    })
+    assert binding.status_code == 200
+
+    deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
+    assert deleted.status_code == 200
+    final = client.get("/api/mcp-library").json()
+    assert final["instances"] == []
+    assert final["bindings"][0]["instanceIds"] == []
+
+
+def test_binding_rejects_unknown_instance(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    client = TestClient(app)
+    response = client.put("/api/mcp-library/bindings/demo", json={
+        "scenarioId": "demo",
+        "instanceIds": ["missing"],
+    })
+    assert response.status_code == 400
+
+
+def test_install_deveco_mcp_for_deveco_code_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_probe_instance", lambda instance: ("ready", "startup check passed"))
+    project = tmp_path / "HarmonyApp"
+    project.mkdir()
+    (project / "build-profile.json5").write_text("{}", encoding="utf-8")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/deveco-cli/install", json={
+        "agent": "deveco-code",
+        "scope": "project",
+        "projectPath": str(project),
+    })
+
+    assert response.status_code == 200
+    instance = response.json()
+    assert instance["agentType"] == "deveco-code"
+    assert instance["projectPath"] == str(project.resolve())
+    config_path = project / ".deveco/deveco.jsonc"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["deveco-mcp"]["command"] == ["devecocli", "serve", "mcp"]
+    assert config["mcp"]["deveco-mcp"]["environment"]["PROJECT_PATH"] == str(project.resolve())
+
+    deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
+    assert deleted.status_code == 200
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "mcp" not in config
+
+
+def test_install_deveco_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_probe_instance", lambda instance: ("ready", "startup check passed"))
+    project = tmp_path / "HarmonyApp"
+    config_path = project / ".opencode/opencode.json"
+    config_path.parent.mkdir(parents=True)
+    (project / "build-profile.json5").write_text("{}", encoding="utf-8")
+    config_path.write_text(json.dumps({"mcp": {"deveco-mcp": {"type": "remote", "url": "http://example.test"}}}), encoding="utf-8")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/deveco-cli/install", json={
+        "agent": "opencode",
+        "scope": "project",
+        "projectPath": str(project),
+    })
+
+    assert response.status_code == 409
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["deveco-mcp"]["url"] == "http://example.test"
+
+
+def test_install_android_studio_mcp_for_opencode_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", lambda endpoint: (True, "detected"))
+    monkeypatch.setattr(mcp_library, "_probe_android_studio_instance", lambda instance: ("ready", "connected"))
+    project = tmp_path / "AndroidApp"
+    project.mkdir()
+    (project / "settings.gradle.kts").write_text("", encoding="utf-8")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/android-studio/install", json={
+        "agent": "opencode",
+        "scope": "project",
+        "projectPath": str(project),
+        "endpoint": "http://127.0.0.1:45678/sse",
+    })
+
+    assert response.status_code == 200
+    instance = response.json()
+    assert instance["healthStatus"] == "ready"
+    assert instance["transport"] == "sse"
+    config_path = project / ".opencode/opencode.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["android-studio"] == {
+        "type": "remote",
+        "url": "http://127.0.0.1:45678/sse",
+        "enabled": True,
+    }
+
+    deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
+    assert deleted.status_code == 200
+    assert "mcp" not in json.loads(config_path.read_text(encoding="utf-8"))
+
+
+def test_android_studio_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", lambda endpoint: (True, "detected"))
+    project = tmp_path / "AndroidApp"
+    config_path = project / ".deveco/deveco.jsonc"
+    config_path.parent.mkdir(parents=True)
+    (project / "build.gradle").write_text("", encoding="utf-8")
+    config_path.write_text(json.dumps({"mcp": {"android-studio": {"type": "remote", "url": "http://example.test"}}}), encoding="utf-8")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/android-studio/install", json={
+        "agent": "deveco-code",
+        "scope": "project",
+        "projectPath": str(project),
+        "endpoint": "http://127.0.0.1:45678/sse",
+    })
+
+    assert response.status_code == 409
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["android-studio"]["url"] == "http://example.test"
+
+
+def test_install_deveco_cli_on_explicit_request(tmp_path, monkeypatch):
+    installed = {"value": False}
+
+    def fake_which(command):
+        if command == "npm":
+            return "/bin/npm"
+        if command == "devecocli" and installed["value"]:
+            return "/bin/devecocli"
+        return None
+
+    def fake_run(command, **kwargs):
+        assert command == ["/bin/npm", "install", "-g", "@deveco-test/deveco-cli@latest"]
+        installed["value"] = True
+        return SimpleNamespace(returncode=0, stdout="installed", stderr="")
+
+    monkeypatch.setattr(mcp_library.shutil, "which", fake_which)
+    monkeypatch.setattr(mcp_library.subprocess, "run", fake_run)
+    monkeypatch.setattr(mcp_library, "_probe_deveco_compatibility", lambda: (True, "compatible"))
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/deveco-cli/install")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "installed": True,
+        "executable": "/bin/devecocli",
+        "compatible": True,
+        "detail": "compatible",
+    }

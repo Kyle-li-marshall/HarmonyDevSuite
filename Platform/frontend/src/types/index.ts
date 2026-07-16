@@ -368,3 +368,72 @@ export interface EnvironmentConfig {
     autotest: string
   }
 }
+
+export type McpTransport = 'stdio' | 'sse' | 'streamable-http'
+export type McpHealthStatus = 'unknown' | 'ready' | 'configured' | 'unavailable'
+
+export interface McpTemplate {
+  id: string
+  name: string
+  category: string
+  description: string
+  transport: McpTransport
+  command: string
+  args: string[]
+  url?: string
+  envKeys: string[]
+  tools?: Array<{
+    name: string
+    description: string
+    input?: string
+    fileTypes?: string[]
+  }>
+  toolCount?: number
+  icon: string
+}
+
+export interface McpInstance {
+  id: string
+  templateId?: string | null
+  name: string
+  description: string
+  transport: McpTransport
+  command: string
+  args: string[]
+  url: string
+  env: Record<string, string>
+  configuredEnvKeys?: string[]
+  enabled: boolean
+  scope: 'global' | 'project' | 'scenario'
+  agentType?: 'opencode' | 'deveco-code'
+  projectPath?: string
+  configPath?: string
+  healthStatus: McpHealthStatus
+  healthDetail: string
+  lastCheckedAt?: number
+}
+
+export interface McpAgentTarget {
+  id: 'opencode' | 'deveco-code'
+  name: string
+  installed: boolean
+  executable: string
+  supportsGlobal: boolean
+  supportsProject: boolean
+  devecoCliInstalled: boolean
+  devecoCliExecutable: string
+  devecoReady: boolean
+  devecoDetail: string
+}
+
+export interface McpBinding {
+  scenarioId: string
+  instanceIds: string[]
+  updatedAt?: number
+}
+
+export interface McpLibraryData {
+  templates: McpTemplate[]
+  instances: McpInstance[]
+  bindings: McpBinding[]
+}
