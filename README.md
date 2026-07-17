@@ -249,7 +249,7 @@ HarmonyAINativeSUITE
 
 - [鸿蒙官方ArkTs迁移Skills](https://gitcode.com/SMAT/HomeTrans)
 - [快手鸿蒙 AI Coding Skills](https://github.com/KwaiAppTeam/ks-arkts-skills)
-- [kmp-migration ATK迁移S](https://gitcode.com/OpenHarmonyToolkitsPlaza/kmp-migration)
+- [kmp-migration ATK迁移](https://gitcode.com/OpenHarmonyToolkitsPlaza/kmp-migration)
 - [JiuwenSwarm 官方页面](https://openjiuwen.com/jiuwenswarm)
 - [OpenCode 官方文档](https://opencode.ai/docs/)
 - [OpenCode 配置文档](https://opencode.ai/docs/config)
