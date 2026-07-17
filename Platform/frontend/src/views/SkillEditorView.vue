@@ -3,6 +3,18 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill } from '../api'
 import { ElMessage, ElInput } from 'element-plus'
+import MarkdownIt from 'markdown-it'
+import hljs from 'highlight.js/lib/core'
+import bashLang from 'highlight.js/lib/languages/bash'
+import cssLang from 'highlight.js/lib/languages/css'
+import javascriptLang from 'highlight.js/lib/languages/javascript'
+import jsonLang from 'highlight.js/lib/languages/json'
+import markdownLang from 'highlight.js/lib/languages/markdown'
+import pythonLang from 'highlight.js/lib/languages/python'
+import typescriptLang from 'highlight.js/lib/languages/typescript'
+import xmlLang from 'highlight.js/lib/languages/xml'
+import yamlLang from 'highlight.js/lib/languages/yaml'
+import 'highlight.js/styles/github.css'
 
 const { t } = useI18n()
 
@@ -38,6 +50,86 @@ const saving = ref(false)
 const loading = ref(false)
 const modified = ref(false)
 const searchText = ref('')
+const editorMode = ref<'preview' | 'edit'>('preview')
+
+hljs.registerLanguage('bash', bashLang)
+hljs.registerLanguage('css', cssLang)
+hljs.registerLanguage('javascript', javascriptLang)
+hljs.registerLanguage('json', jsonLang)
+hljs.registerLanguage('markdown', markdownLang)
+hljs.registerLanguage('python', pythonLang)
+hljs.registerLanguage('typescript', typescriptLang)
+hljs.registerLanguage('xml', xmlLang)
+hljs.registerLanguage('yaml', yamlLang)
+
+const markdownRenderer = new MarkdownIt({
+  html: false,
+  linkify: true,
+  breaks: false,
+  typographer: false,
+  highlight(code, lang) {
+    const language = lang && hljs.getLanguage(lang) ? lang : ''
+    const highlighted = language
+      ? hljs.highlight(code, { language }).value
+      : hljs.highlightAuto(code).value
+    return `<pre class="hljs"><code>${highlighted}</code></pre>`
+  },
+})
+
+const fileExtension = computed(() => activeFile.value.split('.').pop()?.toLowerCase() || '')
+const isMarkdownFile = computed(() => fileExtension.value === 'md')
+
+const languageByExtension: Record<string, string> = {
+  py: 'python',
+  js: 'javascript',
+  ts: 'typescript',
+  json: 'json',
+  yaml: 'yaml',
+  yml: 'yaml',
+  sh: 'bash',
+  bat: 'bash',
+  ps1: 'bash',
+  css: 'css',
+  html: 'xml',
+  xml: 'xml',
+  md: 'markdown',
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;')
+}
+
+function renderMarkdown(source: string): string {
+  const frontmatter = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  if (!frontmatter) return markdownRenderer.render(source)
+
+  const metadata = hljs.highlight(frontmatter[1], { language: 'yaml' }).value
+  const body = source.slice(frontmatter[0].length)
+  return `
+    <section class="frontmatter-block">
+      <div class="frontmatter-label">Skill metadata</div>
+      <pre class="hljs"><code>${metadata}</code></pre>
+    </section>
+    ${markdownRenderer.render(body)}
+  `
+}
+
+const renderedContent = computed(() => {
+  if (!activeFile.value) return ''
+  if (isMarkdownFile.value) return renderMarkdown(fileContent.value)
+
+  const language = languageByExtension[fileExtension.value]
+  if (language && hljs.getLanguage(language)) {
+    const highlighted = hljs.highlight(fileContent.value, { language }).value
+    return `<pre class="hljs code-preview"><code>${highlighted}</code></pre>`
+  }
+  return `<pre class="plain-preview"><code>${escapeHtml(fileContent.value)}</code></pre>`
+})
 
 // Predefined categories (from scenarios) — these can't be deleted
 const predefinedCategories = [
@@ -117,6 +209,7 @@ async function openFile(filePath: string) {
     const res = await readSkillFile(activeCategory.value, activeSkill.value, filePath)
     fileContent.value = res.data.content
     modified.value = false
+    editorMode.value = 'preview'
   } catch (e) {
     ElMessage.error(t('skills.fileReadFailed'))
   } finally {
@@ -129,10 +222,12 @@ function onContentChange() {
 }
 
 async function saveFile() {
-  if (!activeFile.value || saving.value) return
+  if (!activeFile.value || !modified.value || saving.value) return
   saving.value = true
   try {
-    await writeSkillFile(activeCategory.value, activeSkill.value, activeFile.value, fileContent.value)
+    const res = await writeSkillFile(activeCategory.value, activeSkill.value, activeFile.value, fileContent.value)
+    const file = files.value.find(item => item.path === activeFile.value)
+    if (file) file.size = res.data.size
     modified.value = false
     ElMessage.success(t('skills.saved'))
   } catch (e) {
@@ -140,6 +235,21 @@ async function saveFile() {
   } finally {
     saving.value = false
   }
+}
+
+function switchEditorMode(mode: 'preview' | 'edit') {
+  editorMode.value = mode
+}
+
+function handleEditorTab(event: KeyboardEvent) {
+  const textarea = event.target as HTMLTextAreaElement
+  const start = textarea.selectionStart
+  const end = textarea.selectionEnd
+  fileContent.value = `${fileContent.value.slice(0, start)}  ${fileContent.value.slice(end)}`
+  modified.value = true
+  requestAnimationFrame(() => {
+    textarea.selectionStart = textarea.selectionEnd = start + 2
+  })
 }
 
 async function handleDownload() {
@@ -277,17 +387,47 @@ function fileIcon(name: string): string {
         <div class="editor-toolbar" v-if="activeFile">
           <span class="editor-filename">{{ activeFile }}</span>
           <span v-if="modified" class="modified-dot">●</span>
-          <button class="save-btn" :disabled="!modified || saving" @click="saveFile">
+          <div class="mode-switch" role="group" :aria-label="t('skills.viewMode')">
+            <button
+              :class="['mode-btn', { active: editorMode === 'preview' }]"
+              data-testid="skill-preview-button"
+              @click="switchEditorMode('preview')"
+            >
+              {{ t('skills.preview') }}
+            </button>
+            <button
+              :class="['mode-btn', { active: editorMode === 'edit' }]"
+              data-testid="skill-edit-button"
+              @click="switchEditorMode('edit')"
+            >
+              {{ t('skills.edit') }}
+            </button>
+          </div>
+          <button
+            class="save-btn"
+            data-testid="skill-save-button"
+            :disabled="!modified || saving"
+            :title="modified ? t('skills.saveChanges') : t('skills.noChanges')"
+            @click="saveFile"
+          >
             {{ saving ? t('common.saving') : t('common.save') }}
           </button>
-          <span class="save-hint">Ctrl+S</span>
+          <span class="save-hint">⌘/Ctrl+S</span>
         </div>
         <div v-if="loading" class="editor-loading">{{ t('common.loading') }}</div>
+        <article
+          v-else-if="activeFile && editorMode === 'preview'"
+          :class="['file-preview', { 'markdown-preview': isMarkdownFile }]"
+          data-testid="skill-file-preview"
+          v-html="renderedContent"
+        ></article>
         <textarea
-          v-else-if="activeFile"
+          v-else-if="activeFile && editorMode === 'edit'"
+          v-model="fileContent"
           class="code-editor"
-          :value="fileContent"
-          @input="onContentChange(); fileContent = ($event.target as HTMLTextAreaElement).value"
+          data-testid="skill-file-editor"
+          @input="onContentChange"
+          @keydown.tab.prevent="handleEditorTab"
           @keydown.ctrl.s.prevent="saveFile"
           @keydown.meta.s.prevent="saveFile"
           spellcheck="false"
@@ -464,8 +604,32 @@ function fileIcon(name: string): string {
 .editor-filename { font-weight: 500; font-family: monospace; color: var(--text-primary, #333); }
 .modified-dot { color: #f59e0b; font-size: 16px; }
 
-.save-btn {
+.mode-switch {
+  display: inline-flex;
   margin-left: auto;
+  padding: 2px;
+  border-radius: 6px;
+  background: #f1f3f5;
+}
+
+.mode-btn {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted, #777);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mode-btn:hover { color: var(--text-primary, #333); }
+.mode-btn.active {
+  background: white;
+  color: var(--accent-blue, #0066ff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.save-btn {
   padding: 4px 12px;
   font-size: 12px;
   font-weight: 500;
@@ -480,6 +644,126 @@ function fileIcon(name: string): string {
 .save-btn:not(:disabled):hover { opacity: 0.85; }
 
 .save-hint { font-size: 10px; color: var(--text-muted, #888); }
+
+.file-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px 32px 56px;
+  background: #f8fafc;
+  color: #24292f;
+}
+
+.file-preview :deep(.code-preview),
+.file-preview :deep(.plain-preview) {
+  min-height: 100%;
+  margin: 0;
+  padding: 20px 24px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: white;
+  font-family: 'SFMono-Regular', 'Consolas', 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre;
+  overflow: auto;
+}
+
+.markdown-preview {
+  max-width: none;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.markdown-preview :deep(> *) {
+  max-width: 920px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.markdown-preview :deep(h1),
+.markdown-preview :deep(h2),
+.markdown-preview :deep(h3) {
+  margin-top: 1.7em;
+  margin-bottom: 0.7em;
+  color: #111827;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.markdown-preview :deep(h1) {
+  margin-top: 0;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid #dfe3e8;
+  font-size: 2em;
+}
+
+.markdown-preview :deep(h2) {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid #e6e9ed;
+  font-size: 1.45em;
+}
+
+.markdown-preview :deep(h3) { font-size: 1.18em; }
+.markdown-preview :deep(p) { margin: 0.8em auto; }
+.markdown-preview :deep(ul),
+.markdown-preview :deep(ol) { padding-left: 2em; }
+.markdown-preview :deep(li + li) { margin-top: 0.3em; }
+.markdown-preview :deep(a) { color: #0969da; text-decoration: none; }
+.markdown-preview :deep(a:hover) { text-decoration: underline; }
+.markdown-preview :deep(blockquote) {
+  padding: 0 1em;
+  border-left: 4px solid #d0d7de;
+  color: #57606a;
+}
+.markdown-preview :deep(code) {
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+  background: rgba(175, 184, 193, 0.2);
+  font-family: 'SFMono-Regular', 'Consolas', 'Liberation Mono', monospace;
+  font-size: 0.9em;
+}
+.markdown-preview :deep(pre) {
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f6f8fa;
+}
+.markdown-preview :deep(pre code) { padding: 0; background: transparent; }
+.markdown-preview :deep(table) {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
+  border-spacing: 0;
+  border-collapse: collapse;
+}
+.markdown-preview :deep(th),
+.markdown-preview :deep(td) { padding: 6px 13px; border: 1px solid #d0d7de; }
+.markdown-preview :deep(tr:nth-child(2n)) { background: #f6f8fa; }
+.markdown-preview :deep(.frontmatter-block) {
+  margin-bottom: 24px;
+  overflow: hidden;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  background: white;
+}
+.markdown-preview :deep(.frontmatter-label) {
+  padding: 8px 14px;
+  border-bottom: 1px solid #dbe4f0;
+  background: #f3f7fc;
+  color: #526173;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.markdown-preview :deep(.frontmatter-block pre) {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
 
 .code-editor {
   flex: 1;

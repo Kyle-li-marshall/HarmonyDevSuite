@@ -87,11 +87,18 @@ export function createArtifactRawUrl(taskId: string, path: string) {
 // Skill editor APIs
 export const getSkills = () => api.get<any>('/skills')
 export const getSkillFiles = (category: string, skillName: string) =>
-  api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/skills/${category}/${skillName}/files`)
+  api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(
+    `/skills/${encodeURIComponent(category)}/${encodeURIComponent(skillName)}/files`,
+  )
 export const readSkillFile = (category: string, skillName: string, filePath: string) =>
-  api.get<{ content: string; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`)
+  api.get<{ content: string; path: string; size: number }>(
+    `/skills/${encodeURIComponent(category)}/${encodeURIComponent(skillName)}/files/${filePath.split('/').map(encodeURIComponent).join('/')}`,
+  )
 export const writeSkillFile = (category: string, skillName: string, filePath: string, content: string) =>
-  api.put<{ success: boolean; path: string; size: number }>(`/skills/${category}/${skillName}/files/${filePath}`, { content })
+  api.put<{ success: boolean; path: string; size: number }>(
+    `/skills/${encodeURIComponent(category)}/${encodeURIComponent(skillName)}/files/${filePath.split('/').map(encodeURIComponent).join('/')}`,
+    { content },
+  )
 
 export const getSubAgentFiles = (subagentName: string) =>
   api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/subagents/${subagentName}/files`)

@@ -257,6 +257,11 @@ export default {
     download: '下载',
     downloadSuccess: '下载成功',
     downloadFailed: '下载失败',
+    preview: '预览',
+    edit: '编辑',
+    viewMode: '文件查看模式',
+    saveChanges: '保存修改',
+    noChanges: '当前没有待保存的修改',
   },
   history: {
     title: '任务历史',

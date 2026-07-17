@@ -10,16 +10,17 @@ const vibeReady = ref(false)
 const vibeError = ref('')
 const vibePort = ref(VIBE_PORT)
 const vibePid = ref<number | null>(null)
-const targetPath = ref('E:\\code\\example\\NewPipe-dev')
+const targetPath = ref('')
 const vibeAgent = ref('DevEco Code')
 
 const vibeWebUrl = computed(() => `http://127.0.0.1:${vibePort.value}`)
 
 async function selectFolder() {
   // Prompt user for path via window.prompt as fallback
-  const path = window.prompt('输入项目路径 (Project path):', targetPath.value || 'E:\\code\\example')
+  const path = window.prompt('输入项目路径 (Project path):', targetPath.value)
   if (path) {
-    targetPath.value = path
+    targetPath.value = path.trim()
+    vibeError.value = ''
   }
 }
 
@@ -63,6 +64,7 @@ onMounted(async () => {
   // Check if already running
   try {
     const res = await axios.get('/api/vibe-coding/status')
+    targetPath.value = res.data.default_target_path || ''
     if (res.data.status === 'running') {
       vibePort.value = res.data.port || VIBE_PORT
       vibePid.value = res.data.pid || null
@@ -92,6 +94,15 @@ onUnmounted(() => {
         <span v-if="vibePid" class="text-white/40 text-[11px]">PID: {{ vibePid }}</span>
         <span v-if="vibeReady" class="text-green-400/80 text-[11px]">:{{ vibePort }}</span>
       </div>
+      <button
+        v-if="!vibeReady"
+        class="min-w-0 max-w-[420px] flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-white/5 text-white/60 hover:bg-white/10 transition-colors"
+        :title="targetPath || '选择项目目录'"
+        @click="selectFolder"
+      >
+        <el-icon :size="13" class="flex-shrink-0"><FolderOpened /></el-icon>
+        <span class="text-xs truncate">{{ targetPath || '选择项目目录' }}</span>
+      </button>
       <div class="flex-1" />
       <!-- Status -->
       <span v-if="vibeStarting" class="text-amber-400 text-xs flex items-center gap-1">

@@ -1440,6 +1440,7 @@ async def get_vibe_port(task_id: str):
 from fastapi import APIRouter as _AR
 
 vibe_router = _AR(prefix="/api/vibe-coding", tags=["vibe-coding"])
+_STANDALONE_VIBE_DEFAULT_PATH = _Path(__file__).resolve().parents[3]
 
 class StandaloneVibeStartRequest(BaseModel):
     port: int = 21300
@@ -1499,7 +1500,7 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
             except Exception:
                 pass
 
-    target = req.target_path
+    target = req.target_path.strip() or str(_STANDALONE_VIBE_DEFAULT_PATH)
     if not target or not _Path(target).exists():
         raise HTTPException(status_code=400, detail=f"Target path not found: {target}")
 
@@ -1609,12 +1610,24 @@ async def stop_standalone_vibe_coding():
 async def standalone_vibe_coding_status():
     key = "_standalone"
     if key not in _vibe_processes:
-        return {"status": "stopped"}
+        return {
+            "status": "stopped",
+            "default_target_path": str(_STANDALONE_VIBE_DEFAULT_PATH),
+        }
     proc = _vibe_processes[key]
     if proc.poll() is not None:
         _vibe_processes.pop(key, None)
         _vibe_ports.pop(key, None)
         _vibe_agents.pop(key, None)
-        return {"status": "stopped"}
+        return {
+            "status": "stopped",
+            "default_target_path": str(_STANDALONE_VIBE_DEFAULT_PATH),
+        }
     port = _vibe_ports.get(key, 21300)
-    return {"status": "running", "pid": proc.pid, "port": port, "agent": _vibe_agents.get(key, "DevEco Code")}
+    return {
+        "status": "running",
+        "pid": proc.pid,
+        "port": port,
+        "agent": _vibe_agents.get(key, "DevEco Code"),
+        "default_target_path": str(_STANDALONE_VIBE_DEFAULT_PATH),
+    }

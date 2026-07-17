@@ -257,6 +257,11 @@ export default {
     download: 'Download',
     downloadSuccess: 'Download successful',
     downloadFailed: 'Download failed',
+    preview: 'Preview',
+    edit: 'Edit',
+    viewMode: 'File view mode',
+    saveChanges: 'Save changes',
+    noChanges: 'There are no unsaved changes',
   },
   history: {
     title: 'Task History',
