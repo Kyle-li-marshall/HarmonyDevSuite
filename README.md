@@ -176,7 +176,6 @@ HarmonyAINativeSUITE
 | OpenCode | `~/.config/opencode` 或 `opencode` CLI | `~/.config/opencode/skills` |
 | Codex | `~/.codex` 或 `codex` CLI | `~/.codex/skills` |
 | Cursor | `~/.cursor` 或 `cursor` CLI | `~/.cursor/skills` |
-| Gemini | `~/.gemini` 或 `gemini` CLI | `~/.gemini/skills` |
 | JiuwenSwarm | `~/.jiuwenswarm` 或 `jiuwenswarm-acp` / `jiuwenclaw-cli` CLI | `~/.jiuwenswarm/agent/workspace/skills` |
 
 ## 生成效果
