@@ -167,6 +167,8 @@ export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code
 export const installHomeGraphMcp = (data: { agent: 'opencode' | 'deveco-code'; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/homegraph/install', data)
 export const createMcpInstance = (data: McpInstancePayload) => api.post<McpInstance>('/mcp-library/instances', data)
+export const importMcpInstances = (data: { config: Record<string, any>; scope: 'global' | 'project' | 'scenario'; enabled?: boolean; overwrite?: boolean }) =>
+  api.post<{ created: McpInstance[]; updated: McpInstance[]; skipped: string[]; total: number }>('/mcp-library/instances/import', data)
 export const updateMcpInstance = (id: string, data: McpInstancePayload) => api.put<McpInstance>(`/mcp-library/instances/${id}`, data)
 export const deleteMcpInstance = (id: string) => api.delete(`/mcp-library/instances/${id}`)
 export const checkMcpHealth = (id: string) => api.post<McpInstance>(`/mcp-library/instances/${id}/health`)

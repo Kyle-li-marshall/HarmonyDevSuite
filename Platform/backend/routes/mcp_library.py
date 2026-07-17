@@ -79,6 +79,13 @@ class InstancePayload(BaseModel):
     scope: Literal["global", "project", "scenario"] = "global"
 
 
+class InstanceImportPayload(BaseModel):
+    config: dict[str, Any]
+    scope: Literal["global", "project", "scenario"] = "global"
+    enabled: bool = True
+    overwrite: bool = False
+
+
 class BindingPayload(BaseModel):
     scenarioId: str = Field(min_length=1)
     instanceIds: list[str] = []
@@ -369,6 +376,83 @@ def _mask_instance(instance: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _parse_mcp_import(payload: InstanceImportPayload) -> list[dict[str, Any]]:
+    config = payload.config
+    if isinstance(config.get("mcpServers"), dict):
+        raw_servers = config["mcpServers"]
+    elif isinstance(config.get("mcp"), dict):
+        raw_servers = config["mcp"]
+    elif "command" in config or "url" in config:
+        raw_servers = {str(config.get("name") or "Imported MCP"): config}
+    else:
+        raw_servers = {
+            key: value
+            for key, value in config.items()
+            if key != "$schema"
+        }
+
+    if not raw_servers:
+        raise HTTPException(status_code=400, detail="JSON 中没有可导入的 MCP 配置")
+
+    instances: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for raw_name, raw_spec in raw_servers.items():
+        name = str(raw_name).strip()
+        if not name or not isinstance(raw_spec, dict):
+            errors.append(f"{raw_name}: 配置必须是对象")
+            continue
+
+        command_value = raw_spec.get("command")
+        url = str(raw_spec.get("url") or "").strip()
+        command = ""
+        args: list[str] = []
+        if isinstance(command_value, list) and command_value:
+            command = str(command_value[0]).strip()
+            args = [str(item) for item in command_value[1:]]
+        elif isinstance(command_value, str):
+            command = command_value.strip()
+            raw_args = raw_spec.get("args", [])
+            if not isinstance(raw_args, list):
+                errors.append(f"{name}: args 必须是数组")
+                continue
+            args = [str(item) for item in raw_args]
+
+        if command:
+            transport = "stdio"
+        elif url:
+            requested_transport = str(raw_spec.get("transport") or raw_spec.get("type") or "").lower()
+            transport = "sse" if requested_transport == "sse" or url.rstrip("/").endswith("/sse") else "streamable-http"
+        else:
+            errors.append(f"{name}: 缺少 command 或 url")
+            continue
+
+        raw_env = raw_spec.get("env", raw_spec.get("environment", {}))
+        if not isinstance(raw_env, dict):
+            errors.append(f"{name}: env/environment 必须是对象")
+            continue
+        env = {
+            str(key): str(value)
+            for key, value in raw_env.items()
+            if str(key).strip()
+        }
+        instances.append({
+            "templateId": None,
+            "name": name,
+            "description": str(raw_spec.get("description") or "通过 JSON 导入"),
+            "transport": transport,
+            "command": command,
+            "args": args,
+            "url": url,
+            "env": env,
+            "enabled": bool(raw_spec.get("enabled", payload.enabled)),
+            "scope": payload.scope,
+        })
+
+    if errors:
+        raise HTTPException(status_code=400, detail="；".join(errors))
+    return instances
+
+
 @router.get("")
 async def list_library():
     data = _load()
@@ -610,6 +694,53 @@ async def create_instance(payload: InstancePayload):
     data["instances"].append(instance)
     _save(data)
     return _mask_instance(instance)
+
+
+@router.post("/instances/import")
+async def import_instances(payload: InstanceImportPayload):
+    imported = _parse_mcp_import(payload)
+    data = _load()
+    now = time.time()
+    created = []
+    updated = []
+    skipped = []
+
+    for values in imported:
+        existing = next(
+            (
+                item for item in data["instances"]
+                if not item.get("agentType")
+                and str(item.get("name") or "").casefold() == values["name"].casefold()
+            ),
+            None,
+        )
+        if existing and not payload.overwrite:
+            skipped.append(existing["name"])
+            continue
+        if existing:
+            existing.update({**values, "updatedAt": now})
+            updated.append(_mask_instance(existing))
+            continue
+
+        instance = {
+            "id": f"mcp-{uuid.uuid4().hex[:8]}",
+            **values,
+            "healthStatus": "unknown",
+            "healthDetail": "Not checked",
+            "createdAt": now,
+            "updatedAt": now,
+        }
+        data["instances"].append(instance)
+        created.append(_mask_instance(instance))
+
+    if created or updated:
+        _save(data)
+    return {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "total": len(imported),
+    }
 
 
 @router.put("/instances/{instance_id}")

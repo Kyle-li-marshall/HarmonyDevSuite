@@ -226,3 +226,69 @@ def test_install_deveco_cli_on_explicit_request(tmp_path, monkeypatch):
         "compatible": True,
         "detail": "compatible",
     }
+
+
+def test_import_mcp_servers_json_and_skip_duplicate(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    client = TestClient(app)
+    payload = {
+        "config": {
+            "mcpServers": {
+                "filesystem": {
+                    "command": "npx",
+                    "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+                    "env": {"TOKEN": "secret"},
+                },
+                "remote-tools": {
+                    "url": "http://127.0.0.1:3000/mcp",
+                },
+            },
+        },
+        "scope": "global",
+    }
+
+    imported = client.post("/api/mcp-library/instances/import", json=payload)
+
+    assert imported.status_code == 200
+    result = imported.json()
+    assert len(result["created"]) == 2
+    filesystem = next(item for item in result["created"] if item["name"] == "filesystem")
+    assert filesystem["command"] == "npx"
+    assert filesystem["args"][-1] == "/workspace"
+    assert filesystem["env"]["TOKEN"] == "••••••••"
+    remote = next(item for item in result["created"] if item["name"] == "remote-tools")
+    assert remote["transport"] == "streamable-http"
+
+    duplicate = client.post("/api/mcp-library/instances/import", json=payload)
+    assert duplicate.status_code == 200
+    assert duplicate.json()["created"] == []
+    assert sorted(duplicate.json()["skipped"]) == ["filesystem", "remote-tools"]
+
+
+def test_import_opencode_mcp_json_command_array(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/instances/import", json={
+        "config": {
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": {
+                "homegraph": {
+                    "type": "local",
+                    "command": ["homegraph", "serve", "--mcp"],
+                    "environment": {"PROJECT_PATH": "/workspace"},
+                    "enabled": False,
+                },
+            },
+        },
+        "scope": "project",
+    })
+
+    assert response.status_code == 200
+    instance = response.json()["created"][0]
+    assert instance["name"] == "homegraph"
+    assert instance["transport"] == "stdio"
+    assert instance["command"] == "homegraph"
+    assert instance["args"] == ["serve", "--mcp"]
+    assert instance["enabled"] is False
+    assert instance["scope"] == "project"

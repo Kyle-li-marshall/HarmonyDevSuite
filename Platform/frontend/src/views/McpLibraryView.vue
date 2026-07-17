@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled } from '@element-plus/icons-vue'
-import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, installAndroidStudioMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
+import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled, Upload } from '@element-plus/icons-vue'
+import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
 import type { McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'
 
 const activeTab = ref('market')
@@ -34,6 +34,11 @@ const compatibilityVersions = computed(() => {
 })
 const editingId = ref('')
 const envRows = ref<{ key: string; value: string }[]>([])
+const importDialogVisible = ref(false)
+const importing = ref(false)
+const importOverwrite = ref(false)
+const importScope = ref<'global' | 'project' | 'scenario'>('global')
+const importText = ref('')
 
 const form = reactive({
   templateId: null as string | null,
@@ -235,6 +240,52 @@ function handleDevecoPrimaryAction() {
 
 function openCustom() { resetForm(); dialogVisible.value = true }
 
+function openJsonImport() {
+  importOverwrite.value = false
+  importScope.value = 'global'
+  importText.value = `{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"],
+      "env": {}
+    }
+  }
+}`
+  importDialogVisible.value = true
+}
+
+async function importJson() {
+  let config: Record<string, any>
+  try {
+    config = JSON.parse(importText.value)
+  } catch (error: any) {
+    return ElMessage.error(`JSON 格式错误：${error?.message || '无法解析'}`)
+  }
+  importing.value = true
+  try {
+    const result = await importMcpInstances({
+      config,
+      scope: importScope.value,
+      overwrite: importOverwrite.value,
+    })
+    const { created, updated, skipped } = result.data
+    const parts = [
+      created.length ? `新增 ${created.length} 个` : '',
+      updated.length ? `更新 ${updated.length} 个` : '',
+      skipped.length ? `跳过 ${skipped.length} 个同名实例` : '',
+    ].filter(Boolean)
+    ElMessage.success(parts.join('，') || '没有需要导入的实例')
+    importDialogVisible.value = false
+    await loadData()
+    activeTab.value = 'instances'
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || 'JSON 导入失败')
+  } finally {
+    importing.value = false
+  }
+}
+
 function openEdit(instance: McpInstance) {
   editingId.value = instance.id
   Object.assign(form, { templateId: instance.templateId || null, name: instance.name, description: instance.description, transport: instance.transport, command: instance.command, argsText: instance.args.join('\n'), url: instance.url, enabled: instance.enabled, scope: instance.scope })
@@ -297,7 +348,10 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
   <div class="page" v-loading="loading">
     <header class="header">
       <div><h1>MCP 库</h1><p>统一管理工具连接器、运行实例和场景绑定</p></div>
-      <el-button type="primary" :icon="Plus" @click="openCustom">新建 MCP</el-button>
+      <div class="header-actions">
+        <el-button :icon="Upload" @click="openJsonImport">JSON 导入</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCustom">新建 MCP</el-button>
+      </div>
     </header>
 
     <div class="stats">
@@ -462,6 +516,92 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
       <template #footer><el-button @click="homegraphDialogVisible=false">取消</el-button><el-button type="primary" :loading="homegraphInstalling" :disabled="homegraphStatus.installed && !homegraphStatus.compatible" @click="handleHomeGraphPrimaryAction">{{ !homegraphStatus.installed ? '安装 HomeGraph CLI' : !homegraphStatus.compatible ? '请先升级' : '配置并启用' }}</el-button></template>
     </el-dialog>
 
+    <el-dialog
+      v-model="importDialogVisible"
+      width="720px"
+      class="import-json-dialog"
+      align-center
+      destroy-on-close
+    >
+      <template #header>
+        <div class="import-dialog-header">
+          <span class="import-dialog-icon"><el-icon><Upload /></el-icon></span>
+          <div>
+            <h3>通过 JSON 导入 MCP</h3>
+            <p>粘贴已有配置，一次创建多个 MCP 实例</p>
+          </div>
+        </div>
+      </template>
+
+      <div class="format-strip">
+        <span>支持格式</span>
+        <code>mcpServers</code>
+        <code>OpenCode / DevEco mcp</code>
+        <code>服务映射</code>
+      </div>
+
+      <div class="import-section">
+        <div class="import-section-head">
+          <div><strong>MCP 配置</strong><span>JSON</span></div>
+          <small>支持 stdio、SSE 与 Streamable HTTP</small>
+        </div>
+        <el-input
+          v-model="importText"
+          class="json-import-editor"
+          type="textarea"
+          :rows="10"
+          resize="none"
+          spellcheck="false"
+          placeholder='{"mcpServers":{"my-server":{"command":"npx","args":["-y","package"]}}}'
+        />
+      </div>
+
+      <div class="import-options">
+        <div class="import-option-card">
+          <div class="option-copy">
+            <strong>作用域</strong>
+            <span>导入后应用到哪里</span>
+          </div>
+          <el-select v-model="importScope" class="option-control">
+            <el-option label="全局" value="global"/>
+            <el-option label="项目" value="project"/>
+            <el-option label="场景" value="scenario"/>
+          </el-select>
+        </div>
+        <div class="import-option-card">
+          <div class="option-copy">
+            <strong>同名实例</strong>
+            <span>{{ importOverwrite ? '使用导入配置覆盖' : '保留现有配置并跳过' }}</span>
+          </div>
+          <el-switch
+            v-model="importOverwrite"
+            class="option-control overwrite-switch"
+            inline-prompt
+            active-text="覆盖"
+            inactive-text="跳过"
+            style="--el-switch-on-color:#2563eb;--el-switch-off-color:#94a3b8"
+          />
+        </div>
+      </div>
+
+      <el-alert
+        class="import-alert"
+        title="环境变量会安全保存在本机，接口返回时自动隐藏敏感值。"
+        type="info"
+        :closable="false"
+        show-icon
+      />
+      <template #footer>
+        <div class="import-dialog-footer">
+          <span>导入前会校验每个服务的命令和 URL</span>
+          <div>
+            <el-button @click="importDialogVisible=false">取消</el-button>
+            <el-button type="primary" :loading="importing" :icon="Upload" @click="importJson">导入 MCP</el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑 MCP 实例' : '配置 MCP 实例'" width="640px">
       <el-form label-position="top">
         <div class="form-grid"><el-form-item label="实例名称"><el-input v-model="form.name"/></el-form-item><el-form-item label="作用域"><el-select v-model="form.scope" style="width:100%"><el-option label="全局" value="global"/><el-option label="项目" value="project"/><el-option label="场景" value="scenario"/></el-select></el-form-item></div>
@@ -478,8 +618,10 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
 </template>
 
 <style scoped>
-.page{padding:28px 32px;min-height:100%;background:var(--bg-page)}.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}.header h1{font-size:24px;margin:0;color:var(--text-primary)}.header p,.binding-head p{margin:6px 0 0;color:var(--text-muted);font-size:13px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}.stat{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center}.stat span{font-size:13px;color:var(--text-muted)}.stat strong{font-size:22px}.green{color:var(--accent-green)}.tabs{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:0 20px 22px}.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}.template-card{border:1px solid var(--border-subtle);border-radius:9px;padding:17px;display:flex;flex-direction:column;min-height:195px}.card-top{display:flex;justify-content:space-between}.template-icon{font-size:25px}.template-card h3{margin:13px 0 6px;font-size:15px}.template-card p{font-size:12px;color:var(--text-secondary);line-height:1.5;flex:1}.meta{display:flex;gap:12px;color:var(--text-muted);font-size:11px;margin-bottom:13px}.instance-list{display:flex;flex-direction:column;gap:10px}.instance-row{display:flex;align-items:center;border:1px solid var(--border-subtle);border-radius:9px;padding:14px}.instance-icon{width:38px;height:38px;border-radius:9px;background:var(--bg-active);color:var(--accent-blue);display:flex;align-items:center;justify-content:center;margin-right:13px}.instance-main{flex:1;min-width:0}.instance-title{display:flex;align-items:center;gap:8px}.instance-main p{margin:5px 0;color:var(--text-secondary);font-size:12px}.instance-main code{font-size:11px;color:var(--text-muted)}.instance-actions{display:flex;align-items:center;gap:8px}.binding-panel{border:1px solid var(--border-subtle);border-radius:9px}.binding-head,.binding-row{display:flex;align-items:center;justify-content:space-between;padding:16px 18px}.binding-head{background:var(--bg-hover);border-bottom:1px solid var(--border-subtle)}.binding-head h3{margin:0;font-size:15px}.binding-row{border-bottom:1px solid var(--border-subtle)}.binding-row:last-child{border-bottom:0}.binding-row p{margin:4px 0 0;font-size:11px;color:var(--text-muted)}.form-grid{display:grid;grid-template-columns:2fr 1fr;gap:14px}.env-list{width:100%}.env-row{display:grid;grid-template-columns:1fr 1.5fr auto;gap:8px;margin-bottom:8px}
+.page{padding:28px 32px;min-height:100%;background:var(--bg-page)}.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}.header-actions{display:flex;gap:10px}.header h1{font-size:24px;margin:0;color:var(--text-primary)}.header p,.binding-head p{margin:6px 0 0;color:var(--text-muted);font-size:13px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}.stat{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center}.stat span{font-size:13px;color:var(--text-muted)}.stat strong{font-size:22px}.green{color:var(--accent-green)}.tabs{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:0 20px 22px}.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}.template-card{border:1px solid var(--border-subtle);border-radius:9px;padding:17px;display:flex;flex-direction:column;min-height:195px}.card-top{display:flex;justify-content:space-between}.template-icon{font-size:25px}.template-card h3{margin:13px 0 6px;font-size:15px}.template-card p{font-size:12px;color:var(--text-secondary);line-height:1.5;flex:1}.meta{display:flex;gap:12px;color:var(--text-muted);font-size:11px;margin-bottom:13px}.instance-list{display:flex;flex-direction:column;gap:10px}.instance-row{display:flex;align-items:center;border:1px solid var(--border-subtle);border-radius:9px;padding:14px}.instance-icon{width:38px;height:38px;border-radius:9px;background:var(--bg-active);color:var(--accent-blue);display:flex;align-items:center;justify-content:center;margin-right:13px}.instance-main{flex:1;min-width:0}.instance-title{display:flex;align-items:center;gap:8px}.instance-main p{margin:5px 0;color:var(--text-secondary);font-size:12px}.instance-main code{font-size:11px;color:var(--text-muted)}.instance-actions{display:flex;align-items:center;gap:8px}.binding-panel{border:1px solid var(--border-subtle);border-radius:9px}.binding-head,.binding-row{display:flex;align-items:center;justify-content:space-between;padding:16px 18px}.binding-head{background:var(--bg-hover);border-bottom:1px solid var(--border-subtle)}.binding-head h3{margin:0;font-size:15px}.binding-row{border-bottom:1px solid var(--border-subtle)}.binding-row:last-child{border-bottom:0}.binding-row p{margin:4px 0 0;font-size:11px;color:var(--text-muted)}.form-grid{display:grid;grid-template-columns:2fr 1fr;gap:14px}.env-list{width:100%}.env-row{display:grid;grid-template-columns:1fr 1.5fr auto;gap:8px;margin-bottom:8px}
 .dialog-subtitle{margin:-8px 0 18px;color:var(--text-muted);font-size:13px}.compatibility-card{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:20px;border:1px solid #f3d2a6;background:#fff9f0;border-radius:10px}.compatibility-icon{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#fff0d6;color:#d97706;font-size:17px}.compatibility-copy{flex:1;min-width:0}.compatibility-copy strong{display:block;font-size:14px;color:#7c4a03;margin-bottom:3px}.compatibility-copy p{margin:0;color:#8a6330;font-size:12px;line-height:1.5}.compatibility-card a{flex:none;color:#b86400;font-size:12px;text-decoration:none;font-weight:600}.compatibility-card a:hover{text-decoration:underline}.setup-section{margin-bottom:20px}.section-heading{display:flex;align-items:baseline;gap:10px;margin-bottom:10px}.section-heading strong{font-size:14px;color:var(--text-primary)}.section-heading span{font-size:12px;color:var(--text-muted)}.agent-options{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:10px}.agent-options :deep(.el-radio){margin:0;height:50px;padding:0 14px;border-radius:9px}.agent-options :deep(.el-radio__label){display:flex;align-items:center;justify-content:space-between;width:100%;padding-left:10px}.agent-name{font-weight:600}.agent-status{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#40916c}.agent-status i{width:6px;height:6px;border-radius:50%;background:#52b788}.agent-status.offline{color:var(--text-muted)}.agent-status.offline i{background:#b5b8bf}.scope-options :deep(.el-radio-button__inner){padding:9px 18px}.scope-options small{margin-left:4px;font-size:10px;opacity:.8}.project-picker{margin-top:10px}.project-path{float:right;margin-left:18px;color:var(--text-muted);font-size:11px}.field-hint{font-size:12px;color:var(--text-muted);margin-top:6px}.setup-summary{display:grid;grid-template-columns:1.5fr .8fr 1fr;gap:0;background:#f7f8fa;border:1px solid var(--border-subtle);border-radius:9px;padding:11px 14px}.setup-summary span{display:flex;flex-direction:column;gap:4px;padding:0 13px;border-right:1px solid var(--border-subtle)}.setup-summary span:first-child{padding-left:0}.setup-summary span:last-child{border-right:0;padding-right:0}.setup-summary small{font-size:10px;color:var(--text-muted)}.setup-summary code{font-size:11px;color:var(--text-primary);white-space:nowrap}.health-error{color:var(--el-color-danger)!important;white-space:normal;max-width:760px}
 .tool-section{margin:18px 0 0}.tool-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}.tool-row>div{display:flex;align-items:center;gap:10px;min-width:0}.tool-row code{font-size:12px;font-weight:600;color:var(--text-primary)}.tool-row span{font-size:12px;color:var(--text-secondary)}.tool-row small{flex:none;font-size:10px;color:var(--text-muted)}
 .android-summary{grid-template-columns:1.6fr .7fr 1fr}.status-offline{color:var(--el-color-warning)!important}.android-tools{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border-subtle)}.android-tools>span{display:flex;flex-direction:column;gap:3px;padding:9px 10px;border-bottom:1px solid var(--border-subtle)}.android-tools>span:nth-child(odd){padding-left:0;border-right:1px solid var(--border-subtle)}.android-tools code{font-size:11px;color:var(--text-primary)}.android-tools small{font-size:10px;color:var(--text-muted)}
+.import-dialog-header{display:flex;align-items:center;gap:12px}.import-dialog-icon{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#eaf3ff;color:#2563eb;font-size:18px}.import-dialog-header h3{margin:0;color:var(--text-primary);font-size:18px;line-height:1.35}.import-dialog-header p{margin:3px 0 0;color:var(--text-muted);font-size:12px}.format-strip{display:flex;align-items:center;gap:7px;margin-bottom:16px;padding:9px 11px;border:1px solid #e5eaf1;border-radius:9px;background:#f8fafc}.format-strip span{margin-right:2px;color:#64748b;font-size:11px}.format-strip code{padding:3px 7px;border:1px solid #dbe5f0;border-radius:5px;background:white;color:#475569;font-size:10px}.import-section{margin-bottom:14px}.import-section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.import-section-head>div{display:flex;align-items:center;gap:7px}.import-section-head strong{font-size:13px;color:var(--text-primary)}.import-section-head span{padding:2px 6px;border-radius:4px;background:#eef2ff;color:#4f46e5;font-size:9px;font-weight:700;letter-spacing:.05em}.import-section-head small{color:var(--text-muted);font-size:10px}.json-import-editor :deep(textarea){padding:13px 14px;border:0;background:#111827;color:#d7e1ee;box-shadow:inset 0 0 0 1px #273548;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:11px;line-height:1.55;tab-size:2}.json-import-editor :deep(textarea:focus){box-shadow:inset 0 0 0 1px #3b82f6}.import-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.import-option-card{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 13px;border:1px solid #e5eaf1;border-radius:9px;background:#fbfcfe}.option-copy{display:flex;min-width:0;flex-direction:column;gap:3px}.option-copy strong{color:var(--text-primary);font-size:12px}.option-copy span{overflow:hidden;color:var(--text-muted);font-size:10px;white-space:nowrap;text-overflow:ellipsis}.option-control{width:104px;flex:0 0 104px}.overwrite-switch{width:auto;flex-basis:auto}.import-alert{margin-top:0}.import-dialog-footer{width:100%;display:flex;align-items:center;justify-content:space-between}.import-dialog-footer>span{color:var(--text-muted);font-size:10px}
+:global(.import-json-dialog){border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(15,23,42,.24)}:global(.import-json-dialog .el-dialog__header){padding:18px 22px 14px;margin:0;border-bottom:1px solid #edf0f4}:global(.import-json-dialog .el-dialog__headerbtn){top:15px;right:17px;width:32px;height:32px}:global(.import-json-dialog .el-dialog__body){padding:16px 22px 14px}:global(.import-json-dialog .el-dialog__footer){padding:13px 22px;border-top:1px solid #edf0f4;background:#fbfcfe}
 </style>
