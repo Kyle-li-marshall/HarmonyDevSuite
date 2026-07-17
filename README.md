@@ -89,7 +89,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 
 ```bash
 # 1. 创建虚环境并安装后端依赖
-conda create -n myenv python=3.10
+conda create -n myenv python=3.11
 conda activate myenv
 
 cd Platform/backend
