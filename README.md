@@ -127,7 +127,7 @@ npm run dev
 
 ![image.png](https://raw.atomgit.com/user-images/assets/10074028/9a090066-3dd1-46aa-a37b-203d0f813818/image.png 'image.png')
 
-![image.png](https://raw.atomgit.com/user-images/assets/10074028/b97aeafc-fcc0-4704-a667-31c8045bf70a/image.png 'image.png')
+![image.png](https://raw.atomgit.com/user-images/assets/10074028/559e036e-ef70-4240-8d14-466b864171db/image.png 'image.png')
 
 ## 仓库目录说明
 
