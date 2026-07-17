@@ -3,13 +3,10 @@
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
-内源首页 \| HarmonyAINativeSUITE \| Quick Start \| Download \| 我要提问
-
 ### 🗞️ News
 
- 🚀 2026\-06.23 — 提供ATK/D2C/混合场景一键迁移能力，用例自动生成能力，全面升级KMP跨端迁移适配能力 
- 
- 🚀 2026\-06.05 — 正式发布Harmony AI Native SUITE能力体系，上线40\+Skill工具、5\+SubAgent智能代理，支持全场景迁移评测与E2E测试能力
+🚀 2026\-07.15 — 基础能力支持：工程管理、Vibe Coding；生码和迁移能力支持：ATKmp（增量）、ATArkTs（增量）、文本用例E2E执行
+🚀 2026\-06.23 — 基础能力支持：仪表盘、预设场景、历史任务管理；生码和迁移能力支持：ATKmp、ATArkTs
 
 ---
 
@@ -73,7 +70,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 │  + Skills (.claude/skills + .deveco/skills + .opencode/) │
 ├─────────────────────────────────────────────┤
 │           Target Projects                     │
-│  Android Source / HarmonyOS / KMP             │
+│  Android Source / HarmonyOS / KMP /RN            │
 └─────────────────────────────────────────────┘
 ```
 
@@ -90,7 +87,10 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 ### 安装与启动
 
 ```bash
-# 1. 安装后端依赖
+# 1. 创建虚环境并安装后端依赖
+conda create -n myenv python=3.10
+conda activate myenv
+
 cd Platform/backend
 pip install -r requestments.txt
 
