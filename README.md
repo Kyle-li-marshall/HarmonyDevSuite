@@ -172,16 +172,6 @@ HarmonyAINativeSUITE
 | Gemini | `~/.gemini` 或 `gemini` CLI | `~/.gemini/skills` |
 | JiuwenSwarm | `~/.jiuwenswarm` 或 `jiuwenswarm-acp` / `jiuwenclaw-cli` CLI | `~/.jiuwenswarm/agent/workspace/skills` |
 
-## 更多参考
----
-
-安装完成后，JiuwenSwarm、OpenCode、Claude Code、DevEco Code、Codex、Cursor、Gemini 等编码 Agent 可直接识别并调用上述 Skill。
-
-用户可以先阅读下面两个端到端指南，它们会从工具安装、API Key 配置、A2K skills 安装开始，一步步发起 Android → KMP 迁移：
-
-- [使用 JiuwenSwarm 执行 Android → KMP 迁移](docs/jiuwenswarm-migration-guide.md)
-- [使用 OpenCode 执行 Android → KMP 迁移](docs/opencode-migration-guide.md)
-
 ## 生成效果
 ---
 
