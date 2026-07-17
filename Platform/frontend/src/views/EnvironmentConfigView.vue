@@ -129,6 +129,17 @@ function figmaTokenPlaceholder() {
   return form.platform.figma?.token_configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
 }
 
+function displayConfigPath(value?: string) {
+  if (!value) return ''
+  const normalized = value.replace(/\\/g, '/')
+  const markers = [
+    'Platform/backend/config/runtime.yaml',
+    'SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml',
+  ]
+  const marker = markers.find(item => normalized.includes(item))
+  return marker || value
+}
+
 onMounted(loadConfig)
 </script>
 
@@ -151,7 +162,7 @@ onMounted(loadConfig)
       <section class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
         <div class="px-5 py-4 border-b border-[var(--border-subtle)]">
           <h3 class="text-[15px] font-semibold">{{ t('envConfig.platformTools') }}</h3>
-          <p v-if="form.paths?.runtime" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ form.paths.runtime }}</p>
+          <p v-if="form.paths?.runtime" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ displayConfigPath(form.paths.runtime) }}</p>
         </div>
         <div class="p-5 grid grid-cols-1 gap-4">
           <el-form label-position="top">
@@ -232,7 +243,7 @@ onMounted(loadConfig)
         <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
             <h3 class="text-[15px] font-semibold">{{ t('envConfig.autotestModel') }}</h3>
-            <p v-if="form.paths?.autotest" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ form.paths.autotest }}</p>
+            <p v-if="form.paths?.autotest" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ displayConfigPath(form.paths.autotest) }}</p>
           </div>
           <el-radio-group v-model="form.autotest.agent_mode" size="small">
             <el-radio-button label="single">Single</el-radio-button>

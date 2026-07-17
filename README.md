@@ -131,9 +131,121 @@ npm i -g @deveco/deveco-code
 ```
 
 ## 环境配置
-XXX
 
-##
+启动前端和后端后，推荐访问 [http://localhost:21001/config](http://localhost:21001/config)，在左侧 **配置** 页面统一维护运行环境、视觉模型、Figma Token 和测试 Agent 模型。保存后配置会分别写入：
+
+| 配置范围 | 配置文件 | 主要用途 |
+| --- | --- | --- |
+| 平台运行配置 | `Platform/backend/config/runtime.yaml` | DevEco/HDC 路径、视觉模型、Figma Token、Benchmark 工作目录等 |
+| 测试 Agent 配置 | `SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml` | E2E 测试 Agent 模式及模型服务 |
+
+> API Key 和 Token 在页面/API 返回时会被隐藏。编辑已有配置时，密钥输入框留空并保存会保留原值。请勿将包含真实密钥的本地配置提交到版本库，也不要把真实密钥写进 README、Issue 或日志。
+
+### 必填项速查
+
+| 使用能力 | 需要配置 | 说明 |
+| --- | --- | --- |
+| 文本用例 E2E 测试（Single） | `autotest.agent_mode: single`、`unified_model` | 单 Agent 完成测试决策与执行，必须填写模型名称、Base URL 和 API Key |
+| 文本用例 E2E 测试（Layered） | `autotest.agent_mode: layered`、`decision_model`、`execute_model` | Decision Agent 负责规划，Execute Agent 负责 GUI 操作；两个模型都需要可用的 API Key |
+| UI 视觉对齐/截图分析 | `ui_visual_alignment.multimodal_model` | 配置支持图片输入的多模态模型；关闭 `enabled` 后不会调用 |
+| Figma URL 自动取图 | `figma.token` | 填写有目标设计文件读取权限的 Figma Personal Access Token |
+| Figma 手工素材模式 | 无需 Figma Token | 在场景中上传设计稿截图和布局树即可 |
+| HarmonyOS 真机测试 | `tools.hdc_path` | 指向 DevEco Studio SDK 中的 `hdc` 可执行文件 |
+| DevEco 工具链 | `tools.deveco_path` | 指向 DevEco Studio 安装目录 |
+
+同一模型服务下，`unified_model`、`decision_model` 和 `execute_model` 可以使用相同的 API Key；如果执行模型来自另一服务，则分别填写对应 Key。
+
+### 平台与 Figma 配置示例
+
+`Platform/backend/config/runtime.yaml` 示例：
+
+```yaml
+tools:
+  # macOS 示例；Windows/Linux 请替换为本机实际路径
+  hdc_path: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+  deveco_path: /Applications/DevEco-Studio.app
+
+autotest:
+  # Hypium MCP 冷启动较慢时可适当调大，单位为秒
+  hypium_mcp_startup_timeout_seconds: 60
+
+ui_visual_alignment:
+  multimodal_model:
+    enabled: true
+    name: qwen-vl-max
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key: "<MULTIMODAL_MODEL_API_KEY>"
+    provider: openai
+    temperature: 0.1
+    max_tokens: 4096
+
+figma:
+  token: "<FIGMA_PERSONAL_ACCESS_TOKEN>"
+```
+
+字段说明：
+
+- `base_url`：模型服务的 OpenAI 兼容 API 地址，通常以 `/v1` 结尾。
+- `provider`：调用适配器名称；OpenAI 兼容接口通常填写 `openai`。
+- `figma.token`：仅用于通过 Figma URL 自动读取设计稿；Token 所属账号必须能访问对应文件。
+- `hypium_mcp_startup_timeout_seconds`：Hypium MCP 启动超时时间，建议保持在 `30–120` 秒。
+- 页面配置中未展示的 `feature_tree`、`kmp_benchmark`、`arkts_benchmark`、`harmony_signing` 等高级路径仍可在 `runtime.yaml` 中维护。
+
+配置页面中的视觉模型与 Figma Token：
+
+![视觉模型与 Figma Token 配置](img/config-visual-figma.jpg)
+
+### 测试 Agent 配置示例
+
+测试 Agent 的本地覆盖文件为：
+
+```text
+SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml
+```
+
+单层模式只使用 `unified_model`：
+
+```yaml
+agent_mode: single
+
+unified_model:
+  name: glm-5.2
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  api_key: "<TEST_AGENT_API_KEY>"
+  provider: openai
+  temperature: 0.1
+  top_p: 0.9
+  frequency_penalty: 0.5
+```
+
+分层模式使用决策模型和 GUI 执行模型：
+
+```yaml
+agent_mode: layered
+
+decision_model:
+  name: glm-5.2
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  api_key: "<DECISION_MODEL_API_KEY>"
+  provider: openai
+  temperature: 0.0
+  top_p: 0.1
+  frequency_penalty: 1.0
+
+execute_model:
+  name: gui-plus-2026-02-26
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  api_key: "<GUI_EXECUTE_MODEL_API_KEY>"
+  provider: mai-ui
+  max_steps: 3
+```
+
+配置页面中的测试 Agent 模型：
+
+![测试 Agent 模型配置](img/config-autotest-agent.jpg)
+
+配置完成后，在页面点击 **保存** 即可生效；已经启动的测试任务不会读取中途修改的配置，建议保存后再新建任务。
+
 访问 http://localhost:21001 即可使用。
 
 ### 端口配置
