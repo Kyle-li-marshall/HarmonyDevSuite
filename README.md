@@ -103,13 +103,30 @@ pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
 python -m uvicorn main:app --host 127.0.0.1 --port 21002
 
 # 3. 安装前端依赖
-cd ../frontend
+cd Platform/frontend
 npm install
 
 # 4. 启动前端（端口 21001）
 npm run dev
 ```
 
+### 其他依赖准备
+## 依赖工具安装
+1、参考官网安装deveco studio：https://developer.huawei.com/consumer/cn/download/deveco-studio
+2、参考官网安装android studio：https://developer.android.google.cn/studio?hl=zh-cn
+3、安装Opencode（按需选一条命令安装）
+```bash
+npm i -g opencode-ai@latest
+```
+4、安装Devecocode
+```bash
+npm i -g @deveco/deveco-code
+```
+
+## 环境配置
+XXX
+
+##
 访问 http://localhost:21001 即可使用。
 
 ### 端口配置
