@@ -26,6 +26,7 @@ There is no reference KMP application. Android source evidence defines required 
 - [references/xml-to-cmp-mapping.md](references/xml-to-cmp-mapping.md) for UI-bearing scopes
 - [references/coordinator-appbar-to-cmp.md](references/coordinator-appbar-to-cmp.md) when source or runtime code uses `CoordinatorLayout`, `AppBarLayout`, `CollapsingToolbarLayout`, scrolling behaviors/flags, pager-tab coordination, persistent bottom sheets or app-bar offset callbacks
 - [references/harmony-host-runtime-contract.md](references/harmony-host-runtime-contract.md) when `ohosMain`, `ohosArm64` or `harmonyApp` is present
+- [references/harmony-system-capability-routing.md](references/harmony-system-capability-routing.md) when Android platform/system APIs or a required Harmony capability is in scope
 - [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) only when a real target gap requires a library compatible with OHOS/HarmonyOS
 
 When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, prefer those task-local directories over repository-relative or globally installed copies. Before adding or replacing a dependency, read the shared foundation catalog, `foundation-api-knowledge/index.json`, and the selected cookbook. The links above are the local-development fallback.
@@ -34,6 +35,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 
 - Implement contract slices in dependency order. A slice is a user-observable vertical capability, not a UI-only or repository-only batch.
 - Within each slice, work in this order: foundation → data/domain → state → CMP UI/resources → integration → slice gate.
+- When a slice owns a required Harmony system capability, use platform-first order instead: SDK route inspection → production CAPI/ArkTS adapter → compile/link/HAP probe → production binding → state/CMP UI → runtime gate.
 - Reuse target modules, navigation, design system, resource system, DI and production services before adding structure or dependencies.
 - Put shared UI, models, behavior and resource access in `commonMain` when supported. Put platform implementations in `androidMain`, `ohosMain` or other required platform source sets.
 - Keep Android Views, Context, `R.*`, lifecycle owners and Android-only libraries out of common source sets.
@@ -41,6 +43,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 - Add focused common tests for business/state behavior and platform tests where boundaries require them.
 - Run narrow tests and every required target build command after each slice. Do not defer all compilation until the end.
 - Implement every applicable `platformContracts` item: Harmony `module.json5` permissions, Ability/window setup, system bars, CMP inset ownership and device runtime checks are part of the slice, not packaging follow-up. Execute Harmony window policy through the target SDK's ArkTS `window.Window` APIs in the host; `fillMaxSize()` is not host full-screen implementation.
+- Implement every non-blocked `platformCapabilityDecisions` item through its selected route. `expect/actual` without the selected CAPI, ArkTS Bridge, hybrid, KMP-library or existing production implementation is incomplete.
 - For every `criticalLayoutContracts` item, implement the structural skeleton before leaf UI and maintain one source-to-target `layoutMappings` entry. Do not flatten anchors, overlays, constraints, collapsing regions or scroll topology.
 
 ## Production safety gate
@@ -68,6 +71,8 @@ Create one entry per acceptance item. `implemented` requires:
 - for an incremental migration fallback, `source_derived_fallback` with its blocked `dependencyDecisionId` and `productionReadiness: blocked_by_dependency`;
 - relevant test references;
 - logs from gates actually executed for that slice.
+
+Create one `platformImplementations` entry per non-out-of-scope platform capability decision. An implemented entry must cite the selected route, real OHOS/ArkTS/native target files, production binding, SDK symbols, platform tests and executed gate evidence.
 
 The ledger describes implementation readiness, not final migration PASS. Final verification belongs to `kmp-test-validator-team`.
 

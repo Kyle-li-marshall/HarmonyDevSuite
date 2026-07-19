@@ -5,7 +5,7 @@ description: Shared schemas, semantic gates and routing rules for the real Andro
 
 # KMP Migration Shared Contract Owner
 
-This skill is the shared contract owner for the incremental Android-to-KMP workflow. It does not duplicate the detailed work of the three real node skills and must not be activated inside a single-node execution.
+This skill is the shared contract owner for full and incremental Android-to-KMP workflows. It does not duplicate the detailed work of the three real node skills and must not be activated inside a single-node execution.
 
 ## Canonical fact flow
 
@@ -31,6 +31,8 @@ Run the semantic validator at every node boundary. JSON parsing or required-fiel
 - Implementation may edit only the target KMP workspace and owns provisional code-to-acceptance mappings.
 - Validation is read-only and owns final PASS/FAILED/BLOCKED evidence.
 - Validation failures route back by acceptance id, owning slice, responsible layer and rerun commands. The validator never applies fixes itself.
+- Every required Harmony system capability closes through `platformCapabilityDecisions` -> `platformImplementations` -> `platformCapabilityResults`. `expect/actual` is only a boundary; it is not a selected production route or proof of implementation.
+- Production Harmony routes are `reuse_existing`, verified `kmp_library`, `ohos_capi`, `arkts_bridge`, or `hybrid_capi_arkts`. Each route names installed SDK/API evidence, real target files and binding, and required runtime checks. Missing implementation routes back to migration; unavailable external infrastructure remains BLOCKED.
 - A downstream node never reconstructs or silently repairs an upstream canonical artifact.
 - A fixture is valid only when analysis owns an explicit `accepted_fixture` decision, implementation cites its `dependencyDecisionId`, and validation publishes the matching accepted difference. Otherwise it is an implementation failure.
 - For an incremental UI-bearing slice whose real platform dependency is proven `blocked`, analysis may attach a `migrationFallback` to that blocked decision. This is a source-derived, replacement-required migration seam: implementation may complete only its listed UI/state/navigation acceptance ids through `source_derived_fallback`, must keep production readiness blocked, and validation must publish matching `migrationFallbacks` evidence with a non-PASS final status.
@@ -48,5 +50,6 @@ Read these only when the contract indicates they apply:
 - [references/harmonyos-targets.md](references/harmonyos-targets.md)
 - [references/harmonyos-runtime-packaging.md](references/harmonyos-runtime-packaging.md)
 - [references/kmp-networking-engine-compatibility.md](references/kmp-networking-engine-compatibility.md)
+- [../android-to-kmp-migrator-team/references/harmony-system-capability-routing.md](../android-to-kmp-migrator-team/references/harmony-system-capability-routing.md)
 
 Feature selection and scope binding remain platform preflight inputs. Once compiled, their required facts live in `migration_contract.json`; downstream nodes should not maintain a second scope truth.

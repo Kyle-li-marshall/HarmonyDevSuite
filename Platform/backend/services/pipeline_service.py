@@ -986,16 +986,31 @@ class PipelineService:
 
     @classmethod
     def _migrate_validate_edge_indices(cls, nodes: List[PipelineNode]) -> Optional[tuple[int, int]]:
-        migrate_index = next((i for i, node in enumerate(nodes) if node.id == "incremental-migrate"), None)
-        if migrate_index is None:
-            return None
-        validate_index = next(
-            (i for i, node in enumerate(nodes) if i > migrate_index and cls._is_validate_node(node)),
-            None,
-        )
-        if validate_index is None:
-            return None
-        return migrate_index, validate_index
+        """Return the configured migration remediation edge.
+
+        The scenario contract owns whether a loop exists.  Node IDs differ
+        between full and incremental migration, so do not infer a loop from a
+        scenario ID or from the mere presence of migrate/validate nodes.
+        """
+        for validate_index, validate_node in enumerate(nodes):
+            migrate_id = (validate_node.loop_back_to or "").strip()
+            if not migrate_id or not cls._is_validate_node(validate_node):
+                continue
+            migrate_index = next(
+                (
+                    index
+                    for index, candidate in enumerate(nodes[:validate_index])
+                    if candidate.id == migrate_id
+                    and (
+                        candidate.skill == "android-to-kmp-migrator-team"
+                        or candidate.id in {"migrate", "incremental-migrate"}
+                    )
+                ),
+                None,
+            )
+            if migrate_index is not None:
+                return migrate_index, validate_index
+        return None
 
     @classmethod
     def _depends_on_any_node(
@@ -1126,7 +1141,7 @@ class PipelineService:
                 skill_to_node, loop_prompt, active_nodes,
             )
 
-            if task.status == TaskStatus.CANCELLED:
+            if task.status != TaskStatus.RUNNING:
                 return False
 
             try:
@@ -1152,20 +1167,53 @@ class PipelineService:
                     task_id, task, validate_node
                 )
                 if not generated:
+                    environment_blocker = loop_service.is_external_environment_failure(
+                        generation_detail
+                    )
                     packaging_issue = ValidationGapIssue(
                         id=f"hap-packaging-round-{round_num}",
-                        type="hap_packaging_failure",
+                        type=(
+                            "environment_prerequisite"
+                            if environment_blocker
+                            else "hap_packaging_failure"
+                        ),
                         severity="blocker",
                         contractRef="HarmonyOS current HAP gate",
                         evidence=generation_detail,
                         expected="OHOS compilation succeeds and produces a current HAP",
-                        actual="HarmonyOS compilation or HAP packaging failed",
-                        suggestedFixScope=["OHOS compile errors reported by hap-packaging.log"],
-                        rerunRequired=["incremental-migrate", "validate", "hap-packaging"],
+                        actual=(
+                            "Required packaging environment is unavailable"
+                            if environment_blocker
+                            else "HarmonyOS compilation or HAP packaging failed"
+                        ),
+                        suggestedFixScope=(
+                            []
+                            if environment_blocker
+                            else ["OHOS compile errors reported by hap-packaging.log"]
+                        ),
+                        rerunRequired=(
+                            []
+                            if environment_blocker
+                            else [migrate_node.id, validate_node.id, "hap-packaging"]
+                        ),
+                        responsibleLayer=(
+                            "environment" if environment_blocker else "target packaging"
+                        ),
                     )
+                    merged_issues = [*report.blockingIssues, packaging_issue]
+                    if environment_blocker:
+                        code_owned = any(
+                            not loop_service.is_environment_issue(issue)
+                            for issue in report.blockingIssues
+                        )
+                        packaging_verdict = (
+                            "NEEDS_MIGRATION_FIX" if code_owned else "BLOCKED"
+                        )
+                    else:
+                        packaging_verdict = "NEEDS_MIGRATION_FIX"
                     report = report.model_copy(update={
-                        "verdict": "NEEDS_MIGRATION_FIX",
-                        "blockingIssues": [*report.blockingIssues, packaging_issue],
+                        "verdict": packaging_verdict,
+                        "blockingIssues": merged_issues,
                     })
             loop_service.write_gap_report_artifacts(report, round_root)
             decision = loop_service.decide(report, attempt_num, max_rounds)
@@ -1187,6 +1235,23 @@ class PipelineService:
                     f"[migrate-validate-loop] fix request: {fix_request}",
                 )
                 continue
+
+            if (
+                decision.action == "block"
+                and report.blockingIssues
+                and all(
+                    loop_service.is_environment_issue(issue)
+                    for issue in report.blockingIssues
+                )
+                and (Path(task.target_project_path).expanduser() / "harmonyApp").is_dir()
+            ):
+                await self.write_node_stdout(
+                    task_id,
+                    validate_node.id,
+                    "[migrate-validate-loop] external HarmonyOS prerequisite deferred "
+                    "to the package/device readiness gate; no migration round consumed",
+                )
+                return True
 
             error = decision.reason or f"validation loop stopped with action={decision.action}"
             await self.write_node_stdout(task_id, validate_node.id, f"[migrate-validate-loop] {error}")
@@ -1622,11 +1687,7 @@ class PipelineService:
 
                 return task.status == TaskStatus.RUNNING
 
-            edge_indices = (
-                self._migrate_validate_edge_indices(nodes_to_execute)
-                if task.scenario_id == "incremental-android-to-kmp"
-                else None
-            )
+            edge_indices = self._migrate_validate_edge_indices(nodes_to_execute)
             if edge_indices:
                 migrate_index, validate_index = edge_indices
                 (
@@ -1650,7 +1711,8 @@ class PipelineService:
 
                 loop_task = asyncio.create_task(self._run_migrate_validate_edge_loop(
                     task_id, task, migrate_node, validate_node, runner,
-                    max_rounds=3, prompt_override=prompt_override,
+                    max_rounds=max(1, validate_node.max_rounds),
+                    prompt_override=prompt_override,
                 ))
                 parallel_task = (
                     asyncio.create_task(run_nodes_by_stage(parallel_loop_nodes))
@@ -1711,15 +1773,18 @@ class PipelineService:
 
             await self._enforce_benchmark_artifact_gate(task_id, task, nodes_to_execute)
 
-            if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
-                await self._cleanup_processes(task_id, "terminated")
-                return
-
             for node in normalize_nodes:
                 await self._run_benchmark_artifact_normalize_node(task_id, task, node)
 
             for node in auto_direct_nodes:
                 await self._run_benchmark_score_node(task_id, task, node)
+
+            # Benchmark evidence and code-quality scoring must survive an
+            # external signing/HDC/device blocker.  Package/device readiness is
+            # enforced afterwards as a separate terminal gate.
+            if not await self._enforce_harmony_hap_packaging_gate(task_id, task):
+                await self._cleanup_processes(task_id, "terminated")
+                return
 
             # If there are direct nodes, pause pipeline and wait for frontend to trigger them.
             # Exception: test-execution / case-exec node is auto-triggered (full suite) so the pipeline
@@ -2085,6 +2150,7 @@ class PipelineService:
         # selection block if present.
         effective_prompt_override = prompt_override
         if task.scenario_id in {
+            "full-migration-android-to-kmp",
             "incremental-android-to-kmp",
             "full-migration-android-to-kmp-benchmark",
             "full-migration-android-to-arkts",
@@ -2097,13 +2163,14 @@ class PipelineService:
                 task.target_project_path,
                 task.assets_output_path or "",
                 prompt_override,
+                task.scenario_id,
             )
         elif task.scenario_id == "e2e-test-design":
             selection_block = runner._feature_selection_block(prompt_override or "")
             effective_prompt_override = selection_block if selection_block else None
 
         boundary_service = NodeBoundaryService()
-        enforce_analysis_boundary = node.id == "diff-analyze" or (
+        enforce_analysis_boundary = node.skill == "android-project-analyst-team" or (
             node.id == "analyze" and node.skill == "hmos-spec-generate"
         )
         source_snapshot = (
@@ -2308,7 +2375,15 @@ class PipelineService:
                 })
                 return
 
-        if node.id in {"diff-analyze", "incremental-migrate", "validate", "test-design"}:
+        if (
+            node.id in {"diff-analyze", "incremental-migrate", "analyze", "migrate", "validate", "test-design"}
+            or node.skill in {
+                "android-project-analyst-team",
+                "android-to-kmp-migrator-team",
+                "kmp-test-validator-team",
+                "testcase-gen",
+            }
+        ):
             gate_ok = await self._ensure_node_artifacts(
                 task_id, task, runner, node, effective_prompt_override
             )
@@ -2328,29 +2403,37 @@ class PipelineService:
                     pass
 
     @staticmethod
-    def _node_artifact_requirements(node_id: str) -> dict[str, list[str]]:
-        if node_id == "diff-analyze":
+    def _node_artifact_requirements(
+        node_id: str,
+        node_skill: Optional[str] = None,
+    ) -> dict[str, list[str]]:
+        if node_id == "diff-analyze" or node_skill == "android-project-analyst-team":
             return {
                 "migration-contract": ["migration_contract.json"],
             }
-        if node_id == "incremental-migrate":
+        if node_id == "incremental-migrate" or node_skill == "android-to-kmp-migrator-team":
             return {
                 "implementation-ledger": ["implementation_ledger.json"],
             }
-        if node_id in {"validate", "phase3-validate"}:
+        if node_id in {"validate", "phase3-validate"} or node_skill == "kmp-test-validator-team":
             return {
                 "validation-result": ["validation_result.json"],
             }
-        if node_id == "test-design":
+        if node_id == "test-design" or node_skill == "testcase-gen":
             return {
                 "test-intents-zh": ["testcase-gen/test_intents.json"],
                 "test-intents-en": ["testcase-gen/test_intents_en.json"],
             }
         return {}
 
-    def _missing_node_artifacts(self, task: TaskExecution, node_id: str) -> list[dict]:
+    def _missing_node_artifacts(
+        self,
+        task: TaskExecution,
+        node_id: str,
+        node_skill: Optional[str] = None,
+    ) -> list[dict]:
         root = self._task_kmp_artifact_root(task)
-        requirements = self._node_artifact_requirements(node_id)
+        requirements = self._node_artifact_requirements(node_id, node_skill)
         missing: list[dict] = []
         for name, candidates in requirements.items():
             valid = False
@@ -2400,7 +2483,7 @@ class PipelineService:
         node: PipelineNode,
         base_prompt: Optional[str],
     ) -> bool:
-        missing = self._missing_node_artifacts(task, node.id)
+        missing = self._missing_node_artifacts(task, node.id, node.skill)
         if not missing:
             await self.write_node_stdout(task_id, node.id, "[artifact-gate] passed")
             return True
@@ -2477,7 +2560,7 @@ class PipelineService:
                 continue
             await self.write_node_stdout(task_id, node.id, line)
 
-        remaining = self._missing_node_artifacts(task, node.id)
+        remaining = self._missing_node_artifacts(task, node.id, node.skill)
         if not remaining:
             await self.write_node_stdout(task_id, node.id, "[artifact-gate] passed after repair attempt 1/1")
             return True
@@ -2499,6 +2582,7 @@ class PipelineService:
         target_path: str,
         output_path: str,
         full_prompt: Optional[str],
+        scenario_id: str = "",
     ) -> str:
         generated = runner.build_e2e_prompt(
             [node], android_path, target_path, output_path
@@ -2512,7 +2596,21 @@ class PipelineService:
                 "KMP INCREMENTAL IMPLEMENTATION ORDER:",
                 "HARMONYOS HAP PACKAGING GATE:",
             })
-        selection = runner._feature_selection_block(full_prompt or "")
+        is_full_kmp = scenario_id == "full-migration-android-to-kmp"
+        if is_full_kmp:
+            full_artifact_root = (
+                Path(output_path).expanduser() / ".a2c" / "kmp-migration"
+            )
+            generated = generated.replace(
+                f"  - {full_artifact_root / 'nodes/preflight/scope_binding.json'}\n",
+                "",
+            )
+            generated = PipelineService._remove_prompt_sections(generated, {
+                "KMP INCREMENTAL IMPLEMENTATION ORDER:",
+                "STRICT SCOPED INCREMENTAL EXECUTION:",
+                "MIGRATION FIX MODE:",
+            })
+        selection = "" if is_full_kmp else runner._feature_selection_block(full_prompt or "")
         round_contract_match = re.search(
             r"MIGRATE_VALIDATE_ROUND_CONTRACT_BEGIN.*?MIGRATE_VALIDATE_ROUND_CONTRACT_END",
             full_prompt or "",
@@ -2534,6 +2632,88 @@ class PipelineService:
                 "不得运行 ohpm、hvigor、HAP 签名、安装或设备测试。",
             ])
         parts = [generated, "\n".join(boundary_lines)]
+        if node.skill == "testcase-gen" and "kmp" in scenario_id:
+            testcase_root = (
+                Path(output_path).expanduser()
+                / ".a2c"
+                / "kmp-migration"
+                / "testcase-gen"
+            )
+            parts.append("\n".join([
+                "KMP TEST INTENT ARTIFACT CONTRACT",
+                "----------------------------------------",
+                f"Write Chinese intents to: {testcase_root / 'test_intents.json'}",
+                f"Write English intents to: {testcase_root / 'test_intents_en.json'}",
+                "Do not write test intents to testcase_design, source_analysis, or another task directory.",
+            ]))
+        if is_full_kmp:
+            artifact_root = (
+                Path(output_path).expanduser() / ".a2c" / "kmp-migration"
+            )
+            parts.append("\n".join([
+                "FULL KMP MIGRATION EXECUTION PROFILE",
+                "----------------------------------------",
+                "This is full-project migration. Do not use scope_binding.json to narrow the source closure.",
+                "Analyze the complete reachable application and express implementation as dependency-ordered production vertical slices.",
+                "Do not claim project completion until every required slice has implementation and validation evidence.",
+                f"Canonical artifact root: {artifact_root}",
+                f"Before a remediation migrate run, read the newest {artifact_root}/loops/migrate-validate/round-*/migration_fix_request.json.",
+                "In remediation mode, change only the listed code-owned blockingIssues and their direct dependencies.",
+            ]))
+        if scenario_id in {
+            "full-migration-android-to-kmp",
+            "incremental-android-to-kmp",
+        }:
+            platform_lines = [
+                "HARMONYOS PRODUCTION CAPABILITY ROUTING",
+                "----------------------------------------",
+                "For every Android system capability reachable from this migration scope, close a production HarmonyOS route instead of stopping at UI, state, interfaces, or expect/actual declarations.",
+                "Route order: reuse an existing production implementation; use a verified KMP library; bind the installed OHOS C API; implement an ArkTS Bridge; combine CAPI and ArkTS when lifecycle or host ownership requires both; otherwise record an evidence-backed blocker.",
+                "Inspect the installed target SDK, native headers/libraries, ArkTS declarations, generated bridge surfaces and current harmonyApp/ohosMain wiring before naming APIs. Never invent an SDK symbol.",
+                "A missing implementation is a migration defect. Missing SDK, device, signing or runtime infrastructure is a BLOCKED prerequisite and must not be reported as PASS.",
+            ]
+            if node.skill == "android-project-analyst-team":
+                platform_lines.extend([
+                    "Write migration_contract.json.platformCapabilityDecisions with exactly one decision per required Harmony capability.",
+                    "Each decision must include exact SDK/symbol evidence, alternatives checked, selected route, planned production files/binding, error/lifecycle semantics and runtime checks.",
+                    "Do not modify target production code in this analysis node.",
+                ])
+            elif node.skill == "android-to-kmp-migrator-team":
+                platform_lines.extend([
+                    "For a slice that depends on a system capability, implement the platform route first, bind it to the common boundary, then migrate logic/state/UI that consumes it.",
+                    "Write implementation_ledger.json.platformImplementations. CAPI routes require real OHOS/native source and linkage; ArkTS routes require a real .ets host implementation and bridge registration/binding; hybrid routes require both.",
+                    "Reject no-op, fixed false/null/404, always-throwing, in-memory production substitutes, or bridge/type declarations without runtime binding.",
+                ])
+            elif node.skill == "kmp-test-validator-team":
+                platform_lines.extend([
+                    "Trace every platformCapabilityDecisions item to a route-matching platformImplementations item and actual target files.",
+                    "Write validation_result.json.platformCapabilityResults and require the decision's executed runtime check when runtimeVerificationRequired is true.",
+                    "Route fixable gaps to harmony-capability-resolution, harmony-capi, harmony-arkts-bridge or harmony-production-binding and rerun this scenario's migrate node followed by validate.",
+                ])
+            parts.append("\n".join(platform_lines))
+        if scenario_id == "incremental-android-to-kmp":
+            reuse_lines = [
+                "INCREMENTAL TARGET REUSE CONTRACT",
+                "----------------------------------------",
+                "Treat the user's existing KMP project as production code to preserve and extend, not as an empty generation target.",
+                "Inventory and reuse compatible modules, source sets, dependency versions, domain models, repositories/services, DI bindings, navigation, resources, networking/storage clients and Harmony platform seams before adding files or dependencies.",
+                "Select reuse_existing when the target already satisfies the contracted behavior. Cite exact existing target files, symbols and production bindings in the canonical artifacts.",
+                "Do not create a parallel repository, client, navigation stack, DI container, resource system or platform adapter when a compatible target capability exists.",
+                "When an existing capability is only partially compatible, extend the smallest existing seam and preserve its public API, ownership, lifecycle and error semantics unless source-backed acceptance requires a change.",
+            ]
+            if node.skill == "android-project-analyst-team":
+                reuse_lines.append(
+                    "Record every selected reuse and rejected reuse candidate with target-backed evidence; never infer absence before inspecting the target project."
+                )
+            elif node.skill == "android-to-kmp-migrator-team":
+                reuse_lines.append(
+                    "For reuse_existing decisions, modify no existing production file unless the contract identifies a concrete compatibility gap; otherwise bind the migrated slice directly to the existing implementation."
+                )
+            elif node.skill == "kmp-test-validator-team":
+                reuse_lines.append(
+                    "Reject duplicate parallel implementations and verify that reuse_existing ledger targets resolve to the pre-existing production path and remain reachable from the migrated feature."
+                )
+            parts.append("\n".join(reuse_lines))
         if selection:
             parts.append(selection)
         if round_contract_match:
@@ -3070,8 +3250,15 @@ class PipelineService:
 
         suite_root = str(Path(__file__).resolve().parent.parent.parent.parent)
         skills_dir = os.path.join(suite_root, "Skills", "android-analysis")
-        # 产物按节点维度存放：output/{node_id}/
-        node_output_dir = os.path.join(output_path, node.id)
+        # KMP testcase-gen has one canonical task-private location shared by
+        # its artifact gate and device execution service.
+        node_output_dir = (
+            str(self._task_kmp_artifact_root(task) / "testcase-gen")
+            if node.skill == "testcase-gen" and "kmp" in (task.scenario_id or "")
+            else os.path.join(output_path, "testcase-gen")
+            if node.skill == "testcase-gen"
+            else os.path.join(output_path, node.id)
+        )
         node_id = node.id
 
         def _log(line_text):

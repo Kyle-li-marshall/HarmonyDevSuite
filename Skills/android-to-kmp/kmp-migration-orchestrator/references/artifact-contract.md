@@ -12,9 +12,9 @@ The platform may retain preflight scope inputs, command logs, screenshots, loop-
 
 ## Ownership
 
-- Analysis owns `migration_contract.json`: scope, source evidence, target capabilities, UI and behavior contracts, dependency/platform decisions, slices and acceptance items.
-- Implementation owns `implementation_ledger.json`: acceptance-to-target traces, production bindings, tests, gates and critical layout mappings.
-- Validation owns `validation_result.json`: executed checks, per-acceptance results, critical layout results, accepted differences and final status.
+- Analysis owns `migration_contract.json`: scope, source evidence, target capabilities, UI and behavior contracts, dependency decisions, `platformCapabilityDecisions`, slices and acceptance items.
+- Implementation owns `implementation_ledger.json`: acceptance-to-target traces, production bindings, `platformImplementations`, tests, gates and critical layout mappings.
+- Validation owns `validation_result.json`: executed checks, per-acceptance results, `platformCapabilityResults`, critical layout results, accepted differences and final status.
 
 Never require an Agent to maintain SPEC Markdown, UI trees, parity matrices, role reports, migration reports, or validation reports alongside these files. Generate a read-only projection from the canonical JSON only when a UI or legacy consumer needs it.
 
@@ -31,6 +31,12 @@ Keep high-risk layout semantics inside `migration_contract.json.uiContract.criti
 - runtime visibility, translation or layout-parameter mutations.
 
 Every critical layout contract must link source evidence and acceptance ids in both directions. `implementation_ledger.json.layoutMappings` must contain one mapping per contract. `validation_result.json.layoutResults` must contain one independently checked result per contract.
+
+## Harmony system capability facts
+
+Keep every required Harmony capability in the same three facts. Analysis chooses one evidence-backed route in `platformCapabilityDecisions`, including installed SDK symbols, planned target surfaces, production binding and runtime checks. Implementation records the matching real route/files/binding in `platformImplementations`. Validation records independent runtime evidence in `platformCapabilityResults`.
+
+An interface or `expect/actual` declaration does not close this chain. CAPI routes require native/CInterop linkage, ArkTS routes require a real `.ets` host/bridge binding, and hybrid routes require both. A production route without implementation is a migration defect; a proven unavailable SDK/device/signing prerequisite is BLOCKED.
 
 ## Evidence
 

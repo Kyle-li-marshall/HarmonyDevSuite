@@ -34,6 +34,7 @@ def valid_migration_contract():
         "behaviorContracts": [],
         "dependencyDecisions": [],
         "platformContracts": [],
+        "platformCapabilityDecisions": [],
         "slices": [{
             "id": "slice.entry", "dependsOn": [],
             "acceptanceIds": ["ac.entry"], "gates": ["android-compile"],
@@ -127,6 +128,124 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertNotIn("KMP INCREMENTAL IMPLEMENTATION ORDER", prompt)
         self.assertNotIn("HARMONYOS HAP PACKAGING GATE", prompt)
         self.assertNotIn("KMP FOUNDATION LIBRARY DEPENDENCY CONTRACT", prompt)
+
+    def test_full_migration_prompt_does_not_require_incremental_scope_binding(self):
+        node = PipelineNode(
+            id="migrate",
+            name="全量迁移",
+            skill="android-to-kmp-migrator-team",
+        )
+
+        prompt = PipelineService._build_node_scoped_prompt(
+            AgentRunner(),
+            node,
+            "/android",
+            "/target",
+            "/output",
+            "",
+            "full-migration-android-to-kmp",
+        )
+
+        self.assertIn("FULL KMP MIGRATION EXECUTION PROFILE", prompt)
+        self.assertIn("full-project migration", prompt)
+        self.assertNotIn("STRICT SCOPED INCREMENTAL EXECUTION", prompt)
+        self.assertNotIn("KMP INCREMENTAL IMPLEMENTATION ORDER", prompt)
+        self.assertNotIn(
+            "  - /output/.a2c/kmp-migration/nodes/preflight/scope_binding.json",
+            prompt,
+        )
+
+    def test_product_kmp_prompts_require_harmony_production_capability_routes(self):
+        scenarios_and_nodes = (
+            (
+                "full-migration-android-to-kmp",
+                PipelineNode(id="migrate", name="全量迁移", skill="android-to-kmp-migrator-team"),
+            ),
+            (
+                "incremental-android-to-kmp",
+                PipelineNode(
+                    id="incremental-migrate",
+                    name="增量迁移",
+                    skill="android-to-kmp-migrator-team",
+                ),
+            ),
+        )
+
+        for scenario_id, node in scenarios_and_nodes:
+            with self.subTest(scenario_id=scenario_id):
+                prompt = PipelineService._build_node_scoped_prompt(
+                    PromptRunner(),
+                    node,
+                    "/android",
+                    "/target",
+                    "/output",
+                    "",
+                    scenario_id,
+                )
+                self.assertIn("HARMONYOS PRODUCTION CAPABILITY ROUTING", prompt)
+                self.assertIn("OHOS C API", prompt)
+                self.assertIn("ArkTS Bridge", prompt)
+                self.assertIn("platformImplementations", prompt)
+
+    def test_incremental_prompt_requires_reuse_of_existing_kmp_capabilities(self):
+        node = PipelineNode(
+            id="incremental-migrate",
+            name="增量迁移",
+            skill="android-to-kmp-migrator-team",
+        )
+
+        prompt = PipelineService._build_node_scoped_prompt(
+            PromptRunner(),
+            node,
+            "/android",
+            "/target",
+            "/output",
+            "",
+            "incremental-android-to-kmp",
+        )
+
+        self.assertIn("INCREMENTAL TARGET REUSE CONTRACT", prompt)
+        self.assertIn("Select reuse_existing", prompt)
+        self.assertIn("Do not create a parallel repository", prompt)
+        self.assertIn("modify no existing production file unless", prompt)
+
+    def test_benchmark_prompt_does_not_receive_product_capability_override(self):
+        node = PipelineNode(
+            id="incremental-migrate",
+            name="Bench迁移",
+            skill="android-to-kmp-migrator-team",
+        )
+
+        prompt = PipelineService._build_node_scoped_prompt(
+            PromptRunner(),
+            node,
+            "/android",
+            "/target",
+            "/output",
+            "",
+            "full-migration-android-to-kmp-benchmark",
+        )
+
+        self.assertNotIn("HARMONYOS PRODUCTION CAPABILITY ROUTING", prompt)
+
+    def test_full_node_ids_still_receive_canonical_kmp_inputs_and_outputs(self):
+        migrate_prompt = AgentRunner().build_e2e_prompt(
+            [PipelineNode(id="migrate", name="全量迁移", skill="android-to-kmp-migrator-team")],
+            "/android",
+            "/target",
+            "/output",
+        )
+        validate_prompt = AgentRunner().build_e2e_prompt(
+            [PipelineNode(id="validate", name="验证", skill="kmp-test-validator-team")],
+            "/android",
+            "/target",
+            "/output",
+        )
+
+        self.assertIn("/output/.a2c/kmp-migration/migration_contract.json", migrate_prompt)
+        self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", migrate_prompt)
+        self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", validate_prompt)
+        self.assertIn("/output/.a2c/kmp-migration/validation_result.json", validate_prompt)
 
     def test_single_diff_agent_uses_only_analysis_skill_and_scope_contract(self):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
@@ -234,14 +353,26 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             {"validation-result": ["validation_result.json"]},
             PipelineService._node_artifact_requirements("validate"),
         )
+        self.assertEqual(
+            {"migration-contract": ["migration_contract.json"]},
+            PipelineService._node_artifact_requirements(
+                "analyze", "android-project-analyst-team"
+            ),
+        )
+        self.assertEqual(
+            {"implementation-ledger": ["implementation_ledger.json"]},
+            PipelineService._node_artifact_requirements(
+                "migrate", "android-to-kmp-migrator-team"
+            ),
+        )
 
     def test_testcase_agent_generates_chinese_and_english_artifacts_in_one_run(self):
         node = PipelineNode(id="test-design", name="测试用例生成", skill="testcase-gen")
 
         prompt = AgentRunner().build_e2e_prompt([node], "/android", "/target", "/output")
 
-        self.assertIn("/output/testcase_design/test_intents.json", prompt)
-        self.assertIn("/output/testcase_design/test_intents_en.json", prompt)
+        self.assertIn("/output/testcase-gen/test_intents.json", prompt)
+        self.assertIn("/output/testcase-gen/test_intents_en.json", prompt)
         self.assertIn("same agent execution", prompt)
 
     def _run_diff(

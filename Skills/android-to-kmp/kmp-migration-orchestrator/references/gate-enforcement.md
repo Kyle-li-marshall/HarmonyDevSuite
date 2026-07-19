@@ -31,6 +31,18 @@ Reject common false-positive mappings:
 - source data/layout variants reduced to one hardcoded branch;
 - a mechanism name in the ledger with no matching target structure.
 
+## Harmony capability enforcement
+
+For every required `platformCapabilityDecisions` item:
+
+1. Verify the selected route and symbols against installed target SDK/library evidence.
+2. Match exactly one `platformImplementations` entry with the same route.
+3. Inspect the real OHOS/native/ArkTS files and production registration/binding; reject an interface, generated type or `expect/actual` pair without its implementation.
+4. Require CAPI/CInterop linkage for `ohos_capi`, a real `.ets` host binding for `arkts_bridge`, and both for `hybrid_capi_arkts`.
+5. Execute the declared runtime check when required and link it from exactly one `platformCapabilityResults` entry.
+
+Compilation and HAP assembly alone do not prove a platform capability works.
+
 ## Visual evidence boundary
 
 Comparable screenshots and pixel scoring are opt-in. The default gate can PASS structural/behavioral UI fidelity using source-to-target topology plus executed checks, but must record pixel parity as not evaluated.

@@ -31,6 +31,7 @@ class ValidationGapIssue(BaseModel):
     actual: str = ""
     suggestedFixScope: list[str] = Field(default_factory=list)
     rerunRequired: list[str] = Field(default_factory=list)
+    responsibleLayer: str = ""
 
     @field_validator("suggestedFixScope", "rerunRequired", mode="before")
     @classmethod
@@ -122,12 +123,65 @@ class MigrateValidateLoopService:
         re.compile(r"\bStubRepository\b"),
         re.compile(r"\bTODO\s*\("),
         re.compile(r"\bTODO\b"),
+        re.compile(
+            r"\bfun\s+createPlatform\w*\s*\([^)]*\)\s*(?::\s*[^=\n]+)?=\s*null\b",
+            re.DOTALL,
+        ),
+        re.compile(
+            r"\bclass\s+\w*(?:Settings|Preferences|Store|Persistence)\w*"
+            r"[\s\S]{0,2000}\bmutableMapOf\s*\(",
+        ),
+        re.compile(
+            r"\boverride\s+fun\s+(?:navigate|back|open\w*Settings)\s*\([^)]*\)"
+            r"\s*\{\s*(?://[^\n]*\s*)?\}",
+            re.DOTALL,
+        ),
+        re.compile(
+            r"(?:\breturn\b|=)\s*(?:[\w.]+\.)?\w*Response\s*\("
+            r"[^)]*\bcode\s*=\s*[\"']404[\"']",
+            re.DOTALL,
+        ),
     ]
+
+    SCANNABLE_SOURCE_SUFFIXES: ClassVar[set[str]] = {
+        ".kt", ".kts", ".ets", ".c", ".cc", ".cpp", ".h", ".hpp", ".def",
+    }
+
+    PRODUCTION_PLATFORM_ROUTES: ClassVar[set[str]] = {
+        "reuse_existing", "kmp_library", "ohos_capi", "arkts_bridge", "hybrid_capi_arkts",
+    }
 
     UNAVAILABLE_BINDING_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
         re.compile(r"\bNotImplementedError\s*\("),
         re.compile(r"\bUnsupportedOperationException\s*\("),
         re.compile(r"\bclass\s+Blocked\w*(?:Repository|Service|Adapter)\b"),
+    ]
+
+    ENVIRONMENT_ISSUE_TYPES: ClassVar[set[str]] = {
+        "environment",
+        "environment_blocker",
+        "environment_prerequisite",
+        "device",
+        "device_unavailable",
+        "hdc",
+        "signing",
+        "tooling",
+    }
+
+    ENVIRONMENT_FAILURE_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
+        re.compile(pattern, re.IGNORECASE)
+        for pattern in (
+            r"\bmissing\s+hvigorw(?:\.js)?\b",
+            r"\bdeveco(?:\s+studio|\s+sdk|\s+home)?\b.*\b(?:missing|not found|unavailable)\b",
+            r"\b(?:missing|not found|unavailable)\b.*\bdeveco\b",
+            r"\bdebug signing preparation failed\b",
+            r"\b(?:signing source|certificate|keystore|profile)\b.*\b(?:missing|not found|invalid|unavailable)\b",
+            r"\b(?:missing|not found|unavailable)\b.*\b(?:signing source|certificate|keystore|profile)\b",
+            r"\bhdc\b.*\b(?:missing|not found|unavailable|no device|offline)\b",
+            r"\bno (?:online )?(?:harmonyos )?device\b",
+            r"\bdevice authorization failed\b",
+            r"\bmissing\b.*\b(?:harmonyos|openharmony)\s+sdk\b",
+        )
     ]
 
     IGNORED_SCAN_DIRS: ClassVar[set[str]] = {
@@ -151,7 +205,16 @@ class MigrateValidateLoopService:
             raise ValidationGapReportMissing(str(path))
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return ValidationGapReport.model_validate(data)
+            if not isinstance(data, dict):
+                raise ValueError("validation gap report must be a JSON object")
+            data = self._normalize_legacy_gap_payload(data)
+            report = ValidationGapReport.model_validate(data)
+            expected_round = self._round_number_from_path(round_root)
+            if expected_round is not None and report.round != expected_round:
+                raise ValueError(
+                    f"report round {report.round} does not match directory round {expected_round}"
+                )
+            return self._validate_operational_report(report)
         except ValidationGapReportMissing:
             raise
         except Exception as exc:
@@ -248,6 +311,8 @@ class MigrateValidateLoopService:
         if verdict == "PASSED":
             return LoopDecision("continue")
         if verdict == "NEEDS_MIGRATION_FIX":
+            if not self.repairable_issues(report):
+                return LoopDecision("block", "validation has no code-owned issue that the migration node can repair")
             if round_num < max_rounds:
                 return LoopDecision("rerun_migrate", f"validation gaps require migration fix round {round_num + 1}")
             return LoopDecision("fail", "remediation_exhausted: validation gaps remain after max rounds")
@@ -258,16 +323,130 @@ class MigrateValidateLoopService:
         return LoopDecision("fail", f"validation_gap_report_invalid_verdict: {report.verdict}")
 
     def write_fix_request(self, report: ValidationGapReport, next_round_root: Path) -> Path:
+        repairable_issues = self.repairable_issues(report)
+        if not repairable_issues:
+            raise ValidationGapReportInvalid(
+                "cannot create migration_fix_request.json without code-owned blockingIssues"
+            )
         next_round_root.mkdir(parents=True, exist_ok=True)
         path = next_round_root / "migration_fix_request.json"
         request = MigrationFixRequest(
             round=report.round + 1,
             inputGapReport=str(next_round_root.parent / f"round-{report.round}" / "validation_gap_report.json"),
-            blockingIssues=report.blockingIssues,
+            blockingIssues=repairable_issues,
             scope=report.scope,
         )
         path.write_text(json.dumps(request.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
         return path
+
+    @classmethod
+    def is_environment_issue(cls, issue: ValidationGapIssue) -> bool:
+        issue_type = (issue.type or "").strip().lower()
+        if issue_type in cls.ENVIRONMENT_ISSUE_TYPES or issue_type.startswith("environment_"):
+            return True
+        layer = (issue.responsibleLayer or "").strip().lower()
+        if layer in {"environment", "tooling", "device", "signing"}:
+            return True
+        text = " ".join([
+            issue.type,
+            issue.responsibleLayer,
+            issue.evidence,
+            issue.expected,
+            issue.actual,
+            " ".join(issue.suggestedFixScope),
+        ])
+        return cls.is_external_environment_failure(text)
+
+    @classmethod
+    def is_external_environment_failure(cls, detail: str) -> bool:
+        text = str(detail or "")
+        return any(pattern.search(text) for pattern in cls.ENVIRONMENT_FAILURE_PATTERNS)
+
+    @classmethod
+    def repairable_issues(cls, report: ValidationGapReport) -> list[ValidationGapIssue]:
+        return [
+            issue for issue in report.blockingIssues
+            if not cls.is_environment_issue(issue)
+        ]
+
+    @classmethod
+    def _normalize_legacy_gap_payload(cls, data: dict[str, Any]) -> dict[str, Any]:
+        """Convert the previously emitted `gapSummary` shape into loop issues.
+
+        Older validators produced useful evidence under `gapSummary`, while
+        the control plane only consumed `blockingIssues`.  Normalize it at the
+        boundary so an old-but-actionable report can never yield an empty fix
+        request.
+        """
+        normalized = dict(data)
+        blocking = normalized.get("blockingIssues")
+        legacy = normalized.get("gapSummary")
+        if blocking or not isinstance(legacy, list):
+            return normalized
+
+        issues: list[dict[str, Any]] = []
+        for index, raw in enumerate(legacy, 1):
+            if not isinstance(raw, dict):
+                continue
+            layer = str(raw.get("responsibleLayer") or "")
+            evidence = str(
+                raw.get("evidence")
+                or raw.get("userImpact")
+                or raw.get("actual")
+                or ""
+            )
+            environment = cls.is_external_environment_failure(f"{layer} {evidence}") or (
+                layer.strip().lower() in {"environment", "tooling", "device", "signing"}
+            )
+            acceptance_ids = raw.get("acceptanceIds") or []
+            if isinstance(acceptance_ids, str):
+                acceptance_ids = [acceptance_ids]
+            issues.append({
+                "id": str(raw.get("id") or raw.get("gapId") or f"LEGACY-{index:03d}"),
+                "type": str(
+                    raw.get("type")
+                    or ("environment_prerequisite" if environment else "migration_gap")
+                ),
+                "severity": str(raw.get("severity") or "blocker"),
+                "contractRef": ", ".join(str(item) for item in acceptance_ids),
+                "sourceRef": str(raw.get("sourceRef") or ""),
+                "targetRef": str(raw.get("targetRef") or ""),
+                "evidence": evidence,
+                "expected": str(raw.get("expected") or ""),
+                "actual": str(raw.get("actual") or evidence),
+                "suggestedFixScope": raw.get("suggestedFixScope") or [],
+                "rerunRequired": (
+                    raw.get("rerunRequired")
+                    or ([] if environment else ["migrate", "validate"])
+                ),
+                "responsibleLayer": layer,
+            })
+        normalized["blockingIssues"] = issues
+        return normalized
+
+    @classmethod
+    def _validate_operational_report(
+        cls,
+        report: ValidationGapReport,
+    ) -> ValidationGapReport:
+        verdict = (report.verdict or "").strip().upper()
+        allowed = {"PASSED", "NEEDS_MIGRATION_FIX", "BLOCKED", "FAILED"}
+        if verdict not in allowed:
+            raise ValueError(f"unsupported verdict: {report.verdict}")
+        if verdict == "PASSED" and report.blockingIssues:
+            raise ValueError("PASSED report must not contain blockingIssues")
+        if verdict in {"NEEDS_MIGRATION_FIX", "BLOCKED"} and not report.blockingIssues:
+            raise ValueError(f"{verdict} report must contain non-empty blockingIssues")
+        if verdict == "NEEDS_MIGRATION_FIX" and not cls.repairable_issues(report):
+            return report.model_copy(update={"verdict": "BLOCKED"})
+        if report.verdict != verdict:
+            return report.model_copy(update={"verdict": verdict})
+        return report
+
+    @staticmethod
+    def _round_number_from_path(round_root: Path) -> int | None:
+        match = re.fullmatch(r"round-(\d+)", round_root.name)
+        return int(match.group(1)) if match else None
 
     def required_phase_artifact_blockers(self, artifact_root: Path) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []
@@ -295,6 +474,19 @@ class MigrateValidateLoopService:
         blockers: list[ValidationGapIssue] = []
         blockers.extend(self._artifact_ref_blockers(artifact_root, report))
         blockers.extend(self._target_ref_blockers(Path(task.target_project_path).expanduser(), report))
+        blockers.extend(
+            self._implementation_ledger_target_blockers(
+                Path(task.target_project_path).expanduser(),
+                artifact_root,
+            )
+        )
+        blockers.extend(
+            self._platform_implementation_blockers(
+                Path(task.target_project_path).expanduser(),
+                artifact_root,
+                task.scenario_id,
+            )
+        )
         blockers.extend(self._placeholder_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._unavailable_binding_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._phase2_status_blockers(artifact_root, report))
@@ -338,6 +530,95 @@ class MigrateValidateLoopService:
             )
         return blockers
 
+    def _platform_implementation_blockers(
+        self,
+        target_root: Path,
+        artifact_root: Path,
+        scenario_id: str,
+    ) -> list[ValidationGapIssue]:
+        contract = self._read_json(artifact_root / "migration_contract.json")
+        ledger = self._read_json(artifact_root / "implementation_ledger.json")
+        if not isinstance(contract, dict) or not isinstance(ledger, dict):
+            return []
+        implementations = {
+            item.get("capabilityDecisionId"): item
+            for item in ledger.get("platformImplementations", [])
+            if isinstance(item, dict) and item.get("capabilityDecisionId")
+        }
+        migrate_node = (
+            "migrate"
+            if scenario_id == "full-migration-android-to-kmp"
+            else "incremental-migrate"
+        )
+        blockers: list[ValidationGapIssue] = []
+        for decision in contract.get("platformCapabilityDecisions", []):
+            if not isinstance(decision, dict):
+                continue
+            route = str(decision.get("selectedRoute") or "")
+            if route not in self.PRODUCTION_PLATFORM_ROUTES:
+                continue
+            decision_id = str(decision.get("id") or "unknown-platform-capability")
+            implementation = implementations.get(decision_id)
+            layer = {
+                "ohos_capi": "harmony-capi",
+                "arkts_bridge": "harmony-arkts-bridge",
+                "hybrid_capi_arkts": "harmony-production-binding",
+            }.get(route, "harmony-production-binding")
+            target_refs: list[str] = []
+            if isinstance(implementation, dict):
+                for target in implementation.get("targets", []):
+                    if isinstance(target, str):
+                        target_refs.append(target)
+                    elif isinstance(target, dict) and isinstance(target.get("file"), str):
+                        target_refs.append(target["file"])
+            missing = [
+                ref for ref in target_refs
+                if not self._resolve_target_ref(target_root, ref).exists()
+            ]
+            route_mismatch = not isinstance(implementation, dict) or (
+                implementation.get("status") != "implemented"
+                or implementation.get("route") != route
+            )
+            lower_targets = [ref.lower() for ref in target_refs]
+            missing_arkts = (
+                route in {"arkts_bridge", "hybrid_capi_arkts"}
+                and not any(ref.endswith(".ets") for ref in lower_targets)
+            )
+            native_suffixes = (".c", ".cc", ".cpp", ".h", ".hpp", ".def")
+            missing_capi = (
+                route in {"ohos_capi", "hybrid_capi_arkts"}
+                and not any(ref.endswith(native_suffixes) for ref in lower_targets)
+            )
+            if not (route_mismatch or not target_refs or missing or missing_arkts or missing_capi):
+                continue
+            problems: list[str] = []
+            if route_mismatch:
+                problems.append("missing or route/status-mismatched platformImplementations entry")
+            if not target_refs:
+                problems.append("no production target files")
+            if missing:
+                problems.append("declared target files do not exist")
+            if missing_arkts:
+                problems.append("no real ArkTS .ets bridge/host implementation")
+            if missing_capi:
+                problems.append("no native/CInterop linkage surface (.c/.h/.def)")
+            blockers.append(
+                ValidationGapIssue(
+                    id=f"platform-implementation-incomplete-{self._slug(decision_id)}",
+                    type="platform_capability_incomplete",
+                    severity="blocker",
+                    contractRef=decision_id,
+                    targetRef=", ".join((missing or target_refs)[:5]),
+                    evidence=f"Selected Harmony route {route} is incomplete: {', '.join(problems)}",
+                    expected="A real route-matching Harmony production implementation with existing target files and runtime binding",
+                    actual="; ".join(problems),
+                    suggestedFixScope=(missing or target_refs)[:5],
+                    rerunRequired=[migrate_node, "validate"],
+                    responsibleLayer=layer,
+                )
+            )
+        return blockers
+
     def _target_ref_blockers(self, target_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []
         for issue in report.blockingIssues:
@@ -359,12 +640,83 @@ class MigrateValidateLoopService:
             )
         return blockers
 
+    def _implementation_ledger_target_blockers(
+        self,
+        target_root: Path,
+        artifact_root: Path,
+    ) -> list[ValidationGapIssue]:
+        ledger = self._read_json(artifact_root / "implementation_ledger.json")
+        if not isinstance(ledger, dict):
+            return []
+        blockers: list[ValidationGapIssue] = []
+        for index, entry in enumerate(ledger.get("entries") or [], 1):
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("status") or "").strip().lower() != "implemented":
+                continue
+            acceptance_id = str(
+                entry.get("acceptanceId")
+                or entry.get("id")
+                or f"entry-{index}"
+            )
+            raw_targets = entry.get("targets") or []
+            target_refs: list[str] = []
+            if isinstance(raw_targets, list):
+                for target in raw_targets:
+                    if isinstance(target, str):
+                        target_refs.append(target)
+                    elif isinstance(target, dict) and isinstance(target.get("file"), str):
+                        target_refs.append(target["file"])
+            if not target_refs:
+                blockers.append(
+                    ValidationGapIssue(
+                        id=f"ledger-target-missing-{self._slug(acceptance_id)}",
+                        type="ledger_evidence_mismatch",
+                        severity="blocker",
+                        contractRef=acceptance_id,
+                        evidence="Ledger marks the acceptance item implemented but declares no target file",
+                        expected="At least one existing target implementation file",
+                        actual="targets is empty",
+                        rerunRequired=["migrate", "validate"],
+                    )
+                )
+                continue
+            missing = []
+            for ref in target_refs:
+                resolved = self._resolve_target_ref(target_root, ref)
+                if not resolved.is_file() and not resolved.is_dir():
+                    missing.append(ref)
+            if missing:
+                blockers.append(
+                    ValidationGapIssue(
+                        id=f"ledger-target-missing-{self._slug(acceptance_id)}",
+                        type="ledger_evidence_mismatch",
+                        severity="blocker",
+                        contractRef=acceptance_id,
+                        targetRef=", ".join(missing[:5]),
+                        evidence=(
+                            "Ledger marks the acceptance item implemented but target files are missing: "
+                            + ", ".join(missing[:5])
+                        ),
+                        expected="Every implemented ledger target resolves to a file or directory inside the current target project",
+                        actual="One or more declared target files do not exist",
+                        suggestedFixScope=missing[:5],
+                        rerunRequired=["migrate", "validate"],
+                    )
+                )
+            if len(blockers) >= 20:
+                break
+        return blockers
+
     def _placeholder_blockers(self, target_root: Path, artifact_root: Path | None = None) -> list[ValidationGapIssue]:
         if not target_root.exists():
             return []
         findings: list[str] = []
         for path in self._placeholder_scan_paths(target_root, artifact_root):
             if any(part in self.IGNORED_SCAN_DIRS for part in path.parts):
+                continue
+            lowered_parts = {part.lower() for part in path.parts}
+            if "test" in lowered_parts or any(part.endswith("test") for part in lowered_parts):
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
@@ -393,7 +745,10 @@ class MigrateValidateLoopService:
     def _placeholder_scan_paths(self, target_root: Path, artifact_root: Path | None) -> list[Path]:
         scoped_paths = self._scope_target_paths(artifact_root)
         if not scoped_paths:
-            return sorted(target_root.rglob("*.kt"))
+            return sorted(
+                path for path in target_root.rglob("*")
+                if path.is_file() and path.suffix.lower() in self.SCANNABLE_SOURCE_SUFFIXES
+            )
 
         paths: list[Path] = []
         seen: set[str] = set()
@@ -404,9 +759,18 @@ class MigrateValidateLoopService:
                 resolved.relative_to(target_root.resolve())
             except Exception:
                 continue
-            candidates = [resolved] if resolved.is_file() else sorted(resolved.rglob("*.kt")) if resolved.is_dir() else []
+            candidates = (
+                [resolved]
+                if resolved.is_file()
+                else sorted(resolved.rglob("*"))
+                if resolved.is_dir()
+                else []
+            )
             for candidate in candidates:
-                if candidate.suffix != ".kt":
+                if (
+                    not candidate.is_file()
+                    or candidate.suffix.lower() not in self.SCANNABLE_SOURCE_SUFFIXES
+                ):
                     continue
                 key = str(candidate)
                 if key in seen:
@@ -480,6 +844,14 @@ class MigrateValidateLoopService:
                 if not isinstance(entry, dict):
                     continue
                 for target in entry.get("targets", []):
+                    if isinstance(target, str):
+                        paths.append(target)
+                    elif isinstance(target, dict) and isinstance(target.get("file"), str):
+                        paths.append(target["file"])
+            for implementation in ledger.get("platformImplementations", []):
+                if not isinstance(implementation, dict):
+                    continue
+                for target in implementation.get("targets", []):
                     if isinstance(target, str):
                         paths.append(target)
                     elif isinstance(target, dict) and isinstance(target.get("file"), str):

@@ -26,9 +26,11 @@ Inspect the real target KMP project before proposing mappings. Discover modules/
 
 For each JVM/Android-only dependency, check target reuse, the Harmony KMP foundation catalog, verified KMP replacements, an `expect/actual` implementation and a bounded port. Put evidence and outcomes in `alternativesChecked`. `accepted_fixture` is valid only with explicit `scenario_contract` or `user_instruction` authorization; deterministic-fixture requirements in scenario scope, acceptance criteria or known risks are scenario authorization, while explicit caller approval is user authorization. It must report preserved behavior, `missingCapabilities`, `userImpact` and the interface named by `replacementBoundary`.
 
+For every Android system capability reachable from the scope, inspect the target Harmony SDK/API level, native headers/libraries, ArkTS declarations, existing `harmonyApp` host and OHOS source sets. Write one `platformCapabilityDecisions` item for each required Harmony capability. Check production routes in order: existing implementation, verified KMP library, OHOS C API, ArkTS Bridge, then hybrid CAPI/ArkTS. Record exact surface/symbol evidence and planned production files/binding; do not stop at an `expect/actual` boundary.
+
 For an incremental UI-bearing slice, a dependency that remains `blocked` after those checks may carry a source-derived `migrationFallback`. Keep the production decision blocked, select only UI/state/interaction/navigation acceptance ids that can be exercised through source-derived domain models, and keep the real data/platform acceptance ids blocked. The fallback must preserve the real repository/state/UI boundary and declare replacement-required impact; it may not be used when a production alternative is available.
 
-Gate: every required target has a source set decision and a discovered build command.
+Gate: every required target has a source set decision and a discovered build command, and every required Harmony platform capability has a schema-valid production route or an evidence-backed blocker.
 
 ## 3. Derive contracts
 

@@ -47,6 +47,7 @@ def upgrade_ledger_document(legacy: dict[str, Any], contract: dict[str, Any]) ->
     if legacy.get("schemaVersion") == "2.0" and isinstance(legacy.get("entries"), list):
         upgraded = dict(legacy)
         upgraded.setdefault("layoutMappings", [])
+        upgraded.setdefault("platformImplementations", [])
         return upgraded
 
     raw_entries = legacy.get("acceptanceItems")
@@ -93,6 +94,7 @@ def upgrade_ledger_document(legacy: dict[str, Any], contract: dict[str, Any]) ->
         "schemaVersion": "2.0",
         "contractRef": "migration_contract.json",
         "layoutMappings": [],
+        "platformImplementations": [],
         "entries": entries,
     }
 

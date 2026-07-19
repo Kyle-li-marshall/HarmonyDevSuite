@@ -17,5 +17,6 @@ Use `behaviorContracts` plus behavior acceptance items to cover triggers, inputs
 - Analysis links every parity fact to source evidence and an owning acceptance item/slice.
 - Implementation links each acceptance item to target code and production wiring in `implementation_ledger.json`; critical UI relations additionally use `layoutMappings`.
 - Validation writes executed evidence and per-acceptance results to `validation_result.json`; critical UI relations additionally use `layoutResults`.
+- Required Harmony capabilities additionally close through `platformCapabilityDecisions`, route-matching `platformImplementations`, and runtime-backed `platformCapabilityResults`. A common boundary without its production actual is incomplete.
 
 Compilation, report text and component presence do not prove parity. Runtime screenshots are optional unless requested; pixel parity remains not evaluated when comparable images are unavailable.

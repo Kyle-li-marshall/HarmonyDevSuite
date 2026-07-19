@@ -126,6 +126,41 @@ def valid_contract() -> dict:
                 "acceptanceIds": ["ac.harmony.network", "ac.harmony.window"],
             }
         ],
+        "platformCapabilityDecisions": [
+            {
+                "id": "cap.ohos.network",
+                "target": "ohosArm64",
+                "capability": "network",
+                "sourceEvidenceIds": ["src.accounts.load"],
+                "acceptanceIds": ["ac.harmony.network"],
+                "selectedRoute": "kmp_library",
+                "alternativesChecked": [
+                    {
+                        "route": "kmp_library",
+                        "candidate": "verified target HTTP client",
+                        "outcome": "selected",
+                        "evidence": "composeApp/build.gradle.kts",
+                    }
+                ],
+                "sdkEvidence": {
+                    "sdkVersion": "CPF-KMP-CMP 0.3.0",
+                    "surface": "Ktor client on ohosArm64",
+                    "symbols": ["io.ktor.client.HttpClient"],
+                    "evidence": "composeApp/build.gradle.kts and resolved dependency metadata",
+                },
+                "implementationPlan": {
+                    "commonBoundary": "AccountsRepository",
+                    "ohosImplementation": "OhosHttpClientFactory",
+                    "productionBinding": "AccountsRepository->KtorAccountsRepository->OhosHttpClientFactory",
+                    "generatedSurfaces": [
+                        "composeApp/src/ohosMain/kotlin/network/OhosHttpClientFactory.kt"
+                    ],
+                    "errorAndLifecycleSemantics": "Propagate transport errors and close the client with the application scope",
+                },
+                "runtimeChecks": ["network-smoke"],
+                "runtimeVerificationRequired": True,
+            }
+        ],
         "slices": [
             {
                 "id": "slice.accounts.load",
@@ -162,6 +197,24 @@ def valid_ledger() -> dict:
         "schemaVersion": "2.0",
         "contractRef": "migration_contract.json",
         "layoutMappings": [],
+        "platformImplementations": [
+            {
+                "capabilityDecisionId": "cap.ohos.network",
+                "status": "implemented",
+                "route": "kmp_library",
+                "targets": [
+                    {
+                        "file": "composeApp/src/ohosMain/kotlin/network/OhosHttpClientFactory.kt",
+                        "symbol": "OhosHttpClientFactory",
+                        "sourceSet": "ohosMain",
+                    }
+                ],
+                "productionBinding": "AccountsRepository->KtorAccountsRepository->OhosHttpClientFactory",
+                "sdkSymbolsUsed": ["io.ktor.client.HttpClient"],
+                "testRefs": ["composeApp/src/ohosTest/kotlin/network/NetworkSmokeTest.kt"],
+                "gateEvidence": ["logs/runtime/network-smoke.log"],
+            }
+        ],
         "entries": [
             {
                 "acceptanceId": "ac.accounts.load",
@@ -193,6 +246,14 @@ def valid_result() -> dict:
         "finalStatus": "PASS",
         "acceptedDifferences": [],
         "layoutResults": [],
+        "platformCapabilityResults": [
+            {
+                "capabilityDecisionId": "cap.ohos.network",
+                "status": "PASS",
+                "runtimeVerified": True,
+                "evidenceIds": ["check.network-smoke"],
+            }
+        ],
         "checks": [
             {
                 "id": "check.common-test",
@@ -202,7 +263,16 @@ def valid_result() -> dict:
                 "executed": True,
                 "exitCode": 0,
                 "logPath": "logs/tests/allTests.log",
-            }
+            },
+            {
+                "id": "check.network-smoke",
+                "acceptanceIds": ["ac.harmony.network"],
+                "kind": "network-smoke",
+                "command": "hdc shell aa test -b example -m entry_test",
+                "executed": True,
+                "exitCode": 0,
+                "logPath": "logs/runtime/network-smoke.log",
+            },
         ],
         "acceptanceResults": [
             {
@@ -247,6 +317,13 @@ def accepted_fixture_contract() -> dict:
             "replacementBoundary": "StreamingRepository",
         }
     ]
+    platform = contract["platformCapabilityDecisions"][0]
+    platform["selectedRoute"] = "blocked"
+    platform["alternativesChecked"][0]["outcome"] = "unavailable"
+    platform["sdkEvidence"]["symbols"] = []
+    platform["runtimeVerificationRequired"] = False
+    platform["blocker"] = "The contracted live extractor/network adapter is unavailable"
+    platform["userImpact"] = "Live network content is not available in the assessment fixture"
     return contract
 
 
@@ -257,11 +334,29 @@ def accepted_fixture_ledger() -> dict:
         "dependencyDecisionId": "dep.newpipe.extractor",
         "binding": "StreamingRepository->FixtureStreamingRepository",
     }
+    ledger["platformImplementations"][0].update({
+        "status": "blocked",
+        "route": "blocked",
+        "targets": [],
+        "productionBinding": "blocked by dep.newpipe.extractor",
+        "sdkSymbolsUsed": [],
+        "testRefs": [],
+        "gateEvidence": [],
+    })
     return ledger
 
 
 def accepted_fixture_result() -> dict:
     result = valid_result()
+    result["checks"] = [
+        check for check in result["checks"] if check["kind"] != "network-smoke"
+    ]
+    result["platformCapabilityResults"][0] = {
+        "capabilityDecisionId": "cap.ohos.network",
+        "status": "BLOCKED",
+        "runtimeVerified": False,
+        "evidenceIds": ["check.common-test"],
+    }
     result["acceptedDifferences"] = [
         {
             "dependencyDecisionId": "dep.newpipe.extractor",
@@ -312,6 +407,13 @@ def migration_fallback_contract() -> dict:
             },
         }
     ]
+    platform = contract["platformCapabilityDecisions"][0]
+    platform["selectedRoute"] = "blocked"
+    platform["alternativesChecked"][0]["outcome"] = "unavailable"
+    platform["sdkEvidence"]["symbols"] = []
+    platform["runtimeVerificationRequired"] = False
+    platform["blocker"] = "The production extractor/native adapter is unavailable"
+    platform["userImpact"] = "Live network content is unavailable until the production adapter is supplied"
     return contract
 
 
@@ -323,12 +425,30 @@ def migration_fallback_ledger() -> dict:
         "binding": "AccountsRepository->SourceDerivedAccountsRepository",
     }
     ledger["entries"][0]["productionReadiness"] = "blocked_by_dependency"
+    ledger["platformImplementations"][0].update({
+        "status": "blocked",
+        "route": "blocked",
+        "targets": [],
+        "productionBinding": "blocked by dep.newpipe.extractor",
+        "sdkSymbolsUsed": [],
+        "testRefs": [],
+        "gateEvidence": [],
+    })
     return ledger
 
 
 def migration_fallback_result() -> dict:
     result = valid_result()
     result["finalStatus"] = "PARTIAL"
+    result["checks"] = [
+        check for check in result["checks"] if check["kind"] != "network-smoke"
+    ]
+    result["platformCapabilityResults"][0] = {
+        "capabilityDecisionId": "cap.ohos.network",
+        "status": "BLOCKED",
+        "runtimeVerified": False,
+        "evidenceIds": ["check.common-test"],
+    }
     result["migrationFallbacks"] = [
         {
             "dependencyDecisionId": "dep.newpipe.extractor",
@@ -558,6 +678,106 @@ class MigrationArtifactValidatorTests(unittest.TestCase):
         self.assertTrue(any("windowPolicy" in error for error in errors), errors)
         self.assertTrue(any("network-smoke" in error for error in errors), errors)
         self.assertTrue(any("window-insets" in error for error in errors), errors)
+
+    def test_harmony_capability_requires_one_evidence_backed_route_decision(self):
+        contract = valid_contract()
+        contract["platformCapabilityDecisions"] = []
+
+        errors = self.validator.validate_artifact("contract", contract)
+
+        self.assertTrue(
+            any("missing platform capability decision for ohosArm64/network" in error for error in errors),
+            errors,
+        )
+
+    def test_harmony_capability_accepts_installed_sdk_capi_route(self):
+        contract = valid_contract()
+        decision = contract["platformCapabilityDecisions"][0]
+        decision["selectedRoute"] = "ohos_capi"
+        decision["alternativesChecked"][0].update({
+            "route": "ohos_capi",
+            "candidate": "NetStack native HTTP API",
+            "evidence": "${OHOS_SDK}/native/sysroot/usr/include/network/netstack",
+        })
+        decision["sdkEvidence"].update({
+            "surface": "OHOS NetStack native API",
+            "symbols": ["OH_Http_Create", "OH_Http_Request"],
+            "evidence": "${OHOS_SDK}/native/sysroot/usr/include/network/netstack/net_http.h",
+        })
+        decision["implementationPlan"].update({
+            "ohosImplementation": "NetStackHttpClient",
+            "productionBinding": "AccountsRepository->NetStackHttpClient->OH_Http_Request",
+            "generatedSurfaces": [
+                "composeApp/src/nativeInterop/cinterop/netstack.def",
+                "composeApp/src/ohosMain/kotlin/network/NetStackHttpClient.kt",
+            ],
+        })
+
+        ledger = valid_ledger()
+        ledger["platformImplementations"][0].update({
+            "route": "ohos_capi",
+            "targets": [
+                {
+                    "file": "composeApp/src/nativeInterop/cinterop/netstack.def",
+                    "symbol": "OH_Http_Request",
+                    "sourceSet": "ohosArm64Main",
+                },
+                {
+                    "file": "composeApp/src/ohosMain/kotlin/network/NetStackHttpClient.kt",
+                    "symbol": "NetStackHttpClient",
+                    "sourceSet": "ohosMain",
+                },
+            ],
+            "productionBinding": "AccountsRepository->NetStackHttpClient->OH_Http_Request",
+            "sdkSymbolsUsed": ["OH_Http_Create", "OH_Http_Request"],
+        })
+
+        self.assertEqual([], self.validator.validate_artifact("contract", contract))
+        self.assertEqual(
+            [],
+            self.validator.validate_artifact("ledger", ledger, contract=contract),
+        )
+
+        ledger["platformImplementations"][0]["targets"] = [
+            ledger["platformImplementations"][0]["targets"][1]
+        ]
+        errors = self.validator.validate_artifact("ledger", ledger, contract=contract)
+        self.assertTrue(any("CInterop linkage" in error for error in errors), errors)
+
+    def test_harmony_route_rejects_expect_actual_as_the_production_binding(self):
+        contract = valid_contract()
+        contract["platformCapabilityDecisions"][0]["implementationPlan"][
+            "productionBinding"
+        ] = "expect/actual"
+
+        errors = self.validator.validate_artifact("contract", contract)
+
+        self.assertTrue(any("production actual beyond the boundary" in error for error in errors), errors)
+
+    def test_arkts_route_requires_real_ets_implementation_target(self):
+        contract = valid_contract()
+        decision = contract["platformCapabilityDecisions"][0]
+        decision["selectedRoute"] = "arkts_bridge"
+        decision["alternativesChecked"][0]["route"] = "arkts_bridge"
+        ledger = valid_ledger()
+        implementation = ledger["platformImplementations"][0]
+        implementation["route"] = "arkts_bridge"
+
+        errors = self.validator.validate_artifact("ledger", ledger, contract=contract)
+
+        self.assertTrue(any("ArkTS bridge .ets surface" in error for error in errors), errors)
+
+    def test_final_pass_requires_platform_runtime_verification(self):
+        contract = valid_contract()
+        result = valid_result()
+        result["platformCapabilityResults"][0]["runtimeVerified"] = False
+        result["checks"][1]["executed"] = False
+        result["checks"][1]["exitCode"] = None
+
+        errors = self.validator.validate_artifact("result", result, contract=contract)
+
+        self.assertTrue(any("runtime verification" in error for error in errors), errors)
+        self.assertTrue(any("zero-exit runtime check" in error for error in errors), errors)
 
     def test_harmony_fullscreen_requires_source_backed_enter_exit_transitions(self):
         contract = valid_contract()

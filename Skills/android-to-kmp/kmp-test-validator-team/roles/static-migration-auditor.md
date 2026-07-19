@@ -10,4 +10,6 @@ Audit every `criticalLayoutContracts` item independently. Trace source anchors, 
 
 For Harmony, trace each capability to `module.json5`, runtime permission behavior when applicable, EntryAbility/window configuration and CMP inset ownership. Fail missing `ohos.permission.INTERNET` when production networking is reachable, and flag unspecified or conflicting system/navigation bar policies.
 
+Trace every `platformCapabilityDecisions` item to its matching `platformImplementations` entry and real target files. An `expect/actual` pair, interface, generated surface or wrapper name is only a boundary, not a production implementation. For `ohos_capi`, verify the native linkage and installed SDK header/library symbols. For `arkts_bridge`, verify a real `.ets` caller/implementation and the bridge registration/binding. For `hybrid_capi_arkts`, require both paths and the declared error/lifecycle semantics. Require the decision's runtime checks before returning PASS.
+
 Compilation and ledger status are not proof of parity. Return findings with acceptance id, source evidence, target evidence, severity and runtime check needed.

@@ -125,7 +125,7 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             (round_root / "validation_gap_report.json").write_text(
                 json.dumps({
                     "round": 1,
-                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "verdict": "PASSED",
                     "acceptedDifferences": [
                         "OHOS applyAppLocale is a documented no-op",
                         {"description": "Player reset is out of scope", "status": "accepted"},
@@ -148,7 +148,7 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             (round_root / "validation_gap_report.json").write_text(
                 json.dumps({
                     "round": 1,
-                    "verdict": "PASSED",
+                    "verdict": "BLOCKED",
                     "blockingIssues": [
                         {
                             "id": "BLK-001",
@@ -166,6 +166,87 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
 
         self.assertEqual(["Reconfigure signing config."], report.blockingIssues[0].suggestedFixScope)
         self.assertEqual([], report.blockingIssues[0].rerunRequired)
+
+    def test_legacy_gap_summary_becomes_non_empty_fix_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_root = Path(tmp)
+            round_root = MigrateValidateLoopService.round_root(artifact_root, 1)
+            round_root.mkdir(parents=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "gapSummary": [
+                        {
+                            "gapId": "BLK-001",
+                            "severity": "critical",
+                            "acceptanceIds": ["AC-002"],
+                            "responsibleLayer": "data/domain",
+                            "userImpact": "OHOS repository always returns 404.",
+                        },
+                        {
+                            "gapId": "BLK-002",
+                            "severity": "medium",
+                            "responsibleLayer": "environment",
+                            "userImpact": "DevEco Studio is unavailable.",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            service = MigrateValidateLoopService()
+            report = service.load_gap_report(round_root)
+            request_path = service.write_fix_request(
+                report,
+                MigrateValidateLoopService.round_root(artifact_root, 2),
+            )
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(["BLK-001"], [item["id"] for item in request["blockingIssues"]])
+        self.assertEqual("environment_prerequisite", report.blockingIssues[1].type)
+
+    def test_needs_fix_without_actionable_issues_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = MigrateValidateLoopService.round_root(Path(tmp), 1)
+            round_root.mkdir(parents=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "blockingIssues": [],
+                }),
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(ValidationGapReportInvalid):
+                MigrateValidateLoopService().load_gap_report(round_root)
+
+    def test_environment_only_needs_fix_becomes_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = MigrateValidateLoopService.round_root(Path(tmp), 1)
+            round_root.mkdir(parents=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "blockingIssues": [{
+                        "id": "ENV-001",
+                        "type": "environment",
+                        "severity": "blocker",
+                        "evidence": "missing hvigorw.js",
+                    }],
+                }),
+                encoding="utf-8",
+            )
+
+            report = MigrateValidateLoopService().load_gap_report(round_root)
+            decision = MigrateValidateLoopService().decide(
+                report, round_num=1, max_rounds=3
+            )
+
+        self.assertEqual("BLOCKED", report.verdict)
+        self.assertEqual("block", decision.action)
 
     def test_write_gap_report_artifacts_writes_json_for_ai_and_markdown_for_humans(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -319,6 +400,214 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         self.assertIn("placeholder_data", blocker_types)
         self.assertIn("logic_incomplete", blocker_types)
         self.assertIn("missing_resource", blocker_types)
+
+    def test_deterministic_blockers_reject_implemented_ledger_entry_with_missing_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            target_root.mkdir()
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({
+                    "entries": [{
+                        "acceptanceId": "AC-001",
+                        "status": "implemented",
+                        "targets": [{"file": "composeApp/src/commonMain/Missing.kt"}],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        issue = next(
+            item for item in blockers
+            if item.type == "ledger_evidence_mismatch"
+        )
+        self.assertEqual("AC-001", issue.contractRef)
+        self.assertIn("Missing.kt", issue.targetRef)
+
+    def test_deterministic_blockers_detect_fixed_404_repository_response(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            repository = (
+                target_root
+                / "composeApp/src/ohosMain/kotlin/example/WeatherRepository.ohos.kt"
+            )
+            repository.parent.mkdir(parents=True)
+            repository.write_text(
+                "\n".join([
+                    "class WeatherRepository {",
+                    "  suspend fun load(): WeatherResponse {",
+                    '    return WeatherResponse(code = "404")',
+                    "  }",
+                    "}",
+                ]),
+                encoding="utf-8",
+            )
+            artifact_root = root / "out" / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({
+                    "entries": [{
+                        "acceptanceId": "AC-WEATHER",
+                        "status": "implemented",
+                        "targets": [{
+                            "file": "composeApp/src/ohosMain/kotlin/example/WeatherRepository.ohos.kt"
+                        }],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        self.assertIn("placeholder_data", {item.type for item in blockers})
+
+    def test_deterministic_blockers_scan_arkts_bridge_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            bridge = target_root / "harmonyApp/entry/src/main/ets/bridge/LocationBridge.ets"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_text("export function bindLocation() { TODO() }", encoding="utf-8")
+            artifact_root = root / "out/.a2c/kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({
+                    "entries": [],
+                    "platformImplementations": [{
+                        "capabilityDecisionId": "cap.location",
+                        "targets": [{"file": "harmonyApp/entry/src/main/ets/bridge/LocationBridge.ets"}],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        self.assertIn("placeholder_data", {item.type for item in blockers})
+
+    def test_platform_route_without_real_arkts_target_returns_to_incremental_migrate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            target_root.mkdir()
+            artifact_root = root / "out/.a2c/kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "migration_contract.json").write_text(
+                json.dumps({
+                    "platformCapabilityDecisions": [{
+                        "id": "cap.location",
+                        "selectedRoute": "arkts_bridge",
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({
+                    "entries": [],
+                    "platformImplementations": [{
+                        "capabilityDecisionId": "cap.location",
+                        "status": "implemented",
+                        "route": "arkts_bridge",
+                        "targets": [{
+                            "file": "composeApp/src/ohosMain/kotlin/location/LocationBridge.kt"
+                        }],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        issue = next(item for item in blockers if item.type == "platform_capability_incomplete")
+        self.assertEqual("harmony-arkts-bridge", issue.responsibleLayer)
+        self.assertEqual(["incremental-migrate", "validate"], issue.rerunRequired)
+
+    def test_full_platform_route_gap_returns_to_full_migrate_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            target_root.mkdir()
+            artifact_root = root / "out/.a2c/kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "migration_contract.json").write_text(
+                json.dumps({
+                    "platformCapabilityDecisions": [{
+                        "id": "cap.storage",
+                        "selectedRoute": "ohos_capi",
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({"entries": [], "platformImplementations": []}),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="full-migration-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        issue = next(item for item in blockers if item.type == "platform_capability_incomplete")
+        self.assertEqual("harmony-capi", issue.responsibleLayer)
+        self.assertEqual(["migrate", "validate"], issue.rerunRequired)
 
     def test_placeholder_blockers_respect_scope_binding_target_files(self):
         with tempfile.TemporaryDirectory() as tmp:

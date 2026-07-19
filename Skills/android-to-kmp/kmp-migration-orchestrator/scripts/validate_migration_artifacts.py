@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,27 @@ KINDS = {"contract", "ledger", "result"}
 PRODUCTION_PLACEHOLDERS = {"fake", "stub", "fixture", "mock", "placeholder"}
 LEDGER_STATUSES = {"not_started", "implemented", "partial", "blocked"}
 RESULT_STATUSES = {"PASS", "PARTIAL", "FAIL", "BLOCKED"}
+PLATFORM_ROUTES = {
+    "reuse_existing",
+    "kmp_library",
+    "ohos_capi",
+    "arkts_bridge",
+    "hybrid_capi_arkts",
+    "blocked",
+    "out_of_scope",
+}
+PRODUCTION_PLATFORM_ROUTES = PLATFORM_ROUTES - {"blocked", "out_of_scope"}
+PLATFORM_IMPLEMENTATION_STATUSES = {"implemented", "partial", "blocked"}
+PLATFORM_RESULT_STATUSES = {"PASS", "FAIL", "BLOCKED"}
+BOUNDARY_ONLY_BINDINGS = {
+    "actual",
+    "bridge declaration",
+    "expect actual",
+    "expect/actual",
+    "expect_actual",
+    "generated bridge",
+    "interface",
+}
 DEPENDENCY_DECISIONS = {
     "reuse_existing",
     "replace_with_foundation_library",
@@ -68,6 +90,7 @@ def _validate_contract(document: dict[str, Any]) -> list[str]:
             "behaviorContracts",
             "dependencyDecisions",
             "platformContracts",
+            "platformCapabilityDecisions",
             "slices",
             "acceptanceItems",
         ),
@@ -542,6 +565,187 @@ def _validate_contract(document: dict[str, Any]) -> list[str]:
                     f"platformContracts[{target}] fullscreen transitions require a platform acceptance item "
                     "validated by window-fullscreen-transition"
                 )
+
+    platform_capability_decisions = document.get("platformCapabilityDecisions")
+    if not isinstance(platform_capability_decisions, list):
+        errors.append("contract.platformCapabilityDecisions must be an array")
+        platform_capability_decisions = []
+    decision_by_target_capability: dict[tuple[str, str], dict[str, Any]] = {}
+    platform_decision_ids: set[str] = set()
+    for index, decision in enumerate(platform_capability_decisions):
+        prefix = f"platformCapabilityDecisions[{index}]"
+        if not isinstance(decision, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        _require_keys(
+            decision,
+            (
+                "id", "target", "capability", "sourceEvidenceIds", "acceptanceIds",
+                "selectedRoute", "alternativesChecked", "sdkEvidence", "implementationPlan",
+                "runtimeChecks", "runtimeVerificationRequired",
+            ),
+            prefix,
+            errors,
+        )
+        decision_id = decision.get("id")
+        if not isinstance(decision_id, str) or not decision_id:
+            errors.append(f"{prefix}.id must be non-empty")
+        elif decision_id in platform_decision_ids:
+            errors.append(f"duplicate platform capability decision id: {decision_id}")
+        else:
+            platform_decision_ids.add(decision_id)
+        target = str(decision.get("target") or "")
+        capability = str(decision.get("capability") or "")
+        if not target or not capability:
+            errors.append(f"{prefix}.target and capability must be non-empty")
+        else:
+            key = (target, capability.lower())
+            if key in decision_by_target_capability:
+                errors.append(
+                    f"duplicate platform capability decision for {target}/{capability}"
+                )
+            decision_by_target_capability[key] = decision
+        if target not in harmony_targets:
+            errors.append(f"{prefix}.target is not a required Harmony target: {target}")
+        route = decision.get("selectedRoute")
+        if route not in PLATFORM_ROUTES:
+            errors.append(
+                f"{prefix}.selectedRoute must be one of: {', '.join(sorted(PLATFORM_ROUTES))}"
+            )
+        for evidence_id in decision.get("sourceEvidenceIds", []):
+            if evidence_id not in evidence_ids:
+                errors.append(
+                    f"platform capability decision {decision_id} references missing source evidence: "
+                    f"{evidence_id}"
+                )
+        if not _non_empty_list(decision.get("sourceEvidenceIds")):
+            errors.append(f"{prefix}.sourceEvidenceIds must be non-empty")
+        if not _non_empty_list(decision.get("acceptanceIds")):
+            errors.append(f"{prefix}.acceptanceIds must be non-empty")
+        for acceptance_id in decision.get("acceptanceIds", []):
+            if acceptance_id not in acceptance_ids:
+                errors.append(
+                    f"platform capability decision {decision_id} references missing acceptance item: "
+                    f"{acceptance_id}"
+                )
+
+        alternatives = decision.get("alternativesChecked")
+        if not _non_empty_list(alternatives):
+            errors.append(f"{prefix}.alternativesChecked must be non-empty")
+            alternatives = []
+        selected_alternatives = []
+        for alternative_index, alternative in enumerate(alternatives):
+            alternative_prefix = f"{prefix}.alternativesChecked[{alternative_index}]"
+            if not isinstance(alternative, dict):
+                errors.append(f"{alternative_prefix} must be an object")
+                continue
+            _require_keys(
+                alternative,
+                ("route", "candidate", "outcome", "evidence"),
+                alternative_prefix,
+                errors,
+            )
+            if alternative.get("route") not in PRODUCTION_PLATFORM_ROUTES:
+                errors.append(f"{alternative_prefix}.route must be a production route")
+            if alternative.get("outcome") == "selected":
+                selected_alternatives.append(alternative)
+        if route in PRODUCTION_PLATFORM_ROUTES and not any(
+            item.get("route") == route for item in selected_alternatives
+        ):
+            errors.append(
+                f"{prefix} must select the same production route in alternativesChecked"
+            )
+        if route == "blocked" and any(
+            isinstance(item, dict) and item.get("outcome") in {"available", "selected"}
+            for item in alternatives
+        ):
+            errors.append(f"{prefix} cannot be blocked while a production route is available")
+
+        sdk_evidence = _require_object(
+            decision.get("sdkEvidence"), f"{prefix}.sdkEvidence", errors
+        )
+        _require_keys(
+            sdk_evidence,
+            ("sdkVersion", "surface", "symbols", "evidence"),
+            f"{prefix}.sdkEvidence",
+            errors,
+        )
+        if not sdk_evidence.get("sdkVersion"):
+            errors.append(f"{prefix}.sdkEvidence.sdkVersion is required")
+        if not sdk_evidence.get("surface"):
+            errors.append(f"{prefix}.sdkEvidence.surface is required")
+        if not sdk_evidence.get("evidence"):
+            errors.append(f"{prefix}.sdkEvidence.evidence is required")
+        if route in PRODUCTION_PLATFORM_ROUTES and not _non_empty_list(
+            sdk_evidence.get("symbols")
+        ):
+            errors.append(
+                f"{prefix}.sdkEvidence.symbols must name the selected library/API surface"
+            )
+
+        implementation_plan = _require_object(
+            decision.get("implementationPlan"), f"{prefix}.implementationPlan", errors
+        )
+        _require_keys(
+            implementation_plan,
+            (
+                "commonBoundary", "ohosImplementation", "productionBinding",
+                "generatedSurfaces", "errorAndLifecycleSemantics",
+            ),
+            f"{prefix}.implementationPlan",
+            errors,
+        )
+        if route in PRODUCTION_PLATFORM_ROUTES:
+            for field in (
+                "commonBoundary", "ohosImplementation", "productionBinding",
+                "errorAndLifecycleSemantics",
+            ):
+                if not implementation_plan.get(field):
+                    errors.append(f"{prefix}.implementationPlan.{field} is required")
+            compact_planned_binding = " ".join(
+                str(implementation_plan.get("productionBinding") or "")
+                .lower()
+                .replace("_", " ")
+                .split()
+            )
+            if compact_planned_binding in BOUNDARY_ONLY_BINDINGS:
+                errors.append(
+                    f"{prefix}.implementationPlan.productionBinding must name the "
+                    "production actual beyond the boundary"
+                )
+            if not _non_empty_list(implementation_plan.get("generatedSurfaces")):
+                errors.append(
+                    f"{prefix}.implementationPlan.generatedSurfaces must be non-empty"
+                )
+        if not _non_empty_list(decision.get("runtimeChecks")):
+            errors.append(f"{prefix}.runtimeChecks must be non-empty")
+        platform_runtime_checks = set(
+            platform_by_target.get(target, {}).get("runtimeChecks", [])
+        )
+        for runtime_check in decision.get("runtimeChecks", []):
+            if runtime_check not in platform_runtime_checks:
+                errors.append(
+                    f"{prefix}.runtimeChecks includes {runtime_check} but "
+                    f"platformContracts[{target}].runtimeChecks does not"
+                )
+        if not isinstance(decision.get("runtimeVerificationRequired"), bool):
+            errors.append(f"{prefix}.runtimeVerificationRequired must be boolean")
+        if route in {"blocked", "out_of_scope"}:
+            if not decision.get("blocker"):
+                errors.append(f"{prefix}.blocker is required for route {route}")
+            if not decision.get("userImpact"):
+                errors.append(f"{prefix}.userImpact is required for route {route}")
+
+    for target in harmony_targets:
+        platform = platform_by_target.get(target)
+        if not isinstance(platform, dict):
+            continue
+        for capability in platform.get("capabilities", []):
+            key = (target, str(capability).lower())
+            if key not in decision_by_target_capability:
+                errors.append(
+                    f"missing platform capability decision for {target}/{capability}"
+                )
     return errors
 
 
@@ -582,9 +786,26 @@ def _critical_layout_contracts(contract: dict[str, Any] | None) -> dict[str, dic
     }
 
 
+def _platform_capability_decisions(
+    contract: dict[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(contract, dict):
+        return {}
+    return {
+        item.get("id"): item
+        for item in contract.get("platformCapabilityDecisions", [])
+        if isinstance(item, dict) and item.get("id")
+    }
+
+
 def _validate_ledger(document: dict[str, Any], contract: dict[str, Any] | None = None) -> list[str]:
     errors: list[str] = []
-    _require_keys(document, ("schemaVersion", "contractRef", "layoutMappings", "entries"), "ledger", errors)
+    _require_keys(
+        document,
+        ("schemaVersion", "contractRef", "layoutMappings", "platformImplementations", "entries"),
+        "ledger",
+        errors,
+    )
     if document.get("schemaVersion") != "2.0":
         errors.append("ledger.schemaVersion must be 2.0")
     mappings = document.get("layoutMappings")
@@ -659,6 +880,130 @@ def _validate_ledger(document: dict[str, Any], contract: dict[str, Any] | None =
     if contract is not None:
         for layout_id in set(layout_contracts) - mapped_layout_ids:
             errors.append(f"missing layout mapping for critical layout contract: {layout_id}")
+
+    platform_decisions = _platform_capability_decisions(contract)
+    platform_implementations = document.get("platformImplementations")
+    if not isinstance(platform_implementations, list):
+        errors.append("ledger.platformImplementations must be an array")
+        platform_implementations = []
+    seen_platform_implementations: set[str] = set()
+    for index, implementation in enumerate(platform_implementations):
+        prefix = f"platformImplementations[{index}]"
+        if not isinstance(implementation, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        _require_keys(
+            implementation,
+            (
+                "capabilityDecisionId", "status", "route", "targets",
+                "productionBinding", "sdkSymbolsUsed", "testRefs", "gateEvidence",
+            ),
+            prefix,
+            errors,
+        )
+        decision_id = implementation.get("capabilityDecisionId")
+        if not isinstance(decision_id, str) or not decision_id:
+            errors.append(f"{prefix}.capabilityDecisionId must be non-empty")
+            continue
+        if decision_id in seen_platform_implementations:
+            errors.append(f"duplicate platform implementation: {decision_id}")
+        seen_platform_implementations.add(decision_id)
+        decision = platform_decisions.get(decision_id)
+        if contract is not None and decision is None:
+            errors.append(f"{prefix} references unknown capability decision: {decision_id}")
+            continue
+        status = implementation.get("status")
+        if status not in PLATFORM_IMPLEMENTATION_STATUSES:
+            errors.append(f"{prefix}.status is invalid")
+        expected_route = (
+            decision.get("selectedRoute")
+            if decision
+            else implementation.get("route")
+        )
+        if decision and implementation.get("route") != expected_route:
+            errors.append(
+                f"{prefix}.route must match contract selectedRoute {expected_route}"
+            )
+        if status != "implemented":
+            continue
+        if expected_route not in PRODUCTION_PLATFORM_ROUTES:
+            errors.append(
+                f"{prefix} cannot be implemented for non-production route {expected_route}"
+            )
+            continue
+        if not _non_empty_list(implementation.get("targets")):
+            errors.append(f"{prefix}.targets must be non-empty")
+        if not _non_empty_list(implementation.get("sdkSymbolsUsed")):
+            errors.append(f"{prefix}.sdkSymbolsUsed must be non-empty")
+        if not _non_empty_list(implementation.get("testRefs")):
+            errors.append(f"{prefix}.testRefs must be non-empty")
+        if not _non_empty_list(implementation.get("gateEvidence")):
+            errors.append(f"{prefix}.gateEvidence must be non-empty")
+        binding = str(implementation.get("productionBinding") or "").lower()
+        compact_binding = " ".join(binding.replace("_", " ").split())
+        found = sorted(
+            token for token in PRODUCTION_PLACEHOLDERS
+            if token in binding
+        )
+        if found:
+            errors.append(
+                f"{prefix}.productionBinding uses non-production {found[0]} wiring"
+            )
+        if compact_binding in BOUNDARY_ONLY_BINDINGS:
+            errors.append(
+                f"{prefix}.productionBinding stops at a boundary without a production actual"
+            )
+        if decision:
+            planned_binding = str(
+                decision.get("implementationPlan", {}).get("productionBinding") or ""
+            )
+            if implementation.get("productionBinding") != planned_binding:
+                errors.append(
+                    f"{prefix}.productionBinding must match the contracted implementation plan"
+                )
+            planned_surfaces = {
+                str(item)
+                for item in decision.get("implementationPlan", {}).get("generatedSurfaces", [])
+            }
+            target_files = {
+                str(item.get("file") if isinstance(item, dict) else item)
+                for item in implementation.get("targets", [])
+            }
+            for planned_surface in planned_surfaces - target_files:
+                errors.append(
+                    f"{prefix}.targets is missing contracted production surface: {planned_surface}"
+                )
+            contracted_symbols = set(decision.get("sdkEvidence", {}).get("symbols", []))
+            used_symbols = set(implementation.get("sdkSymbolsUsed", []))
+            for symbol in contracted_symbols - used_symbols:
+                errors.append(
+                    f"{prefix}.sdkSymbolsUsed is missing contracted SDK symbol: {symbol}"
+                )
+        target_text = " ".join(
+            str(item.get("file") if isinstance(item, dict) else item)
+            for item in implementation.get("targets", [])
+        ).lower()
+        if "ohosmain" not in target_text and "harmonyapp" not in target_text:
+            errors.append(
+                f"{prefix}.targets must include a real ohosMain or harmonyApp implementation"
+            )
+        if expected_route in {"arkts_bridge", "hybrid_capi_arkts"} and ".ets" not in target_text:
+            errors.append(f"{prefix}.targets must include the ArkTS bridge .ets surface")
+        if (
+            expected_route in {"ohos_capi", "hybrid_capi_arkts"}
+            and not re.search(r"\.(?:c|cc|cpp|h|hpp|def)(?:\s|$)", target_text)
+        ):
+            errors.append(
+                f"{prefix}.targets must include a native or CInterop linkage surface"
+            )
+    if contract is not None:
+        for decision_id, decision in platform_decisions.items():
+            if decision.get("selectedRoute") == "out_of_scope":
+                continue
+            if decision_id not in seen_platform_implementations:
+                errors.append(
+                    f"missing platform implementation for capability decision: {decision_id}"
+                )
 
     entries = document.get("entries")
     if not _non_empty_list(entries):
@@ -756,7 +1101,7 @@ def _validate_result(
         document,
         (
             "schemaVersion", "contractRef", "ledgerRef", "finalStatus", "acceptedDifferences",
-            "layoutResults", "checks", "acceptanceResults",
+            "layoutResults", "platformCapabilityResults", "checks", "acceptanceResults",
         ),
         "result",
         errors,
@@ -813,6 +1158,55 @@ def _validate_result(
     if contract is not None:
         for layout_id in set(layout_contracts) - seen_layout_results:
             errors.append(f"missing layout result for critical layout contract: {layout_id}")
+
+    platform_decisions = _platform_capability_decisions(contract)
+    platform_results = document.get("platformCapabilityResults")
+    if not isinstance(platform_results, list):
+        errors.append("result.platformCapabilityResults must be an array")
+        platform_results = []
+    seen_platform_results: set[str] = set()
+    platform_result_by_id: dict[str, dict[str, Any]] = {}
+    for index, platform_result in enumerate(platform_results):
+        prefix = f"platformCapabilityResults[{index}]"
+        if not isinstance(platform_result, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        _require_keys(
+            platform_result,
+            ("capabilityDecisionId", "status", "runtimeVerified", "evidenceIds"),
+            prefix,
+            errors,
+        )
+        decision_id = platform_result.get("capabilityDecisionId")
+        if not isinstance(decision_id, str) or not decision_id:
+            errors.append(f"{prefix}.capabilityDecisionId must be non-empty")
+            continue
+        if decision_id in seen_platform_results:
+            errors.append(f"duplicate platform capability result: {decision_id}")
+        seen_platform_results.add(decision_id)
+        platform_result_by_id[decision_id] = platform_result
+        decision = platform_decisions.get(decision_id)
+        if contract is not None and decision is None:
+            errors.append(f"{prefix} references unknown capability decision: {decision_id}")
+        if platform_result.get("status") not in PLATFORM_RESULT_STATUSES:
+            errors.append(f"{prefix}.status is invalid")
+        if not isinstance(platform_result.get("runtimeVerified"), bool):
+            errors.append(f"{prefix}.runtimeVerified must be boolean")
+        evidence_ids = platform_result.get("evidenceIds")
+        if not _non_empty_list(evidence_ids):
+            errors.append(f"{prefix}.evidenceIds must be non-empty")
+            continue
+        for evidence_id in evidence_ids:
+            if evidence_id not in check_by_id:
+                errors.append(f"{prefix} references missing evidence: {evidence_id}")
+    if contract is not None:
+        for decision_id, decision in platform_decisions.items():
+            if decision.get("selectedRoute") == "out_of_scope":
+                continue
+            if decision_id not in seen_platform_results:
+                errors.append(
+                    f"missing platform capability result for decision: {decision_id}"
+                )
     accepted_differences = document.get("acceptedDifferences")
     if not isinstance(accepted_differences, list):
         errors.append("result.acceptedDifferences must be an array")
@@ -999,6 +1393,36 @@ def _validate_result(
                 if not isinstance(mapping, dict) or mapping.get("status") != "implemented":
                     errors.append(f"final PASS requires implemented ledger layout mapping for {layout_id}")
         if isinstance(contract, dict):
+            for decision_id, decision in platform_decisions.items():
+                if decision.get("selectedRoute") not in PRODUCTION_PLATFORM_ROUTES:
+                    continue
+                platform_result = platform_result_by_id.get(decision_id)
+                if not isinstance(platform_result, dict) or platform_result.get("status") != "PASS":
+                    errors.append(
+                        f"final PASS requires PASS platform capability result for {decision_id}"
+                    )
+                    continue
+                if (
+                    decision.get("runtimeVerificationRequired") is True
+                    and platform_result.get("runtimeVerified") is not True
+                ):
+                    errors.append(
+                        f"final PASS requires runtime verification for platform capability {decision_id}"
+                    )
+                runtime_check_kinds = set(decision.get("runtimeChecks", []))
+                if not any(
+                    isinstance(check_by_id.get(evidence_id), dict)
+                    and check_by_id[evidence_id].get("kind") in runtime_check_kinds
+                    and check_by_id[evidence_id].get("executed") is True
+                    and check_by_id[evidence_id].get("exitCode") == 0
+                    and set(check_by_id[evidence_id].get("acceptanceIds", []))
+                    & set(decision.get("acceptanceIds", []))
+                    for evidence_id in platform_result.get("evidenceIds", [])
+                ):
+                    errors.append(
+                        f"final PASS platform capability {decision_id} requires an executed "
+                        "zero-exit runtime check"
+                    )
             fullscreen_acceptance_ids = {
                 item.get("id")
                 for item in contract.get("acceptanceItems", [])

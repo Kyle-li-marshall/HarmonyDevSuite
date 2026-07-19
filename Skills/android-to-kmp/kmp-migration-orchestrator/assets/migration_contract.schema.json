@@ -12,6 +12,7 @@
     "behaviorContracts",
     "dependencyDecisions",
     "platformContracts",
+    "platformCapabilityDecisions",
     "slices",
     "acceptanceItems"
   ],
@@ -248,6 +249,120 @@
           },
           "runtimeChecks": { "type": "array", "items": { "type": "string" } },
           "acceptanceIds": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
+    "platformCapabilityDecisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "target",
+          "capability",
+          "sourceEvidenceIds",
+          "acceptanceIds",
+          "selectedRoute",
+          "alternativesChecked",
+          "sdkEvidence",
+          "implementationPlan",
+          "runtimeChecks",
+          "runtimeVerificationRequired"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "target": { "type": "string", "minLength": 1 },
+          "capability": { "type": "string", "minLength": 1 },
+          "sourceEvidenceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "acceptanceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "selectedRoute": {
+            "enum": [
+              "reuse_existing",
+              "kmp_library",
+              "ohos_capi",
+              "arkts_bridge",
+              "hybrid_capi_arkts",
+              "blocked",
+              "out_of_scope"
+            ]
+          },
+          "alternativesChecked": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["route", "candidate", "outcome", "evidence"],
+              "properties": {
+                "route": {
+                  "enum": [
+                    "reuse_existing",
+                    "kmp_library",
+                    "ohos_capi",
+                    "arkts_bridge",
+                    "hybrid_capi_arkts"
+                  ]
+                },
+                "candidate": { "type": "string", "minLength": 1 },
+                "outcome": {
+                  "enum": ["selected", "available", "unavailable", "insufficient"]
+                },
+                "evidence": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "sdkEvidence": {
+            "type": "object",
+            "required": ["sdkVersion", "surface", "symbols", "evidence"],
+            "properties": {
+              "sdkVersion": { "type": "string", "minLength": 1 },
+              "surface": { "type": "string", "minLength": 1 },
+              "symbols": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "evidence": { "type": "string", "minLength": 1 }
+            }
+          },
+          "implementationPlan": {
+            "type": "object",
+            "required": [
+              "commonBoundary",
+              "ohosImplementation",
+              "productionBinding",
+              "generatedSurfaces",
+              "errorAndLifecycleSemantics"
+            ],
+            "properties": {
+              "commonBoundary": { "type": "string", "minLength": 1 },
+              "ohosImplementation": { "type": "string", "minLength": 1 },
+              "productionBinding": { "type": "string", "minLength": 1 },
+              "generatedSurfaces": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "errorAndLifecycleSemantics": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "runtimeChecks": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "runtimeVerificationRequired": { "type": "boolean" },
+          "blocker": { "type": "string", "minLength": 1 },
+          "userImpact": { "type": "string", "minLength": 1 }
         }
       }
     },

@@ -14,12 +14,12 @@ Choose the first slice whose dependencies are satisfied. Inspect its source evid
 
 Keep every step scoped to the selected slice:
 
-1. **foundation** — minimal Gradle/source-set/platform seams required by the contract; reuse existing target choices. For Harmony targets this includes the contracted `module.json5` permission closure and window host policy. Keep window calls in the ArkTS host; expose only the smallest event bridge needed for CMP to request a contracted runtime transition.
+1. **foundation** — minimal Gradle/source-set/platform seams required by the contract; reuse existing target choices. For Harmony targets, read `harmony-system-capability-routing.md`, implement each selected `platformCapabilityDecisions` route, and close `module.json5` permissions and window host policy. Keep window calls in the ArkTS host; expose only the smallest typed event bridge needed for CMP to request a contracted runtime transition.
 2. **data/domain** — models, parsers, use cases, repository contracts and real production implementations. For an authorized `accepted_fixture`, implement a behavior-preserving fixture behind `replacementBoundary`, retain the `dependencyDecisionId`, and keep fixture values out of Composables. For an incremental blocked dependency with `migrationFallback`, keep the production adapter blocked and implement the source-derived replacement-required adapter behind the same production interface.
 3. **state** — state holder, events, async/lifecycle behavior and one-shot effects with focused tests.
 4. **CMP UI/resources** — compile the contracted layout skeleton first, then add semantic components, all states/variants, bindings, events, navigation calls and cross-platform resources. Map every `criticalLayoutContracts` id in `layoutMappings`. An authorized fixture renders the migrated product UI; do not expose a primary technical unavailable/error screen for its dependency.
 5. **integration** — real DI/factory/navigation entry registration and platform actuals for every required target. Select an authorized fixture only through an explicit debug/assessment binding. Select a contract-owned incremental migration fallback explicitly through the repository factory; the future production adapter must replace only that binding without changing UI, state or navigation code. Never bind an always-throwing unavailable implementation.
-6. **slice gate** — tests, target builds, static production-wiring scan and UI evidence where required.
+6. **slice gate** — tests, target builds, platform implementation closure, current HAP packaging, capability runtime evidence and UI evidence where required.
 
 Do not split these into independent “completed” layer phases: a slice remains `not_started` or `partial` until the observable path reaches production integration.
 
@@ -29,6 +29,7 @@ Follow [roles/slice-gate.md](roles/slice-gate.md). At minimum:
 
 - run focused common tests for the slice;
 - run the contract’s discovered build command for every required target;
+- verify every non-out-of-scope `platformCapabilityDecisions` item has one matching `platformImplementations` entry whose route, files, production binding and SDK symbols agree with the contract;
 - run Harmony `network-smoke`, `window-insets` and `window-fullscreen-transition` device checks when named by `platformContracts`; HAP assembly is not a substitute. Do not run or claim a check listed by an accepted fixture as not evaluable;
 - scan changed production source sets for stubs, fake/sample fallback data, TODO placeholders, Android APIs in common code and character icons;
 - reject `BlockedRepository`, fixed `NotImplementedError`/`UnsupportedOperationException`, and any default binding that deterministically converts a migration dependency gap into the primary technical error UI;

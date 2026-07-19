@@ -52,6 +52,46 @@ class TestExecutionServicePythonTests(unittest.TestCase):
 
             self.assertEqual(Path(sys.executable), resolve_autotest_python(autotest_dir))
 
+    def test_find_intents_prefers_current_task_canonical_kmp_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            canonical = (
+                target
+                / "test_pipeline_outputs"
+                / "task-current"
+                / ".a2c"
+                / "kmp-migration"
+                / "testcase-gen"
+                / "test_intents.json"
+            )
+            canonical.parent.mkdir(parents=True)
+            canonical.write_text('{"independent_intents":[]}', encoding="utf-8")
+
+            found = TestExecutionService()._find_intents_file(
+                "task-current", str(target)
+            )
+
+        self.assertEqual(canonical, found)
+
+    def test_find_intents_never_reuses_another_task_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            stale = (
+                target
+                / "test_pipeline_outputs"
+                / "task-old"
+                / "testcase_design"
+                / "test_intents.json"
+            )
+            stale.parent.mkdir(parents=True)
+            stale.write_text('{"independent_intents":[]}', encoding="utf-8")
+
+            found = TestExecutionService()._find_intents_file(
+                "task-current", str(target)
+            )
+
+        self.assertIsNone(found)
+
 
 class FakeProcess:
     pid = 12345

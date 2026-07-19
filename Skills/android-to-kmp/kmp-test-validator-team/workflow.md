@@ -7,6 +7,7 @@ The `contract-checker` loads `migration_contract.json` and `implementation_ledge
 - contract evidence paths still exist in Android source;
 - target file/symbol references still exist;
 - each acceptance item appears once in the ledger and keeps its owning slice;
+- each required Harmony capability has exactly one `platformCapabilityDecisions` item and every non-blocked decision has exactly one route-matching `platformImplementations` item;
 - required targets/build commands match the current KMP project;
 - no `implemented` entry lacks tests, gate evidence or production wiring.
 
@@ -21,8 +22,11 @@ The `static-migration-auditor` independently traces each acceptance item:
 - each `criticalLayoutContracts` item to its real target parent/child topology, modifier/slot ownership, scroll owner, state rules and variants;
 - navigation action and arguments to the real target integration seam;
 - repository/service interface through DI/factory to a production implementation;
-- common code through all required platform boundaries.
+- common code through all required platform boundaries;
+- each Harmony platform decision from its common boundary through the selected KMP-library, OHOS C API, ArkTS Bridge or hybrid route to the declared production binding and installed SDK symbols.
 - Harmony full-screen transition through the CMP event bridge to ArkTS `window.Window` calls, including restoration of initial system bars/layout on exit; reject `fillMaxSize()` as host-window evidence.
+
+Reject a route that ends at `expect/actual`, interface declarations, generated headers, bridge types or prose without the selected production implementation. For `ohos_capi`, inspect the native source/build linkage and declared SDK symbols. For `arkts_bridge`, inspect the `.ets` host call and generated/declared bridge surface. For hybrid routes, require both closures plus explicit error and lifecycle behavior.
 
 Search relevant production source sets for stubs, fakes, fallback demo data, TODO/placeholder paths, character icons and Android-only APIs in common code. Record findings against acceptance ids.
 
@@ -40,6 +44,8 @@ The `build-test-runner` executes, rather than merely quotes:
 
 For each check record id, acceptance ids, kind, exact command, `executed`, exit code and raw log path. A command not executed is blocked evidence unless an authorized fixture declares it in `notEvaluatedChecks`; then report it as an accepted difference. Never emit a successful `network-smoke` for deterministic data that made no real request. A zero exit code proves only what that command covers.
 
+Execute every runtime check named by a platform capability decision when `runtimeVerificationRequired` is true. Write one `platformCapabilityResults` item per decision and link its evidence ids to those executed checks. Missing device/runtime infrastructure is `BLOCKED`; it does not turn an unverified implementation into PASS.
+
 ## 4. Execute UI and navigation evidence
 
 The `ui-evidence-runner` validates each required state and user action on a runnable target. Capture stable screenshots and interaction evidence for loading/content/empty/error/transient states represented by the contract. Match viewport, density, font scale, locale, theme and controlled data with the Android baseline.
@@ -50,11 +56,11 @@ For each critical layout id, execute a `ui-structure` or `ui-runtime` check, att
 
 ## 5. Route gaps without mutation
 
-The `gap-router` groups static, build, test and UI failures by `acceptanceId`. Each gap identifies source evidence, target evidence, responsible layer, user-visible impact and exact rerun commands. This validator remains read-only; the implementation node owns fixes and a future validation run consumes its new ledger/logs.
+The `gap-router` groups static, build, test, UI and platform failures by `acceptanceId` and platform decision id. Each gap identifies source evidence, target evidence, responsible layer, user-visible impact and exact rerun commands. Platform layers use `harmony-capability-resolution`, `harmony-capi`, `harmony-arkts-bridge` or `harmony-production-binding` so the migration loop returns the defect to the correct implementation surface. This validator remains read-only; the implementation node owns fixes and a future validation run consumes its new ledger/logs.
 
 ## 6. Produce and validate the result
 
-Write `.a2c/kmp-migration/validation_result.json` with one acceptance result per contract item, one layout result per critical layout contract, normalized checks containing raw evidence paths, an `acceptedDifferences` array, and `migrationFallbacks` evidence when used. Each migration fallback carries `dependencyDecisionId`, `missingCapabilities`, `userImpact`, `notEvaluatedChecks`, evidence ids and `replacementRequired: true`; its final status cannot be PASS. Derive `finalStatus` mechanically from the verdict policy; never accept a role's prose verdict as authority.
+Write `.a2c/kmp-migration/validation_result.json` with one acceptance result per contract item, one layout result per critical layout contract, one platform capability result per decision, normalized checks containing raw evidence paths, an `acceptedDifferences` array, and `migrationFallbacks` evidence when used. Each migration fallback carries `dependencyDecisionId`, `missingCapabilities`, `userImpact`, `notEvaluatedChecks`, evidence ids and `replacementRequired: true`; its final status cannot be PASS. Derive `finalStatus` mechanically from the verdict policy; never accept a role's prose verdict as authority.
 
 Run:
 

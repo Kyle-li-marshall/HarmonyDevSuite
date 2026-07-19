@@ -23,8 +23,8 @@ The result is the only final validation fact source. Human-readable validation r
 
 ## Roles
 
-1. `contract-checker` validates both inputs and ensures every contract acceptance id has exactly one ledger entry and owning slice.
-2. `static-migration-auditor` traces Android evidence to target symbols, verifies production wiring and scans for stubs/fakes/placeholders, Android APIs in common code, resource shortcuts and missing state/event/navigation paths.
+1. `contract-checker` validates both inputs, ensures every contract acceptance id has exactly one ledger entry and owning slice, and verifies every required Harmony capability decision has one matching platform implementation.
+2. `static-migration-auditor` traces Android evidence to target symbols, verifies production wiring and the selected Harmony KMP-library/CAPI/ArkTS/hybrid binding, and scans for stubs/fakes/placeholders, Android APIs in common code, resource shortcuts and missing state/event/navigation paths.
 3. `build-test-runner` executes existing focused tests and the contract's discovered build command for every required target. It records the actual command, execution status, exit code and raw log path.
 4. `ui-evidence-runner` exercises all reachable contracted UI states and navigation paths. It compares screenshots only under matched configuration and never treats compilation as UI proof.
 5. `gap-router` produces acceptance-addressed gaps, responsible layer and rerun commands for the implementation node. It never edits the target.
@@ -39,9 +39,12 @@ Final `PASS` requires all of the following:
 - each behavior acceptance is covered by an executed relevant test or stronger runtime evidence;
 - each UI acceptance has runtime/device/screenshot evidence when the contract requires it;
 - each critical layout contract has one PASS `layoutResults` entry backed by an executed `ui-structure` or `ui-runtime` check that traces actual target topology, state rules and variants;
+- every non-blocked `platformCapabilityDecisions` item has one matching PASS `platformCapabilityResults` entry, real production binding and target files consistent with its selected route;
+- every platform decision with `runtimeVerificationRequired: true` has an executed zero-exit runtime check named by that decision; compilation or an `expect/actual` declaration is not platform evidence;
 - no required acceptance item is failed, skipped, unknown or blocked;
 - no uncontracted production Stub/fake/sample fallback, placeholder screen, character icon or Android-only common-code dependency invalidates the path; an `accepted_fixture` must be authorized by the contract and linked from the ledger by `dependencyDecisionId`;
-- each Harmony host contract has manifest/permission and window-policy traces plus executed `network-smoke`/`window-insets`/`window-fullscreen-transition` device evidence when required; dynamic full-screen must trace to ArkTS `setWindowLayoutFullScreen` and `setWindowSystemBarEnable` enter/restore calls. Compilation or HAP assembly alone is insufficient.
+- each Harmony host contract has manifest/permission and window-policy traces plus executed `network-smoke`/`window-insets`/`window-fullscreen-transition` device evidence when required; dynamic full-screen must trace to ArkTS `setWindowLayoutFullScreen` and `setWindowSystemBarEnable` enter/restore calls;
+- an `ohos_capi` route traces from the common boundary through the OHOS source set/native interop to installed SDK headers/libraries and symbols; an `arkts_bridge` route traces through generated/declared bridge surfaces to a real `.ets` host binding; a hybrid route proves both sides and their lifecycle/error semantics.
 
 For every authorized behavior-preserving fixture, trace `CMP UI -> state holder -> repository interface -> fixture`, verify the debug/assessment-only binding and exercise every preserved state/event/navigation capability. Reject Composable-hardcoded sample content and a primary technical unavailable/error screen that bypasses the authorized UI path. Copy `missingCapabilities` and `userImpact` into `acceptedDifferences`, list unavailable checks in `notEvaluatedChecks`, and cite executed fixture-behavior evidence. A contract-scoped fixture may PASS its assessed behavior, but it must never make an unavailable real-network or platform capability appear executed.
 

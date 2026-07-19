@@ -13,4 +13,6 @@ Resolve only gaps required by the current contract slice.
 
 For OHOS/HarmonyOS targets, check the pinned foundation-library reference and API knowledge before changing dependencies. Verify coordinates, repositories, APIs and `ohosMain` compatibility; do not guess from library names.
 
+For Android system/platform capabilities, also follow `references/harmony-system-capability-routing.md`. `expect/actual` is not a completed resolution: select and evidence `reuse_existing`, `kmp_library`, `ohos_capi`, `arkts_bridge`, or `hybrid_capi_arkts`, or record a concrete blocker after all production routes are checked.
+
 Record the source capability, target choice, affected source sets, target support and exact Gradle change. A mock, Stub or fixture is not a production dependency resolution. An authorized fixture must remain behind `replacementBoundary` and every ledger entry must cite its `dependencyDecisionId`. A contract-owned migration fallback must use `source_derived_fallback`, cite the blocked decision, set `productionReadiness: blocked_by_dependency`, and keep the production adapter item blocked.

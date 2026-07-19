@@ -28,29 +28,38 @@ scenarios:
         - id: analyze
           name: "需求分析"
           skill: android-project-analyst-team
-          description: "7角色并行分析Android项目"
+          description: "完整分析Android项目与目标KMP能力，为每个鸿蒙系统能力确定复用/KMP库/OHOS CAPI/ArkTS Bridge/混合路线，生成全量迁移契约和可验收纵向切片"
         - id: migrate
           name: "方案设计 & 迁移实现"
           skill: android-to-kmp-migrator-team
-          description: "10角色流水线迁移实现"
+          depends_on: [analyze]
+          max_rounds: 3
+          description: "按迁移契约实现生产纵向切片；系统能力切片先完成真实CAPI/ArkTS/KMP库绑定，再迁移其上层逻辑与UI，并记录platformImplementations和验证证据"
         - id: validate
           name: "测试执行 & 验证"
           skill: kmp-test-validator-team
-          description: "9角色验证管道"
+          depends_on: [migrate]
+          loop_back_to: migrate
+          loop_label: "全量迁移缺口回迁修复"
+          max_rounds: 3
+          description: "独立验证构建、行为、UI及鸿蒙production actual与运行证据；只有接口/expect-actual/空桥接等代码缺口回迁migrate，外部环境阻塞不消耗修复轮次"
         - id: test-design
           name: "测试用例生成"
           skill: testcase-gen
+          depends_on: [analyze]
           description: "参考场景意图测试能力，从迁移范围与源码分析结果生成test_intents.json"
         - id: test-execution
           name: "自动化测试执行"
           skill: null
           subagent_type: AutoTestAgent
           execution_mode: direct
+          depends_on: [validate, test-design]
           description: "复用场景意图测试执行能力，在设备上执行生成的测试意图并产出测试报告"
         - id: report
-          name: "报告生成 & 自主修复"
+          name: "迁移报告生成"
           skill: null
-          description: "生成迁移报告并修复遗留问题"
+          depends_on: [test-execution]
+          description: "在迁移、验证和设备测试结束后汇总证据与剩余外部阻塞；代码修复只发生在validate回迁loop中"
 
   - id: full-migration-android-to-kmp-benchmark
     name: "安卓转KMP Bench评测"
@@ -175,19 +184,20 @@ scenarios:
           name: "差异分析"
           skill: android-project-analyst-team
           depends_on: [scope-bind]
-          description: "基于scope_binding.json限定范围分析安卓与鸿蒙工程差异"
+          description: "基于scope_binding.json限定范围分析安卓与现有KMP工程，优先盘点并复用已有模块、依赖、Repository、DI、导航、资源和平台能力，再为缺失系统能力确定KMP库/OHOS CAPI/ArkTS Bridge/混合生产路线"
         - id: incremental-migrate
           name: "增量迁移实现"
           skill: android-to-kmp-migrator-team
           depends_on: [diff-analyze]
-          description: "按scope_binding.json实现Repository契约、ViewModel/状态、CMP UI、导航与平台接线的纵向切片；核心平台依赖暂不可迁时按migrationFallback生成源端派生数据闭环，保留可替换边界与生产阻塞状态"
+          description: "按scope_binding.json最小化扩展现有KMP工程，禁止重复创建兼容的Repository、客户端、DI、导航或平台适配层；缺失系统能力先完成真实CAPI/ArkTS/KMP库production actual，再实现上层逻辑、状态、CMP UI和导航"
         - id: validate
           name: "代码验证"
           skill: kmp-test-validator-team
           depends_on: [incremental-migrate]
           loop_back_to: incremental-migrate
           loop_label: "代码验证循环（Agent Loop）"
-          description: "验证纵向切片、默认运行路径、迁移fallback替换边界与生产就绪状态；技术错误页、固定失败Repository或其他可修复问题回到增量迁移实现"
+          max_rounds: 3
+          description: "验证纵向切片、默认运行路径、鸿蒙平台决策到真实实现及运行检查的闭环；仅有expect/actual、空桥接、固定失败/空值或内存替身等可修复问题回到增量迁移实现"
         - id: test-design
           name: "测试用例生成"
           skill: testcase-gen

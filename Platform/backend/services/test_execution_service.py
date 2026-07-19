@@ -728,7 +728,6 @@ class TestExecutionService:
     def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh") -> Optional[Path]:
         android = Path(android_path)
         task_base = android / "test_pipeline_outputs" / task_id
-        legacy_base = android / "test_pipeline_outputs"
         archive_base = (
             Path(__file__).resolve().parents[1]
             / "data" / "task_history" / task_id / "outputs"
@@ -738,24 +737,18 @@ class TestExecutionService:
         candidates = []
         for fname in filenames:
             candidates.extend([
-                archive_base / "testcase_design" / fname,
-                archive_base / "source_analysis" / fname,
+                task_base / ".a2c" / "kmp-migration" / "testcase-gen" / fname,
+                archive_base / ".a2c" / "kmp-migration" / "testcase-gen" / fname,
+                task_base / "testcase-gen" / fname,
+                archive_base / "testcase-gen" / fname,
+                # Current-task compatibility only. Never fall back to a
+                # different task because test intents are scope-specific.
                 task_base / "testcase_design" / fname,
                 task_base / "source_analysis" / fname,
-                legacy_base / "testcase_design" / fname,
-                legacy_base / "source_analysis" / fname,
             ])
         for p in candidates:
             if p.exists():
                 return p
-        outputs_dir = android / "test_pipeline_outputs"
-        if outputs_dir.exists():
-            for d in sorted(outputs_dir.iterdir(), reverse=True):
-                for subdir in ("testcase_design", "source_analysis"):
-                    for fname in filenames:
-                        candidate = d / subdir / fname
-                        if candidate.exists():
-                            return candidate
         return None
 
     def _parse_progress(self, line: str, exec_record: dict):

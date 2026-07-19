@@ -30,6 +30,7 @@ def valid_contract():
         },
         "uiContract": {"criticalLayoutContracts": []}, "behaviorContracts": [], "dependencyDecisions": [],
         "platformContracts": [],
+        "platformCapabilityDecisions": [],
         "slices": [{
             "id": "slice.entry", "dependsOn": [],
             "acceptanceIds": ["ac.entry"], "gates": ["android-compile"],
@@ -46,6 +47,7 @@ def valid_ledger():
         "schemaVersion": "2.0",
         "contractRef": "migration_contract.json",
         "layoutMappings": [],
+        "platformImplementations": [],
         "entries": [{
             "acceptanceId": "ac.entry",
             "sliceId": "slice.entry",
@@ -65,6 +67,7 @@ def validation_result(passed: bool):
             "ledgerRef": "implementation_ledger.json", "finalStatus": "FAIL",
             "acceptedDifferences": [],
             "layoutResults": [],
+            "platformCapabilityResults": [],
             "checks": [], "acceptanceResults": [],
         }
     return {
@@ -72,6 +75,7 @@ def validation_result(passed: bool):
         "ledgerRef": "implementation_ledger.json", "finalStatus": "PASS",
         "acceptedDifferences": [],
         "layoutResults": [],
+        "platformCapabilityResults": [],
         "checks": [{
             "id": "check.entry", "acceptanceIds": ["ac.entry"], "kind": "test",
             "command": "./gradlew test", "executed": True, "exitCode": 0,
@@ -108,6 +112,9 @@ class FakeLoopRunner:
             (artifact_root / "implementation_ledger.json").write_text(
                 json.dumps(valid_ledger()), encoding="utf-8"
             )
+            target_file = Path(target_path) / "Feature.kt"
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text("class Feature", encoding="utf-8")
         if nodes[0].id == "validate":
             self.validation_round += 1
             round_num = self.validation_round
@@ -155,8 +162,11 @@ class FakePipelineRunner:
             (artifact_root / "implementation_ledger.json").write_text(
                 json.dumps(valid_ledger()), encoding="utf-8"
             )
+            target_file = Path(target_path) / "Feature.kt"
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text("class Feature", encoding="utf-8")
         if any(node.id == "test-design" for node in nodes):
-            design = Path(output_path) / "testcase_design"
+            design = Path(output_path) / ".a2c" / "kmp-migration" / "testcase-gen"
             design.mkdir(parents=True, exist_ok=True)
             payload = '{"independent_intents":[]}'
             (design / "test_intents.json").write_text(payload, encoding="utf-8")
@@ -262,10 +272,12 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         (artifact_root / "migration_contract.json").write_text(
             json.dumps(valid_contract()), encoding="utf-8"
         )
-        for candidates in MigrateValidateLoopService.REQUIRED_PHASE_ARTIFACTS.values():
-            path = artifact_root / candidates[0]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("{}" if path.suffix == ".json" else "ok", encoding="utf-8")
+        (artifact_root / "implementation_ledger.json").write_text(
+            json.dumps(valid_ledger()), encoding="utf-8"
+        )
+        (artifact_root / "validation_result.json").write_text(
+            json.dumps(validation_result(True)), encoding="utf-8"
+        )
         for relative in [
             "nodes/phase1/source_analysis_report.md",
             "nodes/phase2/dependency_resolution.json",
@@ -387,6 +399,74 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         self.assertEqual("NEEDS_MIGRATION_FIX", first_report.verdict)
         self.assertTrue(any(issue.type == "hap_packaging_failure" for issue in first_report.blockingIssues))
 
+    def test_hap_environment_failure_defers_without_consuming_fix_round(self):
+        class PackagingLoopService(PipelineService):
+            async def _generate_harmony_hap_package(self, task_id, task, validate_node):
+                return False, "missing hvigorw.js: /Applications/DevEco-Studio.app/hvigorw.js"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target" / "test_pipeline_outputs" / "task-loop"
+            artifact_root = output_root / ".a2c" / "kmp-migration"
+            (root / "target" / "harmonyApp").mkdir(parents=True)
+            self._write_required_artifacts(artifact_root)
+            migrate_node = PipelineNode(
+                id="incremental-migrate",
+                name="增量迁移实现",
+                skill="android-to-kmp-migrator-team",
+            )
+            validate_node = PipelineNode(
+                id="validate",
+                name="代码验证",
+                skill="kmp-test-validator-team",
+            )
+            task = TaskExecution(
+                id="task-loop",
+                scenario_id="incremental-android-to-kmp",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[migrate_node, validate_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+            )
+            service = PackagingLoopService(root / "data")
+            service._tasks[task.id] = task
+            service._stdout_buffers[task.id] = {
+                migrate_node.id: [],
+                validate_node.id: [],
+            }
+            runner = FakeLoopRunner(["PASSED"])
+
+            async def run_loop():
+                service._sse_queues[task.id] = {
+                    migrate_node.id: asyncio.Queue(),
+                    validate_node.id: asyncio.Queue(),
+                }
+                return await service._run_migrate_validate_edge_loop(
+                    task.id,
+                    task,
+                    migrate_node,
+                    validate_node,
+                    runner,
+                    max_rounds=3,
+                    prompt_override="",
+                )
+
+            result = asyncio.run(run_loop())
+            report = MigrateValidateLoopService().load_gap_report(
+                MigrateValidateLoopService.round_root(artifact_root, 1)
+            )
+            fix_request_exists = (
+                MigrateValidateLoopService.round_root(artifact_root, 2)
+                / "migration_fix_request.json"
+            ).exists()
+
+        self.assertTrue(result)
+        self.assertEqual("BLOCKED", report.verdict)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertEqual(1, runner.calls.count(["incremental-migrate"]))
+        self.assertFalse(fix_request_exists)
+
     def test_validate_gap_fails_when_rounds_exhausted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -457,6 +537,7 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
                     skill="kmp-test-validator-team",
                     depends_on=["incremental-migrate"],
                     loop_back_to="incremental-migrate",
+                    max_rounds=3,
                 ),
                 PipelineNode(
                     id="test-design",

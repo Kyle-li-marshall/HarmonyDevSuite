@@ -10,6 +10,7 @@
     "finalStatus",
     "acceptedDifferences",
     "layoutResults",
+    "platformCapabilityResults",
     "checks",
     "acceptanceResults"
   ],
@@ -66,6 +67,28 @@
           "layoutContractId": { "type": "string", "minLength": 1 },
           "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
           "evidenceIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "platformCapabilityResults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "capabilityDecisionId",
+          "status",
+          "runtimeVerified",
+          "evidenceIds"
+        ],
+        "properties": {
+          "capabilityDecisionId": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
+          "runtimeVerified": { "type": "boolean" },
+          "evidenceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
         }
       }
     },

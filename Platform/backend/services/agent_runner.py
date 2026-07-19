@@ -1932,6 +1932,9 @@ class AgentRunner:
 
         if is_single_kmp_node:
             current = flat_nodes[0]
+            is_contract_node = current.skill == "android-project-analyst-team"
+            is_implementation_node = current.skill == "android-to-kmp-migrator-team"
+            is_validation_node = current.skill == "kmp-test-validator-team"
             allowed_skill = current.skill or current.id
             scope_binding_path = f"{kmp_artifact_root}/nodes/preflight/scope_binding.json"
             shared_asset_base = Path(execution_dir or target_path).expanduser() / self.KMP_SHARED_ASSET_PATH
@@ -1947,34 +1950,34 @@ class AgentRunner:
             prompt_parts.append("The shared contract assets are data and validation assets only; do not invoke the kmp-migration-orchestrator workflow.")
             prompt_parts.append("Do not rely on prior agent conversation or logs. Read upstream context only from these task artifacts:")
             prompt_parts.append(f"  - {scope_binding_path}")
-            if current.id in {"incremental-migrate", "validate", "phase3-validate"}:
+            if is_implementation_node or is_validation_node:
                 prompt_parts.append(f"  - {kmp_artifact_root}/migration_contract.json")
-            if current.id in {"validate", "phase3-validate"}:
+            if is_validation_node:
                 prompt_parts.append(f"  - {kmp_artifact_root}/implementation_ledger.json")
-            if current.id == "incremental-migrate":
+            if is_implementation_node:
                 prompt_parts.append("A mock/fixture may satisfy an implemented item only when migration_contract.json contains an evidence-backed `decision: accepted_fixture` for that acceptance id.")
                 prompt_parts.append("In that case record `implementationKind: accepted_fixture` and the exact `dependencyDecisionId`; otherwise use production wiring, a separately authorized migrationFallback, or BLOCKED.")
                 prompt_parts.append("Implement an authorized accepted_fixture as a behavior-preserving fixture behind replacementBoundary: CMP UI -> state holder -> repository interface -> fixture, using source-derived models and real events/navigation.")
                 prompt_parts.append("For its affected acceptance ids, preserve declared loading/content/empty/error/retry/refresh/pagination states; do not hardcode Composables and implementation must not replace the migrated UI with a primary technical unavailable/error screen.")
                 prompt_parts.append("Separately, a blocked production dependency may authorize `migrationFallback.kind: source_derived` for listed renderable acceptance ids. Implement it behind replacementBoundary through the real domain models and UI/state/navigation path; record `implementationKind: source_derived_fallback`, the blocked `dependencyDecisionId`, and `productionReadiness: blocked_by_dependency`.")
                 prompt_parts.append("Keep the real data/platform acceptance item BLOCKED. Never bind a BlockedRepository, fixed NotImplementedError/UnsupportedOperationException, or primary technical unavailable/error screen as the default migrated UI.")
-            if current.id in {"validate", "phase3-validate"}:
+            if is_validation_node:
                 prompt_parts.append("Require every fixture to reference an authorized `dependencyDecisionId` and surface it in validation_result.json acceptedDifferences; reject false success for checks listed in notEvaluatedChecks.")
-                prompt_parts.append("For source_derived_fallback, require contract authorization, repository-bound source-derived models, productionReadiness=blocked_by_dependency, matching validation_result.json migrationFallbacks evidence, and finalStatus PARTIAL/BLOCKED. Route technical unavailable default bindings back to incremental-migrate.")
-            if current.id == "diff-analyze":
+                prompt_parts.append("For source_derived_fallback, require contract authorization, repository-bound source-derived models, productionReadiness=blocked_by_dependency, matching validation_result.json migrationFallbacks evidence, and finalStatus PARTIAL/BLOCKED. Route technical unavailable default bindings back to the current scenario's migrate node.")
+            if is_contract_node:
                 prompt_parts.append("For each dependency, accepted_fixture is a valid decision alongside production decisions and blocked. Explicit deterministic fixture requirements in scenario scope/acceptance/known risks map to allowedBy: scenario_contract; explicit user approval maps to allowedBy: user_instruction.")
                 prompt_parts.append("For an incremental UI-bearing slice whose production dependency remains blocked after all alternatives, keep decision=blocked and add migrationFallback.kind=source_derived only for UI/state/interaction/navigation acceptance ids that can be driven from source evidence. Keep real data/platform acceptance ids blocked and set replacementRequired=true.")
             prompt_parts.append("If a required upstream artifact is missing or invalid, report the exact artifact as BLOCKED; do not recreate an earlier node's work.")
             node_outputs: list[str] = []
-            if current.id == "diff-analyze":
+            if is_contract_node:
                 node_outputs = [
                     f"{kmp_artifact_root}/migration_contract.json",
                 ]
-            elif current.id == "incremental-migrate":
+            elif is_implementation_node:
                 node_outputs = [
                     f"{kmp_artifact_root}/implementation_ledger.json",
                 ]
-            elif current.id in {"validate", "phase3-validate"}:
+            elif is_validation_node:
                 node_outputs = [
                     f"{kmp_artifact_root}/validation_result.json",
                 ]
@@ -2260,7 +2263,13 @@ class AgentRunner:
         prompt_parts.append("  Per-step output paths:")
         for i, node in enumerate(flat_nodes, 1):
             marker = node.skill or node.id
-            node_output = f"{output_path}/{node.id}"
+            node_output = (
+                f"{kmp_artifact_root}/testcase-gen"
+                if use_kmp_orchestrator and node.skill == "testcase-gen"
+                else f"{output_path}/testcase-gen"
+                if node.skill == "testcase-gen"
+                else f"{output_path}/{node.id}"
+            )
             if node.id == "feature-scope":
                 prompt_parts.append(f"    Step {i} [{marker}]:")
                 prompt_parts.append(f"      - input: existing feature_tree.json")
@@ -2321,10 +2330,15 @@ class AgentRunner:
             prompt_parts.append("")
             output_item_no += 1
         if needs_test_intents_output:
+            test_intents_root = (
+                f"{kmp_artifact_root}/testcase-gen"
+                if use_kmp_orchestrator
+                else f"{output_path}/testcase-gen"
+            )
             prompt_parts.append(f"  {output_item_no}. Generate both test intent artifacts during the same agent execution:")
-            prompt_parts.append(f"     Chinese: {output_path}/testcase-gen/test_intents.json")
-            prompt_parts.append(f"     English: {output_path}/testcase-gen/test_intents_en.json")
-            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + output_path + "/testcase-gen'")
+            prompt_parts.append(f"     Chinese: {test_intents_root}/test_intents.json")
+            prompt_parts.append(f"     English: {test_intents_root}/test_intents_en.json")
+            prompt_parts.append("     Create the directory first: New-Item -ItemType Directory -Force -Path '" + test_intents_root + "'")
             prompt_parts.append("     Both files MUST have identical IDs, grouping, ordering, source references, and technical fields.")
             prompt_parts.append("     Translate only natural-language values in the English file; do not invoke a separate translation model or defer translation to the platform.")
             prompt_parts.append("")
