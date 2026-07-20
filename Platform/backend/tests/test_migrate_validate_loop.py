@@ -609,6 +609,98 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         self.assertEqual("harmony-capi", issue.responsibleLayer)
         self.assertEqual(["migrate", "validate"], issue.rerunRequired)
 
+    def test_pass_requires_clause_matched_validation_evidence_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            target_root.mkdir()
+            artifact_root = root / "out/.a2c/kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "migration_contract.json").write_text(
+                json.dumps({
+                    "acceptanceItems": [{
+                        "id": "ACC-UI",
+                        "kind": "ui-render",
+                        "validation": [
+                            "ui-runtime: tapping follow updates the visible subscribed state",
+                        ],
+                    }],
+                    "platformCapabilityDecisions": [],
+                }),
+                encoding="utf-8",
+            )
+            generic_result = {
+                "checks": [{
+                    "id": "check-build",
+                    "acceptanceIds": ["ACC-UI"],
+                    "kind": "build",
+                    "executed": True,
+                    "exitCode": 0,
+                    "logPath": "build.log",
+                }],
+                "acceptanceResults": [{
+                    "acceptanceId": "ACC-UI",
+                    "status": "PASS",
+                    "evidenceIds": ["check-build"],
+                }],
+            }
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps(generic_result),
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+            service = MigrateValidateLoopService()
+
+            generic_blockers = service.deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+            targeted_result = {
+                "checks": [{
+                    "id": "check-ui-follow",
+                    "acceptanceIds": ["ACC-UI"],
+                    "kind": "ui-runtime",
+                    "executed": True,
+                    "exitCode": 0,
+                    "logPath": "ui-follow.log",
+                    "validationRefs": ["ACC-UI#validation[0]"],
+                }],
+                "acceptanceResults": [{
+                    "acceptanceId": "ACC-UI",
+                    "status": "PASS",
+                    "evidenceIds": ["check-ui-follow"],
+                }],
+            }
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps(targeted_result),
+                encoding="utf-8",
+            )
+            targeted_blockers = service.deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        generic_issue = next(
+            item
+            for item in generic_blockers
+            if item.type == "acceptance_evidence_mismatch"
+        )
+        self.assertEqual("ACC-UI", generic_issue.contractRef)
+        self.assertEqual(["migrate", "validate"], generic_issue.rerunRequired)
+        self.assertNotIn(
+            "acceptance_evidence_mismatch",
+            {item.type for item in targeted_blockers},
+        )
+
     def test_placeholder_blockers_respect_scope_binding_target_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

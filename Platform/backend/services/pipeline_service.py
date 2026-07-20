@@ -37,6 +37,14 @@ logger = logging.getLogger(__name__)
 
 
 class PipelineService:
+    FULL_KMP_SCENARIO_IDS = frozenset({
+        "full-migration-android-to-kmp",
+        "full-migration-android-to-kmp-validate-loop",
+    })
+    PRODUCT_KMP_SCENARIO_IDS = FULL_KMP_SCENARIO_IDS | {
+        "incremental-android-to-kmp",
+    }
+
     _tasks: Dict[str, TaskExecution] = {}
     _running_async_tasks: Dict[str, asyncio.Task] = {}
     _running_processes: Dict[str, ProcessInfo] = {}  # key: "{task_id}:{pid}"
@@ -47,11 +55,157 @@ class PipelineService:
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
+        self._migrate_validate_round_contexts: Dict[str, Dict[str, Any]] = {}
 
     @staticmethod
     def _task_kmp_artifact_root(task: TaskExecution) -> Path:
         base = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path).expanduser()
         return base / ".a2c" / "kmp-migration"
+
+    @staticmethod
+    def _status_value(status: Any) -> str:
+        return status.value if hasattr(status, "value") else str(status)
+
+    def _begin_migrate_validate_round(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        round_root: Path,
+        round_num: int,
+        attempt_num: int,
+        max_rounds: int,
+        migrate_node: PipelineNode,
+        validate_node: PipelineNode,
+    ) -> None:
+        round_root.mkdir(parents=True, exist_ok=True)
+        started_at = datetime.now().astimezone().isoformat()
+        context = {
+            "round_root": round_root,
+            "round": round_num,
+            "attempt": attempt_num,
+            "max_rounds": max_rounds,
+            "started_at": started_at,
+            "nodes": {
+                "migrate": migrate_node,
+                "validate": validate_node,
+            },
+            "logs": {
+                migrate_node.id: round_root / "migrate.log",
+                validate_node.id: round_root / "validate.log",
+            },
+        }
+        self._migrate_validate_round_contexts[task_id] = context
+        header = (
+            f"=== migrate/validate loop round {round_num} "
+            f"(attempt {attempt_num}/{max_rounds}) started {started_at} ==="
+        )
+        for log_path in context["logs"].values():
+            try:
+                with log_path.open("a", encoding="utf-8") as stream:
+                    stream.write(f"{header}\n")
+            except OSError:
+                logger.warning("Failed to initialize loop log: %s", log_path, exc_info=True)
+        self._write_migrate_validate_round_state(
+            task_id,
+            task,
+            status="running",
+            phase="migrate",
+        )
+
+    def _append_migrate_validate_round_log(
+        self,
+        task_id: str,
+        node_id: str,
+        line: str,
+    ) -> None:
+        context = self._migrate_validate_round_contexts.get(task_id)
+        if not context:
+            return
+        log_path = context["logs"].get(node_id)
+        if not log_path:
+            return
+        try:
+            with log_path.open("a", encoding="utf-8") as stream:
+                stream.write(line)
+                if not line.endswith("\n"):
+                    stream.write("\n")
+        except OSError:
+            # Log archival is diagnostic evidence and must not fail migration.
+            logger.warning("Failed to append loop log: %s", log_path, exc_info=True)
+
+    def _write_migrate_validate_round_state(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        *,
+        status: str,
+        phase: str,
+        **details: Any,
+    ) -> None:
+        context = self._migrate_validate_round_contexts.get(task_id)
+        if not context:
+            return
+        context["phase"] = phase
+        round_root: Path = context["round_root"]
+        nodes: Dict[str, PipelineNode] = context["nodes"]
+        updated_at = datetime.now().astimezone().isoformat()
+        terminal_statuses = {
+            "passed",
+            "needs_migration_fix",
+            "blocked",
+            "deferred",
+            "failed",
+            "cancelled",
+            "stopped",
+            "exhausted",
+        }
+        payload = {
+            "schemaVersion": 1,
+            "taskId": task.id,
+            "scenarioId": task.scenario_id,
+            "round": context["round"],
+            "attempt": context["attempt"],
+            "maxRounds": context["max_rounds"],
+            "status": status,
+            "phase": phase,
+            "startedAt": context["started_at"],
+            "updatedAt": updated_at,
+            "endedAt": updated_at if status in terminal_statuses else None,
+            "roundDirectory": str(round_root),
+            "nodes": {
+                role: {
+                    "id": node.id,
+                    "status": self._status_value(node.status),
+                    "error": node.error_message,
+                    "log": f"{role}.log",
+                }
+                for role, node in nodes.items()
+            },
+            "artifacts": {
+                "migrationFixRequest": "migration_fix_request.json",
+                "migrationFixReport": "migration_fix_report.json",
+                "validationGapReport": "validation_gap_report.json",
+                "validationGapMarkdown": "validation_gap_report.md",
+            },
+        }
+        payload.update({key: value for key, value in details.items() if value is not None})
+        state_path = round_root / "round-state.json"
+        temp_path = round_root / f".round-state.{os.getpid()}.tmp"
+        try:
+            temp_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(temp_path, state_path)
+        except OSError:
+            logger.warning("Failed to persist loop round state: %s", state_path, exc_info=True)
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _finish_migrate_validate_round_context(self, task_id: str) -> None:
+        self._migrate_validate_round_contexts.pop(task_id, None)
 
     def create_task(self, request: TaskRequest, scenario_service) -> TaskExecution:
         scenario = scenario_service.get_scenario(request.scenario_id)
@@ -783,6 +937,7 @@ class PipelineService:
             self._stdout_buffers[task_id][node_id] = []
         self._stdout_buffers[task_id][node_id].append(line)
         node.stdout_lines.append(line)
+        self._append_migrate_validate_round_log(task_id, node_id, line)
         if task_id in self._sse_queues and node_id in self._sse_queues[task_id]:
             await self._sse_queues[task_id][node_id].put(line)
         await self._broadcast_ws(task_id, {
@@ -1087,6 +1242,51 @@ class PipelineService:
         prompt_override: Optional[str],
         round_offset: int = 0,
     ) -> bool:
+        try:
+            return await self._run_migrate_validate_edge_loop_impl(
+                task_id,
+                task,
+                migrate_node,
+                validate_node,
+                runner,
+                max_rounds,
+                prompt_override,
+                round_offset,
+            )
+        except asyncio.CancelledError:
+            context = self._migrate_validate_round_contexts.get(task_id, {})
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="cancelled",
+                phase=context.get("phase", "unknown"),
+                error="migrate/validate loop coroutine cancelled",
+            )
+            raise
+        except Exception as exc:
+            context = self._migrate_validate_round_contexts.get(task_id, {})
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="failed",
+                phase=context.get("phase", "unknown"),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        finally:
+            self._finish_migrate_validate_round_context(task_id)
+
+    async def _run_migrate_validate_edge_loop_impl(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        migrate_node: PipelineNode,
+        validate_node: PipelineNode,
+        runner: AgentRunner,
+        max_rounds: int,
+        prompt_override: Optional[str],
+        round_offset: int = 0,
+    ) -> bool:
         loop_service = MigrateValidateLoopService(report_language=task.report_language)
         artifact_root = self._task_kmp_artifact_root(task)
         loop_nodes = [migrate_node, validate_node]
@@ -1110,6 +1310,16 @@ class PipelineService:
                 node.current_round = round_num
                 node.display_round = attempt_num - 1
                 node.max_rounds = max_rounds
+            self._begin_migrate_validate_round(
+                task_id,
+                task,
+                round_root,
+                round_num,
+                attempt_num,
+                max_rounds,
+                migrate_node,
+                validate_node,
+            )
 
             await self._broadcast_ws(task_id, {
                 "type": "migrate_validate_round_changed",
@@ -1135,14 +1345,50 @@ class PipelineService:
                 skill_to_node, loop_prompt, active_nodes,
             )
             if task.status != TaskStatus.RUNNING:
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status=(
+                        "cancelled"
+                        if task.status == TaskStatus.CANCELLED
+                        else "stopped"
+                    ),
+                    phase="migrate",
+                    error=migrate_node.error_message,
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 return False
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="running",
+                phase="validate",
+            )
             await self._run_single_e2e_node(
                 task_id, task, runner, validate_node,
                 skill_to_node, loop_prompt, active_nodes,
             )
 
             if task.status != TaskStatus.RUNNING:
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status=(
+                        "cancelled"
+                        if task.status == TaskStatus.CANCELLED
+                        else "stopped"
+                    ),
+                    phase="validate",
+                    error=validate_node.error_message,
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 return False
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="running",
+                phase="decision",
+            )
 
             try:
                 report = loop_service.load_gap_report(round_root)
@@ -1152,6 +1398,14 @@ class PipelineService:
                 await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
                 task.status = TaskStatus.FAILED
                 task.ended_at = datetime.now()
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="failed",
+                    phase="decision",
+                    error=error,
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 await self._persist_task_async(task)
                 await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
                 return False
@@ -1224,6 +1478,15 @@ class PipelineService:
             )
 
             if decision.action == "continue":
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="passed",
+                    phase="complete",
+                    verdict=report.verdict,
+                    action=decision.action,
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 return True
 
             if decision.action == "rerun_migrate":
@@ -1234,6 +1497,17 @@ class PipelineService:
                     migrate_node.id,
                     f"[migrate-validate-loop] fix request: {fix_request}",
                 )
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="needs_migration_fix",
+                    phase="complete",
+                    verdict=report.verdict,
+                    action=decision.action,
+                    nextRound=round_num + 1,
+                    fixRequest=str(fix_request),
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 continue
 
             if (
@@ -1251,6 +1525,15 @@ class PipelineService:
                     "[migrate-validate-loop] external HarmonyOS prerequisite deferred "
                     "to the package/device readiness gate; no migration round consumed",
                 )
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="deferred",
+                    phase="complete",
+                    verdict=report.verdict,
+                    action="defer_external_prerequisite",
+                )
+                self._finish_migrate_validate_round_context(task_id)
                 return True
 
             error = decision.reason or f"validation loop stopped with action={decision.action}"
@@ -1258,6 +1541,16 @@ class PipelineService:
             await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
             task.status = TaskStatus.FAILED
             task.ended_at = datetime.now()
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="failed",
+                phase="complete",
+                verdict=report.verdict,
+                action=decision.action,
+                error=error,
+            )
+            self._finish_migrate_validate_round_context(task_id)
             await self._persist_task_async(task)
             await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
             return False
@@ -1266,6 +1559,14 @@ class PipelineService:
         await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
         task.status = TaskStatus.FAILED
         task.ended_at = datetime.now()
+        self._write_migrate_validate_round_state(
+            task_id,
+            task,
+            status="exhausted",
+            phase="complete",
+            error=error,
+        )
+        self._finish_migrate_validate_round_context(task_id)
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
         return False
@@ -2151,6 +2452,7 @@ class PipelineService:
         effective_prompt_override = prompt_override
         if task.scenario_id in {
             "full-migration-android-to-kmp",
+            "full-migration-android-to-kmp-validate-loop",
             "incremental-android-to-kmp",
             "full-migration-android-to-kmp-benchmark",
             "full-migration-android-to-arkts",
@@ -2170,14 +2472,29 @@ class PipelineService:
             effective_prompt_override = selection_block if selection_block else None
 
         boundary_service = NodeBoundaryService()
-        enforce_analysis_boundary = node.skill == "android-project-analyst-team" or (
-            node.id == "analyze" and node.skill == "hmos-spec-generate"
+        is_analysis_node = node.id in {"analyze", "diff-analyze"} or (
+            node.skill == "android-project-analyst-team"
         )
-        source_snapshot = (
-            boundary_service.snapshot_target_sources(Path(task.target_project_path))
-            if enforce_analysis_boundary
-            else None
+        protected_contract_path = self._task_kmp_artifact_root(task) / "migration_contract.json"
+        protect_upstream_contract = (
+            task.scenario_id in self.PRODUCT_KMP_SCENARIO_IDS
+            and not is_analysis_node
+            and (
+                node.id in {"incremental-migrate", "migrate", "validate", "phase3-validate"}
+                or node.skill in {
+                    "android-to-kmp-migrator-team",
+                    "kmp-test-validator-team",
+                }
+            )
         )
+        try:
+            protected_contract_snapshot = (
+                protected_contract_path.read_bytes()
+                if protect_upstream_contract and protected_contract_path.is_file()
+                else None
+            )
+        except OSError:
+            protected_contract_snapshot = None
         command_violation: Optional[str] = None
 
         local_skill_map: Dict[str, PipelineNode] = {}
@@ -2311,6 +2628,7 @@ class PipelineService:
                 node_key = target_node.id
                 self._stdout_buffers[task_id][node_key].append(line)
                 target_node.stdout_lines.append(line)
+                self._append_migrate_validate_round_log(task_id, node_key, line)
                 if node_key in self._sse_queues.get(task_id, {}):
                     await self._sse_queues[task_id][node_key].put(line)
                 await self._broadcast_ws(task_id, {
@@ -2348,23 +2666,34 @@ class PipelineService:
                 await self._broadcast_process_update(task_id, proc_info)
                 del self._running_processes[key]
 
-        if enforce_analysis_boundary or command_violation:
-            changed_files = boundary_service.changed_files(
-                source_snapshot or {},
-                boundary_service.snapshot_target_sources(Path(task.target_project_path)),
-            ) if enforce_analysis_boundary else []
-            if command_violation or changed_files:
-                details = []
-                if command_violation:
-                    violation_prefix = (
-                        "analysis_phase_command_violation"
-                        if enforce_analysis_boundary
-                        else "agent_command_violation"
-                    )
-                    details.append(f"{violation_prefix}: {command_violation}")
-                if changed_files:
-                    details.append("analysis_phase_source_mutation: " + ", ".join(changed_files[:50]))
-                error = "; ".join(details)
+        if protected_contract_snapshot is not None:
+            try:
+                current_contract = (
+                    protected_contract_path.read_bytes()
+                    if protected_contract_path.is_file()
+                    else None
+                )
+            except OSError:
+                current_contract = None
+            if current_contract != protected_contract_snapshot:
+                restore_error = ""
+                protected_contract_path.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = protected_contract_path.parent / (
+                    f".{protected_contract_path.name}.restore-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+                )
+                try:
+                    temp_path.write_bytes(protected_contract_snapshot)
+                    os.replace(temp_path, protected_contract_path)
+                except OSError as exc:
+                    restore_error = f"; restore_failed: {exc}"
+                    try:
+                        temp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                error = (
+                    "upstream_contract_mutation: migrate/validate nodes may read but must not "
+                    f"rewrite {protected_contract_path}{restore_error}"
+                )
                 await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
                 await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
                 task.status = TaskStatus.FAILED
@@ -2374,6 +2703,23 @@ class PipelineService:
                     "type": "task_failed", "task_id": task_id, "error": error,
                 })
                 return
+
+        if command_violation:
+            violation_prefix = (
+                "analysis_phase_command_violation"
+                if is_analysis_node
+                else "agent_command_violation"
+            )
+            error = f"{violation_prefix}: {command_violation}"
+            await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
+            task.status = TaskStatus.FAILED
+            task.ended_at = datetime.now()
+            await self._persist_task_async(task)
+            await self._broadcast_ws(task_id, {
+                "type": "task_failed", "task_id": task_id, "error": error,
+            })
+            return
 
         if (
             node.id in {"diff-analyze", "incremental-migrate", "analyze", "migrate", "validate", "test-design"}
@@ -2437,43 +2783,145 @@ class PipelineService:
         missing: list[dict] = []
         for name, candidates in requirements.items():
             valid = False
+            validation_errors: list[str] = []
             for relative in candidates:
                 path = root / relative
-                if not path.is_file() or path.stat().st_size == 0:
+                errors = self._canonical_artifact_validation_errors(task, path, relative)
+                if errors:
+                    validation_errors.extend(errors)
                     continue
-                if path.suffix == ".json":
-                    try:
-                        json.loads(path.read_text(encoding="utf-8"))
-                    except (OSError, json.JSONDecodeError):
-                        continue
-                    canonical_kinds = {
-                        "migration_contract.json": "contract",
-                        "implementation_ledger.json": "ledger",
-                        "validation_result.json": "result",
-                    }
-                    artifact_kind = canonical_kinds.get(relative)
-                    if artifact_kind:
-                        validator = (
-                            Path(__file__).resolve().parents[3]
-                            / "Skills/android-to-kmp/kmp-migration-orchestrator/scripts/validate_migration_artifacts.py"
-                        )
-                        try:
-                            completed = subprocess.run(
-                                [sys.executable, str(validator), "--kind", artifact_kind, str(path)],
-                                capture_output=True,
-                                text=True,
-                                check=False,
-                                timeout=15,
-                            )
-                        except (OSError, subprocess.TimeoutExpired):
-                            continue
-                        if completed.returncode != 0:
-                            continue
                 valid = True
                 break
             if not valid:
-                missing.append({"name": name, "acceptedPaths": candidates})
+                item = {"name": name, "acceptedPaths": candidates}
+                if validation_errors:
+                    item["validationErrors"] = list(dict.fromkeys(validation_errors))[:20]
+                missing.append(item)
         return missing
+
+    def _canonical_artifact_validation_errors(
+        self,
+        task: TaskExecution,
+        path: Path,
+        relative: str,
+    ) -> list[str]:
+        if not path.is_file():
+            return [f"missing: {path}"]
+        try:
+            if path.stat().st_size == 0:
+                return [f"empty: {path}"]
+        except OSError as exc:
+            return [f"unreadable: {path}: {exc}"]
+
+        document: Any = None
+        if path.suffix == ".json":
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                return [f"invalid_json: {path}: {exc}"]
+
+        canonical_kinds = {
+            "migration_contract.json": "contract",
+            "implementation_ledger.json": "ledger",
+            "validation_result.json": "result",
+        }
+        artifact_kind = canonical_kinds.get(relative)
+        if artifact_kind:
+            validator = (
+                Path(__file__).resolve().parents[3]
+                / "Skills/android-to-kmp/kmp-migration-orchestrator/scripts/validate_migration_artifacts.py"
+            )
+            try:
+                completed = subprocess.run(
+                    [sys.executable, str(validator), "--kind", artifact_kind, str(path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=15,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return [f"validator_unavailable: {path}: {exc}"]
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "semantic validation failed").strip()
+                return [f"schema_or_semantic_invalid: {path}: {detail[:1000]}"]
+
+        if (
+            relative == "migration_contract.json"
+            and task.scenario_id in self.FULL_KMP_SCENARIO_IDS
+            and isinstance(document, dict)
+        ):
+            policy_errors: list[str] = []
+            for index, decision in enumerate(document.get("dependencyDecisions") or []):
+                if not isinstance(decision, dict):
+                    continue
+                fallback = decision.get("migrationFallback")
+                if not isinstance(fallback, dict) or fallback.get("kind") != "source_derived":
+                    continue
+                allowed_by = fallback.get("allowedBy") or decision.get("allowedBy")
+                if allowed_by == "user_instruction":
+                    continue
+                decision_id = decision.get("id") or f"dependencyDecisions[{index}]"
+                policy_errors.append(
+                    "full_project_source_derived_fallback_not_authorized: "
+                    f"{decision_id}; use a production replacement, bounded_port, or BLOCKED"
+                )
+            if policy_errors:
+                return policy_errors
+        return []
+
+    async def _promote_node_local_canonical_artifacts(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        node: PipelineNode,
+    ) -> list[str]:
+        """Promote valid current-node canonical facts without asking an agent to rewrite them."""
+        if not task.assets_output_path:
+            return []
+        canonical_root = self._task_kmp_artifact_root(task)
+        node_root = (
+            Path(task.assets_output_path).expanduser()
+            / node.id
+            / ".a2c"
+            / "kmp-migration"
+        )
+        promoted: list[str] = []
+        for candidates in self._node_artifact_requirements(node.id, node.skill).values():
+            for relative in candidates:
+                destination = canonical_root / relative
+                if not self._canonical_artifact_validation_errors(task, destination, relative):
+                    break
+                source = node_root / relative
+                if self._canonical_artifact_validation_errors(task, source, relative):
+                    continue
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = destination.parent / (
+                    f".{destination.name}.promote-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+                )
+                try:
+                    shutil.copy2(source, temp_path)
+                    os.replace(temp_path, destination)
+                except OSError:
+                    logger.warning(
+                        "Failed to promote node-local canonical artifact %s to %s",
+                        source,
+                        destination,
+                        exc_info=True,
+                    )
+                    try:
+                        temp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    continue
+                promoted.append(relative)
+                await self.write_node_stdout(
+                    task_id,
+                    node.id,
+                    f"[artifact-gate] promoted valid node-local artifact without rewrite: "
+                    f"{source} -> {destination}",
+                )
+                break
+        return promoted
 
     async def _ensure_node_artifacts(
         self,
@@ -2483,6 +2931,7 @@ class PipelineService:
         node: PipelineNode,
         base_prompt: Optional[str],
     ) -> bool:
+        await self._promote_node_local_canonical_artifacts(task_id, task, node)
         missing = self._missing_node_artifacts(task, node.id, node.skill)
         if not missing:
             await self.write_node_stdout(task_id, node.id, "[artifact-gate] passed")
@@ -2596,7 +3045,7 @@ class PipelineService:
                 "KMP INCREMENTAL IMPLEMENTATION ORDER:",
                 "HARMONYOS HAP PACKAGING GATE:",
             })
-        is_full_kmp = scenario_id == "full-migration-android-to-kmp"
+        is_full_kmp = scenario_id in PipelineService.FULL_KMP_SCENARIO_IDS
         if is_full_kmp:
             full_artifact_root = (
                 Path(output_path).expanduser() / ".a2c" / "kmp-migration"
@@ -2656,14 +3105,14 @@ class PipelineService:
                 "This is full-project migration. Do not use scope_binding.json to narrow the source closure.",
                 "Analyze the complete reachable application and express implementation as dependency-ordered production vertical slices.",
                 "Do not claim project completion until every required slice has implementation and validation evidence.",
+                "Full-project mode does not authorize source-derived migrationFallback by itself. Use migrationFallback.kind=source_derived only when the contract records allowedBy=user_instruction from an explicit user requirement.",
+                "The absence of a catalog library is not enough to block portable algorithms, parsers, protocol transforms, repositories, use cases, or other pure Kotlin logic. Migrate that logic directly with decision=bounded_port and targeted common tests.",
+                "Do not turn a blocked third-party dependency into a weaker source-derived replacement when its required behavior can be implemented as a bounded Kotlin port.",
                 f"Canonical artifact root: {artifact_root}",
                 f"Before a remediation migrate run, read the newest {artifact_root}/loops/migrate-validate/round-*/migration_fix_request.json.",
                 "In remediation mode, change only the listed code-owned blockingIssues and their direct dependencies.",
             ]))
-        if scenario_id in {
-            "full-migration-android-to-kmp",
-            "incremental-android-to-kmp",
-        }:
+        if scenario_id in PipelineService.PRODUCT_KMP_SCENARIO_IDS:
             platform_lines = [
                 "HARMONYOS PRODUCTION CAPABILITY ROUTING",
                 "----------------------------------------",
@@ -2688,6 +3137,8 @@ class PipelineService:
                 platform_lines.extend([
                     "Trace every platformCapabilityDecisions item to a route-matching platformImplementations item and actual target files.",
                     "Write validation_result.json.platformCapabilityResults and require the decision's executed runtime check when runtimeVerificationRequired is true.",
+                    "For every PASS acceptance item, execute the validation type requested by each typed contract clause (for example common-test, ui-runtime, screenshot, device-launch, persistence-smoke, network-smoke or window-insets). Generic build/static checks do not satisfy UI/runtime/test clauses.",
+                    "Every supporting check must include validationRefs using `<acceptanceId>#validation[<zero-based-index>]` or validationClauses containing the exact contract clause. Link only checks that actually exercise that requirement.",
                     "Route fixable gaps to harmony-capability-resolution, harmony-capi, harmony-arkts-bridge or harmony-production-binding and rerun this scenario's migrate node followed by validate.",
                 ])
             parts.append("\n".join(platform_lines))
@@ -3880,6 +4331,7 @@ class PipelineService:
         self._stdout_buffers.pop(task_id, None)
         self._sse_queues.pop(task_id, None)
         self._ws_subscribers.pop(task_id, None)
+        self._migrate_validate_round_contexts.pop(task_id, None)
 
     def _cleanup_uploaded_files(self, task: TaskExecution) -> None:
         """Delete uploaded files (from data/uploads/) referenced in the task prompt."""

@@ -120,6 +120,41 @@ BACKEND_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 def _task_history_output_root(task_id: str) -> Optional[Path]:
     root = BACKEND_DATA_DIR / "task_history" / task_id / "outputs"
     return root.resolve() if root.is_dir() else None
+
+
+def _find_latest_feature_tree(
+    test_output_dir: Path,
+    preferred_names: List[str],
+) -> Optional[Path]:
+    """Find a feature tree without following task workspace aliases.
+
+    Agent workspaces may contain symlinks back to the source or target project.
+    Restricting lookup to known task artifact directories avoids recursive or
+    stale matches below those aliases while preserving language preference.
+    """
+    known_relative_dirs = (
+        Path("source_analysis"),
+        Path("feature-checklist-gen"),
+        Path(".a2c/kmp-migration/source_analysis"),
+        Path(".a2c/kmp-migration/nodes/preflight"),
+    )
+    try:
+        task_dirs = [path for path in test_output_dir.iterdir() if path.is_dir()]
+    except OSError:
+        return None
+
+    for name in preferred_names:
+        matches: List[Path] = []
+        for task_dir in task_dirs:
+            for relative_dir in known_relative_dirs:
+                candidate = task_dir / relative_dir / name
+                if candidate.is_file():
+                    matches.append(candidate)
+        if matches:
+            return max(matches, key=lambda path: path.stat().st_mtime)
+    return None
+
+
 KMP_BENCHMARK_SCORE_DELIVERABLES = (
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-report.json", "Benchmark evaluation report"),
     ("test_pipeline_outputs/{task_id}/benchmark_score/evaluation-summary.md", "Benchmark evaluation summary"),
@@ -376,6 +411,17 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
             node_dir = task_output_root / node_id
             if node_dir.is_dir():
                 analysis_dirs.setdefault(node_id, []).append((node_dir, label))
+        legacy_test_design_dir = task_output_root / "testcase_design"
+        if legacy_test_design_dir.is_dir():
+            for node_id in ("test-design", "testcase-design", "generate-tests"):
+                analysis_dirs.setdefault(node_id, []).append(
+                    (legacy_test_design_dir, "Test design artifact")
+                )
+        legacy_test_execution_dir = task_output_root / "test_execution"
+        if legacy_test_execution_dir.is_dir():
+            analysis_dirs.setdefault("test-execution", []).append(
+                (legacy_test_execution_dir, "Test execution artifact")
+            )
     # Fidelity evaluation nodes: directories directly under task_output_root
     fidelity_dirs: Dict[str, List[tuple[Path, str]]] = {}
     if task_output_root:
@@ -385,8 +431,8 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
 
     return {
         "ui-visual-align": visual_alignment_dirs,
-        "migrate": visual_alignment_dirs,
-        "phase2-migrate": visual_alignment_dirs,
+        "migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
+        "phase2-migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
         "incremental-migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
         "validate": migrate_validate_loop_dirs,
         "phase3-validate": migrate_validate_loop_dirs,
@@ -408,7 +454,24 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
 
 
 def _build_task_artifacts(task: TaskExecution, artifact_root: Optional[Path] = None) -> dict:
-    target_root = artifact_root or (Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve())
+    if artifact_root is not None:
+        target_root = artifact_root.expanduser().resolve()
+    else:
+        assets_root = (
+            Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else None
+        )
+        project_root = Path(task.target_project_path).expanduser().resolve()
+        target_root = (
+            assets_root
+            if assets_root is not None and assets_root.is_dir()
+            else project_root
+            if project_root.is_dir()
+            else _task_history_output_root(task.id)
+            or assets_root
+            or project_root
+        )
     result: Dict[str, List[dict]] = {node.id: [] for node in task.pipeline.nodes}
     task_started_at = task.started_at.timestamp() if task.started_at else None
     task_output_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else target_root
@@ -587,22 +650,7 @@ async def get_feature_tree_from_project(
     else:
         preferred_names = ["feature_tree.json"]
 
-    # 递归在 test_pipeline_outputs 目录下查找 feature_tree 文件
-    latest_path = None
-    latest_mtime = None
-    for fname in preferred_names:
-        for candidate in test_output_dir.rglob(fname):
-            if not candidate.is_file():
-                continue
-            try:
-                mtime = candidate.stat().st_mtime
-            except OSError:
-                continue
-            if latest_mtime is None or mtime > latest_mtime:
-                latest_path = candidate
-                latest_mtime = mtime
-        if latest_path:
-            break
+    latest_path = _find_latest_feature_tree(test_output_dir, preferred_names)
 
     if not latest_path:
         raise HTTPException(status_code=404, detail="未找到功能树文件，请先生成")

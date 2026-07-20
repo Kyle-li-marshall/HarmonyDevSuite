@@ -335,6 +335,13 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
             result = asyncio.run(run_loop())
             fix_request = MigrateValidateLoopService.round_root(artifact_root, 2) / "migration_fix_request.json"
             fix_request_exists = fix_request.is_file()
+            round_1 = MigrateValidateLoopService.round_root(artifact_root, 1)
+            round_2 = MigrateValidateLoopService.round_root(artifact_root, 2)
+            round_1_migrate_log = (round_1 / "migrate.log").read_text(encoding="utf-8")
+            round_1_validate_log = (round_1 / "validate.log").read_text(encoding="utf-8")
+            round_2_validate_log = (round_2 / "validate.log").read_text(encoding="utf-8")
+            round_1_state = json.loads((round_1 / "round-state.json").read_text(encoding="utf-8"))
+            round_2_state = json.loads((round_2 / "round-state.json").read_text(encoding="utf-8"))
 
         self.assertTrue(result)
         self.assertEqual(
@@ -354,6 +361,17 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         self.assertIn("artifact round 2", validate_prompts[1])
         self.assertIn("round-2/validation_gap_report.json", validate_prompts[1])
         self.assertIn("must not increment", validate_prompts[1])
+        self.assertIn("incremental-migrate done", round_1_migrate_log)
+        self.assertIn("fix request:", round_1_migrate_log)
+        self.assertIn("round 1 (attempt 1/3)", round_1_validate_log)
+        self.assertNotIn("round 2 (attempt 2/3)", round_1_validate_log)
+        self.assertIn("round 2 (attempt 2/3)", round_2_validate_log)
+        self.assertEqual("needs_migration_fix", round_1_state["status"])
+        self.assertEqual("rerun_migrate", round_1_state["action"])
+        self.assertEqual(2, round_1_state["nextRound"])
+        self.assertEqual("passed", round_2_state["status"])
+        self.assertEqual("PASSED", round_2_state["verdict"])
+        self.assertEqual("validate.log", round_2_state["nodes"]["validate"]["log"])
 
     def test_hap_compilation_failure_reruns_migrate_then_passes(self):
         class PackagingLoopService(PipelineService):

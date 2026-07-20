@@ -62,6 +62,8 @@ function getNodeRound(nodeId: string): { round: number; max_rounds: number } | u
 }
 
 const iconMap: Record<string, any> = {
+  analyze: Histogram,
+  migrate: Coin,
   'scope-bind': Check,
   'diff-analyze': Histogram,
   validate: Connection,
@@ -74,6 +76,8 @@ const iconMap: Record<string, any> = {
 }
 
 const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
+  analyze: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+  migrate: { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
   'scope-bind': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
   'diff-analyze': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
   validate: { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
@@ -171,7 +175,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
   // Add loop-back edges — alternate top/bottom routing to avoid crossing
   const loopLabelFallback: Record<string, string> = {
-    'validate': t('pipeline.codeValidationLoop'),
+    'validate': t('pipeline.codeValidationLoopCompact'),
     'report': t('pipeline.testFeedbackLoop'),
   }
   let loopIdx = 0
@@ -184,7 +188,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
           round: 0,
           max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(n.loop_back_to)?.max_rounds || 0),
         }
-        label = `${label} ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
+        label = `${label} · ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
       } else if (n.id === 'report') {
         const functionalRound = getNodeRound('test-execution')
         if (functionalRound) {
@@ -233,6 +237,9 @@ const mainRowOrder = [
   'report',
 ]
 
+// Full migration with validation remediation loop (without E2E test nodes)
+const fullMigrationOrder = ['analyze', 'migrate', 'validate']
+
 // Test execution scenario node order
 const testExecOrder = ['case-exec', 'intelligent-attribution', 'report']
 
@@ -251,13 +258,20 @@ function applyManualLayout(nodes: Node[]): Node[] {
   const isTestExec = nodes.some(n => n.id === 'case-exec')
   // Check if this is a fidelity evaluation scenario (use unique nodes only)
   const isFidelity = nodes.some(n => fidelityOnlyNodes.includes(n.id))
-  const orderList = isTestExec ? testExecOrder : isFidelity ? fidelityOrder : mainRowOrder
+  const isFullMigration = fullMigrationOrder.every(id => nodes.some(node => node.id === id))
+  const orderList = isTestExec
+    ? testExecOrder
+    : isFidelity
+      ? fidelityOrder
+      : isFullMigration
+        ? fullMigrationOrder
+        : mainRowOrder
 
   // Check if all nodes are on a single row (no branch nodes)
   const allOnMainRow = nodes.every(n => orderList.includes(n.id))
   if (allOnMainRow) {
     // Center the graph around x=0 with tighter spacing
-    const tightGap = 170
+    const tightGap = nodes.length <= 3 ? 220 : 170
     const count = nodes.length
     const totalWidth = (count - 1) * tightGap
     return nodes.map(node => {
@@ -346,7 +360,7 @@ function fitLeftCenter() {
   for (const edge of flowEdges.value) {
     if (!String(edge.id).startsWith('loop-')) continue
     const route = (edge.data as { route?: 'top' | 'bottom' } | undefined)?.route
-    if (route === 'top') minY -= 65
+    if (route === 'top') minY -= 85
     if (route === 'bottom') maxY += 85
   }
 
@@ -359,14 +373,31 @@ function fitLeftCenter() {
   const maxZoom = options.maxZoom ?? 1.5
   const zoom = Math.max(minZoom, Math.min(maxZoom, availableWidth / graphWidth, availableHeight / graphHeight))
 
-  // Check if single-row layout (graph is wide but short)
-  const isSingleRow = (maxY - minY) < NODE_HEIGHT * 1.5
-  const centeredX = (shell.clientWidth - graphWidth * zoom) / 2 - minX * zoom
+  // Loop bounds make a horizontal pipeline look taller than its cards. Determine
+  // row count from node positions so fit-view does not apply the branched-layout
+  // zoom and accidentally clip the loop label or the first card.
+  let firstRowY: number | undefined
+  let isSingleRow = true
+  for (const node of flowNodes.value) {
+    const rowY = Number(node.position.y)
+    if (firstRowY == null) {
+      firstRowY = rowY
+    } else if (rowY !== firstRowY) {
+      isSingleRow = false
+      break
+    }
+  }
+  const viewportZoom = isSingleRow ? zoom : Math.min(maxZoom, zoom * 1.15)
+  const centeredX = (shell.clientWidth - graphWidth * viewportZoom) / 2 - minX * viewportZoom
+  const centeredY = Math.max(
+    padding,
+    (shell.clientHeight - graphHeight * viewportZoom) / 2,
+  ) - minY * viewportZoom
 
   setViewport({
     x: isSingleRow ? centeredX : centeredX - 150,
-    y: Math.max(padding, (shell.clientHeight - graphHeight * zoom) / 2) - minY * zoom - 20,
-    zoom: isSingleRow ? zoom * 1.0 : zoom * 1.4,
+    y: centeredY,
+    zoom: viewportZoom,
   })
 }
 

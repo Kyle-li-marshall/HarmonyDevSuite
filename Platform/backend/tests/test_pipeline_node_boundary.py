@@ -55,10 +55,17 @@ class PromptRunner:
 
 
 class MutatingRunner(PromptRunner):
-    def __init__(self, target_root: Path, mutate_source=False, command_line=""):
+    def __init__(
+        self,
+        target_root: Path,
+        mutate_source=False,
+        command_line="",
+        output_root: Path | None = None,
+    ):
         self.target_root = target_root
         self.mutate_source = mutate_source
         self.command_line = command_line
+        self.output_root = output_root
         self.custom_prompt = None
 
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
@@ -70,6 +77,10 @@ class MutatingRunner(PromptRunner):
             path.write_text("changed", encoding="utf-8")
         if self.command_line:
             yield self.command_line
+        if self.output_root:
+            contract = self.output_root / ".a2c/kmp-migration/migration_contract.json"
+            contract.parent.mkdir(parents=True, exist_ok=True)
+            contract.write_text(json.dumps(valid_migration_contract()), encoding="utf-8")
         yield "analysis completed"
 
 
@@ -94,6 +105,35 @@ class ArtifactRepairRunner(PromptRunner):
                 else:
                     path.write_text("{}" if path.suffix == ".json" else "complete", encoding="utf-8")
         yield "analysis artifacts done"
+
+
+class NodeLocalArtifactRunner(PromptRunner):
+    def __init__(self):
+        self.calls = 0
+
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        self.calls += 1
+        node = nodes[0]
+        node_local = (
+            Path(output_path)
+            / node.id
+            / ".a2c/kmp-migration/migration_contract.json"
+        )
+        node_local.parent.mkdir(parents=True, exist_ok=True)
+        node_local.write_text(
+            json.dumps(valid_migration_contract(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        yield "__SKILL__:android-project-analyst-team"
+        yield "analysis wrote a node-local canonical artifact"
+
+
+class ContractMutatingImplementationRunner(PromptRunner):
+    async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
+        contract = Path(output_path) / ".a2c/kmp-migration/migration_contract.json"
+        contract.write_text('{"rewrittenBy":"migrate"}', encoding="utf-8")
+        yield "__SKILL__:android-to-kmp-migrator-team"
+        yield "implementation rewrote upstream contract"
 
 
 class PipelineNodeBoundaryTests(unittest.TestCase):
@@ -136,29 +176,37 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             skill="android-to-kmp-migrator-team",
         )
 
-        prompt = PipelineService._build_node_scoped_prompt(
-            AgentRunner(),
-            node,
-            "/android",
-            "/target",
-            "/output",
-            "",
-            "full-migration-android-to-kmp",
-        )
+        for scenario_id in PipelineService.FULL_KMP_SCENARIO_IDS:
+            with self.subTest(scenario_id=scenario_id):
+                prompt = PipelineService._build_node_scoped_prompt(
+                    AgentRunner(),
+                    node,
+                    "/android",
+                    "/target",
+                    "/output",
+                    "",
+                    scenario_id,
+                )
 
-        self.assertIn("FULL KMP MIGRATION EXECUTION PROFILE", prompt)
-        self.assertIn("full-project migration", prompt)
-        self.assertNotIn("STRICT SCOPED INCREMENTAL EXECUTION", prompt)
-        self.assertNotIn("KMP INCREMENTAL IMPLEMENTATION ORDER", prompt)
-        self.assertNotIn(
-            "  - /output/.a2c/kmp-migration/nodes/preflight/scope_binding.json",
-            prompt,
-        )
+                self.assertIn("FULL KMP MIGRATION EXECUTION PROFILE", prompt)
+                self.assertIn("full-project migration", prompt)
+                self.assertNotIn("STRICT SCOPED INCREMENTAL EXECUTION", prompt)
+                self.assertNotIn("KMP INCREMENTAL IMPLEMENTATION ORDER", prompt)
+                self.assertNotIn(
+                    "  - /output/.a2c/kmp-migration/nodes/preflight/scope_binding.json",
+                    prompt,
+                )
+                self.assertIn("decision=bounded_port", prompt)
+                self.assertIn("allowedBy=user_instruction", prompt)
 
     def test_product_kmp_prompts_require_harmony_production_capability_routes(self):
         scenarios_and_nodes = (
             (
                 "full-migration-android-to-kmp",
+                PipelineNode(id="migrate", name="全量迁移", skill="android-to-kmp-migrator-team"),
+            ),
+            (
+                "full-migration-android-to-kmp-validate-loop",
                 PipelineNode(id="migrate", name="全量迁移", skill="android-to-kmp-migrator-team"),
             ),
             (
@@ -246,6 +294,11 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", migrate_prompt)
         self.assertIn("/output/.a2c/kmp-migration/implementation_ledger.json", validate_prompt)
         self.assertIn("/output/.a2c/kmp-migration/validation_result.json", validate_prompt)
+        self.assertIn("never write the three canonical KMP facts below /output/migrate/.a2c", migrate_prompt)
+        self.assertNotIn(
+            "All artifacts MUST land under the per-step subdirectory",
+            migrate_prompt,
+        )
 
     def test_single_diff_agent_uses_only_analysis_skill_and_scope_contract(self):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
@@ -412,14 +465,21 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("diff-analyze", runner.custom_prompt or "")
         self.assertNotIn("FULL PIPELINE", runner.custom_prompt or "")
 
-    def test_diff_source_mutation_fails_node_and_task(self):
+    def test_diff_source_mutation_does_not_fail_node_boundary(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            runner = MutatingRunner(root / "target", mutate_source=True)
+            runner = MutatingRunner(
+                root / "target",
+                mutate_source=True,
+                output_root=root / "output",
+            )
             task, node, _ = self._run_diff(root, runner)
-        self.assertEqual(NodeStatus.FAILED, node.status)
-        self.assertEqual(TaskStatus.FAILED, task.status)
-        self.assertIn("composeApp/src/commonMain/kotlin/App.kt", node.error_message or "")
+        self.assertEqual(NodeStatus.COMPLETED, node.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertFalse(any(
+            "analysis_phase_source_mutation" in line
+            for line in node.stdout_lines
+        ))
 
     def test_diff_forbidden_build_command_fails_node_and_task(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -446,6 +506,144 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertTrue(any("artifact-gate" in line for line in node.stdout_lines))
         self.assertIn("migration_contract.schema.json", runner.prompts[-1])
         self.assertIn("validate_migration_artifacts.py --kind contract", runner.prompts[-1])
+
+    def test_diff_promotes_valid_node_local_contract_without_agent_rewrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = NodeLocalArtifactRunner()
+            task, node, _ = self._run_diff(root, runner)
+            source = (
+                root
+                / "output/diff-analyze/.a2c/kmp-migration/migration_contract.json"
+            )
+            canonical = root / "output/.a2c/kmp-migration/migration_contract.json"
+            source_bytes = source.read_bytes()
+            canonical_bytes = canonical.read_bytes()
+            repair_request = (
+                root
+                / "output/.a2c/kmp-migration/loops/artifact-repair/"
+                "diff-analyze/artifact_fix_request.json"
+            )
+            repair_request_exists = repair_request.exists()
+
+        self.assertEqual(1, runner.calls)
+        self.assertEqual(source_bytes, canonical_bytes)
+        self.assertFalse(repair_request_exists)
+        self.assertEqual(NodeStatus.COMPLETED, node.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertTrue(any("promoted valid node-local artifact" in line for line in node.stdout_lines))
+
+    def test_full_contract_rejects_unauthorized_source_derived_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = valid_migration_contract()
+            contract["dependencyDecisions"] = [{
+                "id": "dep.rss",
+                "dependency": "Rome RSS",
+                "sourceEvidenceIds": ["src.entry"],
+                "compatibility": "jvm_only",
+                "decision": "blocked",
+                "reason": "No catalog entry",
+                "alternativesChecked": [{
+                    "kind": "catalog",
+                    "candidate": "Rome RSS",
+                    "outcome": "unavailable",
+                    "evidence": "catalog lookup",
+                }],
+                "acceptanceIds": ["ac.entry"],
+                "migrationFallback": {
+                    "kind": "source_derived",
+                    "acceptanceIds": ["ac.entry"],
+                    "sourceEvidenceIds": ["src.entry"],
+                    "preservedCapabilities": ["render"],
+                    "missingCapabilities": ["live RSS"],
+                    "userImpact": "Seed data only",
+                    "replacementBoundary": "RssPort",
+                    "replacementRequired": True,
+                },
+            }]
+            task = TaskExecution(
+                id="task-full",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(root / "output"),
+            )
+            path = root / "output/.a2c/kmp-migration/migration_contract.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            errors = PipelineService(root / "data")._canonical_artifact_validation_errors(
+                task,
+                path,
+                "migration_contract.json",
+            )
+            contract["dependencyDecisions"][0]["migrationFallback"]["allowedBy"] = (
+                "user_instruction"
+            )
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            authorized_errors = PipelineService(
+                root / "data-authorized"
+            )._canonical_artifact_validation_errors(
+                task,
+                path,
+                "migration_contract.json",
+            )
+
+        self.assertTrue(any(
+            "full_project_source_derived_fallback_not_authorized" in error
+            for error in errors
+        ))
+        self.assertFalse(any(
+            "full_project_source_derived_fallback_not_authorized" in error
+            for error in authorized_errors
+        ))
+
+    def test_migrate_cannot_rewrite_analysis_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            node = PipelineNode(
+                id="migrate",
+                name="全量迁移",
+                skill="android-to-kmp-migrator-team",
+            )
+            task = TaskExecution(
+                id="task-contract-boundary",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(root / "output"),
+            )
+            contract_path = root / "output/.a2c/kmp-migration/migration_contract.json"
+            contract_path.parent.mkdir(parents=True)
+            original = json.dumps(
+                valid_migration_contract(),
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            contract_path.write_bytes(original)
+            service = PipelineService(root / "data")
+            service._tasks[task.id] = task
+            service._stdout_buffers[task.id] = {node.id: []}
+            service._sse_queues[task.id] = {node.id: asyncio.Queue()}
+
+            asyncio.run(service._run_single_e2e_node(
+                task.id,
+                task,
+                ContractMutatingImplementationRunner(),
+                node,
+                {node.id: node, node.skill: node},
+                "",
+                [],
+            ))
+            restored = contract_path.read_bytes()
+
+        self.assertEqual(original, restored)
+        self.assertEqual(NodeStatus.FAILED, node.status)
+        self.assertEqual(TaskStatus.FAILED, task.status)
+        self.assertIn("upstream_contract_mutation", node.error_message or "")
 
 
 if __name__ == "__main__":

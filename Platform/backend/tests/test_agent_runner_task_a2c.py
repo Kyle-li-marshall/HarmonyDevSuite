@@ -46,7 +46,9 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
             preflight = output / ".a2c/kmp-migration/nodes/preflight"
             self.assertTrue((preflight / "feature_scope_selection.json").is_file())
             self.assertTrue((preflight / "scope_binding.json").is_file())
-            self.assertTrue((output / "source_analysis/scope_binding.json").is_file())
+            self.assertTrue(
+                (output / ".a2c/kmp-migration/source_analysis/scope_binding.json").is_file()
+            )
             self.assertFalse(any("Launching:" in line for line in lines))
             self.assertIn("platform-only pre-flight completed", "\n".join(lines))
 
@@ -153,10 +155,52 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
 
             self.assertTrue((private_preflight / "feature_scope_selection.json").is_file())
             self.assertTrue((private_preflight / "scope_binding.json").is_file())
-            self.assertTrue((output_root / "source_analysis" / "feature_scope_selection.json").is_file())
-            self.assertTrue((output_root / "source_analysis" / "scope_binding.json").is_file())
+            self.assertTrue(
+                (
+                    output_root
+                    / ".a2c/kmp-migration/source_analysis/feature_scope_selection.json"
+                ).is_file()
+            )
+            self.assertTrue(
+                (
+                    output_root
+                    / ".a2c/kmp-migration/source_analysis/scope_binding.json"
+                ).is_file()
+            )
             self.assertFalse((shared_preflight / "feature_scope_selection.json").exists())
             self.assertFalse((shared_preflight / "scope_binding.json").exists())
+
+    def test_scope_binding_does_not_fallback_to_legacy_shared_a2c(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android_root = root / "android"
+            source_file = android_root / "app/src/main/java/com/example/Legacy.kt"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("class Legacy\n", encoding="utf-8")
+            target_root = root / "target"
+            output_root = target_root / "test_pipeline_outputs" / "task-a"
+            legacy_selection = (
+                target_root
+                / ".a2c/kmp-migration/nodes/preflight/feature_scope_selection.json"
+            )
+            legacy_selection.parent.mkdir(parents=True)
+            legacy_selection.write_text(
+                '{"selectedPaths":["Legacy"],'
+                '"sourceFiles":["app/src/main/java/com/example/Legacy.kt"]}',
+                encoding="utf-8",
+            )
+
+            result = AgentRunner()._materialize_scope_binding(
+                str(android_root),
+                str(target_root),
+                str(output_root),
+            )
+
+            private_preflight = (
+                output_root / ".a2c/kmp-migration/nodes/preflight"
+            )
+            self.assertIsNone(result)
+            self.assertFalse((private_preflight / "scope_binding.json").exists())
 
     def test_validate_prompt_requires_gap_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,7 +213,7 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
                 str(output_root),
             )
 
-        self.assertIn("VALIDATION GAP REPORT CONTRACT", prompt)
+        self.assertIn("VALIDATION RESULT CONTRACT", prompt)
         self.assertIn("validation_gap_report.json", prompt)
         self.assertIn("PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED", prompt)
 
@@ -204,7 +248,7 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
                 str(output_root),
             )
 
-            workspace_root = output_root / "agent_workspace"
+            workspace_root = (output_root / "agent_workspace").resolve()
             self.assertEqual(str(workspace_root), workspace.execution_dir)
             self.assertEqual(str(workspace_root / "android_source"), workspace.android_path)
             self.assertEqual(str(workspace_root / "target_project"), workspace.target_path)
@@ -215,7 +259,7 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output_root = root / "target" / "test_pipeline_outputs" / "task-a"
-            workspace_root = output_root / "agent_workspace"
+            workspace_root = (output_root / "agent_workspace").resolve()
             prompt = AgentRunner().build_e2e_prompt(
                 [PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")],
                 str(workspace_root / "android_source"),
@@ -235,12 +279,12 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
             android_root = root / "NewPipe"
             target_root = root / "newpipe-kmp"
             output_root = target_root / "test_pipeline_outputs" / "task-a"
-            workspace_root = output_root / "agent_workspace"
             workspace = AgentRunner()._prepare_agent_workspace(
                 str(android_root),
                 str(target_root),
                 str(output_root),
             )
+            workspace_root = Path(workspace.execution_dir)
             prompt = (
                 f"Android source project: {android_root}\n"
                 f"Target project: {target_root}\n"

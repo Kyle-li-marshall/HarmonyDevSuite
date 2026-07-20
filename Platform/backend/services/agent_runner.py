@@ -638,15 +638,36 @@ class AgentRunner:
         yield f"[{ts()}] Loading SKILL.md from {skill_md}..."
 
         skill_content = skill_md.read_text(encoding="utf-8")
-        # Replace <输出目录> with node-specific output dir so all skill
-        # artifacts land under output_path/<node.id>/ instead of flat in output_path/
+        # Keep scratch artifacts node-local while preserving the task-level
+        # canonical KMP fact root.
         node_output = f"{output_path}/{node.id}" if output_path else "./output"
+        canonical_kmp_skills = {
+            "android-project-analyst-team",
+            "android-to-kmp-migrator-team",
+            "kmp-test-validator-team",
+        }
+        canonical_root = (
+            f"{output_path}/.a2c/kmp-migration"
+            if output_path
+            else "./output/.a2c/kmp-migration"
+        )
+        if node.skill in canonical_kmp_skills:
+            skill_content = skill_content.replace(
+                "<输出目录>/.a2c/kmp-migration",
+                canonical_root,
+            )
         skill_content = skill_content.replace("<前置节点输出目录>", output_path or "./output")
         skill_content = skill_content.replace("<输出目录>", node_output)
         prompt = (
             f"Execute skill {node.skill} for Android project at {android_path}, "
             f"convert to target at {target_path}, output to {node_output}.\n\n"
-            f"Skill instructions:\n{skill_content}"
+            + (
+                f"Canonical KMP facts must be written under {canonical_root}; "
+                f"{node_output} is only for node-local scratch artifacts.\n\n"
+                if node.skill in canonical_kmp_skills
+                else ""
+            )
+            + f"Skill instructions:\n{skill_content}"
         )
 
         yield f"[{ts()}] Prompt sent to agent ({len(prompt)} chars):"
@@ -1442,6 +1463,7 @@ class AgentRunner:
                 self._ensure_opencode_permission_config(root, android_path, target_path)
 
         count = 0
+        install_errors: List[str] = []
         for skill_name, skill_path in all_skills.items():
             # Copy skill (not symlink) so it can be modified independently
             for skills_dir in opencode_dirs:
@@ -1456,15 +1478,25 @@ class AgentRunner:
                         pass
                 try:
                     shutil.copytree(str(skill_path), str(link_path))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    install_errors.append(f"{skill_name}: {exc}")
             count += 1
 
         if set(all_skills) & self.KMP_NODE_SKILLS:
-            self._setup_kmp_shared_assets(opencode_roots)
+            try:
+                self._setup_kmp_shared_assets(opencode_roots)
+            except Exception as exc:
+                install_errors.append(f"KMP shared assets: {exc}")
 
         if required_skills and "hmos-convert-pipeline" in required_skills:
             count += self._install_hometrans_agents(opencode_roots)
+
+        if install_errors:
+            requested = ", ".join(required_skills or sorted(all_skills))
+            raise RuntimeError(
+                f"Failed to install required skills ({requested}): "
+                + "; ".join(install_errors)
+            )
 
         return count
 
@@ -2297,11 +2329,31 @@ class AgentRunner:
                 prompt_parts.append(f"    Step {i} [{marker}]: {node_output}/")
         prompt_parts.append("")
         prompt_parts.append("  SKILL.md <输出目录> placeholder mapping:")
-        prompt_parts.append("    When a skill's SKILL.md references <输出目录>, replace it with the")
-        prompt_parts.append("    per-step output path listed above for the current step.")
+        if is_single_kmp_node:
+            prompt_parts.append(
+                f"    For <输出目录>/.a2c/kmp-migration canonical paths, replace "
+                f"<输出目录> with the task output root: {output_path}"
+            )
+            prompt_parts.append(
+                "    This canonical-path exception overrides the per-step directory: "
+                f"never write the three canonical KMP facts below {output_path}/{flat_nodes[0].id}/.a2c."
+            )
+            prompt_parts.append(
+                "    For non-canonical scratch reports only, replace <输出目录> with the "
+                "per-step output path listed above."
+            )
+        else:
+            prompt_parts.append("    When a skill's SKILL.md references <输出目录>, replace it with the")
+            prompt_parts.append("    per-step output path listed above for the current step.")
         prompt_parts.append("    When a skill references <前置节点输出目录>, replace it with the parent output path:")
         prompt_parts.append(f"    {output_path}")
-        prompt_parts.append("    All artifacts MUST land under the per-step subdirectory, NOT flat in the output root.")
+        if is_single_kmp_node:
+            prompt_parts.append(
+                "    Canonical KMP facts land in the task canonical root; all other scratch "
+                "artifacts land under the per-step subdirectory."
+            )
+        else:
+            prompt_parts.append("    All artifacts MUST land under the per-step subdirectory, NOT flat in the output root.")
         prompt_parts.append("")
         output_item_no = 1
         if needs_feature_tree_output:
@@ -2771,17 +2823,8 @@ class AgentRunner:
     ) -> Optional[dict]:
         artifact_root = self._scope_artifact_root(target_path, output_path, artifact_family)
         preflight_dir = artifact_root / "nodes" / "preflight"
-        legacy_preflight_dir = (
-            self._legacy_kmp_artifact_root_path(target_path) / "nodes" / "preflight"
-            if artifact_family == "kmp"
-            else None
-        )
-        selection_candidates = self._unique_paths([
-            preflight_dir / "feature_scope_selection.json",
-            legacy_preflight_dir / "feature_scope_selection.json" if legacy_preflight_dir else None,
-        ])
-        selection_path = next((path for path in selection_candidates if path.is_file()), None)
-        if not selection_path:
+        selection_path = preflight_dir / "feature_scope_selection.json"
+        if not selection_path.is_file():
             return None
 
         selection = json.loads(selection_path.read_text(encoding="utf-8"))

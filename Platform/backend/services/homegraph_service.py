@@ -1,9 +1,10 @@
 """HomeGraph project-index lifecycle helpers shared by routes and task startup."""
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
-import os
 import signal
 import subprocess
 from pathlib import Path
@@ -83,18 +84,33 @@ def get_index_status(project_path: str) -> dict[str, Any]:
     if not shutil.which("homegraph"):
         return {"installed": False, "indexed": False, "status": "cli_missing", "detail": "未安装 HomeGraph CLI"}
     try:
-        result = _run(["status", str(_project_root(project_path))], project_path, 30)
+        result = _run(["status", "--json", str(_project_root(project_path))], project_path, 30)
     except (ValueError, RuntimeError) as exc:
         return {"installed": True, "indexed": False, "status": "unavailable", "detail": str(exc)}
-    detail = _clean_output(result.stdout or result.stderr)
+    raw_detail = result.stdout or result.stderr
+    detail = _clean_output(raw_detail)
+    status_payload: dict[str, Any] = {}
+    try:
+        parsed = json.loads(result.stdout)
+        if isinstance(parsed, dict):
+            status_payload = parsed
+    except (json.JSONDecodeError, TypeError):
+        pass
     needs_rebuild = result.returncode != 0 and any(
         marker in detail.lower() for marker in ("duplicate column", "schema", "migration")
     )
+    initialized = status_payload.get("initialized")
+    if isinstance(initialized, bool):
+        indexed = result.returncode == 0 and initialized
+    else:
+        indexed = result.returncode == 0 and "not initialized" not in detail.lower()
+    if status_payload and result.returncode == 0:
+        detail = "索引已就绪" if indexed else "尚未建立索引"
     return {
         "installed": True,
-        "indexed": result.returncode == 0,
-        "status": "ready" if result.returncode == 0 else ("needs_rebuild" if needs_rebuild else "not_initialized"),
-        "detail": detail or ("索引已就绪" if result.returncode == 0 else "尚未建立索引"),
+        "indexed": indexed,
+        "status": "ready" if indexed else ("needs_rebuild" if needs_rebuild else "not_initialized"),
+        "detail": detail or ("索引已就绪" if indexed else "尚未建立索引"),
     }
 
 

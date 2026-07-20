@@ -61,6 +61,37 @@ scenarios:
           depends_on: [test-execution]
           description: "在迁移、验证和设备测试结束后汇总证据与剩余外部阻塞；代码修复只发生在validate回迁loop中"
 
+  - id: full-migration-android-to-kmp-validate-loop
+    name: "安卓转KMP（仅迁移验证）"
+    icon: "🔁"
+    color: "#8E24AA"
+    description: "执行全量Android到KMP鸿蒙迁移和Validate回迁修复循环，不生成或执行端到端测试"
+    category: "全量迁移"
+    group: "full-migration"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["android_project"]
+    outputs: ["kmp_project"]
+    pipeline:
+      nodes:
+        - id: analyze
+          name: "需求分析"
+          skill: android-project-analyst-team
+          description: "完整分析Android项目与目标KMP能力，为鸿蒙系统能力确定生产路线并生成全量迁移契约和可验收纵向切片"
+        - id: migrate
+          name: "方案设计 & 迁移实现"
+          skill: android-to-kmp-migrator-team
+          depends_on: [analyze]
+          max_rounds: 3
+          description: "按迁移契约实现生产纵向切片，完成逻辑、CMP UI、资源、导航及鸿蒙CAPI/ArkTS/KMP库生产绑定"
+        - id: validate
+          name: "代码验证 & 回迁修复"
+          skill: kmp-test-validator-team
+          depends_on: [migrate]
+          loop_back_to: migrate
+          loop_label: "全量迁移缺口回迁修复"
+          max_rounds: 3
+          description: "独立验证构建、行为、UI及鸿蒙production actual；可修复代码缺口回迁migrate，外部环境阻塞不消耗修复轮次"
+
   - id: full-migration-android-to-kmp-benchmark
     name: "安卓转KMP Bench评测"
     icon: "🧪"

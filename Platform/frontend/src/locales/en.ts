@@ -237,6 +237,7 @@ export default {
     killFailed: 'Failed to kill process',
     processKilledWarn: 'Agent process killed',
     codeValidationLoop: 'Code Validation Loop (Agent Loop)',
+    codeValidationLoopCompact: 'Validate loop',
     testFeedbackLoop: 'Test Feedback Loop (Agent Loop)',
   },
   skills: {
@@ -418,6 +419,7 @@ export default {
   },
   scenarioData: {
     'full-migration-android-to-kmp': { name: 'Android to KMP', description: 'Input Android project, output KMP HarmonyOS project', category: 'Full Migration' },
+    'full-migration-android-to-kmp-validate-loop': { name: 'Android to KMP (Validate Loop Only)', description: 'Run full Android-to-KMP HarmonyOS migration and validation remediation loop without generating or executing end-to-end tests', category: 'Full Migration' },
     'full-migration-android-to-kmp-benchmark': { name: 'Android to KMP Benchmark', description: 'Select a benchmark case, auto-prepare Android source and KMP template project, run full conversion pipeline and score', category: 'Evaluation' },
     'kmp-ui-visual-align-debug': { name: 'KMP UI Visual Alignment Debug', description: 'Input KMP project, Android reference screenshot and optional Android source, single node to fill preview screenshots, generate KMP screenshots, score and fix up to two visual issues with source-code support', category: 'Evaluation' },
     'full-migration-android-to-arkts': { name: 'Android to ArkTS', description: 'Input Android project, output ArkTS HarmonyOS project', category: 'Full Migration' },

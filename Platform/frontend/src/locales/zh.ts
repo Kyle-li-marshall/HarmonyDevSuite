@@ -237,6 +237,7 @@ export default {
     killFailed: '终止进程失败',
     processKilledWarn: '代理进程已终止',
     codeValidationLoop: '代码验证循环（Agent Loop）',
+    codeValidationLoopCompact: '验证回迁',
     testFeedbackLoop: '测试反馈循环（Agent Loop）',
   },
   skills: {
@@ -418,6 +419,7 @@ export default {
   },
   scenarioData: {
     'full-migration-android-to-kmp': { name: '安卓转KMP', description: '输入安卓工程，输出KMP鸿蒙工程', category: '全量迁移' },
+    'full-migration-android-to-kmp-validate-loop': { name: '安卓转KMP（仅迁移验证）', description: '执行全量Android到KMP鸿蒙迁移和Validate回迁修复循环，不生成或执行端到端测试', category: '全量迁移' },
     'full-migration-android-to-kmp-benchmark': { name: '安卓转KMP Bench评测', description: '选择benchmark case，自动准备Android源工程与KMP模板工程，按全量转换流程执行并评分', category: '评测场景' },
     'kmp-ui-visual-align-debug': { name: 'KMP UI视觉对齐调试', description: '输入KMP工程、Android参考截图和可选Android源工程，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行源代码支撑的局部修复', category: '评测场景' },
     'full-migration-android-to-arkts': { name: '安卓转ArkTS', description: '输入安卓工程，输出ArkTS鸿蒙工程', category: '全量迁移' },

@@ -215,6 +215,7 @@ const isAndroidToArktsScenario = computed(() => [
 ].includes(selectedScenario.value?.id))
 const usesHomeGraphScenario = computed(() => [
   'full-migration-android-to-kmp',
+  'full-migration-android-to-kmp-validate-loop',
   'full-migration-android-to-kmp-benchmark',
   'incremental-android-to-kmp',
   'android-to-kmp-e2e',
@@ -273,6 +274,7 @@ const useProjectDropdown = computed(() => {
   if (!id) return false
   return [
     'full-migration-android-to-kmp',
+    'full-migration-android-to-kmp-validate-loop',
     'full-migration-android-to-arkts',
     'incremental-android-to-kmp',
     'incremental-android-to-arkts',

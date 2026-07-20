@@ -102,6 +102,11 @@ class LoopDecision:
 
 
 class MigrateValidateLoopService:
+    FULL_KMP_SCENARIO_IDS: ClassVar[frozenset[str]] = frozenset({
+        "full-migration-android-to-kmp",
+        "full-migration-android-to-kmp-validate-loop",
+    })
+
     def __init__(self, report_language: str = "en"):
         self.report_language = "en" if str(report_language).lower().startswith("en") else "zh"
 
@@ -149,6 +154,16 @@ class MigrateValidateLoopService:
 
     PRODUCTION_PLATFORM_ROUTES: ClassVar[set[str]] = {
         "reuse_existing", "kmp_library", "ohos_capi", "arkts_bridge", "hybrid_capi_arkts",
+    }
+
+    VALIDATION_EVIDENCE_KINDS: ClassVar[dict[str, set[str]]] = {
+        "common-test": {"test", "common-test", "unit-test", "integration-test"},
+        "ui-runtime": {"ui-runtime", "runtime-ui", "ui-interaction", "runtime-smoke", "device-runtime"},
+        "screenshot": {"screenshot", "visual", "visual-test", "image-diff", "runtime-smoke"},
+        "device-launch": {"device-launch", "device-runtime", "runtime-smoke"},
+        "persistence-smoke": {"persistence-smoke", "device-runtime", "runtime-smoke"},
+        "network-smoke": {"network-smoke", "device-runtime", "runtime-smoke"},
+        "window-insets": {"window-insets", "ui-runtime", "runtime-ui", "runtime-smoke"},
     }
 
     UNAVAILABLE_BINDING_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
@@ -487,6 +502,12 @@ class MigrateValidateLoopService:
                 task.scenario_id,
             )
         )
+        blockers.extend(
+            self._acceptance_evidence_type_blockers(
+                artifact_root,
+                task.scenario_id,
+            )
+        )
         blockers.extend(self._placeholder_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._unavailable_binding_blockers(Path(task.target_project_path).expanduser(), artifact_root))
         blockers.extend(self._phase2_status_blockers(artifact_root, report))
@@ -547,7 +568,7 @@ class MigrateValidateLoopService:
         }
         migrate_node = (
             "migrate"
-            if scenario_id == "full-migration-android-to-kmp"
+            if scenario_id in self.FULL_KMP_SCENARIO_IDS
             else "incremental-migrate"
         )
         blockers: list[ValidationGapIssue] = []
@@ -618,6 +639,150 @@ class MigrateValidateLoopService:
                 )
             )
         return blockers
+
+    def _acceptance_evidence_type_blockers(
+        self,
+        artifact_root: Path,
+        scenario_id: str,
+    ) -> list[ValidationGapIssue]:
+        """Reject PASS claims backed only by generic build/static evidence.
+
+        A validation check must both match the requested execution kind and
+        explicitly name the exact contract validation clause (or its stable
+        acceptance/index reference). This prevents one broad Gradle invocation
+        from being attached to many unrelated UI and behavior acceptances.
+        """
+        contract = self._read_json(artifact_root / "migration_contract.json")
+        result = self._read_json(artifact_root / "validation_result.json")
+        if not isinstance(contract, dict) or not isinstance(result, dict):
+            return []
+
+        checks = {
+            str(item.get("id")): item
+            for item in result.get("checks") or []
+            if isinstance(item, dict) and item.get("id")
+        }
+        results = {
+            str(item.get("acceptanceId")): item
+            for item in result.get("acceptanceResults") or []
+            if isinstance(item, dict) and item.get("acceptanceId")
+        }
+        migrate_node = (
+            "migrate"
+            if scenario_id in self.FULL_KMP_SCENARIO_IDS
+            else "incremental-migrate"
+        )
+        blockers: list[ValidationGapIssue] = []
+        for acceptance in contract.get("acceptanceItems") or []:
+            if not isinstance(acceptance, dict):
+                continue
+            acceptance_id = str(acceptance.get("id") or "")
+            acceptance_result = results.get(acceptance_id)
+            if not acceptance_id or not isinstance(acceptance_result, dict):
+                continue
+            if str(acceptance_result.get("status") or "").strip().upper() != "PASS":
+                continue
+
+            evidence_checks: list[dict[str, Any]] = []
+            for evidence_id in acceptance_result.get("evidenceIds") or []:
+                check = checks.get(str(evidence_id))
+                if not isinstance(check, dict):
+                    continue
+                if (
+                    check.get("executed") is True
+                    and check.get("exitCode") == 0
+                    and acceptance_id in (check.get("acceptanceIds") or [])
+                ):
+                    evidence_checks.append(check)
+
+            uncovered: list[str] = []
+            for index, raw_clause in enumerate(acceptance.get("validation") or []):
+                clause = str(raw_clause).strip()
+                if ":" not in clause:
+                    continue
+                category = clause.split(":", 1)[0].strip().lower()
+                allowed_kinds = self.VALIDATION_EVIDENCE_KINDS.get(category)
+                if not allowed_kinds:
+                    continue
+                validation_ref = f"{acceptance_id}#validation[{index}]"
+                covered = any(
+                    self._check_covers_validation_clause(
+                        check,
+                        category,
+                        allowed_kinds,
+                        clause,
+                        validation_ref,
+                    )
+                    for check in evidence_checks
+                )
+                if not covered:
+                    uncovered.append(clause)
+
+            if not uncovered:
+                continue
+            actual_checks = [
+                f"{item.get('id')}:{item.get('kind')}"
+                for item in evidence_checks
+            ]
+            blockers.append(
+                ValidationGapIssue(
+                    id=f"acceptance-evidence-type-mismatch-{self._slug(acceptance_id)}",
+                    type="acceptance_evidence_mismatch",
+                    severity="blocker",
+                    contractRef=acceptance_id,
+                    evidence=(
+                        "PASS lacks clause-matched executed evidence for: "
+                        + " | ".join(uncovered[:5])
+                    ),
+                    expected=(
+                        "Each typed validation clause is covered by an executed, passing check "
+                        "whose kind matches the clause and whose validationRefs or "
+                        "validationClauses explicitly names that exact contract requirement"
+                    ),
+                    actual=(
+                        ", ".join(actual_checks)
+                        if actual_checks
+                        else "No executed PASS evidence check is linked to this acceptance item"
+                    ),
+                    suggestedFixScope=[
+                        "Add or execute targeted common tests, device UI interactions, or screenshots",
+                        "Record exact validationRefs/validationClauses on the supporting check",
+                    ],
+                    rerunRequired=[migrate_node, "validate"],
+                    responsibleLayer="validation-evidence",
+                )
+            )
+        return blockers
+
+    @staticmethod
+    def _check_covers_validation_clause(
+        check: dict[str, Any],
+        category: str,
+        allowed_kinds: set[str],
+        clause: str,
+        validation_ref: str,
+    ) -> bool:
+        kind = str(check.get("kind") or "").strip().lower()
+        kind_matches = (
+            kind in allowed_kinds
+            or any(token in kind for token in allowed_kinds if len(token) >= 4)
+        )
+        if not kind_matches:
+            return False
+        if category == "screenshot":
+            log_path = str(check.get("logPath") or "").lower()
+            has_image_evidence = log_path.endswith(
+                (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+            ) or any(token in kind for token in ("screenshot", "visual", "image"))
+            if not has_image_evidence:
+                return False
+        refs = check.get("validationRefs") or []
+        clauses = check.get("validationClauses") or check.get("coveredValidation") or []
+        if isinstance(refs, str):
+            refs = [refs]
+        if isinstance(clauses, str):
+            clauses = [clauses]
+        return validation_ref in refs or clause in clauses
 
     def _target_ref_blockers(self, target_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []

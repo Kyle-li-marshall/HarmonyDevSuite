@@ -52,15 +52,15 @@ class TaskArtifactTests(unittest.TestCase):
             [item["label"] for item in artifacts["diff-analyze"]],
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/migration_contract.json",
+            ".a2c/kmp-migration/migration_contract.json",
             {item["path"] for item in artifacts["diff-analyze"]},
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/implementation_ledger.json",
+            ".a2c/kmp-migration/implementation_ledger.json",
             {item["path"] for item in artifacts["incremental-migrate"]},
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/validation_result.json",
+            ".a2c/kmp-migration/validation_result.json",
             {item["path"] for item in artifacts["validate"]},
         )
 
@@ -209,8 +209,7 @@ class TaskArtifactTests(unittest.TestCase):
             artifacts = _build_task_artifacts(task)["artifacts"]["validate"]
 
         artifact_paths = [artifact["path"] for artifact in artifacts]
-        self.assertIn("test_pipeline_outputs/task-a/.a2c/kmp-migration/reports/validation-report.md", artifact_paths)
-        self.assertNotIn(".a2c/kmp-migration/reports/validation-report.md", artifact_paths)
+        self.assertIn(".a2c/kmp-migration/reports/validation-report.md", artifact_paths)
 
     def test_migrate_validate_loop_artifacts_are_exposed_on_existing_nodes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,6 +229,9 @@ class TaskArtifactTests(unittest.TestCase):
             round_2.mkdir(parents=True)
             (round_1 / "validation_gap_report.json").write_text('{"verdict":"NEEDS_MIGRATION_FIX"}', encoding="utf-8")
             (round_1 / "validation_report.json").write_text('{"status":"partial"}', encoding="utf-8")
+            (round_1 / "migrate.log").write_text("migrate output", encoding="utf-8")
+            (round_1 / "validate.log").write_text("validate output", encoding="utf-8")
+            (round_1 / "round-state.json").write_text('{"status":"needs_migration_fix"}', encoding="utf-8")
             (round_2 / "migration_fix_request.json").write_text('{"round":2}', encoding="utf-8")
             (round_2 / "migration_fix_report.json").write_text('{"fixedIssues":[]}', encoding="utf-8")
 
@@ -252,20 +254,70 @@ class TaskArtifactTests(unittest.TestCase):
         migrate_paths = {artifact["path"] for artifact in artifacts["incremental-migrate"]}
         validate_paths = {artifact["path"] for artifact in artifacts["validate"]}
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_request.json",
+            ".a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_request.json",
             migrate_paths,
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_report.json",
+            ".a2c/kmp-migration/loops/migrate-validate/round-2/migration_fix_report.json",
             migrate_paths,
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-1/validation_gap_report.json",
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/validation_gap_report.json",
             validate_paths,
         )
         self.assertIn(
-            "test_pipeline_outputs/task-a/.a2c/kmp-migration/loops/migrate-validate/round-1/validation_report.json",
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/validation_report.json",
             validate_paths,
+        )
+        self.assertIn(
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/migrate.log",
+            migrate_paths,
+        )
+        self.assertIn(
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/validate.log",
+            validate_paths,
+        )
+        self.assertIn(
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/round-state.json",
+            validate_paths,
+        )
+
+    def test_full_migrate_node_exposes_loop_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_root = Path(tmp)
+            private_root = target_root / "test_pipeline_outputs" / "task-full"
+            round_root = (
+                private_root
+                / ".a2c"
+                / "kmp-migration"
+                / "loops"
+                / "migrate-validate"
+                / "round-1"
+            )
+            round_root.mkdir(parents=True)
+            (round_root / "migrate.log").write_text("full migration output", encoding="utf-8")
+            task = TaskExecution(
+                id="task-full",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(id="migrate", name="方案设计与迁移实现", description=""),
+                        PipelineNode(id="validate", name="代码验证", description=""),
+                    ]
+                ),
+                android_project_path=str(target_root / "android"),
+                target_project_path=str(target_root),
+                assets_output_path=str(private_root),
+                started_at=datetime.now(),
+            )
+
+            migrate_paths = {
+                artifact["path"]
+                for artifact in _build_task_artifacts(task)["artifacts"]["migrate"]
+            }
+
+        self.assertIn(
+            ".a2c/kmp-migration/loops/migrate-validate/round-1/migrate.log",
+            migrate_paths,
         )
 
     def test_task_private_artifacts_do_not_fallback_to_shared_loop_history(self):

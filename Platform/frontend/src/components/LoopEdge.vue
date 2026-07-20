@@ -27,7 +27,7 @@ function buildLoopPath(
 
   if (route === 'top') {
     // 折线：从源顶部出，向上，水平，再向下到目标顶部
-    const offset = 35
+    const offset = 46
     const midY = Math.min(srcY, tgtY) - offset
     // path: M src → up → left/right → down → tgt
     const path = [
@@ -72,9 +72,17 @@ const labelPos = computed(() => {
   const route = props.data?.route || 'top'
   const midX = (props.sourceX + props.targetX) / 2
   const midY = route === 'top'
-      ? Math.min(props.sourceY, props.targetY) - 45
+      ? Math.min(props.sourceY, props.targetY) - 60
       : Math.max(props.sourceY, props.targetY) + 65
   return { x: midX, y: midY }
+})
+
+const labelWidth = computed(() => {
+  const estimatedTextWidth = Array.from(String(props.label || '')).reduce(
+    (width, character) => width + (character.charCodeAt(0) > 255 ? 11 : 6.5),
+    0,
+  )
+  return Math.max(104, Math.min(220, estimatedTextWidth + 24))
 })
 </script>
 
@@ -90,11 +98,11 @@ const labelPos = computed(() => {
   />
   <g v-if="props.label">
     <rect
-      :x="labelPos.x - 70"
-      :y="labelPos.y - 10"
-      width="140"
-      height="20"
-      rx="4"
+      :x="labelPos.x - labelWidth / 2"
+      :y="labelPos.y - 11"
+      :width="labelWidth"
+      height="22"
+      rx="6"
       fill="#fffbeb"
       stroke="#f59e0b"
       stroke-width="0.5"

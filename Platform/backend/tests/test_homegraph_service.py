@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import call, patch
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from services import homegraph_service
+
+
+class HomeGraphServiceTests(unittest.TestCase):
+    def test_status_uses_initialized_field_when_command_succeeds(self):
+        root = Path("/tmp/android-project")
+        command_result = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"initialized":false,"version":"1.4.1"}',
+            stderr="",
+        )
+
+        with (
+            patch.object(homegraph_service.shutil, "which", return_value="/usr/local/bin/homegraph"),
+            patch.object(homegraph_service, "_project_root", return_value=root),
+            patch.object(homegraph_service, "_run", return_value=command_result) as run,
+        ):
+            status = homegraph_service.get_index_status(str(root))
+
+        self.assertFalse(status["indexed"])
+        self.assertEqual("not_initialized", status["status"])
+        self.assertEqual("尚未建立索引", status["detail"])
+        run.assert_called_once_with(["status", "--json", str(root)], str(root), 30)
+
+    def test_status_reports_initialized_project_as_ready(self):
+        root = Path("/tmp/android-project")
+        command_result = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"initialized":true,"version":"1.4.1","fileCount":42}',
+            stderr="",
+        )
+
+        with (
+            patch.object(homegraph_service.shutil, "which", return_value="/usr/local/bin/homegraph"),
+            patch.object(homegraph_service, "_project_root", return_value=root),
+            patch.object(homegraph_service, "_run", return_value=command_result),
+        ):
+            status = homegraph_service.get_index_status(str(root))
+
+        self.assertTrue(status["indexed"])
+        self.assertEqual("ready", status["status"])
+        self.assertEqual("索引已就绪", status["detail"])
+
+    def test_update_initializes_when_status_exit_code_is_zero_but_not_initialized(self):
+        root = Path("/tmp/android-project")
+        status_result = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"initialized":false,"version":"1.4.1"}',
+            stderr="",
+        )
+        init_result = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="Index built",
+            stderr="",
+        )
+
+        with (
+            patch.object(homegraph_service.shutil, "which", return_value="/usr/local/bin/homegraph"),
+            patch.object(homegraph_service, "_project_root", return_value=root),
+            patch.object(homegraph_service, "_run", side_effect=[status_result, init_result]) as run,
+        ):
+            result = homegraph_service.update_index(str(root))
+
+        self.assertEqual("initialized", result["action"])
+        self.assertEqual(
+            [
+                call(["status", "--json", str(root)], str(root), 30),
+                call(["init", "-i", str(root)], str(root), 900),
+            ],
+            run.call_args_list,
+        )
+
+    def test_status_falls_back_to_text_for_non_json_output(self):
+        root = Path("/tmp/android-project")
+        command_result = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="HomeGraph Status\nNot initialized",
+            stderr="",
+        )
+
+        with (
+            patch.object(homegraph_service.shutil, "which", return_value="/usr/local/bin/homegraph"),
+            patch.object(homegraph_service, "_project_root", return_value=root),
+            patch.object(homegraph_service, "_run", return_value=command_result),
+        ):
+            status = homegraph_service.get_index_status(str(root))
+
+        self.assertFalse(status["indexed"])
+        self.assertEqual("not_initialized", status["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()
