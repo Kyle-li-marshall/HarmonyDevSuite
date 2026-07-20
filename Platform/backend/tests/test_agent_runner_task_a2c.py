@@ -216,6 +216,8 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
         self.assertIn("VALIDATION RESULT CONTRACT", prompt)
         self.assertIn("validation_gap_report.json", prompt)
         self.assertIn("PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED", prompt)
+        self.assertIn("top-level blockingIssues JSON array", prompt)
+        self.assertIn("Do not use gaps or gapSummary as a substitute", prompt)
 
     def test_migrate_prompt_includes_fix_mode_contract(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -176,6 +176,9 @@ class MigrateValidateLoopService:
         "environment",
         "environment_blocker",
         "environment_prerequisite",
+        "external_dependency",
+        "external_dependency_blocker",
+        "external_prerequisite",
         "device",
         "device_unavailable",
         "hdc",
@@ -386,57 +389,86 @@ class MigrateValidateLoopService:
 
     @classmethod
     def _normalize_legacy_gap_payload(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Convert the previously emitted `gapSummary` shape into loop issues.
+        """Convert validator gap aliases into canonical loop issues.
 
-        Older validators produced useful evidence under `gapSummary`, while
-        the control plane only consumed `blockingIssues`.  Normalize it at the
-        boundary so an old-but-actionable report can never yield an empty fix
-        request.
+        Validators have emitted actionable evidence under both `gaps` and
+        `gapSummary`, while the control plane consumes `blockingIssues`.
+        Normalize those aliases at the boundary so a repairable report cannot
+        terminate the loop only because its issue-array key differs.
         """
         normalized = dict(data)
         blocking = normalized.get("blockingIssues")
-        legacy = normalized.get("gapSummary")
-        if blocking or not isinstance(legacy, list):
+        if blocking:
+            normalized.pop("gaps", None)
+            normalized.pop("gapSummary", None)
             return normalized
+
+        legacy: list[Any] | None = None
+        for alias in ("gaps", "gapSummary"):
+            candidate = normalized.get(alias)
+            if isinstance(candidate, list) and candidate:
+                legacy = candidate
+                break
+        if legacy is None:
+            return normalized
+
+        def as_text(value: Any) -> str:
+            if value is None:
+                return ""
+            if isinstance(value, str):
+                return value
+            if isinstance(value, (list, tuple, set)):
+                return ", ".join(as_text(item) for item in value if item is not None)
+            if isinstance(value, dict):
+                return json.dumps(value, ensure_ascii=False, sort_keys=True)
+            return str(value)
 
         issues: list[dict[str, Any]] = []
         for index, raw in enumerate(legacy, 1):
             if not isinstance(raw, dict):
                 continue
-            layer = str(raw.get("responsibleLayer") or "")
-            evidence = str(
+            layer = as_text(raw.get("responsibleLayer"))
+            evidence = as_text(
                 raw.get("evidence")
                 or raw.get("userImpact")
                 or raw.get("actual")
                 or ""
             )
-            environment = cls.is_external_environment_failure(f"{layer} {evidence}") or (
-                layer.strip().lower() in {"environment", "tooling", "device", "signing"}
+            issue_type = as_text(raw.get("type"))
+            environment = (
+                issue_type.strip().lower() in cls.ENVIRONMENT_ISSUE_TYPES
+                or cls.is_external_environment_failure(f"{issue_type} {layer} {evidence}")
+                or layer.strip().lower() in {"environment", "tooling", "device", "signing"}
             )
-            acceptance_ids = raw.get("acceptanceIds") or []
-            if isinstance(acceptance_ids, str):
-                acceptance_ids = [acceptance_ids]
+            contract_ref = (
+                raw.get("contractRef")
+                or raw.get("contractRefs")
+                or raw.get("acceptanceIds")
+                or ""
+            )
+            rerun_required = raw.get("rerunRequired")
+            if rerun_required is None:
+                rerun_required = [] if environment else ["migrate", "validate"]
             issues.append({
-                "id": str(raw.get("id") or raw.get("gapId") or f"LEGACY-{index:03d}"),
-                "type": str(
-                    raw.get("type")
+                "id": as_text(raw.get("id") or raw.get("gapId") or f"LEGACY-{index:03d}"),
+                "type": (
+                    issue_type
                     or ("environment_prerequisite" if environment else "migration_gap")
                 ),
-                "severity": str(raw.get("severity") or "blocker"),
-                "contractRef": ", ".join(str(item) for item in acceptance_ids),
-                "sourceRef": str(raw.get("sourceRef") or ""),
-                "targetRef": str(raw.get("targetRef") or ""),
+                "severity": as_text(raw.get("severity") or "blocker"),
+                "contractRef": as_text(contract_ref),
+                "sourceRef": as_text(raw.get("sourceRef")),
+                "targetRef": as_text(raw.get("targetRef")),
                 "evidence": evidence,
-                "expected": str(raw.get("expected") or ""),
-                "actual": str(raw.get("actual") or evidence),
+                "expected": as_text(raw.get("expected")),
+                "actual": as_text(raw.get("actual") or evidence),
                 "suggestedFixScope": raw.get("suggestedFixScope") or [],
-                "rerunRequired": (
-                    raw.get("rerunRequired")
-                    or ([] if environment else ["migrate", "validate"])
-                ),
+                "rerunRequired": rerun_required,
                 "responsibleLayer": layer,
             })
         normalized["blockingIssues"] = issues
+        normalized.pop("gaps", None)
+        normalized.pop("gapSummary", None)
         return normalized
 
     @classmethod

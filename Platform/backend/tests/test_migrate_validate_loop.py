@@ -206,6 +206,71 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         self.assertEqual(["BLK-001"], [item["id"] for item in request["blockingIssues"]])
         self.assertEqual("environment_prerequisite", report.blockingIssues[1].type)
 
+    def test_gaps_alias_continues_loop_and_excludes_external_blockers_from_fix_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_root = Path(tmp)
+            round_root = MigrateValidateLoopService.round_root(artifact_root, 1)
+            round_root.mkdir(parents=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "gaps": [
+                        {
+                            "id": "CODE-001",
+                            "type": "missing_production_binding",
+                            "severity": "high",
+                            "contractRef": "platformCapabilityDecisions:audio",
+                            "targetRef": [
+                                "composeApp/src/ohosMain/kotlin/AudioCapturer.ohos.kt",
+                                "composeApp/src/ohosMain/kotlin/AudioRenderer.ohos.kt",
+                            ],
+                            "actual": "The OHOS actual only flips local state.",
+                            "suggestedFixScope": [
+                                "composeApp/src/ohosMain/kotlin/AudioCapturer.ohos.kt",
+                            ],
+                            "rerunRequired": ["incremental-migrate", "validate"],
+                        },
+                        {
+                            "id": "ENV-001",
+                            "type": "environment_blocker",
+                            "severity": "blocker",
+                            "actual": "No HarmonyOS device is connected.",
+                            "rerunRequired": ["validate"],
+                        },
+                        {
+                            "id": "DEP-001",
+                            "type": "external_dependency_blocker",
+                            "severity": "blocker",
+                            "actual": "A HarmonyOS WebRTC implementation is unavailable.",
+                            "rerunRequired": [],
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            service = MigrateValidateLoopService()
+            report = service.load_gap_report(round_root)
+            decision = service.decide(report, round_num=1, max_rounds=3)
+            request_path = service.write_fix_request(
+                report,
+                MigrateValidateLoopService.round_root(artifact_root, 2),
+            )
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+
+        self.assertEqual("NEEDS_MIGRATION_FIX", report.verdict)
+        self.assertEqual(
+            ["CODE-001", "ENV-001", "DEP-001"],
+            [issue.id for issue in report.blockingIssues],
+        )
+        self.assertEqual("rerun_migrate", decision.action)
+        self.assertEqual(
+            ["CODE-001"],
+            [issue["id"] for issue in request["blockingIssues"]],
+        )
+        self.assertNotIn("gaps", report.model_dump())
+
     def test_needs_fix_without_actionable_issues_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             round_root = MigrateValidateLoopService.round_root(Path(tmp), 1)
