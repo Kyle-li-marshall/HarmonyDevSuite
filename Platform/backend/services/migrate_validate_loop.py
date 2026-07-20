@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -126,6 +127,8 @@ class MigrateValidateLoopService:
 
     INCOMPLETE_CODE_PATTERNS: ClassVar[list[re.Pattern[str]]] = [
         re.compile(r"\bStubRepository\b"),
+        re.compile(r"\b(?:class|object)\s+\w*Noop\w*\b", re.IGNORECASE),
+        re.compile(r"\b\w*Noop\w*\s*\(", re.IGNORECASE),
         re.compile(r"\bTODO\s*\("),
         re.compile(r"\bTODO\b"),
         re.compile(
@@ -137,8 +140,21 @@ class MigrateValidateLoopService:
             r"[\s\S]{0,2000}\bmutableMapOf\s*\(",
         ),
         re.compile(
-            r"\boverride\s+fun\s+(?:navigate|back|open\w*Settings)\s*\([^)]*\)"
+            r"\b(?:override\s+)?fun\s+(?:navigate|back|open\w*Settings|openSendMessage|"
+            r"openAudioDevices|openDebug|connect|disconnect|send\w*|publish\w*|"
+            r"subscribe\w*|startCapture|stopCapture)\s*\([^)]*\)"
             r"\s*\{\s*(?://[^\n]*\s*)?\}",
+            re.DOTALL,
+        ),
+        re.compile(
+            r"\b(?:override\s+)?fun\s+(?:setMicrophoneEnabled|setCameraEnabled|"
+            r"startCapture|stopCapture|connect|disconnect|publish\w*|subscribe\w*)"
+            r"\s*\([^)]*\)\s*\{\s*(?:this\.)?\w+\s*=\s*(?:true|false|\w+)\s*;?\s*\}",
+            re.DOTALL,
+        ),
+        re.compile(
+            r"\b(?:override\s+)?fun\s+on(?:ReadData|AudioData|VideoFrame|Frame|Message)"
+            r"\s*\([^)]*\)\s*\{\s*(?://[^\n]*\s*)?\}",
             re.DOTALL,
         ),
         re.compile(
@@ -150,6 +166,16 @@ class MigrateValidateLoopService:
 
     SCANNABLE_SOURCE_SUFFIXES: ClassVar[set[str]] = {
         ".kt", ".kts", ".ets", ".c", ".cc", ".cpp", ".h", ".hpp", ".def",
+    }
+    PRODUCTION_CHANGE_SUFFIXES: ClassVar[set[str]] = SCANNABLE_SOURCE_SUFFIXES | {
+        ".gradle", ".json5", ".properties", ".sh", ".toml", ".xml",
+    }
+    PRODUCTION_CHANGE_FILENAMES: ClassVar[set[str]] = {
+        "CMakeLists.txt",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
     }
 
     PRODUCTION_PLATFORM_ROUTES: ClassVar[set[str]] = {
@@ -205,6 +231,8 @@ class MigrateValidateLoopService:
     IGNORED_SCAN_DIRS: ClassVar[set[str]] = {
         ".git",
         ".gradle",
+        ".cxx",
+        ".hvigor",
         ".idea",
         ".kotlin",
         "build",
@@ -335,7 +363,21 @@ class MigrateValidateLoopService:
                 return LoopDecision("rerun_migrate", f"validation gaps require migration fix round {round_num + 1}")
             return LoopDecision("fail", "remediation_exhausted: validation gaps remain after max rounds")
         if verdict == "BLOCKED":
-            return LoopDecision("block", "validation blocked")
+            repairable = self.repairable_issues(report)
+            if repairable:
+                if round_num < max_rounds:
+                    return LoopDecision(
+                        "rerun_migrate",
+                        f"code-owned gaps remain alongside unavailable runtime checks; migration fix round {round_num + 1}",
+                    )
+                return LoopDecision(
+                    "fail",
+                    "remediation_exhausted: code-owned gaps remain after max rounds",
+                )
+            return LoopDecision(
+                "continue",
+                "completed_with_unverified_runtime: environment-only checks are recorded in validation",
+            )
         if verdict == "FAILED":
             return LoopDecision("fail", "validation failed")
         return LoopDecision("fail", f"validation_gap_report_invalid_verdict: {report.verdict}")
@@ -484,6 +526,8 @@ class MigrateValidateLoopService:
             raise ValueError("PASSED report must not contain blockingIssues")
         if verdict in {"NEEDS_MIGRATION_FIX", "BLOCKED"} and not report.blockingIssues:
             raise ValueError(f"{verdict} report must contain non-empty blockingIssues")
+        if verdict == "BLOCKED" and cls.repairable_issues(report):
+            return report.model_copy(update={"verdict": "NEEDS_MIGRATION_FIX"})
         if verdict == "NEEDS_MIGRATION_FIX" and not cls.repairable_issues(report):
             return report.model_copy(update={"verdict": "BLOCKED"})
         if report.verdict != verdict:
@@ -556,12 +600,77 @@ class MigrateValidateLoopService:
         if not blockers:
             return report
         merged = self._dedupe_issues([*report.blockingIssues, *blockers])
-        verdict = report.verdict
-        if any(issue.type == "production_unavailable_binding" for issue in blockers):
-            verdict = "NEEDS_MIGRATION_FIX"
-        elif verdict.strip().upper() == "PASSED":
-            verdict = "NEEDS_MIGRATION_FIX"
+        verdict = (
+            "NEEDS_MIGRATION_FIX"
+            if any(not self.is_environment_issue(issue) for issue in merged)
+            else report.verdict
+        )
         return report.model_copy(update={"verdict": verdict, "blockingIssues": merged})
+
+    @classmethod
+    def production_source_snapshot(cls, target_root: Path) -> dict[str, str]:
+        """Hash production sources so remediation cannot be closed by artifact-only edits."""
+        if not target_root.exists():
+            return {}
+        snapshot: dict[str, str] = {}
+        for path in sorted(target_root.rglob("*")):
+            if (
+                not path.is_file()
+                or (
+                    path.suffix.lower() not in cls.PRODUCTION_CHANGE_SUFFIXES
+                    and path.name not in cls.PRODUCTION_CHANGE_FILENAMES
+                )
+            ):
+                continue
+            relative = path.relative_to(target_root)
+            lowered_parts = {part.lower() for part in relative.parts}
+            if any(part in cls.IGNORED_SCAN_DIRS for part in relative.parts):
+                continue
+            if any(
+                part == "test"
+                or part.endswith("test")
+                or part in {"androidtest", "commontest", "ohostest", "iostest"}
+                for part in lowered_parts
+            ):
+                continue
+            try:
+                snapshot[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+        return snapshot
+
+    @staticmethod
+    def changed_production_sources(
+        before: dict[str, str],
+        after: dict[str, str],
+    ) -> list[str]:
+        return sorted(
+            path
+            for path in set(before) | set(after)
+            if before.get(path) != after.get(path)
+        )
+
+    @classmethod
+    def fix_request_requires_production_change(cls, fix_request_path: Path) -> bool:
+        payload = cls._read_json(fix_request_path)
+        if not isinstance(payload, dict):
+            return False
+        report_only_types = {
+            "missing_contract",
+            "report_target_mismatch",
+            "ledger_evidence_mismatch",
+            "acceptance_evidence_mismatch",
+        }
+        for raw_issue in payload.get("blockingIssues", []):
+            if not isinstance(raw_issue, dict):
+                continue
+            try:
+                issue = ValidationGapIssue.model_validate(raw_issue)
+            except Exception:
+                continue
+            if not cls.is_environment_issue(issue) and issue.type not in report_only_types:
+                return True
+        return False
 
     def _artifact_ref_blockers(self, artifact_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []

@@ -99,6 +99,45 @@
       }
     },
     "behaviorContracts": { "type": "array" },
+    "contractShards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "sliceIds"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "pattern": "^contract-shards/.+\\.json$" },
+          "sliceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "migrationTopology": {
+      "type": "object",
+      "required": ["orderedSliceIds", "layers", "cycles"],
+      "properties": {
+        "orderedSliceIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "cycles": { "type": "array", "maxItems": 0 }
+      },
+      "additionalProperties": false
+    },
     "dependencyDecisions": {
       "type": "array",
       "items": {
@@ -371,7 +410,34 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "dependsOn", "acceptanceIds", "gates"]
+        "required": ["id", "dependsOn", "acceptanceIds", "gates"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "dependsOn": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "acceptanceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "gates": {
+            "type": "array",
+            "minItems": 1
+          },
+          "kind": {
+            "enum": ["foundation", "vertical_capability", "platform_capability"]
+          },
+          "behaviorContractIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "platformCapabilityDecisionIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
       }
     },
     "acceptanceItems": {

@@ -9,9 +9,14 @@ metadata:
 
 # Android Incremental KMP Contract Compiler
 
-Analyze only. Do not edit either the Android source or the target KMP workspace. The only authoritative output is:
+Analyze only. Do not edit either the Android source or the target KMP workspace. The authoritative contract index is:
 
 `<output>/.a2c/kmp-migration/migration_contract.json`
+
+For a medium or large project, store detailed behavior contracts under
+`<output>/.a2c/kmp-migration/contract-shards/*.json` and reference them from
+`migration_contract.json.contractShards`. Shards are physical parts of the same
+contract, not additional reports or fact sources.
 
 The contract describes what the selected Android feature actually does, what the existing KMP project can support, and which vertical slices must be implemented. It is not a speculative redesign and does not assume a reference KMP app.
 
@@ -51,6 +56,8 @@ For local development without prompt-provided paths, fall back to `../kmp-migrat
 ## Hard gates
 
 - Every source-derived claim cites a `sourceEvidence.id` backed by a real path and, where possible, a symbol or resource id.
+- Build a dependency DAG from Gradle modules plus Kotlin symbol/import/call dependencies, collapse strongly connected components, and emit `migrationTopology`. `slices` and `migrationTopology.orderedSliceIds` must be dependency-first and acyclic.
+- Keep the index compact. For medium/large scopes, assign every slice to exactly one `contractShards` entry. Each detailed behavior requires source symbols, trigger/inputs, `callEdges`, critical `dataFlows`, expected result and executable validation. Do not replace symbol closure with directory-level prose.
 - `targetCapabilities.buildCommands` contains a discovered command for every required target; never invent Gradle task names.
 - UI coverage includes loading, content, empty, error, disabled and transient states when observable in source.
 - High-risk XML/View layout behavior is captured in `uiContract.criticalLayoutContracts`, including runtime layout mutations and data/orientation variants; simple screens use an empty array.
@@ -66,9 +73,10 @@ For local development without prompt-provided paths, fall back to `../kmp-migrat
 - For the incremental migration scenario, when a required production dependency is proven `blocked` but source evidence is sufficient to complete the selected UI, state, interaction and navigation contracts, keep `decision: blocked` and add `migrationFallback.kind: source_derived`. List only the renderable acceptance ids, source evidence, preserved and missing capabilities, user impact, the repository/use-case `replacementBoundary`, and `replacementRequired: true`.
 - Never put the blocked data/platform acceptance item itself in `migrationFallback.acceptanceIds`. Never authorize a migration fallback while a checked production alternative is available. The fallback exists to keep the migrated product UI and real state/event path renderable until the production adapter is replaced; it is not production parity or a static sample screen.
 - A slice crosses the necessary foundation, data/domain, state, CMP UI/resources and integration layers. Do not create layer-only slices.
+- A pure foundation slice is allowed only when it has low dependencies and is reused by downstream user-capability slices. User-capability slices remain vertical and must close an observable source behavior.
 - Unknown or dynamic behavior is marked unknown with evidence and a validation need; it is never reported as complete.
 - Schema or semantic validator failure means the analysis is not complete.
 
 ## Compatibility projections
 
-Legacy SPEC Markdown, `ui_tree.json`, resource matrices or human summaries may be generated only when a downstream consumer still requires them. Generate them from `migration_contract.json`; never maintain them as parallel authoritative documents.
+Legacy SPEC Markdown, `ui_tree.json`, resource matrices or human summaries may be generated only by deterministic compatibility tooling when a downstream consumer still requires them. Do not spend analysis-agent time writing or polishing them.

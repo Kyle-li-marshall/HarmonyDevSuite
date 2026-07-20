@@ -19,6 +19,10 @@ Maintain one implementation fact source:
 
 There is no reference KMP application. Android source evidence defines required behavior; the existing target KMP project defines architecture, dependencies and platform seams to reuse.
 
+The primary deliverable is production KMP/Harmony code. The ledger is a small
+machine projection written after code and focused gates exist. Do not create
+Markdown migration reports, status narratives or duplicate planning artifacts.
+
 ## Required references
 
 - [workflow.md](workflow.md)
@@ -34,6 +38,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 ## Execution rules
 
 - Implement contract slices in dependency order. A slice is a user-observable vertical capability, not a UI-only or repository-only batch.
+- When `contractShards` exists, load only the active slice shard and dependency shards. Follow `migrationTopology`; do not load or rewrite the complete detailed contract on every slice.
 - Within each slice, work in this order: foundation → data/domain → state → CMP UI/resources → integration → slice gate.
 - When a slice owns a required Harmony system capability, use platform-first order instead: SDK route inspection → production CAPI/ArkTS adapter → compile/link/HAP probe → production binding → state/CMP UI → runtime gate.
 - Reuse target modules, navigation, design system, resource system, DI and production services before adding structure or dependencies.
@@ -44,6 +49,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 - Run narrow tests and every required target build command after each slice. Do not defer all compilation until the end.
 - Implement every applicable `platformContracts` item: Harmony `module.json5` permissions, Ability/window setup, system bars, CMP inset ownership and device runtime checks are part of the slice, not packaging follow-up. Execute Harmony window policy through the target SDK's ArkTS `window.Window` APIs in the host; `fillMaxSize()` is not host full-screen implementation.
 - Implement every non-blocked `platformCapabilityDecisions` item through its selected route. `expect/actual` without the selected CAPI, ArkTS Bridge, hybrid, KMP-library or existing production implementation is incomplete.
+- Preserve each shard's contracted `callEdges` and critical input `dataFlows`. A UI state change without the downstream domain/data/platform call is incomplete.
 - For every `criticalLayoutContracts` item, implement the structural skeleton before leaf UI and maintain one source-to-target `layoutMappings` entry. Do not flatten anchors, overlays, constraints, collapsing regions or scroll topology.
 
 ## Production safety gate
@@ -72,6 +78,8 @@ Create one entry per acceptance item. `implemented` requires:
 - relevant test references;
 - logs from gates actually executed for that slice.
 
+Write or update the entry only after the referenced production files and evidence exist. In remediation mode, a code-owned issue cannot be closed by changing only the ledger or other JSON/Markdown. Fix the production path and focused tests first; the control plane records changed production sources.
+
 Create one `platformImplementations` entry per non-out-of-scope platform capability decision. An implemented entry must cite the selected route, real OHOS/ArkTS/native target files, production binding, SDK symbols, platform tests and executed gate evidence.
 
 The ledger describes implementation readiness, not final migration PASS. Final verification belongs to `kmp-test-validator-team`.
@@ -85,4 +93,4 @@ python3 <KMP shared contracts>/validate_migration_artifacts.py \
 
 Without a prompt-provided path, fall back to `../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py`. Validator failure means the implementation node is incomplete.
 
-Legacy reports may be rendered from the contract and ledger for UI compatibility, but they must never be used to override code evidence or ledger status.
+Legacy reports may be rendered deterministically from the contract and ledger for UI compatibility. The migration agent must not spend implementation time producing them.

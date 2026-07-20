@@ -232,7 +232,8 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
 
         self.assertIn("MIGRATION FIX MODE", prompt)
         self.assertIn("migration_fix_request.json", prompt)
-        self.assertIn("migration_fix_report.json", prompt)
+        self.assertNotIn("migration_fix_report.json", prompt)
+        self.assertIn("records changed production sources automatically", prompt)
         self.assertIn("Do not expand scope beyond", prompt)
 
     def test_agent_workspace_is_task_private_with_project_aliases(self):

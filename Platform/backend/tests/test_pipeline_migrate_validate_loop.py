@@ -89,8 +89,9 @@ def validation_result(passed: bool):
 
 
 class FakeLoopRunner:
-    def __init__(self, verdicts: list[str]):
+    def __init__(self, verdicts: list[str], *, change_production_each_run: bool = True):
         self.verdicts = verdicts
+        self.change_production_each_run = change_production_each_run
         self.calls: list[list[str]] = []
         self.display_rounds: list[tuple[str, int]] = []
         self.prompts: list[tuple[str, str]] = []
@@ -114,7 +115,11 @@ class FakeLoopRunner:
             )
             target_file = Path(target_path) / "Feature.kt"
             target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text("class Feature", encoding="utf-8")
+            target_file.write_text(
+                "class Feature { val migrationRun = "
+                f"{len(self.calls) if self.change_production_each_run else 1} }}",
+                encoding="utf-8",
+            )
         if nodes[0].id == "validate":
             self.validation_round += 1
             round_num = self.validation_round
@@ -164,7 +169,10 @@ class FakePipelineRunner:
             )
             target_file = Path(target_path) / "Feature.kt"
             target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text("class Feature", encoding="utf-8")
+            target_file.write_text(
+                f"class Feature {{ val migrationRun = {len(self.calls)} }}",
+                encoding="utf-8",
+            )
         if any(node.id == "test-design" for node in nodes):
             design = Path(output_path) / ".a2c" / "kmp-migration" / "testcase-gen"
             design.mkdir(parents=True, exist_ok=True)
@@ -478,12 +486,85 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
                 MigrateValidateLoopService.round_root(artifact_root, 2)
                 / "migration_fix_request.json"
             ).exists()
+            round_state = json.loads(
+                (
+                    MigrateValidateLoopService.round_root(artifact_root, 1)
+                    / "round-state.json"
+                ).read_text(encoding="utf-8")
+            )
 
         self.assertTrue(result)
         self.assertEqual("BLOCKED", report.verdict)
+        self.assertEqual("completed_with_unverified_runtime", round_state["status"])
+        self.assertEqual("complete_with_unverified_runtime", round_state["action"])
         self.assertEqual(TaskStatus.RUNNING, task.status)
         self.assertEqual(1, runner.calls.count(["incremental-migrate"]))
         self.assertFalse(fix_request_exists)
+
+    def test_report_only_remediation_cannot_close_code_owned_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target/test_pipeline_outputs/task-loop"
+            artifact_root = output_root / ".a2c/kmp-migration"
+            self._write_required_artifacts(artifact_root)
+            migrate_node = PipelineNode(
+                id="incremental-migrate",
+                name="增量迁移实现",
+                skill="android-to-kmp-migrator-team",
+            )
+            validate_node = PipelineNode(
+                id="validate",
+                name="代码验证",
+                skill="kmp-test-validator-team",
+            )
+            task = TaskExecution(
+                id="task-loop",
+                scenario_id="incremental-android-to-kmp",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[migrate_node, validate_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+            )
+            service = PipelineService(root / "data")
+            service._tasks[task.id] = task
+            service._stdout_buffers[task.id] = {
+                migrate_node.id: [],
+                validate_node.id: [],
+            }
+            runner = FakeLoopRunner(
+                ["NEEDS_MIGRATION_FIX", "PASSED"],
+                change_production_each_run=False,
+            )
+
+            async def run_loop():
+                service._sse_queues[task.id] = {
+                    migrate_node.id: asyncio.Queue(),
+                    validate_node.id: asyncio.Queue(),
+                }
+                return await service._run_migrate_validate_edge_loop(
+                    task.id,
+                    task,
+                    migrate_node,
+                    validate_node,
+                    runner,
+                    max_rounds=2,
+                    prompt_override="",
+                )
+
+            result = asyncio.run(run_loop())
+            round_2 = MigrateValidateLoopService.round_root(artifact_root, 2)
+            report = MigrateValidateLoopService().load_gap_report(round_2)
+            code_change_evidence = json.loads(
+                (round_2 / "code_change_evidence.json").read_text(encoding="utf-8")
+            )
+
+        self.assertFalse(result)
+        self.assertIn(
+            "no_production_code_change",
+            {issue.type for issue in report.blockingIssues},
+        )
+        self.assertEqual([], code_change_evidence["changedProductionSources"])
 
     def test_validate_gap_fails_when_rounds_exhausted(self):
         with tempfile.TemporaryDirectory() as tmp:

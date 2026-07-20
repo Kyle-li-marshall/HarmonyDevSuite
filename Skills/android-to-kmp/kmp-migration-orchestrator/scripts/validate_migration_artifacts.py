@@ -12,7 +12,7 @@ from typing import Any
 
 
 KINDS = {"contract", "ledger", "result"}
-PRODUCTION_PLACEHOLDERS = {"fake", "stub", "fixture", "mock", "placeholder"}
+PRODUCTION_PLACEHOLDERS = {"fake", "stub", "fixture", "mock", "placeholder", "noop", "no-op"}
 LEDGER_STATUSES = {"not_started", "implemented", "partial", "blocked"}
 RESULT_STATUSES = {"PASS", "PARTIAL", "FAIL", "BLOCKED"}
 PLATFORM_ROUTES = {
@@ -77,7 +77,10 @@ def _non_empty_list(value: Any) -> bool:
     return isinstance(value, list) and bool(value)
 
 
-def _validate_contract(document: dict[str, Any]) -> list[str]:
+def _validate_contract(
+    document: dict[str, Any],
+    artifact_root: Path | None = None,
+) -> list[str]:
     errors: list[str] = []
     _require_keys(
         document,
@@ -262,28 +265,197 @@ def _validate_contract(document: dict[str, Any]) -> list[str]:
 
     sliced_acceptance: set[str] = set()
     slice_ids: set[str] = set()
+    slice_order: list[str] = []
+    slice_by_id: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(slices):
         if not isinstance(item, dict):
             errors.append(f"slices[{index}] must be an object")
             continue
         _require_keys(item, ("id", "dependsOn", "acceptanceIds", "gates"), f"slices[{index}]", errors)
         slice_id = item.get("id")
-        if isinstance(slice_id, str):
+        if isinstance(slice_id, str) and slice_id:
+            if slice_id in slice_ids:
+                errors.append(f"duplicate slice id: {slice_id}")
             slice_ids.add(slice_id)
+            slice_order.append(slice_id)
+            slice_by_id[slice_id] = item
+        else:
+            errors.append(f"slices[{index}].id must be non-empty")
+        if not isinstance(item.get("dependsOn"), list):
+            errors.append(f"slice {slice_id} dependsOn must be an array")
+        if not _non_empty_list(item.get("acceptanceIds")):
+            errors.append(f"slice {slice_id} acceptanceIds must be non-empty")
         for acceptance_id in item.get("acceptanceIds", []):
             sliced_acceptance.add(acceptance_id)
             if acceptance_id not in acceptance_ids:
                 errors.append(f"slice {slice_id} references missing acceptance item: {acceptance_id}")
         if not _non_empty_list(item.get("gates")):
             errors.append(f"slice {slice_id} must define at least one gate")
+    slice_positions = {slice_id: index for index, slice_id in enumerate(slice_order)}
     for item in slices:
         if not isinstance(item, dict):
             continue
         for dependency in item.get("dependsOn", []):
             if dependency not in slice_ids:
                 errors.append(f"slice {item.get('id')} depends on missing slice: {dependency}")
+            elif dependency == item.get("id"):
+                errors.append(f"slice {item.get('id')} cannot depend on itself")
+            elif slice_positions.get(dependency, -1) >= slice_positions.get(str(item.get("id")), -1):
+                errors.append(
+                    f"slice order is not topological: {item.get('id')} appears before dependency {dependency}"
+                )
     for acceptance_id in acceptance_ids - sliced_acceptance:
         errors.append(f"acceptance item is not assigned to a slice: {acceptance_id}")
+
+    visit_state: dict[str, int] = {}
+
+    def visit_slice(slice_id: str, trail: list[str]) -> None:
+        state = visit_state.get(slice_id, 0)
+        if state == 1:
+            cycle_start = trail.index(slice_id) if slice_id in trail else 0
+            errors.append(
+                "slice dependency cycle: " + " -> ".join([*trail[cycle_start:], slice_id])
+            )
+            return
+        if state == 2:
+            return
+        visit_state[slice_id] = 1
+        for dependency in slice_by_id.get(slice_id, {}).get("dependsOn", []):
+            if dependency in slice_by_id:
+                visit_slice(dependency, [*trail, slice_id])
+        visit_state[slice_id] = 2
+
+    for slice_id in slice_order:
+        visit_slice(slice_id, [])
+
+    topology = document.get("migrationTopology")
+    if topology is not None:
+        topology = _require_object(topology, "migrationTopology", errors)
+        _require_keys(
+            topology,
+            ("orderedSliceIds", "layers", "cycles"),
+            "migrationTopology",
+            errors,
+        )
+        ordered = topology.get("orderedSliceIds")
+        if ordered != slice_order:
+            errors.append(
+                "migrationTopology.orderedSliceIds must exactly match the dependency-ordered slices"
+            )
+        layers = topology.get("layers")
+        if not _non_empty_list(layers) or any(not _non_empty_list(layer) for layer in layers):
+            errors.append("migrationTopology.layers must be a non-empty array of non-empty arrays")
+        elif {
+            slice_id
+            for layer in layers
+            if isinstance(layer, list)
+            for slice_id in layer
+        } != slice_ids:
+            errors.append("migrationTopology.layers must contain every slice exactly once")
+        if topology.get("cycles") != []:
+            errors.append("migrationTopology.cycles must be empty")
+
+    contract_shards = document.get("contractShards")
+    if contract_shards is not None:
+        if not _non_empty_list(contract_shards):
+            errors.append("contract.contractShards must be a non-empty array when present")
+            contract_shards = []
+        shard_ids: set[str] = set()
+        sharded_slice_ids: list[str] = []
+        behavior_ids: set[str] = {
+            str(item.get("id"))
+            for item in document.get("behaviorContracts", [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        for index, shard_ref in enumerate(contract_shards):
+            prefix = f"contractShards[{index}]"
+            if not isinstance(shard_ref, dict):
+                errors.append(f"{prefix} must be an object")
+                continue
+            _require_keys(shard_ref, ("id", "path", "sliceIds"), prefix, errors)
+            shard_id = shard_ref.get("id")
+            if not isinstance(shard_id, str) or not shard_id:
+                errors.append(f"{prefix}.id must be non-empty")
+            elif shard_id in shard_ids:
+                errors.append(f"duplicate contract shard id: {shard_id}")
+            else:
+                shard_ids.add(shard_id)
+            raw_path = shard_ref.get("path")
+            if (
+                not isinstance(raw_path, str)
+                or not raw_path.startswith("contract-shards/")
+                or not raw_path.endswith(".json")
+                or ".." in Path(raw_path).parts
+            ):
+                errors.append(f"{prefix}.path must be a safe contract-shards/*.json path")
+            shard_slice_ids = shard_ref.get("sliceIds")
+            if not _non_empty_list(shard_slice_ids):
+                errors.append(f"{prefix}.sliceIds must be non-empty")
+                shard_slice_ids = []
+            for slice_id in shard_slice_ids:
+                if slice_id not in slice_ids:
+                    errors.append(f"{prefix} references unknown slice: {slice_id}")
+                if slice_id in sharded_slice_ids:
+                    errors.append(f"slice is assigned to multiple contract shards: {slice_id}")
+                sharded_slice_ids.append(slice_id)
+            if artifact_root is None or not isinstance(raw_path, str):
+                continue
+            shard_path = (artifact_root / raw_path).resolve()
+            try:
+                shard_path.relative_to(artifact_root.resolve())
+            except ValueError:
+                errors.append(f"{prefix}.path escapes the contract artifact root")
+                continue
+            try:
+                shard = json.loads(shard_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"{prefix}.path cannot be read: {exc}")
+                continue
+            if not isinstance(shard, dict):
+                errors.append(f"{prefix} document must be an object")
+                continue
+            shard_behaviors = shard.get("behaviorContracts")
+            if not isinstance(shard_behaviors, list):
+                errors.append(f"{prefix} document.behaviorContracts must be an array")
+                continue
+            for behavior_index, behavior in enumerate(shard_behaviors):
+                behavior_prefix = f"{prefix}.behaviorContracts[{behavior_index}]"
+                if not isinstance(behavior, dict):
+                    errors.append(f"{behavior_prefix} must be an object")
+                    continue
+                _require_keys(
+                    behavior,
+                    (
+                        "id", "sliceId", "sourceEvidenceIds", "trigger", "inputs",
+                        "callEdges", "dataFlows", "expectedResult", "validation",
+                    ),
+                    behavior_prefix,
+                    errors,
+                )
+                behavior_id = behavior.get("id")
+                if not isinstance(behavior_id, str) or not behavior_id:
+                    errors.append(f"{behavior_prefix}.id must be non-empty")
+                elif behavior_id in behavior_ids:
+                    errors.append(f"duplicate behavior contract id: {behavior_id}")
+                else:
+                    behavior_ids.add(behavior_id)
+                if behavior.get("sliceId") not in shard_slice_ids:
+                    errors.append(
+                        f"{behavior_prefix}.sliceId must belong to the shard's sliceIds"
+                    )
+                for evidence_id in behavior.get("sourceEvidenceIds", []):
+                    if evidence_id not in evidence_ids:
+                        errors.append(
+                            f"{behavior_prefix} references missing source evidence: {evidence_id}"
+                        )
+                if not _non_empty_list(behavior.get("callEdges")):
+                    errors.append(f"{behavior_prefix}.callEdges must be non-empty")
+                if not isinstance(behavior.get("dataFlows"), list):
+                    errors.append(f"{behavior_prefix}.dataFlows must be an array")
+                if not _non_empty_list(behavior.get("validation")):
+                    errors.append(f"{behavior_prefix}.validation must be non-empty")
+        if set(sharded_slice_ids) != slice_ids:
+            errors.append("contractShards must assign every slice exactly once")
 
     dependency_decisions = document.get("dependencyDecisions")
     if not isinstance(dependency_decisions, list):
@@ -1451,6 +1623,7 @@ def validate_artifact(
     *,
     contract: dict[str, Any] | None = None,
     ledger: dict[str, Any] | None = None,
+    artifact_root: Path | None = None,
 ) -> list[str]:
     if kind not in KINDS:
         return [f"unknown artifact kind: {kind}"]
@@ -1459,7 +1632,7 @@ def validate_artifact(
     if errors:
         return errors
     if kind == "contract":
-        return _validate_contract(obj)
+        return _validate_contract(obj, artifact_root)
     if kind == "ledger":
         return _validate_ledger(obj, contract)
     return _validate_result(obj, contract, ledger)
@@ -1491,7 +1664,13 @@ def main(argv: list[str] | None = None) -> int:
         contract = _read_optional_json(args.artifact.parent / "migration_contract.json")
     if args.kind == "result":
         ledger = _read_optional_json(args.artifact.parent / "implementation_ledger.json")
-    errors = validate_artifact(args.kind, document, contract=contract, ledger=ledger)
+    errors = validate_artifact(
+        args.kind,
+        document,
+        contract=contract,
+        ledger=ledger,
+        artifact_root=args.artifact.parent,
+    )
     if errors:
         for error in errors:
             print(f"ERROR: {error}")

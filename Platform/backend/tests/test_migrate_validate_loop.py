@@ -287,7 +287,7 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             with self.assertRaises(ValidationGapReportInvalid):
                 MigrateValidateLoopService().load_gap_report(round_root)
 
-    def test_environment_only_needs_fix_becomes_blocked(self):
+    def test_environment_only_needs_fix_completes_with_unverified_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
             round_root = MigrateValidateLoopService.round_root(Path(tmp), 1)
             round_root.mkdir(parents=True)
@@ -311,7 +311,41 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             )
 
         self.assertEqual("BLOCKED", report.verdict)
-        self.assertEqual("block", decision.action)
+        self.assertEqual("continue", decision.action)
+        self.assertIn("completed_with_unverified_runtime", decision.reason)
+
+    def test_blocked_report_with_code_owned_issue_becomes_repairable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = MigrateValidateLoopService.round_root(Path(tmp), 1)
+            round_root.mkdir(parents=True)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "BLOCKED",
+                    "blockingIssues": [
+                        {
+                            "id": "ENV-001",
+                            "type": "environment",
+                            "severity": "blocker",
+                            "evidence": "No Harmony device",
+                        },
+                        {
+                            "id": "LOGIC-001",
+                            "type": "logic_mismatch",
+                            "severity": "blocker",
+                            "evidence": "Connect discards URL and token",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            service = MigrateValidateLoopService()
+            report = service.load_gap_report(round_root)
+            decision = service.decide(report, round_num=1, max_rounds=3)
+
+        self.assertEqual("NEEDS_MIGRATION_FIX", report.verdict)
+        self.assertEqual("rerun_migrate", decision.action)
 
     def test_write_gap_report_artifacts_writes_json_for_ai_and_markdown_for_humans(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,6 +392,59 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         decision = MigrateValidateLoopService().decide(report, round_num=1, max_rounds=3)
 
         self.assertEqual("continue", decision.action)
+
+    def test_production_snapshot_ignores_tests_and_detects_source_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            production = target / "composeApp/src/commonMain/kotlin/Feature.kt"
+            test = target / "composeApp/src/commonTest/kotlin/FeatureTest.kt"
+            production.parent.mkdir(parents=True)
+            test.parent.mkdir(parents=True)
+            production.write_text("class Feature", encoding="utf-8")
+            test.write_text("class FeatureTest", encoding="utf-8")
+
+            before = MigrateValidateLoopService.production_source_snapshot(target)
+            production.write_text("class Feature { fun connect() = Unit }", encoding="utf-8")
+            test.write_text("class FeatureTest { fun updated() = Unit }", encoding="utf-8")
+            after = MigrateValidateLoopService.production_source_snapshot(target)
+
+        self.assertEqual(
+            ["composeApp/src/commonMain/kotlin/Feature.kt"],
+            MigrateValidateLoopService.changed_production_sources(before, after),
+        )
+
+    def test_fix_request_requires_production_change_for_logic_not_report_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logic_request = root / "logic.json"
+            logic_request.write_text(
+                json.dumps({
+                    "blockingIssues": [{
+                        "id": "LOGIC-001",
+                        "type": "logic_mismatch",
+                        "severity": "blocker",
+                    }]
+                }),
+                encoding="utf-8",
+            )
+            report_request = root / "report.json"
+            report_request.write_text(
+                json.dumps({
+                    "blockingIssues": [{
+                        "id": "REPORT-001",
+                        "type": "report_target_mismatch",
+                        "severity": "blocker",
+                    }]
+                }),
+                encoding="utf-8",
+            )
+
+            self.assertTrue(
+                MigrateValidateLoopService.fix_request_requires_production_change(logic_request)
+            )
+            self.assertFalse(
+                MigrateValidateLoopService.fix_request_requires_production_change(report_request)
+            )
 
     def test_needs_fix_before_max_round_reruns_migrate(self):
         report = ValidationGapReport(
@@ -465,6 +552,41 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
         self.assertIn("placeholder_data", blocker_types)
         self.assertIn("logic_incomplete", blocker_types)
         self.assertIn("missing_resource", blocker_types)
+
+    def test_deterministic_blockers_detect_noop_and_boolean_only_capabilities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_root = root / "target"
+            capability = target_root / "composeApp/src/ohosMain/kotlin/AudioCapability.kt"
+            capability.parent.mkdir(parents=True)
+            capability.write_text(
+                "\n".join([
+                    "object RpcTransport { object Noop }",
+                    "class AudioCapability {",
+                    "  var microphoneEnabled = false",
+                    "  fun setMicrophoneEnabled(enabled: Boolean) { microphoneEnabled = enabled }",
+                    "}",
+                ]),
+                encoding="utf-8",
+            )
+            artifact_root = root / "out/.a2c/kmp-migration"
+            artifact_root.mkdir(parents=True)
+            task = TaskExecution(
+                id="task-a",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(target_root),
+            )
+
+            blockers = MigrateValidateLoopService().deterministic_blockers(
+                task,
+                artifact_root,
+                ValidationGapReport(verdict="PASSED"),
+            )
+
+        placeholder = next(item for item in blockers if item.type == "placeholder_data")
+        self.assertIn("AudioCapability.kt", placeholder.evidence)
 
     def test_deterministic_blockers_reject_implemented_ledger_entry_with_missing_target(self):
         with tempfile.TemporaryDirectory() as tmp:

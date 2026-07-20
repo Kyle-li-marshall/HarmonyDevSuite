@@ -114,14 +114,44 @@ class NodeLocalArtifactRunner(PromptRunner):
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         self.calls += 1
         node = nodes[0]
-        node_local = (
+        node_root = (
             Path(output_path)
             / node.id
-            / ".a2c/kmp-migration/migration_contract.json"
+            / ".a2c/kmp-migration"
         )
+        node_local = node_root / "migration_contract.json"
         node_local.parent.mkdir(parents=True, exist_ok=True)
+        contract = valid_migration_contract()
+        contract["migrationTopology"] = {
+            "orderedSliceIds": ["slice.entry"],
+            "layers": [["slice.entry"]],
+            "cycles": [],
+        }
+        contract["contractShards"] = [{
+            "id": "shard.entry",
+            "path": "contract-shards/slice.entry.json",
+            "sliceIds": ["slice.entry"],
+        }]
+        shard = node_root / "contract-shards/slice.entry.json"
+        shard.parent.mkdir(parents=True)
+        shard.write_text(
+            json.dumps({
+                "behaviorContracts": [{
+                    "id": "behavior.entry",
+                    "sliceId": "slice.entry",
+                    "sourceEvidenceIds": ["src.entry"],
+                    "trigger": "app-entry",
+                    "inputs": ["route"],
+                    "callEdges": [{"from": "App.start", "to": "Feature.open"}],
+                    "dataFlows": [{"source": "route", "sink": "Feature.open.route"}],
+                    "expectedResult": "feature opens",
+                    "validation": ["static-call-chain"],
+                }]
+            }),
+            encoding="utf-8",
+        )
         node_local.write_text(
-            json.dumps(valid_migration_contract(), ensure_ascii=False, indent=2),
+            json.dumps(contract, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         yield "__SKILL__:android-project-analyst-team"
@@ -132,6 +162,9 @@ class ContractMutatingImplementationRunner(PromptRunner):
     async def run_e2e(self, nodes, android_path, target_path, output_path, custom_prompt=None):
         contract = Path(output_path) / ".a2c/kmp-migration/migration_contract.json"
         contract.write_text('{"rewrittenBy":"migrate"}', encoding="utf-8")
+        shard = Path(output_path) / ".a2c/kmp-migration/contract-shards/slice.entry.json"
+        if shard.is_file():
+            shard.write_text('{"rewrittenBy":"migrate"}', encoding="utf-8")
         yield "__SKILL__:android-to-kmp-migrator-team"
         yield "implementation rewrote upstream contract"
 
@@ -198,6 +231,9 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
                 )
                 self.assertIn("decision=bounded_port", prompt)
                 self.assertIn("allowedBy=user_instruction", prompt)
+                self.assertIn("dependency DAG", prompt)
+                self.assertIn("contract-shards/*.json", prompt)
+                self.assertIn("primary output is working KMP/Harmony production code", prompt)
 
     def test_product_kmp_prompts_require_harmony_production_capability_routes(self):
         scenarios_and_nodes = (
@@ -517,8 +553,13 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
                 / "output/diff-analyze/.a2c/kmp-migration/migration_contract.json"
             )
             canonical = root / "output/.a2c/kmp-migration/migration_contract.json"
+            canonical_shard = (
+                root
+                / "output/.a2c/kmp-migration/contract-shards/slice.entry.json"
+            )
             source_bytes = source.read_bytes()
             canonical_bytes = canonical.read_bytes()
+            canonical_shard_exists = canonical_shard.is_file()
             repair_request = (
                 root
                 / "output/.a2c/kmp-migration/loops/artifact-repair/"
@@ -528,6 +569,7 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
 
         self.assertEqual(1, runner.calls)
         self.assertEqual(source_bytes, canonical_bytes)
+        self.assertTrue(canonical_shard_exists)
         self.assertFalse(repair_request_exists)
         self.assertEqual(NodeStatus.COMPLETED, node.status)
         self.assertEqual(TaskStatus.RUNNING, task.status)
@@ -618,12 +660,24 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             )
             contract_path = root / "output/.a2c/kmp-migration/migration_contract.json"
             contract_path.parent.mkdir(parents=True)
+            contract = valid_migration_contract()
+            contract["contractShards"] = [{
+                "id": "shard.entry",
+                "path": "contract-shards/slice.entry.json",
+                "sliceIds": ["slice.entry"],
+            }]
             original = json.dumps(
-                valid_migration_contract(),
+                contract,
                 ensure_ascii=False,
                 indent=2,
             ).encode("utf-8")
             contract_path.write_bytes(original)
+            shard_path = (
+                contract_path.parent / "contract-shards/slice.entry.json"
+            )
+            shard_path.parent.mkdir(parents=True)
+            original_shard = b'{"behaviorContracts":[]}'
+            shard_path.write_bytes(original_shard)
             service = PipelineService(root / "data")
             service._tasks[task.id] = task
             service._stdout_buffers[task.id] = {node.id: []}
@@ -639,8 +693,10 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
                 [],
             ))
             restored = contract_path.read_bytes()
+            restored_shard = shard_path.read_bytes()
 
         self.assertEqual(original, restored)
+        self.assertEqual(original_shard, restored_shard)
         self.assertEqual(NodeStatus.FAILED, node.status)
         self.assertEqual(TaskStatus.FAILED, task.status)
         self.assertIn("upstream_contract_mutation", node.error_message or "")

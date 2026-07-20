@@ -482,6 +482,86 @@ class MigrationArtifactValidatorTests(unittest.TestCase):
         self.assertEqual([], self.validator.validate_artifact("ledger", valid_ledger()))
         self.assertEqual([], self.validator.validate_artifact("result", valid_result()))
 
+    def test_contract_supports_topology_indexed_behavior_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shard_dir = root / "contract-shards"
+            shard_dir.mkdir()
+            shard_path = shard_dir / "slice.accounts.load.json"
+            shard_path.write_text(
+                json.dumps({
+                    "behaviorContracts": [{
+                        "id": "behavior.accounts.load.detail",
+                        "sliceId": "slice.accounts.load",
+                        "sourceEvidenceIds": ["src.accounts.load"],
+                        "trigger": "screen-entry",
+                        "inputs": ["accountId"],
+                        "callEdges": [
+                            {
+                                "from": "AccountsViewModel.refresh",
+                                "to": "AccountsRepository.load",
+                            }
+                        ],
+                        "dataFlows": [
+                            {
+                                "source": "accountId",
+                                "sink": "AccountsRepository.load.accountId",
+                            }
+                        ],
+                        "expectedResult": "loading resolves to content, empty, or error",
+                        "validation": ["static-call-chain", "common-test"],
+                    }]
+                }),
+                encoding="utf-8",
+            )
+            contract = valid_contract()
+            contract["migrationTopology"] = {
+                "orderedSliceIds": ["slice.accounts.load"],
+                "layers": [["slice.accounts.load"]],
+                "cycles": [],
+            }
+            contract["contractShards"] = [{
+                "id": "shard.accounts.load",
+                "path": "contract-shards/slice.accounts.load.json",
+                "sliceIds": ["slice.accounts.load"],
+            }]
+
+            errors = self.validator.validate_artifact(
+                "contract",
+                contract,
+                artifact_root=root,
+            )
+
+        self.assertEqual([], errors)
+
+    def test_contract_rejects_non_topological_slice_order_and_cycles(self):
+        contract = valid_contract()
+        contract["acceptanceItems"].append({
+            "id": "ac.foundation",
+            "kind": "behavior",
+            "sourceEvidenceIds": ["src.accounts.load"],
+            "validation": ["common-test"],
+        })
+        contract["slices"] = [
+            {
+                "id": "slice.accounts.load",
+                "dependsOn": ["slice.foundation"],
+                "acceptanceIds": ["ac.accounts.load", "ac.harmony.network", "ac.harmony.window"],
+                "gates": ["common-test"],
+            },
+            {
+                "id": "slice.foundation",
+                "dependsOn": ["slice.accounts.load"],
+                "acceptanceIds": ["ac.foundation"],
+                "gates": ["common-test"],
+            },
+        ]
+
+        errors = self.validator.validate_artifact("contract", contract)
+
+        self.assertTrue(any("not topological" in error for error in errors), errors)
+        self.assertTrue(any("dependency cycle" in error for error in errors), errors)
+
     def test_contract_requires_target_commands_and_acceptance_source_evidence(self):
         contract = valid_contract()
         contract["targetCapabilities"]["buildCommands"] = {}

@@ -151,6 +151,7 @@ class PipelineService:
         updated_at = datetime.now().astimezone().isoformat()
         terminal_statuses = {
             "passed",
+            "completed_with_unverified_runtime",
             "needs_migration_fix",
             "blocked",
             "deferred",
@@ -183,7 +184,7 @@ class PipelineService:
             },
             "artifacts": {
                 "migrationFixRequest": "migration_fix_request.json",
-                "migrationFixReport": "migration_fix_report.json",
+                "codeChangeEvidence": "code_change_evidence.json",
                 "validationGapReport": "validation_gap_report.json",
                 "validationGapMarkdown": "validation_gap_report.md",
             },
@@ -1320,6 +1321,13 @@ class PipelineService:
                 migrate_node,
                 validate_node,
             )
+            fix_request_path = round_root / "migration_fix_request.json"
+            requires_production_change = loop_service.fix_request_requires_production_change(
+                fix_request_path
+            )
+            production_before = loop_service.production_source_snapshot(
+                Path(task.target_project_path).expanduser()
+            )
 
             await self._broadcast_ws(task_id, {
                 "type": "migrate_validate_round_changed",
@@ -1343,6 +1351,25 @@ class PipelineService:
             await self._run_single_e2e_node(
                 task_id, task, runner, migrate_node,
                 skill_to_node, loop_prompt, active_nodes,
+            )
+            production_after = loop_service.production_source_snapshot(
+                Path(task.target_project_path).expanduser()
+            )
+            changed_production_sources = loop_service.changed_production_sources(
+                production_before,
+                production_after,
+            )
+            (round_root / "code_change_evidence.json").write_text(
+                json.dumps(
+                    {
+                        "round": round_num,
+                        "requiresProductionChange": requires_production_change,
+                        "changedProductionSources": changed_production_sources,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
             )
             if task.status != TaskStatus.RUNNING:
                 self._write_migrate_validate_round_state(
@@ -1411,6 +1438,30 @@ class PipelineService:
                 return False
 
             report = loop_service.with_deterministic_blockers(task, artifact_root, report)
+            if requires_production_change and not changed_production_sources:
+                no_code_change_issue = ValidationGapIssue(
+                    id=f"no-production-code-change-round-{round_num}",
+                    type="no_production_code_change",
+                    severity="blocker",
+                    contractRef=str(fix_request_path),
+                    evidence=(
+                        "The remediation round changed no production source file; "
+                        "artifact/report-only edits cannot close a code-owned migration gap"
+                    ),
+                    expected="Fix the requested behavior in production KMP/Harmony source and rerun its focused gates",
+                    actual="No production .kt/.kts/.ets/.c/.cc/.cpp/.h/.hpp/.def file changed",
+                    suggestedFixScope=[str(Path(task.target_project_path).expanduser())],
+                    rerunRequired=[migrate_node.id, validate_node.id],
+                    responsibleLayer="migration implementation",
+                )
+                report = report.model_copy(
+                    update={
+                        "verdict": "NEEDS_MIGRATION_FIX",
+                        "blockingIssues": loop_service._dedupe_issues(
+                            [*report.blockingIssues, no_code_change_issue]
+                        ),
+                    }
+                )
             if (Path(task.target_project_path).expanduser() / "harmonyApp").is_dir():
                 await self.write_node_stdout(
                     task_id,
@@ -1478,13 +1529,30 @@ class PipelineService:
             )
 
             if decision.action == "continue":
+                environment_only = (
+                    report.verdict.strip().upper() == "BLOCKED"
+                    and bool(report.blockingIssues)
+                    and all(
+                        loop_service.is_environment_issue(issue)
+                        for issue in report.blockingIssues
+                    )
+                )
                 self._write_migrate_validate_round_state(
                     task_id,
                     task,
-                    status="passed",
+                    status=(
+                        "completed_with_unverified_runtime"
+                        if environment_only
+                        else "passed"
+                    ),
                     phase="complete",
                     verdict=report.verdict,
-                    action=decision.action,
+                    action=(
+                        "complete_with_unverified_runtime"
+                        if environment_only
+                        else decision.action
+                    ),
+                    reason=decision.reason,
                 )
                 self._finish_migrate_validate_round_context(task_id)
                 return True
@@ -2487,14 +2555,34 @@ class PipelineService:
                 }
             )
         )
-        try:
-            protected_contract_snapshot = (
-                protected_contract_path.read_bytes()
-                if protect_upstream_contract and protected_contract_path.is_file()
-                else None
-            )
-        except OSError:
-            protected_contract_snapshot = None
+        protected_contract_snapshots: dict[Path, bytes] = {}
+        if protect_upstream_contract and protected_contract_path.is_file():
+            try:
+                protected_contract_snapshots[protected_contract_path] = (
+                    protected_contract_path.read_bytes()
+                )
+                protected_contract = json.loads(
+                    protected_contract_path.read_text(encoding="utf-8")
+                )
+                for shard_ref in (
+                    protected_contract.get("contractShards", [])
+                    if isinstance(protected_contract, dict)
+                    else []
+                ):
+                    if not isinstance(shard_ref, dict):
+                        continue
+                    raw_path = shard_ref.get("path")
+                    if (
+                        not isinstance(raw_path, str)
+                        or not raw_path.startswith("contract-shards/")
+                        or ".." in Path(raw_path).parts
+                    ):
+                        continue
+                    shard_path = protected_contract_path.parent / raw_path
+                    if shard_path.is_file():
+                        protected_contract_snapshots[shard_path] = shard_path.read_bytes()
+            except (OSError, json.JSONDecodeError):
+                protected_contract_snapshots = {}
         command_violation: Optional[str] = None
 
         local_skill_map: Dict[str, PipelineNode] = {}
@@ -2666,33 +2754,45 @@ class PipelineService:
                 await self._broadcast_process_update(task_id, proc_info)
                 del self._running_processes[key]
 
-        if protected_contract_snapshot is not None:
-            try:
-                current_contract = (
-                    protected_contract_path.read_bytes()
-                    if protected_contract_path.is_file()
-                    else None
-                )
-            except OSError:
-                current_contract = None
-            if current_contract != protected_contract_snapshot:
-                restore_error = ""
-                protected_contract_path.parent.mkdir(parents=True, exist_ok=True)
-                temp_path = protected_contract_path.parent / (
-                    f".{protected_contract_path.name}.restore-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+        if protected_contract_snapshots:
+            mutated_contract_paths: list[Path] = []
+            restore_errors: list[str] = []
+            for protected_path, protected_snapshot in protected_contract_snapshots.items():
+                try:
+                    current_contract = (
+                        protected_path.read_bytes()
+                        if protected_path.is_file()
+                        else None
+                    )
+                except OSError:
+                    current_contract = None
+                if current_contract == protected_snapshot:
+                    continue
+                mutated_contract_paths.append(protected_path)
+                protected_path.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = protected_path.parent / (
+                    f".{protected_path.name}.restore-{os.getpid()}-{uuid.uuid4().hex}.tmp"
                 )
                 try:
-                    temp_path.write_bytes(protected_contract_snapshot)
-                    os.replace(temp_path, protected_contract_path)
+                    temp_path.write_bytes(protected_snapshot)
+                    os.replace(temp_path, protected_path)
                 except OSError as exc:
-                    restore_error = f"; restore_failed: {exc}"
+                    restore_errors.append(f"{protected_path}: {exc}")
                     try:
                         temp_path.unlink(missing_ok=True)
                     except OSError:
                         pass
+            if mutated_contract_paths:
+                restore_detail = (
+                    f"; restore_failed: {', '.join(restore_errors)}"
+                    if restore_errors
+                    else ""
+                )
                 error = (
                     "upstream_contract_mutation: migrate/validate nodes may read but must not "
-                    f"rewrite {protected_contract_path}{restore_error}"
+                    "rewrite canonical contract files: "
+                    f"{', '.join(str(path) for path in mutated_contract_paths)}"
+                    f"{restore_detail}"
                 )
                 await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
                 await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
@@ -2894,6 +2994,57 @@ class PipelineService:
                 source = node_root / relative
                 if self._canonical_artifact_validation_errors(task, source, relative):
                     continue
+                companion_paths: list[str] = []
+                if relative == "migration_contract.json":
+                    try:
+                        source_contract = json.loads(source.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        source_contract = {}
+                    for shard_ref in (
+                        source_contract.get("contractShards", [])
+                        if isinstance(source_contract, dict)
+                        else []
+                    ):
+                        if not isinstance(shard_ref, dict):
+                            continue
+                        raw_path = shard_ref.get("path")
+                        if (
+                            not isinstance(raw_path, str)
+                            or not raw_path.startswith("contract-shards/")
+                            or ".." in Path(raw_path).parts
+                        ):
+                            continue
+                        companion_paths.append(raw_path)
+
+                companions_promoted = True
+                for companion_relative in companion_paths:
+                    companion_source = node_root / companion_relative
+                    companion_destination = canonical_root / companion_relative
+                    companion_destination.parent.mkdir(parents=True, exist_ok=True)
+                    companion_temp = companion_destination.parent / (
+                        f".{companion_destination.name}.promote-"
+                        f"{os.getpid()}-{uuid.uuid4().hex}.tmp"
+                    )
+                    try:
+                        shutil.copy2(companion_source, companion_temp)
+                        os.replace(companion_temp, companion_destination)
+                    except OSError:
+                        companions_promoted = False
+                        logger.warning(
+                            "Failed to promote node-local contract shard %s to %s",
+                            companion_source,
+                            companion_destination,
+                            exc_info=True,
+                        )
+                        try:
+                            companion_temp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        break
+                    promoted.append(companion_relative)
+                if not companions_promoted:
+                    continue
+
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 temp_path = destination.parent / (
                     f".{destination.name}.promote-{os.getpid()}-{uuid.uuid4().hex}.tmp"
@@ -3103,14 +3254,17 @@ class PipelineService:
                 "FULL KMP MIGRATION EXECUTION PROFILE",
                 "----------------------------------------",
                 "This is full-project migration. Do not use scope_binding.json to narrow the source closure.",
-                "Analyze the complete reachable application and express implementation as dependency-ordered production vertical slices.",
+                "Analyze the complete reachable application. Build a Gradle-module + Kotlin-symbol dependency DAG, collapse strongly connected components, and emit migrationTopology in dependency-first order.",
+                "Express implementation as production vertical slices. Foundation slices may be dependency-only; every user capability slice must close UI/event -> state/domain -> data/platform -> observable result.",
+                "For medium/large projects keep migration_contract.json as a compact index and put symbol-level callEdges/dataFlows in contract-shards/*.json referenced by contractShards. Migrate loads only the active shard plus dependency shards.",
                 "Do not claim project completion until every required slice has implementation and validation evidence.",
+                "The primary output is working KMP/Harmony production code. Do not spend migration turns generating prose reports or Markdown; canonical JSON is minimal evidence projection after code and gates.",
                 "Full-project mode does not authorize source-derived migrationFallback by itself. Use migrationFallback.kind=source_derived only when the contract records allowedBy=user_instruction from an explicit user requirement.",
                 "The absence of a catalog library is not enough to block portable algorithms, parsers, protocol transforms, repositories, use cases, or other pure Kotlin logic. Migrate that logic directly with decision=bounded_port and targeted common tests.",
                 "Do not turn a blocked third-party dependency into a weaker source-derived replacement when its required behavior can be implemented as a bounded Kotlin port.",
                 f"Canonical artifact root: {artifact_root}",
                 f"Before a remediation migrate run, read the newest {artifact_root}/loops/migrate-validate/round-*/migration_fix_request.json.",
-                "In remediation mode, change only the listed code-owned blockingIssues and their direct dependencies.",
+                "In remediation mode, fix the listed code-owned blockingIssues and source-backed direct dependencies in the affected business call chain. Do not broaden to unrelated features.",
             ]))
         if scenario_id in PipelineService.PRODUCT_KMP_SCENARIO_IDS:
             platform_lines = [
@@ -3119,12 +3273,13 @@ class PipelineService:
                 "For every Android system capability reachable from this migration scope, close a production HarmonyOS route instead of stopping at UI, state, interfaces, or expect/actual declarations.",
                 "Route order: reuse an existing production implementation; use a verified KMP library; bind the installed OHOS C API; implement an ArkTS Bridge; combine CAPI and ArkTS when lifecycle or host ownership requires both; otherwise record an evidence-backed blocker.",
                 "Inspect the installed target SDK, native headers/libraries, ArkTS declarations, generated bridge surfaces and current harmonyApp/ohosMain wiring before naming APIs. Never invent an SDK symbol.",
-                "A missing implementation is a migration defect. Missing SDK, device, signing or runtime infrastructure is a BLOCKED prerequisite and must not be reported as PASS.",
+                "A missing implementation is a migration defect. Missing SDK, device, signing or runtime infrastructure is an unverified runtime prerequisite: record it as BLOCKED evidence, but do not turn an otherwise code-complete migration task into failure.",
             ]
             if node.skill == "android-project-analyst-team":
                 platform_lines.extend([
                     "Write migration_contract.json.platformCapabilityDecisions with exactly one decision per required Harmony capability.",
                     "Each decision must include exact SDK/symbol evidence, alternatives checked, selected route, planned production files/binding, error/lifecycle semantics and runtime checks.",
+                    "For every user-observable behavior, record symbol-level source callEdges and critical input dataFlows in its contract shard. Directory-level evidence and prose such as 'implement camera' are insufficient.",
                     "Do not modify target production code in this analysis node.",
                 ])
             elif node.skill == "android-to-kmp-migrator-team":
@@ -3132,12 +3287,14 @@ class PipelineService:
                     "For a slice that depends on a system capability, implement the platform route first, bind it to the common boundary, then migrate logic/state/UI that consumes it.",
                     "Write implementation_ledger.json.platformImplementations. CAPI routes require real OHOS/native source and linkage; ArkTS routes require a real .ets host implementation and bridge registration/binding; hybrid routes require both.",
                     "Reject no-op, fixed false/null/404, always-throwing, in-memory production substitutes, or bridge/type declarations without runtime binding.",
+                    "Work code-first: spend the turn on production source and focused gates; update the ledger only after implementation exists. Report-only or ledger-only edits do not repair code-owned gaps.",
                 ])
             elif node.skill == "kmp-test-validator-team":
                 platform_lines.extend([
                     "Trace every platformCapabilityDecisions item to a route-matching platformImplementations item and actual target files.",
                     "Write validation_result.json.platformCapabilityResults and require the decision's executed runtime check when runtimeVerificationRequired is true.",
                     "For every PASS acceptance item, execute the validation type requested by each typed contract clause (for example common-test, ui-runtime, screenshot, device-launch, persistence-smoke, network-smoke or window-insets). Generic build/static checks do not satisfy UI/runtime/test clauses.",
+                    "For static-call-chain clauses, resolve actual target symbols, contracted callEdges and critical argument source-to-sink flow. For CAPI routes, compile probes against installed official headers and inspect unresolved/exported symbols; a handwritten header plus successful HAP is insufficient.",
                     "Every supporting check must include validationRefs using `<acceptanceId>#validation[<zero-based-index>]` or validationClauses containing the exact contract clause. Link only checks that actually exercise that requirement.",
                     "Route fixable gaps to harmony-capability-resolution, harmony-capi, harmony-arkts-bridge or harmony-production-binding and rerun this scenario's migrate node followed by validate.",
                 ])
