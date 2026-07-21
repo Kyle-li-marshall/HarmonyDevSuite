@@ -31,6 +31,7 @@ Markdown migration reports, status narratives or duplicate planning artifacts.
 - [references/coordinator-appbar-to-cmp.md](references/coordinator-appbar-to-cmp.md) when source or runtime code uses `CoordinatorLayout`, `AppBarLayout`, `CollapsingToolbarLayout`, scrolling behaviors/flags, pager-tab coordination, persistent bottom sheets or app-bar offset callbacks
 - [references/harmony-host-runtime-contract.md](references/harmony-host-runtime-contract.md) when `ohosMain`, `ohosArm64` or `harmonyApp` is present
 - [references/harmony-system-capability-routing.md](references/harmony-system-capability-routing.md) when Android platform/system APIs or a required Harmony capability is in scope
+- [references/mpcore-back-navigation.md](references/mpcore-back-navigation.md) only when Harmony/OHOS uses MPCore and capability `system.navigation.back` is in the selected scope
 - [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) only when a real target gap requires a library compatible with OHOS/HarmonyOS
 
 When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, prefer those task-local directories over repository-relative or globally installed copies. Before adding or replacing a dependency, read the shared foundation catalog, `foundation-api-knowledge/index.json`, and the selected cookbook. The links above are the local-development fallback.
@@ -49,6 +50,7 @@ When the task prompt provides `KMP shared contracts` and `KMP foundation knowled
 - Run narrow tests and every required target build command after each slice. Do not defer all compilation until the end.
 - Implement every applicable `platformContracts` item: Harmony `module.json5` permissions, Ability/window setup, system bars, CMP inset ownership and device runtime checks are part of the slice, not packaging follow-up. Execute Harmony window policy through the target SDK's ArkTS `window.Window` APIs in the host; `fillMaxSize()` is not host full-screen implementation.
 - Implement every non-blocked `platformCapabilityDecisions` item through its selected route. `expect/actual` without the selected CAPI, ArkTS Bridge, hybrid, KMP-library or existing production implementation is incomplete.
+- For MPCore `system.navigation.back`, generate the reference's single-dispatch controller/`BackHandler` path and host-only fallback. Never wire `Compose.onBackPressed` back into `ArkUIViewController.onBackPress`.
 - Preserve each shard's contracted `callEdges` and critical input `dataFlows`. A UI state change without the downstream domain/data/platform call is incomplete.
 - For every `criticalLayoutContracts` item, implement the structural skeleton before leaf UI and maintain one source-to-target `layoutMappings` entry. Do not flatten anchors, overlays, constraints, collapsing regions or scroll topology.
 

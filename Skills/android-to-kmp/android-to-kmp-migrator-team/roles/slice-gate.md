@@ -13,6 +13,7 @@ Independently inspect and execute evidence for the current vertical slice before
 - For `source_derived_fallback`, verify contract authorization, the exact repository/use-case boundary, future production domain models, `productionReadiness: blocked_by_dependency`, and a renderable default UI path. Reject `BlockedRepository`, fixed `NotImplementedError`/`UnsupportedOperationException`, and a primary technical unavailable/error screen.
 - Check common code for Android imports and `R.*` references.
 - Check UI bindings, events, resource usage, navigation effects and evidence requirements.
+- For MPCore `system.navigation.back`, prove there is exactly one ArkTS-to-controller dispatch edge, no `Compose.onBackPressed` fallback edge back to `ArkUIViewController.onBackPress`, correct root fallback, and no re-entry guard masking a callback cycle.
 - For Harmony host items, inspect `module.json5`, the production EntryAbility/window path and CMP inset ownership. For each full-screen transition require ArkTS host calls that apply `setWindowLayoutFullScreen`, hide bars with `setWindowSystemBarEnable([])` on enter, and restore the contracted initial bars/layout on exit. Require the contracted `network-smoke`, `window-insets` and `window-fullscreen-transition` evidence on a runnable HAP.
 - Reject fixed `false`, `null`, `404`, empty callback/navigation bodies, in-memory-only persistence and always-throwing implementations when they stand in for a non-blocked Harmony platform capability.
 

@@ -11,6 +11,7 @@ Turn the selected Android feature into a closed, source-backed dependency graph.
 - RecyclerView adapters, ViewHolder bindings, list identity and click handlers.
 - Presenter/ViewModel/controller state, repository/use-case calls, API/DAO/preferences.
 - Navigation actions and arguments, permissions, clocks, files and other platform APIs.
+- Back dispatch and consumption through `OnBackPressedDispatcher`, Activity/Fragment callbacks, Compose `BackHandler`, navigation stack pops, drawers/dialogs/player modes and root exit. Record handler priority and enabled conditions, not just the final pop call.
 - Network use, Android manifest permissions, edge-to-edge/system-bar configuration, WindowInsets handling, orientation and keyboard behavior that imply target host work.
 - Tests that document behavior.
 

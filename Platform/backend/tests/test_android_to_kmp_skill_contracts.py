@@ -1433,6 +1433,41 @@ class SkillStructureTests(unittest.TestCase):
         ):
             self.assertIn(phrase, combined)
 
+    def test_mpcore_back_navigation_is_a_portable_conditional_capability(self):
+        analyst = ROOT / "Skills/android-to-kmp/android-project-analyst-team"
+        migrator = ROOT / "Skills/android-to-kmp/android-to-kmp-migrator-team"
+        validator = ROOT / "Skills/android-to-kmp/kmp-test-validator-team"
+        orchestrator = ROOT / "Skills/android-to-kmp/kmp-migration-orchestrator"
+        reference = migrator / "references/mpcore-back-navigation.md"
+
+        self.assertTrue(reference.is_file())
+        reference_text = reference.read_text(encoding="utf-8")
+        combined = "\n".join(
+            (
+                (analyst / "SKILL.md").read_text(encoding="utf-8"),
+                (migrator / "SKILL.md").read_text(encoding="utf-8"),
+                (validator / "SKILL.md").read_text(encoding="utf-8"),
+                (orchestrator / "SKILL.md").read_text(encoding="utf-8"),
+                reference_text,
+            )
+        )
+
+        for phrase in (
+            "system.navigation.back",
+            "reuse_existing",
+            "ArkUIViewController.onBackPress",
+            "Compose.onBackPressed",
+            "BackHandler",
+            "single-dispatch",
+            "root",
+            "overlay",
+            "NEEDS_MIGRATION_FIX",
+        ):
+            self.assertIn(phrase, combined)
+        self.assertIn("references/mpcore-back-navigation.md", (migrator / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertNotIn("AndroidStudioProjects/", reference_text)
+        self.assertNotIn("/Users/", reference_text)
+
 
 if __name__ == "__main__":
     unittest.main()

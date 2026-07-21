@@ -85,6 +85,23 @@ class HomeTransAgentInstallTests(unittest.TestCase):
                         (shared / "foundation-knowledge/foundation-api-knowledge/index.json").is_file()
                     )
 
+    def test_kmp_migrator_installs_portable_mpcore_back_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            AgentRunner()._setup_target_skills(
+                str(target), required_skills=["android-to-kmp-migrator-team"]
+            )
+
+            reference = (
+                target
+                / ".opencode/skills/android-to-kmp-migrator-team/references/mpcore-back-navigation.md"
+            )
+            self.assertTrue(reference.is_file())
+            content = reference.read_text(encoding="utf-8")
+            self.assertIn("system.navigation.back", content)
+            self.assertNotIn("AndroidStudioProjects/", content)
+            self.assertNotIn("/Users/", content)
+
     def test_skill_installation_reports_link_and_copy_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"

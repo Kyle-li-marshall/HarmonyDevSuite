@@ -12,6 +12,8 @@ Reconstruct the render tree from XML, includes, binding expressions, adapter row
 
 For each trigger capture inputs, guards and branches, state mutations, repository/platform side effects, async ordering, cancellation/lifecycle behavior and expected result. Include loading, success, empty, error, retry and stale-data behavior when present.
 
+For back navigation, model every possible consumer and its enabled condition in priority order, plus the root unconsumed/fallback result. One back event must have one observable owner; do not flatten overlay dismissal, nested navigation pop and app exit into a generic “go back”.
+
 ## Boundary
 
 Do not mark a behavior verified from naming conventions or reports. Cite source evidence. Label unresolved runtime behavior as unknown and request a test or runtime observation.
