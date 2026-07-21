@@ -2223,6 +2223,7 @@ class AgentRunner:
             prompt_parts.append("The validation_gap_report.json verdict MUST be exactly one of: PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED.")
             prompt_parts.append("Use PASSED only when migration_contract.json, implementation_ledger.json, validation_result.json, and the actual target tree agree, with successful required machine checks.")
             prompt_parts.append("Use NEEDS_MIGRATION_FIX when UI parity, logic behavior, resources, target files, or placeholder-data checks are partial/missing/different but can be repaired by the migration agent.")
+            prompt_parts.append("When installed target evidence disproves a platformCapabilityDecisions selectedRoute, emit a code-owned issue with type=contract_route_revision_required and name the exact decision id. Keep source evidence, scope, behavior, slices and acceptance items unchanged; request only the smallest target-route reconciliation.")
             prompt_parts.append("Use BLOCKED only when remaining gaps are external environment/runtime prerequisites. The control plane completes such tasks with unverified runtime checks recorded; environment-only BLOCKED is not a migration failure.")
             prompt_parts.append("If any code-owned issue exists alongside an environment blocker, use NEEDS_MIGRATION_FIX so code remediation continues.")
             prompt_parts.append("Use FAILED for non-repairable validation/build failures.")
@@ -2245,6 +2246,7 @@ class AgentRunner:
             prompt_parts.append("Do not regenerate unrelated screens or sibling feature leaves. Do not replace source-backed behavior with new mocks, placeholders, or invented data.")
             prompt_parts.append("Fix production code and focused tests first. The control plane records changed production sources automatically; do not create a migration_fix_report or Markdown summary.")
             prompt_parts.append("A code-owned blocker is not fixed when the round changes only JSON/Markdown. Update the ledger minimally only after the implementation and its gate evidence exist.")
+            prompt_parts.append("Exception for an explicit contract_route_revision_required issue: the migrate node may amend only that decision's target-route fields (selectedRoute, alternativesChecked, sdkEvidence, implementationPlan, runtimeChecks, runtimeVerificationRequired, blocker) together with production code and ledger evidence. The control plane audits this amendment. Never modify source/scope/behavior/slice/acceptance facts or contract shards.")
             prompt_parts.append("")
 
         prompt_parts.append("EXECUTION PIPELINE (follow this order):")

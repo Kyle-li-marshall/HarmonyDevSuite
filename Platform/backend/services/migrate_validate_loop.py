@@ -689,7 +689,10 @@ class MigrateValidateLoopService:
                 return LoopDecision("block", "validation has no code-owned issue that the migration node can repair")
             if round_num < max_rounds:
                 return LoopDecision("rerun_migrate", f"validation gaps require migration fix round {round_num + 1}")
-            return LoopDecision("fail", "remediation_exhausted: validation gaps remain after max rounds")
+            return LoopDecision(
+                "complete_partial",
+                "remediation_exhausted: remaining gaps are preserved for report and resume",
+            )
         if verdict == "BLOCKED":
             repairable = self.repairable_issues(report)
             if repairable:
@@ -699,8 +702,8 @@ class MigrateValidateLoopService:
                         f"code-owned gaps remain alongside unavailable runtime checks; migration fix round {round_num + 1}",
                     )
                 return LoopDecision(
-                    "fail",
-                    "remediation_exhausted: code-owned gaps remain after max rounds",
+                    "complete_partial",
+                    "remediation_exhausted: code-owned gaps are preserved for report and resume",
                 )
             return LoopDecision(
                 "continue",
@@ -711,7 +714,10 @@ class MigrateValidateLoopService:
         return LoopDecision("fail", f"validation_gap_report_invalid_verdict: {report.verdict}")
 
     def write_fix_request(self, report: ValidationGapReport, next_round_root: Path) -> Path:
-        repairable_issues = self.repairable_issues(report)
+        repairable_issues = [
+            self._normalize_contract_route_revision_issue(issue)
+            for issue in self.repairable_issues(report)
+        ]
         if not repairable_issues:
             raise ValidationGapReportInvalid(
                 "cannot create migration_fix_request.json without code-owned blockingIssues"
@@ -726,6 +732,36 @@ class MigrateValidateLoopService:
         )
         path.write_text(json.dumps(request.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
         return path
+
+    @staticmethod
+    def _normalize_contract_route_revision_issue(
+        issue: ValidationGapIssue,
+    ) -> ValidationGapIssue:
+        text = " ".join([
+            issue.type,
+            issue.contractRef,
+            issue.evidence,
+            issue.expected,
+            " ".join(issue.suggestedFixScope),
+        ]).lower()
+        references_contract = (
+            "migration_contract.json" in text
+            or "platformcapabilitydecisions" in text
+        )
+        route_mismatch = any(token in text for token in (
+            "route-label",
+            "route label",
+            "selectedroute",
+            "selected route",
+            "re-route",
+            "reroute",
+        ))
+        if not references_contract or not route_mismatch:
+            return issue
+        return issue.model_copy(update={
+            "type": "contract_route_revision_required",
+            "responsibleLayer": "contract target-route reconciliation",
+        })
 
     @classmethod
     def is_environment_issue(cls, issue: ValidationGapIssue) -> bool:

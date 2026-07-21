@@ -218,6 +218,8 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
         self.assertIn("PASSED | NEEDS_MIGRATION_FIX | BLOCKED | FAILED", prompt)
         self.assertIn("top-level blockingIssues JSON array", prompt)
         self.assertIn("Do not use gaps or gapSummary as a substitute", prompt)
+        self.assertIn("contract_route_revision_required", prompt)
+        self.assertIn("smallest target-route reconciliation", prompt)
 
     def test_migrate_prompt_includes_fix_mode_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,6 +237,8 @@ FEATURE TREE SELECTION (UI SELECTED SCOPE):
         self.assertNotIn("migration_fix_report.json", prompt)
         self.assertIn("records changed production sources automatically", prompt)
         self.assertIn("Do not expand scope beyond", prompt)
+        self.assertIn("contract_route_revision_required", prompt)
+        self.assertIn("The control plane audits this amendment", prompt)
 
     def test_agent_workspace_is_task_private_with_project_aliases(self):
         with tempfile.TemporaryDirectory() as tmp:

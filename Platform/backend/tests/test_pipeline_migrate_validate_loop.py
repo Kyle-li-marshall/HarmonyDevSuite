@@ -775,15 +775,19 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
             code_change_evidence = json.loads(
                 (round_2 / "code_change_evidence.json").read_text(encoding="utf-8")
             )
+            round_state = json.loads(
+                (round_2 / "round-state.json").read_text(encoding="utf-8")
+            )
 
-        self.assertFalse(result)
+        self.assertTrue(result)
         self.assertIn(
             "no_production_code_change",
             {issue.type for issue in report.blockingIssues},
         )
         self.assertEqual([], code_change_evidence["changedProductionSources"])
+        self.assertEqual("completed_with_remaining_gaps", round_state["status"])
 
-    def test_validate_gap_fails_when_rounds_exhausted(self):
+    def test_validate_gap_completes_partial_when_rounds_exhausted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output_root = root / "target" / "test_pipeline_outputs" / "task-loop"
@@ -821,11 +825,18 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
                 )
 
             result = asyncio.run(run_loop())
+            round_state = json.loads(
+                (
+                    MigrateValidateLoopService.round_root(artifact_root, 2)
+                    / "round-state.json"
+                ).read_text(encoding="utf-8")
+            )
 
-        self.assertFalse(result)
-        self.assertEqual(NodeStatus.FAILED, validate_node.status)
-        self.assertEqual(TaskStatus.FAILED, task.status)
-        self.assertIn("remediation_exhausted", validate_node.error_message or "")
+        self.assertTrue(result)
+        self.assertEqual(NodeStatus.COMPLETED, validate_node.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertEqual("completed_with_remaining_gaps", round_state["status"])
+        self.assertEqual("complete_partial", round_state["action"])
 
     def test_test_design_runs_concurrently_with_migrate_validate_loop(self):
         with tempfile.TemporaryDirectory() as tmp:

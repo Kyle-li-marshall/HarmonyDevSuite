@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Optional, List, Dict, Any
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -28,6 +29,7 @@ from services.functional_test_loop import FunctionalExecutionResult, FunctionalT
 from services.migrate_validate_loop import (
     MigrateValidateLoopService,
     ValidationGapIssue,
+    ValidationGapReport,
     ValidationGapReportInvalid,
     ValidationGapReportMissing,
 )
@@ -50,6 +52,15 @@ class PipelineService:
     PRODUCT_KMP_SCENARIO_IDS = FULL_KMP_SCENARIO_IDS | {
         "incremental-android-to-kmp",
     }
+    CONTRACT_ROUTE_AMENDMENT_FIELDS = frozenset({
+        "selectedRoute",
+        "alternativesChecked",
+        "sdkEvidence",
+        "implementationPlan",
+        "runtimeChecks",
+        "runtimeVerificationRequired",
+        "blocker",
+    })
 
     _tasks: Dict[str, TaskExecution] = {}
     _running_async_tasks: Dict[str, asyncio.Task] = {}
@@ -72,6 +83,139 @@ class PipelineService:
     @staticmethod
     def _status_value(status: Any) -> str:
         return status.value if hasattr(status, "value") else str(status)
+
+    @classmethod
+    def _controlled_contract_route_amendment(
+        cls,
+        before_bytes: bytes,
+        after_bytes: bytes,
+        fix_request_path: Path,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Allow a remediation node to revise only target-route decision fields.
+
+        Source evidence, scope, behavior, slices, acceptance items and contract
+        shards remain analysis-owned.  The exception exists because installed
+        SDK evidence discovered during implementation can disprove an earlier
+        Harmony route without requiring a full source-analysis rerun.
+        """
+        try:
+            before = json.loads(before_bytes.decode("utf-8"))
+            after = json.loads(after_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return False, {"reason": f"invalid contract JSON: {exc}"}
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            return False, {"reason": "contract root must remain a JSON object"}
+
+        before_static = dict(before)
+        after_static = dict(after)
+        before_decisions_raw = before_static.pop("platformCapabilityDecisions", [])
+        after_decisions_raw = after_static.pop("platformCapabilityDecisions", [])
+        if before_static != after_static:
+            return False, {
+                "reason": "source/scope/acceptance contract facts changed outside platformCapabilityDecisions"
+            }
+        if not isinstance(before_decisions_raw, list) or not isinstance(after_decisions_raw, list):
+            return False, {"reason": "platformCapabilityDecisions must remain an array"}
+
+        def index_decisions(items: list[Any]) -> dict[str, dict[str, Any]] | None:
+            indexed: dict[str, dict[str, Any]] = {}
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                    return None
+                decision_id = item["id"]
+                if decision_id in indexed:
+                    return None
+                indexed[decision_id] = item
+            return indexed
+
+        before_decisions = index_decisions(before_decisions_raw)
+        after_decisions = index_decisions(after_decisions_raw)
+        if before_decisions is None or after_decisions is None:
+            return False, {"reason": "platform decisions must retain unique string ids"}
+        if set(before_decisions) != set(after_decisions):
+            return False, {"reason": "platform decision ids cannot be added or removed"}
+
+        changed: dict[str, list[str]] = {}
+        for decision_id, before_decision in before_decisions.items():
+            after_decision = after_decisions[decision_id]
+            fields = sorted({
+                key
+                for key in set(before_decision) | set(after_decision)
+                if before_decision.get(key) != after_decision.get(key)
+            })
+            if not fields:
+                continue
+            forbidden = sorted(set(fields) - cls.CONTRACT_ROUTE_AMENDMENT_FIELDS)
+            if forbidden:
+                return False, {
+                    "reason": (
+                        f"platform decision {decision_id} changed analysis-owned fields: "
+                        + ", ".join(forbidden)
+                    ),
+                    "changedDecisionIds": sorted(changed),
+                }
+            changed[decision_id] = fields
+        if not changed:
+            return False, {"reason": "no semantic target-route decision change found"}
+
+        try:
+            fix_request = json.loads(fix_request_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return False, {"reason": f"missing or invalid remediation fix request: {exc}"}
+        issues = fix_request.get("blockingIssues", []) if isinstance(fix_request, dict) else []
+        if not isinstance(issues, list):
+            return False, {"reason": "remediation fix request has no blockingIssues array"}
+        issue_texts = [
+            json.dumps(issue, ensure_ascii=False).lower()
+            for issue in issues
+            if isinstance(issue, dict)
+        ]
+        unauthorized = [
+            decision_id
+            for decision_id in changed
+            if not any(
+                decision_id.lower() in issue_text
+                and any(token in issue_text for token in ("route", "selectedroute", "contract"))
+                for issue_text in issue_texts
+            )
+        ]
+        if unauthorized:
+            return False, {
+                "reason": "fix request does not authorize target-route revision for: "
+                + ", ".join(sorted(unauthorized)),
+                "changedDecisionIds": sorted(changed),
+            }
+        return True, {
+            "reason": "validated remediation-scoped target-route amendment",
+            "changedDecisionIds": sorted(changed),
+            "changedFields": changed,
+        }
+
+    @staticmethod
+    def _write_contract_amendment_audit(
+        round_root: Path,
+        *,
+        node_id: str,
+        contract_path: Path,
+        before_bytes: bytes,
+        after_bytes: bytes,
+        accepted: bool,
+        details: dict[str, Any],
+    ) -> Path:
+        path = round_root / (
+            "contract_amendment.json" if accepted else "contract_amendment_rejected.json"
+        )
+        payload = {
+            "schemaVersion": 1,
+            "status": "accepted" if accepted else "restored",
+            "nodeId": node_id,
+            "contractPath": str(contract_path),
+            "beforeSha256": hashlib.sha256(before_bytes).hexdigest(),
+            "afterSha256": hashlib.sha256(after_bytes).hexdigest(),
+            **details,
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
 
     def _begin_migrate_validate_round(
         self,
@@ -159,6 +303,7 @@ class PipelineService:
         terminal_statuses = {
             "passed",
             "completed_with_unverified_runtime",
+            "completed_with_remaining_gaps",
             "needs_migration_fix",
             "blocked",
             "deferred",
@@ -191,6 +336,8 @@ class PipelineService:
             },
             "artifacts": {
                 "migrationFixRequest": "migration_fix_request.json",
+                "contractAmendment": "contract_amendment.json",
+                "contractAmendmentRejected": "contract_amendment_rejected.json",
                 "codeChangeEvidence": "code_change_evidence.json",
                 "validationGapReport": "validation_gap_report.json",
                 "validationGapMarkdown": "validation_gap_report.md",
@@ -1503,6 +1650,70 @@ class PipelineService:
                 ),
                 encoding="utf-8",
             )
+            round_context = self._migrate_validate_round_contexts.get(task_id, {})
+            contract_boundary_raw = round_context.pop("contract_boundary_issue", None)
+            if isinstance(contract_boundary_raw, dict):
+                contract_boundary_raw.pop("audit", None)
+                boundary_issue = ValidationGapIssue.model_validate(contract_boundary_raw)
+                boundary_report = ValidationGapReport(
+                    taskId=task.id,
+                    round=round_num,
+                    verdict="NEEDS_MIGRATION_FIX",
+                    summary=(
+                        "The migration node attempted an unauthorized contract change. "
+                        "The control plane restored the contract and preserved production "
+                        "code changes for a focused reconciliation round."
+                    ),
+                    blockingIssues=[boundary_issue],
+                    artifactRefs={
+                        "contract": str(artifact_root / "migration_contract.json"),
+                        "ledger": str(artifact_root / "implementation_ledger.json"),
+                    },
+                )
+                loop_service.write_gap_report_artifacts(boundary_report, round_root)
+                if attempt_num < max_rounds:
+                    next_round_root = loop_service.round_root(artifact_root, round_num + 1)
+                    fix_request = loop_service.write_fix_request(
+                        boundary_report, next_round_root
+                    )
+                    await self.write_node_stdout(
+                        task_id,
+                        migrate_node.id,
+                        "[migrate-validate-loop] contract edit was restored; continuing "
+                        f"with focused reconciliation request: {fix_request}",
+                    )
+                    self._write_migrate_validate_round_state(
+                        task_id,
+                        task,
+                        status="needs_migration_fix",
+                        phase="complete",
+                        verdict=boundary_report.verdict,
+                        action="rerun_migrate",
+                        reason="unauthorized contract edit restored without failing task",
+                        nextRound=round_num + 1,
+                        fixRequest=str(fix_request),
+                    )
+                    self._finish_migrate_validate_round_context(task_id)
+                    continue
+
+                await self._complete_node(
+                    task_id,
+                    task,
+                    validate_node,
+                    NodeStatus.SKIPPED,
+                    "validation deferred: contract reconciliation still required",
+                )
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="completed_with_remaining_gaps",
+                    phase="complete",
+                    verdict=boundary_report.verdict,
+                    action="complete_partial",
+                    reason="contract reconciliation remains after remediation budget",
+                )
+                self._finish_migrate_validate_round_context(task_id)
+                return True
             if task.status != TaskStatus.RUNNING:
                 self._write_migrate_validate_round_state(
                     task_id,
@@ -1709,6 +1920,25 @@ class PipelineService:
                 )
                 self._finish_migrate_validate_round_context(task_id)
                 continue
+
+            if decision.action == "complete_partial":
+                await self.write_node_stdout(
+                    task_id,
+                    validate_node.id,
+                    "[migrate-validate-loop] remediation budget reached; preserving "
+                    "working migration output and remaining gaps as PARTIAL",
+                )
+                self._write_migrate_validate_round_state(
+                    task_id,
+                    task,
+                    status="completed_with_remaining_gaps",
+                    phase="complete",
+                    verdict=report.verdict,
+                    action=decision.action,
+                    reason=decision.reason,
+                )
+                self._finish_migrate_validate_round_context(task_id)
+                return True
 
             if (
                 decision.action == "block"
@@ -2945,6 +3175,7 @@ class PipelineService:
 
         if protected_contract_snapshots:
             mutated_contract_paths: list[Path] = []
+            mutated_contract_bytes: dict[Path, bytes | None] = {}
             restore_errors: list[str] = []
             for protected_path, protected_snapshot in protected_contract_snapshots.items():
                 try:
@@ -2958,40 +3189,139 @@ class PipelineService:
                 if current_contract == protected_snapshot:
                     continue
                 mutated_contract_paths.append(protected_path)
-                protected_path.parent.mkdir(parents=True, exist_ok=True)
-                temp_path = protected_path.parent / (
-                    f".{protected_path.name}.restore-{os.getpid()}-{uuid.uuid4().hex}.tmp"
-                )
-                try:
-                    temp_path.write_bytes(protected_snapshot)
-                    os.replace(temp_path, protected_path)
-                except OSError as exc:
-                    restore_errors.append(f"{protected_path}: {exc}")
-                    try:
-                        temp_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                mutated_contract_bytes[protected_path] = current_contract
             if mutated_contract_paths:
+                round_context = self._migrate_validate_round_contexts.get(task_id)
+                is_migration_node = node.id in {"incremental-migrate", "migrate"} or (
+                    node.skill == "android-to-kmp-migrator-team"
+                )
+                amendment_allowed = False
+                amendment_details: dict[str, Any] = {
+                    "reason": "contract shards or analysis-owned contract facts changed"
+                }
+                if (
+                    round_context
+                    and is_migration_node
+                    and mutated_contract_paths == [protected_contract_path]
+                    and mutated_contract_bytes.get(protected_contract_path) is not None
+                ):
+                    amendment_allowed, amendment_details = (
+                        self._controlled_contract_route_amendment(
+                            protected_contract_snapshots[protected_contract_path],
+                            mutated_contract_bytes[protected_contract_path] or b"",
+                            round_context["round_root"] / "migration_fix_request.json",
+                        )
+                    )
+                    if amendment_allowed:
+                        contract_errors = self._canonical_artifact_validation_errors(
+                            task,
+                            protected_contract_path,
+                            "migration_contract.json",
+                        )
+                        if contract_errors:
+                            amendment_allowed = False
+                            amendment_details = {
+                                **amendment_details,
+                                "reason": "amended contract failed validation",
+                                "validationErrors": contract_errors[:20],
+                            }
+
+                if amendment_allowed and round_context:
+                    audit_path = self._write_contract_amendment_audit(
+                        round_context["round_root"],
+                        node_id=node.id,
+                        contract_path=protected_contract_path,
+                        before_bytes=protected_contract_snapshots[protected_contract_path],
+                        after_bytes=mutated_contract_bytes[protected_contract_path] or b"",
+                        accepted=True,
+                        details=amendment_details,
+                    )
+                    round_context["contract_amendment"] = str(audit_path)
+                    await self.write_node_stdout(
+                        task_id,
+                        node.id,
+                        "[node-boundary] accepted remediation-scoped target-route "
+                        f"contract amendment; audit={audit_path}",
+                    )
+                else:
+                    for protected_path in mutated_contract_paths:
+                        protected_snapshot = protected_contract_snapshots[protected_path]
+                        protected_path.parent.mkdir(parents=True, exist_ok=True)
+                        temp_path = protected_path.parent / (
+                            f".{protected_path.name}.restore-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+                        )
+                        try:
+                            temp_path.write_bytes(protected_snapshot)
+                            os.replace(temp_path, protected_path)
+                        except OSError as exc:
+                            restore_errors.append(f"{protected_path}: {exc}")
+                            try:
+                                temp_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
                 restore_detail = (
                     f"; restore_failed: {', '.join(restore_errors)}"
                     if restore_errors
                     else ""
                 )
-                error = (
-                    "upstream_contract_mutation: migrate/validate nodes may read but must not "
-                    "rewrite canonical contract files: "
-                    f"{', '.join(str(path) for path in mutated_contract_paths)}"
-                    f"{restore_detail}"
-                )
-                await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
-                await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
-                task.status = TaskStatus.FAILED
-                task.ended_at = datetime.now()
-                await self._persist_task_async(task)
-                await self._broadcast_ws(task_id, {
-                    "type": "task_failed", "task_id": task_id, "error": error,
-                })
-                return
+                if not amendment_allowed:
+                    error = (
+                        "upstream_contract_mutation_restored: migrate/validate nodes may not "
+                        "rewrite analysis-owned contract facts: "
+                        f"{', '.join(str(path) for path in mutated_contract_paths)}; "
+                        f"reason={amendment_details.get('reason', 'not authorized')}"
+                        f"{restore_detail}"
+                    )
+                    if round_context and is_migration_node and not restore_errors:
+                        audit_path = self._write_contract_amendment_audit(
+                            round_context["round_root"],
+                            node_id=node.id,
+                            contract_path=protected_contract_path,
+                            before_bytes=protected_contract_snapshots[protected_contract_path],
+                            after_bytes=(
+                                mutated_contract_bytes.get(protected_contract_path) or b""
+                            ),
+                            accepted=False,
+                            details=amendment_details,
+                        )
+                        round_context["contract_boundary_issue"] = {
+                            "id": f"contract-boundary-restored-round-{round_context['round']}",
+                            "type": "contract_boundary_restored",
+                            "severity": "high",
+                            "contractRef": str(protected_contract_path),
+                            "evidence": error,
+                            "expected": (
+                                "Keep source/scope/acceptance facts immutable; amend only a "
+                                "fix-request-authorized platform target route or reconcile code "
+                                "and ledger to the existing contract"
+                            ),
+                            "actual": "Unauthorized contract edits were restored automatically",
+                            "suggestedFixScope": [
+                                str(Path(task.target_project_path).expanduser()),
+                                str(self._task_kmp_artifact_root(task) / "implementation_ledger.json"),
+                            ],
+                            "rerunRequired": [node.id, "validate"],
+                            "responsibleLayer": "contract target-route reconciliation",
+                            "audit": str(audit_path),
+                        }
+                        await self.write_node_stdout(
+                            task_id,
+                            node.id,
+                            f"[node-boundary] {error}; queued as recoverable loop issue",
+                        )
+                        await self._complete_node(
+                            task_id, task, node, NodeStatus.COMPLETED
+                        )
+                        return
+                    await self.write_node_stdout(task_id, node.id, f"[node-boundary] {error}")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": error,
+                    })
+                    return
 
         if command_violation:
             violation_prefix = (
@@ -3477,6 +3807,7 @@ class PipelineService:
                     "Write implementation_ledger.json.platformImplementations. CAPI routes require real OHOS/native source and linkage; ArkTS routes require a real .ets host implementation and bridge registration/binding; hybrid routes require both.",
                     "Reject no-op, fixed false/null/404, always-throwing, in-memory production substitutes, or bridge/type declarations without runtime binding.",
                     "Work code-first: spend the turn on production source and focused gates; update the ledger only after implementation exists. Report-only or ledger-only edits do not repair code-owned gaps.",
+                    "In remediation only, an explicit contract_route_revision_required issue may amend the named platform decision's target-route fields. Do not change source evidence, scope, behavior, slices, acceptance items, or contract shards; the control plane validates and audits the amendment.",
                 ])
             elif node.skill == "kmp-test-validator-team":
                 platform_lines.extend([
@@ -3486,6 +3817,7 @@ class PipelineService:
                     "For static-call-chain clauses, resolve actual target symbols, contracted callEdges and critical argument source-to-sink flow. For CAPI routes, compile probes against installed official headers and inspect unresolved/exported symbols; a handwritten header plus successful HAP is insufficient.",
                     "Every supporting check must include validationRefs using `<acceptanceId>#validation[<zero-based-index>]` or validationClauses containing the exact contract clause. Link only checks that actually exercise that requirement.",
                     "Route fixable gaps to harmony-capability-resolution, harmony-capi, harmony-arkts-bridge or harmony-production-binding and rerun this scenario's migrate node followed by validate.",
+                    "If installed target evidence disproves the contracted platform route, use issue type contract_route_revision_required, cite the exact decision id, and request only its target-route reconciliation; never ask migrate to rewrite source/scope/behavior/slice/acceptance facts.",
                 ])
             parts.append("\n".join(platform_lines))
         if scenario_id == "incremental-android-to-kmp":

@@ -1387,6 +1387,7 @@ class SkillStructureTests(unittest.TestCase):
             "implementation_ledger.json",
             "validation_result.json",
             "compatibility projection",
+            "PARTIAL",
         ):
             self.assertIn(phrase, skill)
         self.assertNotIn("single user-facing entry point", skill)

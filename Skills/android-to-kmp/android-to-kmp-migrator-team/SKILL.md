@@ -82,6 +82,8 @@ Create one entry per acceptance item. `implemented` requires:
 
 Write or update the entry only after the referenced production files and evidence exist. In remediation mode, a code-owned issue cannot be closed by changing only the ledger or other JSON/Markdown. Fix the production path and focused tests first; the control plane records changed production sources.
 
+The contract's source evidence, scope, behavior, slices, acceptance items and shards are immutable downstream. One narrow exception exists in remediation: when the fix request explicitly uses `contract_route_revision_required` for a named platform decision and installed target evidence disproves its route, update production code and the ledger first, then amend only that decision's target-route fields. The control plane must validate and audit the amendment; never use this exception to change required behavior or acceptance.
+
 Create one `platformImplementations` entry per non-out-of-scope platform capability decision. An implemented entry must cite the selected route, real OHOS/ArkTS/native target files, production binding, SDK symbols, platform tests and executed gate evidence.
 
 The ledger describes implementation readiness, not final migration PASS. Final verification belongs to `kmp-test-validator-team`.

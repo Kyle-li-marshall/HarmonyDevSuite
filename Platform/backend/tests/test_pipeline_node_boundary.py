@@ -701,6 +701,119 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertEqual(TaskStatus.FAILED, task.status)
         self.assertIn("upstream_contract_mutation", node.error_message or "")
 
+    def test_loop_restores_unauthorized_contract_edit_without_failing_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            migrate = PipelineNode(
+                id="migrate",
+                name="全量迁移",
+                skill="android-to-kmp-migrator-team",
+            )
+            validate = PipelineNode(
+                id="validate",
+                name="验证",
+                skill="kmp-test-validator-team",
+            )
+            task = TaskExecution(
+                id="task-contract-recovery",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[migrate, validate]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(root / "output"),
+            )
+            contract_path = root / "output/.a2c/kmp-migration/migration_contract.json"
+            contract_path.parent.mkdir(parents=True)
+            original = json.dumps(valid_migration_contract()).encode("utf-8")
+            contract_path.write_bytes(original)
+            service = PipelineService(root / "data")
+            service._tasks[task.id] = task
+            service._stdout_buffers[task.id] = {migrate.id: [], validate.id: []}
+            service._sse_queues[task.id] = {
+                migrate.id: asyncio.Queue(),
+                validate.id: asyncio.Queue(),
+            }
+            round_root = contract_path.parent / "loops/migrate-validate/round-1"
+            service._begin_migrate_validate_round(
+                task.id,
+                task,
+                round_root,
+                1,
+                1,
+                3,
+                migrate,
+                validate,
+            )
+
+            asyncio.run(service._run_single_e2e_node(
+                task.id,
+                task,
+                ContractMutatingImplementationRunner(),
+                migrate,
+                {migrate.id: migrate, migrate.skill: migrate},
+                "",
+                [],
+            ))
+            context = service._migrate_validate_round_contexts[task.id]
+            restored = contract_path.read_bytes()
+
+        self.assertEqual(original, restored)
+        self.assertEqual(NodeStatus.COMPLETED, migrate.status)
+        self.assertEqual(TaskStatus.RUNNING, task.status)
+        self.assertEqual(
+            "contract_boundary_restored",
+            context["contract_boundary_issue"]["type"],
+        )
+
+    def test_controlled_route_amendment_requires_matching_fix_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            before = valid_migration_contract()
+            before["platformCapabilityDecisions"] = [{
+                "id": "pcd-camera",
+                "target": "ohosArm64",
+                "capability": "camera capture",
+                "sourceEvidenceIds": ["src.entry"],
+                "acceptanceIds": ["ac.entry"],
+                "selectedRoute": "ohos_capi",
+                "alternativesChecked": [],
+                "sdkEvidence": {},
+                "implementationPlan": {"productionBinding": "native camera"},
+                "runtimeChecks": ["camera-smoke"],
+                "runtimeVerificationRequired": True,
+            }]
+            after = json.loads(json.dumps(before))
+            decision = after["platformCapabilityDecisions"][0]
+            decision["selectedRoute"] = "arkts_bridge"
+            decision["implementationPlan"] = {"productionBinding": "ArkTS CameraKit"}
+            fix_request = root / "migration_fix_request.json"
+            fix_request.write_text(json.dumps({
+                "blockingIssues": [{
+                    "id": "CAMERA-ROUTE",
+                    "type": "contract_route_revision_required",
+                    "contractRef": "platformCapabilityDecisions pcd-camera selectedRoute",
+                    "expected": "Re-route camera to ArkTS",
+                }],
+            }), encoding="utf-8")
+
+            allowed, details = PipelineService._controlled_contract_route_amendment(
+                json.dumps(before).encode("utf-8"),
+                json.dumps(after).encode("utf-8"),
+                fix_request,
+            )
+            after["acceptanceItems"][0]["validation"] = ["different behavior"]
+            rejected, rejected_details = PipelineService._controlled_contract_route_amendment(
+                json.dumps(before).encode("utf-8"),
+                json.dumps(after).encode("utf-8"),
+                fix_request,
+            )
+
+        self.assertTrue(allowed, details)
+        self.assertEqual(["pcd-camera"], details["changedDecisionIds"])
+        self.assertFalse(rejected)
+        self.assertIn("outside platformCapabilityDecisions", rejected_details["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

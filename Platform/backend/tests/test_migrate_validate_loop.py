@@ -563,15 +563,51 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
 
         self.assertEqual("rerun_migrate", decision.action)
 
-    def test_needs_fix_at_max_round_fails(self):
+    def test_needs_fix_at_max_round_completes_partial(self):
         report = ValidationGapReport(
             verdict="NEEDS_MIGRATION_FIX",
             blockingIssues=[ValidationGapIssue(id="LOGIC-001", type="logic_mismatch", severity="blocker")],
         )
         decision = MigrateValidateLoopService().decide(report, round_num=3, max_rounds=3)
 
-        self.assertEqual("fail", decision.action)
+        self.assertEqual("complete_partial", decision.action)
         self.assertIn("remediation_exhausted", decision.reason)
+
+    def test_fix_request_normalizes_platform_route_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp) / "round-2"
+            report = ValidationGapReport(
+                round=1,
+                verdict="NEEDS_MIGRATION_FIX",
+                blockingIssues=[ValidationGapIssue(
+                    id="CAMERA-ROUTE",
+                    type="ohos_capi_route_not_closed",
+                    severity="high",
+                    contractRef=(
+                        "platformCapabilityDecisions pcd-camera-capture "
+                        "selectedRoute=ohos_capi"
+                    ),
+                    expected="Re-route the selected route to arkts_bridge",
+                    suggestedFixScope=[
+                        "migration_contract.json (pcd-camera-capture selectedRoute)",
+                        "harmonyApp/entry/src/main/ets/pages/Index.ets",
+                    ],
+                )],
+            )
+
+            request_path = MigrateValidateLoopService().write_fix_request(
+                report, round_root
+            )
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            "contract_route_revision_required",
+            request["blockingIssues"][0]["type"],
+        )
+        self.assertEqual(
+            "contract target-route reconciliation",
+            request["blockingIssues"][0]["responsibleLayer"],
+        )
 
     def test_missing_phase_contracts_become_blockers(self):
         with tempfile.TemporaryDirectory() as tmp:
