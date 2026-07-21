@@ -951,7 +951,8 @@ class AgentRunner:
         """
         import collections
         queue: asyncio.Queue = asyncio.Queue()
-        SENTINEL = object()
+        STDOUT_DONE = object()
+        STDERR_DONE = object()
 
         async def _read_stdout():
             """Read JSON events from stdout, push formatted lines to queue."""
@@ -980,13 +981,13 @@ class AgentRunner:
             except Exception as e:
                 await queue.put(("error", str(e).encode()))
             finally:
-                await queue.put(SENTINEL)
+                await queue.put(STDOUT_DONE)
 
         async def _read_stderr():
             """Read log lines from stderr (--print-logs), push to queue."""
-            if not proc.stderr:
-                return
             try:
+                if not proc.stderr:
+                    return
                 while True:
                     line_bytes = await proc.stderr.readline()
                     if not line_bytes:
@@ -994,23 +995,27 @@ class AgentRunner:
                     await queue.put(("stderr", line_bytes))
             except Exception:
                 pass
+            finally:
+                await queue.put(STDERR_DONE)
 
         # Start both readers
         stdout_task = asyncio.create_task(_read_stdout())
         stderr_task = asyncio.create_task(_read_stderr())
 
         stdout_done = False
+        stderr_done = False
         last_activity = asyncio.get_event_loop().time()
         last_real_output = asyncio.get_event_loop().time()  # Only real stdout events reset this
         MAX_INACTIVITY_SECONDS = 1800
 
-        while True:
+        while not (stdout_done and stderr_done):
             item = await queue.get()
-            if item is SENTINEL:
+            if item is STDOUT_DONE:
                 stdout_done = True
                 continue
-            if stdout_done and queue.empty():
-                break
+            if item is STDERR_DONE:
+                stderr_done = True
+                continue
 
             source, data = item
 
@@ -2227,6 +2232,7 @@ class AgentRunner:
             prompt_parts.append("Each blockingIssues item MUST include id, type, severity, contractRef, sourceRef, targetRef, evidence, expected, actual, suggestedFixScope, and rerunRequired when known.")
             prompt_parts.append("validation_result.json acceptedDifferences MUST follow the canonical schema: dependencyDecisionId, kind=accepted_fixture, missingCapabilities, userImpact, notEvaluatedChecks, and evidenceIds. The loop report may add display metadata but must not contradict those facts.")
             prompt_parts.append("blockingIssues[].suggestedFixScope MUST be a JSON string array, e.g. [\"Update PlaylistScreen.kt\"]. blockingIssues[].rerunRequired MUST be a JSON string array of node ids, e.g. [\"incremental-migrate\", \"validate\"], or [] for non-code/environment-only blockers.")
+            prompt_parts.append("artifactRefs values MAY be either one path string or a JSON string array when one evidence category has multiple logs (for example validateLogs).")
             prompt_parts.append("")
 
         if has_kmp_migrator:

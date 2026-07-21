@@ -295,6 +295,37 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}" if path.suffix == ".json" else "ok", encoding="utf-8")
 
+    def test_persisting_failed_kmp_task_always_writes_handoff_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "output"
+            failed_node = PipelineNode(
+                id="analyze",
+                name="需求分析",
+                skill="android-project-analyst-team",
+                status=NodeStatus.FAILED,
+                error_message="analysis agent exited unexpectedly",
+            )
+            task = TaskExecution(
+                id="task-failed-report",
+                scenario_id="full-migration-android-to-kmp",
+                status=TaskStatus.FAILED,
+                pipeline=Pipeline(nodes=[failed_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+                report_language="zh",
+            )
+            service = PipelineService(root / "data")
+
+            service._persist_task(task)
+
+            report_path = output_root / ".a2c" / "kmp-migration" / "reports" / "migration-report.md"
+            self.assertTrue(report_path.is_file())
+            markdown = report_path.read_text(encoding="utf-8")
+            self.assertIn("analysis agent exited unexpectedly", markdown)
+            self.assertIn("尚无可读取的 loop 轮次产物", markdown)
+
     def test_validate_gap_reruns_migrate_then_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -424,6 +455,192 @@ class PipelineMigrateValidateLoopTests(unittest.TestCase):
         self.assertEqual(2, runner.calls.count(["incremental-migrate"]))
         self.assertEqual("NEEDS_MIGRATION_FIX", first_report.verdict)
         self.assertTrue(any(issue.type == "hap_packaging_failure" for issue in first_report.blockingIssues))
+
+    def test_resume_from_validate_failure_prepares_next_loop_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target/test_pipeline_outputs/task-loop"
+            artifact_root = output_root / ".a2c/kmp-migration"
+            round_1 = MigrateValidateLoopService.round_root(artifact_root, 1)
+            round_1.mkdir(parents=True)
+            (round_1 / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "blockingIssues": [
+                        {
+                            "id": "CODE-001",
+                            "type": "missing_production_binding",
+                            "severity": "blocker",
+                        },
+                        {
+                            "id": "DEP-001",
+                            "type": "contract_authorized_dependency_blocker",
+                            "severity": "blocker",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            analyze_node = PipelineNode(
+                id="analyze",
+                name="分析",
+                status=NodeStatus.COMPLETED,
+            )
+            migrate_node = PipelineNode(
+                id="migrate",
+                name="迁移",
+                skill="android-to-kmp-migrator-team",
+                status=NodeStatus.COMPLETED,
+            )
+            validate_node = PipelineNode(
+                id="validate",
+                name="验证",
+                skill="kmp-test-validator-team",
+                status=NodeStatus.FAILED,
+                loop_back_to="migrate",
+                max_rounds=3,
+                error_message=(
+                    "HarmonyOS HAP packaging gate failed: "
+                    "module.json5 requestPermissions.reason must match resource pattern"
+                ),
+            )
+            task = TaskExecution(
+                id="task-loop",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                status=TaskStatus.FAILED,
+                pipeline=Pipeline(nodes=[analyze_node, migrate_node, validate_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+            )
+            service = PipelineService(root / "data")
+
+            resume_nodes = service._prepare_migrate_validate_resume(
+                task,
+                [validate_node],
+            )
+            request = json.loads(
+                (
+                    MigrateValidateLoopService.round_root(artifact_root, 2)
+                    / "migration_fix_request.json"
+                ).read_text(encoding="utf-8")
+            )
+
+        self.assertEqual(["migrate", "validate"], [node.id for node in resume_nodes])
+        self.assertEqual(1, service._migrate_validate_resume_round_offsets[task.id])
+        self.assertEqual(
+            ["CODE-001", "hap-packaging-round-1"],
+            [issue["id"] for issue in request["blockingIssues"]],
+        )
+
+    def test_resume_interrupted_migrate_reuses_existing_remediation_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target/test_pipeline_outputs/task-loop"
+            artifact_root = output_root / ".a2c/kmp-migration"
+            round_2 = MigrateValidateLoopService.round_root(artifact_root, 2)
+            round_2.mkdir(parents=True)
+            (round_2 / "migration_fix_request.json").write_text(
+                json.dumps({
+                    "round": 2,
+                    "sourceValidationRound": 1,
+                    "blockingIssues": [{"id": "CODE-001", "type": "missing_production_binding"}],
+                }),
+                encoding="utf-8",
+            )
+            (round_2 / "round-state.json").write_text(
+                json.dumps({"round": 2, "status": "running", "phase": "migrate"}),
+                encoding="utf-8",
+            )
+            analyze_node = PipelineNode(id="analyze", name="分析", status=NodeStatus.COMPLETED)
+            migrate_node = PipelineNode(
+                id="migrate",
+                name="迁移",
+                skill="android-to-kmp-migrator-team",
+                status=NodeStatus.FAILED,
+            )
+            validate_node = PipelineNode(
+                id="validate",
+                name="验证",
+                skill="kmp-test-validator-team",
+                status=NodeStatus.FAILED,
+                loop_back_to="migrate",
+                max_rounds=2,
+            )
+            task = TaskExecution(
+                id="task-loop",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                status=TaskStatus.FAILED,
+                pipeline=Pipeline(nodes=[analyze_node, migrate_node, validate_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+            )
+            service = PipelineService(root / "data")
+
+            resume_nodes = service._prepare_migrate_validate_resume(
+                task,
+                [migrate_node, validate_node],
+            )
+
+        self.assertEqual(["migrate", "validate"], [node.id for node in resume_nodes])
+        self.assertEqual(1, service._migrate_validate_resume_round_offsets[task.id])
+
+    def test_resumed_loop_preserves_configured_total_round_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_root = root / "target/test_pipeline_outputs/task-loop"
+            artifact_root = output_root / ".a2c/kmp-migration"
+            self._write_required_artifacts(artifact_root)
+            migrate_node = PipelineNode(
+                id="incremental-migrate",
+                name="迁移",
+                skill="android-to-kmp-migrator-team",
+                max_rounds=2,
+            )
+            validate_node = PipelineNode(
+                id="validate",
+                name="验证",
+                skill="kmp-test-validator-team",
+                loop_back_to="incremental-migrate",
+                max_rounds=2,
+            )
+            task = TaskExecution(
+                id="task-loop",
+                scenario_id="full-migration-android-to-kmp-validate-loop",
+                status=TaskStatus.RUNNING,
+                pipeline=Pipeline(nodes=[migrate_node, validate_node]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(output_root),
+            )
+            service = PipelineService(root / "data")
+            service._tasks[task.id] = task
+            service._stdout_buffers[task.id] = {"incremental-migrate": [], "validate": []}
+            service._sse_queues[task.id] = {
+                "incremental-migrate": asyncio.Queue(),
+                "validate": asyncio.Queue(),
+            }
+            runner = FakeLoopRunner(["PASSED"])
+            runner.validation_round = 1
+
+            result = asyncio.run(service._run_migrate_validate_edge_loop(
+                task.id,
+                task,
+                migrate_node,
+                validate_node,
+                runner,
+                max_rounds=1,
+                prompt_override="",
+                round_offset=1,
+            ))
+
+        self.assertTrue(result)
+        self.assertEqual(2, migrate_node.max_rounds)
+        self.assertEqual(2, validate_node.max_rounds)
+        validate_prompt = next(prompt for node_id, prompt in runner.prompts if node_id == "validate")
+        self.assertIn("artifact round 2", validate_prompt)
 
     def test_hap_environment_failure_defers_without_consuming_fix_round(self):
         class PackagingLoopService(PipelineService):

@@ -56,6 +56,7 @@ class PipelineService:
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._migrate_validate_round_contexts: Dict[str, Dict[str, Any]] = {}
+        self._migrate_validate_resume_round_offsets: Dict[str, int] = {}
 
     @staticmethod
     def _task_kmp_artifact_root(task: TaskExecution) -> Path:
@@ -564,6 +565,124 @@ class PipelineService:
             return []
         return nodes[failed_index:]
 
+    def _prepare_migrate_validate_resume(
+        self,
+        task: TaskExecution,
+        resume_nodes: List[PipelineNode],
+    ) -> List[PipelineNode]:
+        if not resume_nodes:
+            return resume_nodes
+
+        # A server restart or agent-stream failure can leave the migrate node
+        # as the first failed node in an already-created remediation round.
+        # Reuse that round and its fix request instead of falling back to round
+        # 1 (or incorrectly consuming a new round).
+        first_node = resume_nodes[0]
+        validate_after_migrate = next(
+            (
+                node
+                for node in task.pipeline.nodes
+                if self._is_validate_node(node)
+                and (node.loop_back_to or "").strip() == first_node.id
+            ),
+            None,
+        )
+        if validate_after_migrate is not None:
+            artifact_root = self._task_kmp_artifact_root(task)
+            latest_round = self._latest_migrate_validate_round(artifact_root)
+            if latest_round > 0:
+                loop_service = MigrateValidateLoopService(report_language=task.report_language)
+                round_root = loop_service.round_root(artifact_root, latest_round)
+                round_state_path = round_root / "round-state.json"
+                fix_request_path = round_root / "migration_fix_request.json"
+                try:
+                    round_state = json.loads(round_state_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, TypeError):
+                    round_state = {}
+                if (
+                    fix_request_path.is_file()
+                    and str(round_state.get("phase") or "").strip().lower() == "migrate"
+                    and str(round_state.get("status") or "").strip().lower()
+                    in {"running", "failed", "cancelled"}
+                ):
+                    self._migrate_validate_resume_round_offsets[task.id] = max(
+                        0, latest_round - 1
+                    )
+                    migrate_index = task.pipeline.nodes.index(first_node)
+                    return task.pipeline.nodes[migrate_index:]
+
+        validate_node = resume_nodes[0]
+        migrate_id = (validate_node.loop_back_to or "").strip()
+        if not migrate_id or not self._is_validate_node(validate_node):
+            return resume_nodes
+
+        nodes = task.pipeline.nodes
+        migrate_index = next(
+            (
+                index
+                for index, node in enumerate(nodes)
+                if node.id == migrate_id
+                and (
+                    node.skill == "android-to-kmp-migrator-team"
+                    or node.id in {"migrate", "incremental-migrate"}
+                )
+            ),
+            None,
+        )
+        validate_index = next(
+            (index for index, node in enumerate(nodes) if node.id == validate_node.id),
+            None,
+        )
+        if migrate_index is None or validate_index is None or migrate_index >= validate_index:
+            return resume_nodes
+
+        artifact_root = self._task_kmp_artifact_root(task)
+        latest_round = self._latest_migrate_validate_round(artifact_root)
+        if latest_round <= 0:
+            return nodes[migrate_index:]
+
+        loop_service = MigrateValidateLoopService(report_language=task.report_language)
+        round_root = loop_service.round_root(artifact_root, latest_round)
+        try:
+            report = loop_service.load_gap_report(round_root)
+        except (ValidationGapReportMissing, ValidationGapReportInvalid):
+            return resume_nodes
+
+        failure_detail = validate_node.error_message or ""
+        if (
+            "HarmonyOS HAP packaging gate failed" in failure_detail
+            and not loop_service.is_external_environment_failure(failure_detail)
+        ):
+            packaging_issue = ValidationGapIssue(
+                id=f"hap-packaging-round-{latest_round}",
+                type="hap_packaging_failure",
+                severity="blocker",
+                contractRef="HarmonyOS current HAP gate",
+                evidence=failure_detail,
+                expected="OHOS compilation succeeds and produces a current HAP",
+                actual="HarmonyOS HAP packaging failed because target packaging configuration is invalid",
+                suggestedFixScope=["harmonyApp/entry/src/main/module.json5"],
+                rerunRequired=[migrate_id, validate_node.id, "hap-packaging"],
+                responsibleLayer="target packaging",
+            )
+            report = report.model_copy(
+                update={
+                    "verdict": "NEEDS_MIGRATION_FIX",
+                    "blockingIssues": loop_service._dedupe_issues(
+                        [*report.blockingIssues, packaging_issue]
+                    ),
+                }
+            )
+            loop_service.write_gap_report_artifacts(report, round_root)
+
+        if not loop_service.repairable_issues(report):
+            return resume_nodes
+
+        next_round_root = loop_service.round_root(artifact_root, latest_round + 1)
+        loop_service.write_fix_request(report, next_round_root)
+        self._migrate_validate_resume_round_offsets[task.id] = latest_round
+        return nodes[migrate_index:]
+
     def _recover_one_round_ahead_validation_report(self, task: TaskExecution) -> bool:
         validate_node = self._find_validate_node(task.pipeline.nodes)
         if (
@@ -614,6 +733,7 @@ class PipelineService:
         resume_nodes = self._top_level_resume_nodes(task)
         if not resume_nodes:
             raise ValueError("No failed node to resume from")
+        resume_nodes = self._prepare_migrate_validate_resume(task, resume_nodes)
 
         for node in resume_nodes:
             self._reset_node_for_resume(task_id, node)
@@ -1310,7 +1430,10 @@ class PipelineService:
                 self._reset_node_for_resume(task_id, node)
                 node.current_round = round_num
                 node.display_round = attempt_num - 1
-                node.max_rounds = max_rounds
+                # Keep the configured total round budget when a resumed run is
+                # executing only the remaining attempts. Persisting the smaller
+                # remaining count makes every later resume look exhausted.
+                node.max_rounds = max(node.max_rounds, round_offset + max_rounds)
             self._begin_migrate_validate_round(
                 task_id,
                 task,
@@ -2080,8 +2203,13 @@ class PipelineService:
 
                 loop_task = asyncio.create_task(self._run_migrate_validate_edge_loop(
                     task_id, task, migrate_node, validate_node, runner,
-                    max_rounds=max(1, validate_node.max_rounds),
+                    max_rounds=max(
+                        1,
+                        validate_node.max_rounds
+                        - self._migrate_validate_resume_round_offsets.get(task_id, 0),
+                    ),
                     prompt_override=prompt_override,
+                    round_offset=self._migrate_validate_resume_round_offsets.pop(task_id, 0),
                 ))
                 parallel_task = (
                     asyncio.create_task(run_nodes_by_stage(parallel_loop_nodes))
@@ -4489,6 +4617,7 @@ class PipelineService:
         self._sse_queues.pop(task_id, None)
         self._ws_subscribers.pop(task_id, None)
         self._migrate_validate_round_contexts.pop(task_id, None)
+        self._migrate_validate_resume_round_offsets.pop(task_id, None)
 
     def _cleanup_uploaded_files(self, task: TaskExecution) -> None:
         """Delete uploaded files (from data/uploads/) referenced in the task prompt."""
@@ -4598,9 +4727,38 @@ class PipelineService:
         await asyncio.to_thread(self._persist_task, task)
 
     def _persist_task(self, task: TaskExecution):
+        self._ensure_kmp_failure_migration_report(task)
         path = self._data_dir / f"{task.id}.json"
         with open(path, "w", encoding="utf-8") as f:
             f.write(task.model_dump_json(indent=2))
+
+    def _ensure_kmp_failure_migration_report(self, task: TaskExecution) -> None:
+        def walk(nodes: List[PipelineNode]):
+            for node in nodes:
+                yield node
+                yield from walk(node.sub_nodes)
+
+        all_nodes = list(walk(task.pipeline.nodes))
+        is_kmp_migration = task.scenario_id in self.PRODUCT_KMP_SCENARIO_IDS or any(
+            node.skill in {"android-to-kmp-migrator-team", "kmp-test-validator-team"}
+            for node in all_nodes
+        )
+        if task.status != TaskStatus.FAILED or not is_kmp_migration:
+            return
+
+        failed_nodes = [node for node in all_nodes if node.status == NodeStatus.FAILED]
+        reason = next(
+            (str(node.error_message).strip() for node in reversed(failed_nodes) if node.error_message),
+            "KMP migration task failed without a node-level error message",
+        )
+        try:
+            MigrateValidateLoopService(task.report_language).write_failure_migration_report(
+                task,
+                self._task_kmp_artifact_root(task),
+                reason,
+            )
+        except Exception:
+            logger.exception("Failed to write KMP migration failure report for task %s", task.id)
 
     def _load_scenario_node_defaults(self) -> Dict[tuple[str, str], PipelineNode]:
         config_path = Path(__file__).resolve().parent.parent / "config" / "scenarios.yaml"

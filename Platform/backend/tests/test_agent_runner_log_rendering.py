@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import unittest
@@ -153,6 +154,28 @@ class StderrLogFilteringTests(unittest.TestCase):
         normalized = self.runner._normalize_opencode_stderr(line)
 
         self.assertEqual(normalized, 'level=WARN run=abc message=init')
+
+
+class MergedStreamLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_when_stdout_and_stderr_reach_eof(self):
+        class FinishedProcess:
+            def __init__(self):
+                self.stdout = asyncio.StreamReader()
+                self.stderr = asyncio.StreamReader()
+
+        proc = FinishedProcess()
+        proc.stdout.feed_eof()
+        proc.stderr.feed_eof()
+
+        async def collect_output():
+            return [
+                line
+                async for line in FixedTimeAgentRunner()._stream_opencode_merged(proc)
+            ]
+
+        lines = await asyncio.wait_for(collect_output(), timeout=1)
+
+        self.assertEqual(lines, [])
 
 
 if __name__ == "__main__":

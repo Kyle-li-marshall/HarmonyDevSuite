@@ -22,6 +22,86 @@ from services.migrate_validate_loop import (
 
 
 class MigrateValidateLoopServiceTests(unittest.TestCase):
+    def test_failure_report_lists_completed_partial_and_persistent_blockers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_root = Path(tmp) / ".a2c" / "kmp-migration"
+            artifact_root.mkdir(parents=True)
+            (artifact_root / "migration_contract.json").write_text(
+                json.dumps({"acceptanceItems": [{"id": "AC-1"}, {"id": "AC-2"}, {"id": "AC-3"}]}),
+                encoding="utf-8",
+            )
+            (artifact_root / "implementation_ledger.json").write_text(
+                json.dumps({
+                    "entries": [
+                        {
+                            "acceptanceId": "AC-1",
+                            "sliceId": "feed",
+                            "status": "implemented",
+                            "targets": [{"file": "FeedScreen.kt"}],
+                            "productionWiring": {"binding": "FeedRepository->KtorFeedRepository"},
+                        },
+                        {"acceptanceId": "AC-2", "sliceId": "settings", "status": "partial"},
+                        {
+                            "acceptanceId": "AC-3",
+                            "sliceId": "rtc",
+                            "status": "blocked",
+                            "reason": "Harmony WebRTC production binding unavailable",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            (artifact_root / "validation_result.json").write_text(
+                json.dumps({"finalStatus": "FAIL", "checks": [], "acceptanceResults": []}),
+                encoding="utf-8",
+            )
+            for round_num in (1, 2):
+                round_root = MigrateValidateLoopService.round_root(artifact_root, round_num)
+                round_root.mkdir(parents=True)
+                (round_root / "round-state.json").write_text(
+                    json.dumps({"status": "failed", "phase": "validate", "error": "gap remains"}),
+                    encoding="utf-8",
+                )
+                (round_root / "validation_gap_report.json").write_text(
+                    json.dumps({
+                        "round": round_num,
+                        "verdict": "NEEDS_MIGRATION_FIX",
+                        "blockingIssues": [{
+                            "id": "UI-001",
+                            "type": "ui_mismatch",
+                            "severity": "blocker",
+                            "actual": "Toolbar actions are missing",
+                        }],
+                    }),
+                    encoding="utf-8",
+                )
+            reports_root = artifact_root / "reports"
+            reports_root.mkdir()
+            (reports_root / "migration-report.md").write_text("# Agent migration detail\n", encoding="utf-8")
+            task = TaskExecution(
+                id="task-report",
+                scenario_id="full-migration-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(Path(tmp) / "target"),
+                report_language="zh",
+            )
+
+            service = MigrateValidateLoopService("zh")
+            report_path = service.write_failure_migration_report(task, artifact_root, "remediation exhausted")
+            service.write_failure_migration_report(task, artifact_root, "remediation exhausted")
+            markdown = report_path.read_text(encoding="utf-8")
+
+        self.assertIn("# 迁移状态报告（失败交接）", markdown)
+        self.assertIn("AC-1", markdown)
+        self.assertIn("FeedRepository->KtorFeedRepository", markdown)
+        self.assertIn("AC-2", markdown)
+        self.assertIn("Harmony WebRTC production binding unavailable", markdown)
+        self.assertIn("UI-001", markdown)
+        self.assertIn("| 1, 2 |", markdown)
+        self.assertIn("# Agent migration detail", markdown)
+        self.assertEqual(1, markdown.count("## 迁移阶段原始明细"))
+
     def test_required_phase_artifacts_are_only_the_three_canonical_fact_sources(self):
         self.assertEqual(
             {
@@ -118,6 +198,34 @@ class MigrateValidateLoopServiceTests(unittest.TestCase):
             {"description": "设置 > 完成 (reCAPTCHA Done action / menu_item_done)"},
             report.scope,
         )
+
+    def test_loads_multiple_validation_log_artifact_refs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            round_root = Path(tmp)
+            (round_root / "validation_gap_report.json").write_text(
+                json.dumps({
+                    "round": 1,
+                    "verdict": "PASSED",
+                    "blockingIssues": [],
+                    "artifactRefs": {
+                        "contract": "migration_contract.json",
+                        "validateLogs": ["compile.log", "tests.log", "hap.log"],
+                    },
+                }),
+                encoding="utf-8",
+            )
+
+            service = MigrateValidateLoopService()
+            report = service.load_gap_report(round_root)
+            markdown = service.render_gap_report_markdown(report)
+
+        self.assertEqual("migration_contract.json", report.artifactRefs["contract"])
+        self.assertEqual(
+            ["compile.log", "tests.log", "hap.log"],
+            report.artifactRefs["validateLogs"],
+        )
+        self.assertIn("  - `compile.log`", markdown)
+        self.assertIn("  - `hap.log`", markdown)
 
     def test_normalizes_string_accepted_differences_from_agent_report(self):
         with tempfile.TemporaryDirectory() as tmp:

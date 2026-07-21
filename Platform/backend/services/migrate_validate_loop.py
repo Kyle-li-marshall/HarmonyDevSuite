@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -58,7 +59,7 @@ class ValidationGapReport(BaseModel):
     summary: dict[str, Any] | str = Field(default_factory=dict)
     blockingIssues: list[ValidationGapIssue] = Field(default_factory=list)
     acceptedDifferences: list[dict[str, Any]] = Field(default_factory=list)
-    artifactRefs: dict[str, str] = Field(default_factory=dict)
+    artifactRefs: dict[str, str | list[str]] = Field(default_factory=dict)
 
     @field_validator("scope", mode="before")
     @classmethod
@@ -87,6 +88,31 @@ class ValidationGapReport(BaseModel):
                 normalized.append({"description": description})
         return normalized
 
+    @field_validator("artifactRefs", mode="before")
+    @classmethod
+    def normalize_artifact_refs(cls, value: Any) -> dict[str, str | list[str]]:
+        """Accept both one-path and many-path artifact references from agents."""
+        if not isinstance(value, dict):
+            return {}
+        normalized: dict[str, str | list[str]] = {}
+        for raw_key, raw_ref in value.items():
+            key = str(raw_key).strip()
+            if not key or raw_ref is None or isinstance(raw_ref, bool):
+                continue
+            if isinstance(raw_ref, list):
+                refs = [
+                    str(item).strip()
+                    for item in raw_ref
+                    if item is not None and not isinstance(item, bool) and str(item).strip()
+                ]
+                if refs:
+                    normalized[key] = refs
+                continue
+            ref = str(raw_ref).strip()
+            if ref:
+                normalized[key] = ref
+        return normalized
+
 
 class MigrationFixRequest(BaseModel):
     schemaVersion: int = 1
@@ -103,6 +129,9 @@ class LoopDecision:
 
 
 class MigrateValidateLoopService:
+    FAILURE_REPORT_START: ClassVar[str] = "<!-- platform-failure-summary:start -->"
+    FAILURE_REPORT_END: ClassVar[str] = "<!-- platform-failure-summary:end -->"
+
     FULL_KMP_SCENARIO_IDS: ClassVar[frozenset[str]] = frozenset({
         "full-migration-android-to-kmp",
         "full-migration-android-to-kmp-validate-loop",
@@ -205,6 +234,7 @@ class MigrateValidateLoopService:
         "external_dependency",
         "external_dependency_blocker",
         "external_prerequisite",
+        "contract_authorized_dependency_blocker",
         "device",
         "device_unavailable",
         "hdc",
@@ -277,6 +307,300 @@ class MigrateValidateLoopService:
         md_path.write_text(self.render_gap_report_markdown(report), encoding="utf-8")
         return json_path, md_path
 
+    def write_failure_migration_report(
+        self,
+        task: TaskExecution,
+        artifact_root: Path,
+        failure_reason: str = "",
+    ) -> Path:
+        """Always leave a human-readable handoff report when a KMP task fails.
+
+        The summary is synthesized from canonical artifacts and loop state, so it
+        does not depend on an agent reaching its final response. If a migration
+        node already wrote a detailed report, keep that content below the
+        platform-owned failure summary.
+        """
+        report_path = artifact_root / "reports" / "migration-report.md"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = report_path.read_text(encoding="utf-8", errors="replace") if report_path.is_file() else ""
+        if self.FAILURE_REPORT_START in existing and self.FAILURE_REPORT_END in existing:
+            existing = existing.split(self.FAILURE_REPORT_END, 1)[1].lstrip("\n")
+            for heading in ("## 迁移阶段原始明细", "## Original Migration Detail"):
+                if existing.startswith(heading):
+                    existing = existing[len(heading):].lstrip("\n")
+                    break
+
+        summary = self.render_failure_migration_report(task, artifact_root, failure_reason)
+        if existing.strip():
+            detail_heading = "## 迁移阶段原始明细" if self.report_language == "zh" else "## Original Migration Detail"
+            summary = f"{summary}\n{detail_heading}\n\n{existing.strip()}\n"
+        report_path.write_text(summary, encoding="utf-8")
+        return report_path
+
+    def render_failure_migration_report(
+        self,
+        task: TaskExecution,
+        artifact_root: Path,
+        failure_reason: str = "",
+    ) -> str:
+        zh = self.report_language == "zh"
+        ledger = self._read_json(artifact_root / "implementation_ledger.json")
+        validation = self._read_json(artifact_root / "validation_result.json")
+        contract = self._read_json(artifact_root / "migration_contract.json")
+        entries = ledger.get("entries", []) if isinstance(ledger, dict) else []
+        entries = [item for item in entries if isinstance(item, dict)]
+
+        done_statuses = {"implemented", "reused_existing", "completed", "pass", "passed"}
+        partial_statuses = {"partial", "partially_implemented", "in_progress"}
+        blocked_statuses = {"blocked", "failed", "not_implemented", "missing"}
+        done = [item for item in entries if str(item.get("status", "")).strip().lower() in done_statuses]
+        partial = [item for item in entries if str(item.get("status", "")).strip().lower() in partial_statuses]
+        ledger_blocked = [item for item in entries if str(item.get("status", "")).strip().lower() in blocked_statuses]
+
+        round_rows, issue_history, latest_issues = self._failure_report_loop_history(artifact_root)
+        blocker_rows: list[dict[str, str]] = []
+        seen_blockers: set[str] = set()
+        for entry in ledger_blocked:
+            key = str(entry.get("acceptanceId") or entry.get("sliceId") or "ledger-blocked")
+            seen_blockers.add(key)
+            blocker_rows.append({
+                "id": key,
+                "type": str(entry.get("blockerType") or entry.get("status") or "blocked"),
+                "rounds": "ledger",
+                "detail": self._entry_detail(entry),
+            })
+        for issue in latest_issues:
+            key = str(issue.get("id") or issue.get("gapId") or issue.get("contractRef") or "validation-gap")
+            history = issue_history.get(key, {"rounds": []})
+            issue_type = str(issue.get("type") or "validation_gap")
+            rounds = ", ".join(str(item) for item in history["rounds"])
+            if key in seen_blockers:
+                continue
+            seen_blockers.add(key)
+            blocker_rows.append({
+                "id": key,
+                "type": issue_type,
+                "rounds": rounds,
+                "detail": self._issue_detail(issue),
+            })
+
+        code_gaps: list[dict[str, Any]] = []
+        for issue in latest_issues:
+            try:
+                model = ValidationGapIssue.model_validate(issue)
+            except Exception:
+                model = None
+            if model is None or not self.is_environment_issue(model):
+                code_gaps.append(issue)
+
+        validation_status = (
+            str(validation.get("finalStatus") or validation.get("status") or "not-generated")
+            if isinstance(validation, dict)
+            else "not-generated"
+        )
+        acceptance_results = validation.get("acceptanceResults", []) if isinstance(validation, dict) else []
+        checks = validation.get("checks", []) if isinstance(validation, dict) else []
+        contract_count = self._contract_acceptance_count(contract)
+        generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        reason = str(failure_reason or "unknown failure").strip()
+
+        title = "# 迁移状态报告（失败交接）" if zh else "# Migration Status Report (Failure Handoff)"
+        lines = [
+            self.FAILURE_REPORT_START,
+            title,
+            "",
+            ("> 本报告由平台根据迁移契约、实现台账、验证结果和各轮 loop 产物自动生成；即使 Agent 异常退出也会保留。"
+             if zh else
+             "> This report is generated by the platform from canonical migration and loop artifacts, even if the agent exits unexpectedly."),
+            "",
+            f"- {'任务' if zh else 'Task'}: `{task.id}`",
+            f"- {'状态' if zh else 'Status'}: `FAILED`",
+            f"- {'生成时间' if zh else 'Generated at'}: `{generated_at}`",
+            f"- {'失败原因' if zh else 'Failure reason'}: {self._md_cell(reason)}",
+            "",
+            "## 迁移概览" if zh else "## Migration Overview",
+            "",
+            f"- {'契约验收项' if zh else 'Contract acceptance items'}: `{contract_count if contract_count is not None else 'unknown'}`",
+            f"- {'实现台账项' if zh else 'Ledger entries'}: `{len(entries)}`",
+            f"- {'已完成' if zh else 'Completed'}: `{len(done)}`",
+            f"- {'部分完成' if zh else 'Partial'}: `{len(partial)}`",
+            f"- {'台账阻塞' if zh else 'Ledger blocked'}: `{len(ledger_blocked)}`",
+            f"- {'验证状态' if zh else 'Validation status'}: `{validation_status}`",
+            f"- {'验证验收结果' if zh else 'Validation acceptance results'}: `{len(acceptance_results) if isinstance(acceptance_results, list) else 0}`",
+            "",
+        ]
+        lines.extend(self._render_entry_table("已完成迁移" if zh else "Completed Migration", done, zh))
+        lines.extend(self._render_entry_table("部分完成" if zh else "Partially Completed", partial, zh))
+
+        lines.extend(["## 持续阻塞" if zh else "## Persistent Blockers", ""])
+        if blocker_rows:
+            lines.append("| ID | 类型 | 出现位置/轮次 | 影响或证据 |" if zh else "| ID | Type | Seen in | Impact or evidence |")
+            lines.append("|---|---|---|---|")
+            for item in blocker_rows:
+                lines.append(
+                    f"| {self._md_cell(item['id'])} | {self._md_cell(item['type'])} | "
+                    f"{self._md_cell(item['rounds'])} | {self._md_cell(item['detail'])} |"
+                )
+        else:
+            lines.append("未从现有产物识别到明确阻塞项；请结合失败原因和日志继续排查。" if zh else "No explicit blocker was found in the available artifacts; inspect the failure reason and logs.")
+        lines.append("")
+
+        lines.extend(["## 当前仍需代码修复" if zh else "## Remaining Code Fixes", ""])
+        if code_gaps:
+            for issue in code_gaps:
+                issue_id = issue.get("id") or issue.get("gapId") or "unknown"
+                lines.append(f"- `{issue_id}`: {self._md_cell(self._issue_detail(issue))}")
+        else:
+            lines.append("无已结构化记录的代码缺口。" if zh else "No structured code-owned gap is recorded.")
+        lines.append("")
+
+        lines.extend(["## 验证与构建" if zh else "## Validation and Build", ""])
+        if isinstance(checks, list) and checks:
+            lines.append("| 检查项 | 状态 | 命令/日志 |" if zh else "| Check | Status | Command/log |")
+            lines.append("|---|---|---|")
+            for check in checks:
+                if not isinstance(check, dict):
+                    continue
+                executed = check.get("executed")
+                exit_code = check.get("exitCode")
+                status = check.get("status") or (
+                    "PASS"
+                    if executed is True and exit_code == 0
+                    else "FAIL"
+                    if executed is True and exit_code is not None
+                    else "UNKNOWN"
+                    if executed is True
+                    else "NOT_RUN"
+                )
+                evidence = check.get("logPath") or check.get("command") or check.get("evidence") or "-"
+                lines.append(f"| {self._md_cell(check.get('id') or check.get('kind') or 'check')} | {self._md_cell(status)} | {self._md_cell(evidence)} |")
+        else:
+            lines.append("未生成结构化验证检查结果。" if zh else "No structured validation checks were generated.")
+        lines.append("")
+
+        lines.extend(["## Loop 处理记录" if zh else "## Loop History", ""])
+        if round_rows:
+            lines.append("| 轮次 | 状态 | 阶段/结论 | 错误 |" if zh else "| Round | Status | Phase/verdict | Error |")
+            lines.append("|---|---|---|---|")
+            for row in round_rows:
+                lines.append(
+                    f"| {row['round']} | {self._md_cell(row['status'])} | {self._md_cell(row['phase'])} | {self._md_cell(row['error'])} |"
+                )
+        else:
+            lines.append("尚无可读取的 loop 轮次产物。" if zh else "No readable loop round artifacts are available.")
+        lines.append("")
+
+        lines.extend([
+            "## 关键产物" if zh else "## Key Artifacts",
+            "",
+            "- `migration_contract.json`",
+            "- `implementation_ledger.json`",
+            "- `validation_result.json`",
+            "- `loops/migrate-validate/round-*/validation_gap_report.md`",
+            "- `loops/migrate-validate/round-*/round-state.json`",
+            "",
+            self.FAILURE_REPORT_END,
+            "",
+        ])
+        return "\n".join(lines)
+
+    def _failure_report_loop_history(
+        self,
+        artifact_root: Path,
+    ) -> tuple[list[dict[str, str]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
+        loop_root = artifact_root / "loops" / "migrate-validate"
+        round_dirs = sorted(
+            (path for path in loop_root.glob("round-*") if path.is_dir()),
+            key=lambda path: self._round_number_from_path(path) or 0,
+        ) if loop_root.is_dir() else []
+        rows: list[dict[str, str]] = []
+        issue_history: dict[str, dict[str, Any]] = {}
+        latest_issues: list[dict[str, Any]] = []
+        for round_dir in round_dirs:
+            round_num = self._round_number_from_path(round_dir) or 0
+            state = self._read_json(round_dir / "round-state.json")
+            state = state if isinstance(state, dict) else {}
+            raw_gap = self._read_json(round_dir / "validation_gap_report.json")
+            raw_gap = self._normalize_legacy_gap_payload(raw_gap) if isinstance(raw_gap, dict) else {}
+            issues = raw_gap.get("blockingIssues", [])
+            issues = [item for item in issues if isinstance(item, dict)] if isinstance(issues, list) else []
+            if raw_gap:
+                latest_issues = issues
+            for issue in issues:
+                key = str(issue.get("id") or issue.get("gapId") or issue.get("contractRef") or f"round-{round_num}-gap")
+                history = issue_history.setdefault(key, {"issue": issue, "rounds": []})
+                history["issue"] = issue
+                history["rounds"].append(round_num)
+            phase = state.get("phase") or state.get("decision") or raw_gap.get("verdict") or "-"
+            error = state.get("error") or state.get("reason") or "-"
+            rows.append({
+                "round": str(round_num),
+                "status": str(state.get("status") or raw_gap.get("verdict") or "unknown"),
+                "phase": str(phase),
+                "error": str(error),
+            })
+        return rows, issue_history, latest_issues
+
+    def _render_entry_table(self, heading: str, entries: list[dict[str, Any]], zh: bool) -> list[str]:
+        lines = [f"## {heading}", ""]
+        if not entries:
+            lines.extend(["无。" if zh else "None.", ""])
+            return lines
+        lines.append("| 验收项 | 切片 | 状态 | 目标/生产绑定 |" if zh else "| Acceptance | Slice | Status | Target/production binding |")
+        lines.append("|---|---|---|---|")
+        for entry in entries:
+            lines.append(
+                f"| {self._md_cell(entry.get('acceptanceId') or '-')} | "
+                f"{self._md_cell(entry.get('sliceId') or '-')} | "
+                f"{self._md_cell(entry.get('status') or '-')} | "
+                f"{self._md_cell(self._entry_detail(entry))} |"
+            )
+        lines.append("")
+        return lines
+
+    @staticmethod
+    def _contract_acceptance_count(contract: Any) -> int | None:
+        if not isinstance(contract, dict):
+            return None
+        for key in ("acceptanceCriteria", "acceptanceItems", "acceptance", "slices"):
+            value = contract.get(key)
+            if isinstance(value, list):
+                return len(value)
+        return None
+
+    @staticmethod
+    def _entry_detail(entry: dict[str, Any]) -> str:
+        target_parts: list[str] = []
+        targets = entry.get("targets", [])
+        if isinstance(targets, list):
+            for target in targets[:4]:
+                if isinstance(target, dict):
+                    target_parts.append(str(target.get("file") or target.get("symbol") or target))
+                else:
+                    target_parts.append(str(target))
+        wiring = entry.get("productionWiring")
+        if isinstance(wiring, dict):
+            binding = wiring.get("binding") or wiring.get("implementationKind")
+            if binding:
+                target_parts.append(str(binding))
+        for key in ("blocker", "reason", "notes"):
+            if entry.get(key):
+                target_parts.append(str(entry[key]))
+        return "; ".join(target_parts) or "-"
+
+    @staticmethod
+    def _issue_detail(issue: dict[str, Any]) -> str:
+        parts = [issue.get(key) for key in ("actual", "evidence", "expected", "targetRef", "contractRef")]
+        return "; ".join(str(part) for part in parts if part not in (None, "")) or "-"
+
+    @staticmethod
+    def _md_cell(value: Any) -> str:
+        if value in (None, ""):
+            return "-"
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
     def render_gap_report_markdown(self, report: ValidationGapReport) -> str:
         data = report.model_dump()
         zh = self.report_language == "zh"
@@ -341,7 +665,11 @@ class MigrateValidateLoopService:
         if refs:
             lines.extend(["## 产物引用" if zh else "## Artifact References", ""])
             for key, value in refs.items():
-                lines.append(f"- `{key}`: `{value}`")
+                if isinstance(value, list):
+                    lines.append(f"- `{key}`:")
+                    lines.extend(f"  - `{item}`" for item in value)
+                else:
+                    lines.append(f"- `{key}`: `{value}`")
             lines.append("")
 
         lines.extend([
@@ -674,22 +1002,25 @@ class MigrateValidateLoopService:
 
     def _artifact_ref_blockers(self, artifact_root: Path, report: ValidationGapReport) -> list[ValidationGapIssue]:
         blockers: list[ValidationGapIssue] = []
-        for key, raw_path in (report.artifactRefs or {}).items():
-            if key not in self.ARTIFACT_REF_KEYS or not raw_path:
+        for key, raw_ref in (report.artifactRefs or {}).items():
+            if key not in self.ARTIFACT_REF_KEYS or not raw_ref:
                 continue
-            path = self._resolve_artifact_ref(artifact_root, raw_path)
-            if path.is_file():
-                continue
-            blockers.append(
-                ValidationGapIssue(
-                    id=f"missing-artifact-ref-{self._slug(key)}",
-                    type="missing_contract",
-                    severity="blocker",
-                    contractRef=key,
-                    evidence=f"Artifact reference does not exist: {raw_path}",
-                    rerunRequired=["validate"],
+            raw_paths = raw_ref if isinstance(raw_ref, list) else [raw_ref]
+            for index, raw_path in enumerate(raw_paths, start=1):
+                path = self._resolve_artifact_ref(artifact_root, raw_path)
+                if path.is_file():
+                    continue
+                suffix = f"-{index}" if len(raw_paths) > 1 else ""
+                blockers.append(
+                    ValidationGapIssue(
+                        id=f"missing-artifact-ref-{self._slug(key)}{suffix}",
+                        type="missing_contract",
+                        severity="blocker",
+                        contractRef=key,
+                        evidence=f"Artifact reference does not exist: {raw_path}",
+                        rerunRequired=["validate"],
+                    )
                 )
-            )
         return blockers
 
     def _platform_implementation_blockers(
