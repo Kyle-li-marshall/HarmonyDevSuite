@@ -1,0 +1,94 @@
+{
+  "processedChains": [
+    {
+      "chainId": "chain-001",
+      "leakObject": {
+        "className": "com.example.LeakObj",
+        "retainedSize": 524288,
+        "retainedSizePercent": 2.4,
+        "shallowSize": 2048,
+        "instanceCount": 1
+      },
+      "chain": [
+        {
+          "node": "Ability",
+          "distance": 0,
+          "type": "GC_Root"
+        },
+        {
+          "node": "PageRoot",
+          "distance": 1,
+          "type": "Object",
+          "filePath": "src/main/ets/pages/Index.ets",
+          "line": 12
+        },
+        {
+          "node": "DataHolder",
+          "distance": 2,
+          "type": "Object",
+          "filePath": "src/main/ets/managers/DataHolder.ets",
+          "line": 48,
+          "functionName": "getInstance"
+        },
+        {
+          "node": "com.example.LeakObj",
+          "distance": 3,
+          "type": "Object",
+          "filePath": "src/LeakDemo.ets",
+          "line": 86,
+          "functionName": "onCreateLeak",
+          "originalFilePath": "entry/build/default/intermediates/loader_out/default/etsModules/LeakDemo.js",
+          "originalLine": 112
+        }
+      ],
+      "snapshotFile": "leak_sample_20250417.heapsnapshot",
+      "sourceMapUrl": "entry/build/default/outputs/default/mapping/sourceMaps.map",
+      "projectPath": "fixture_repo",
+      "harmonySystemVersion": "HarmonyOS 6.0.0",
+      "deobfuscated": true
+    }
+  ],
+  "stack_key": "DataHolder.ets:48",
+  "leak_object_id": "com.example.LeakObj",
+  "paths": [
+    {
+      "path_id": "p_full_source",
+      "context_label": "引用链 + 全量源码",
+      "model_text": "根因：com.example.LeakObj 被 DataHolder 长期持有。\n引用链：PageRoot -> DataHolder -> com.example.LeakObj\n涉及文件：src/LeakDemo.ets\n修复建议：在 onDestroy 中释放引用并 removeListener。",
+      "logprob_stability": 0.85,
+      "claimed_chain": ["PageRoot", "DataHolder", "com.example.LeakObj"],
+      "claimed_file_paths": ["src/LeakDemo.ets"],
+      "claimed_leak_object": "com.example.LeakObj",
+      "root_cause_qualified": true,
+      "surface_only": false,
+      "upstream_holder_identified": true,
+      "lifecycle_break_identified": true,
+      "cross_layer_attribution_limited": false,
+      "root_cause_notes": "DataHolder 为全局单例持有 LeakObj，且缺失 aboutToDisappear 释放链"
+    },
+    {
+      "path_id": "p_rules_only",
+      "context_label": "引用链 + 鸿蒙内存规则",
+      "model_text": "从内存机制看存在全局 listener 未释放的泄漏模式；引用链 Ability -> PageRoot -> DataHolder -> LeakObj。\n在 DataHolder 类中维护了长期引用。\n建议检查 napi_ref。",
+      "logprob_stability": 0.55,
+      "root_cause_qualified": false,
+      "surface_only": true,
+      "upstream_holder_identified": false,
+      "lifecycle_break_identified": false,
+      "cross_layer_attribution_limited": false,
+      "root_cause_notes": "仅描述全局 listener 未释放的现象层信息，未追到外部持有者"
+    },
+    {
+      "path_id": "p_fail_stage1",
+      "context_label": "无有效信息应被丢弃",
+      "model_text": "。。。",
+      "logprob_stability": 0.99,
+      "root_cause_qualified": false,
+      "surface_only": false,
+      "upstream_holder_identified": false,
+      "lifecycle_break_identified": false,
+      "cross_layer_attribution_limited": false,
+      "root_cause_notes": null
+    }
+  ]
+}

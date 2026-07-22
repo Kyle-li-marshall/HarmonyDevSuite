@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aifordfx.local/schemas/leak/ranked_output.json",
+  "title": "RankedOutput",
+  "description": "score_batch_full 输出：structural_score 为 structural_composite；structural_detail 含 interpretation_hint 等。总公式：0.35*stage2 + 0.35*structural + 0.2*logprob + 0.1*stage1。",
+  "type": "object",
+  "required": ["ranked", "discarded"],
+  "properties": {
+    "ranked": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/scored_path" }
+    },
+    "discarded": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/scored_path" }
+    }
+  },
+  "$defs": {
+    "scored_path": {
+      "type": "object",
+      "required": [
+        "path_id",
+        "confidence",
+        "band",
+        "discard_reason"
+      ],
+      "properties": {
+        "path_id": { "type": "string" },
+        "confidence": { "type": ["number", "null"] },
+        "band": {
+          "type": ["string", "null"],
+          "enum": ["unreliable", "medium", "high", null]
+        },
+        "discard_reason": { "type": ["string", "null"] },
+        "root_cause_qualified": { "type": "boolean" },
+        "surface_only": { "type": "boolean" },
+        "upstream_holder_identified": { "type": "boolean" },
+        "lifecycle_break_identified": { "type": "boolean" },
+        "cross_layer_attribution_limited": { "type": "boolean" },
+        "root_cause_notes": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    }
+  }
+}

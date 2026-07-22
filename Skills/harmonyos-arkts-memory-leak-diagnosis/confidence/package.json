@@ -1,0 +1,16 @@
+{
+  "name": "leak-confidence",
+  "version": "1.0.0",
+  "description": "Leak path confidence scoring (Node.js); see CONFIDENCE_SPEC.md",
+  "type": "module",
+  "bin": {
+    "leak-confidence": "./bin/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/test_score.mjs",
+    "score": "node bin/cli.mjs score"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
