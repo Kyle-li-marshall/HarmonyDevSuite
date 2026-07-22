@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aifordfx.local/schemas/leak/batch_eval.json",
+  "title": "BatchEvalInput",
+  "description": "并行路径评测输入：与阶段一输出并列的 processedChains、stack_key、leak_object_id，以及阶段四的 paths。阶段1/2 在包内计算。",
+  "type": "object",
+  "required": ["processedChains", "stack_key", "leak_object_id", "paths"],
+  "properties": {
+    "processedChains": {
+      "description": "阶段一 ReferenceChain 数组（至少一条）；与快照一致的主链为 **`processedChains[0]`**（其 `chain[].node` 为有序引用链）。",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/processed_chain_entry" }
+    },
+    "stack_key": {
+      "description": "阶段一输出：引用链上标识的可疑问题位置节点。",
+      "type": "string"
+    },
+    "leak_object_id": {
+      "description": "泄漏对象 id（与 schema 一致）；宜与 **`processedChains[0].leakObject`** 对齐。",
+      "type": "string",
+      "minLength": 1
+    },
+    "paths": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/model_path" }
+    }
+  },
+  "$defs": {
+    "processed_chain_entry": {
+      "description": "单条标准化引用链（与阶段一 processedChains 项同构的最小约束）。",
+      "type": "object",
+      "required": ["chain"],
+      "properties": {
+        "chainId": { "type": "string" },
+        "leakObject": {
+          "type": "object",
+          "properties": {
+            "className": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
+        "chain": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["node"],
+            "properties": {
+              "node": { "type": "string" },
+              "distance": { "type": "number" },
+              "type": { "type": "string" },
+              "filePath": { "type": "string" },
+              "line": { "type": "number" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "sourceMapUrl": { "type": "string" },
+        "projectPath": {
+          "description": "项目根目录（与阶段一字段名一致）。可为绝对路径；为相对路径时，基准取决于输入方式：从文件读取时相对于 **batch 文件所在目录**；`score` 以 stdin 提供 batch 时相对于 **`--base` 目录**（未传 `--base` 则为进程当前工作目录）。",
+          "type": "string"
+        },
+        "harmonySystemVersion": { "type": "string" },
+        "deobfuscated": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "model_path": {
+      "type": "object",
+      "required": ["path_id", "model_text", "logprob_stability"],
+      "properties": {
+        "path_id": { "type": "string", "minLength": 1 },
+        "context_label": { "type": ["string", "null"] },
+        "model_text": { "type": "string" },
+        "logprob_stability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "claimed_chain": { "type": ["array", "null"], "items": { "type": "string" } },
+        "claimed_file_paths": { "type": ["array", "null"], "items": { "type": "string" } },
+        "claimed_leak_object": { "type": ["string", "null"] },
+        "root_cause_qualified": { "type": "boolean", "default": false, "description": "该 path 是否已追到根因（编排器在阶段四校验后写入）" },
+        "surface_only": { "type": "boolean", "default": false, "description": "该 path 是否仅停留在现象层（closure/callback/listener 等）" },
+        "upstream_holder_identified": { "type": "boolean", "default": false, "description": "是否已识别更上游 holder/registry/controller" },
+        "lifecycle_break_identified": { "type": "boolean", "default": false, "description": "是否已识别缺失的生命周期断点或释放链" },
+        "cross_layer_attribution_limited": { "type": "boolean", "default": false, "description": "持有链是否上探至不可达源码的上游层（KMP/napi/框架内部）" },
+        "root_cause_notes": { "type": ["string", "null"], "description": "根因校验补充说明（缺失的关键解释或重排原因）" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
