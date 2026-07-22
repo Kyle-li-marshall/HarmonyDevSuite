@@ -47,6 +47,83 @@ def test_mcp_instance_lifecycle_and_secret_masking(tmp_path, monkeypatch):
     assert final["bindings"][0]["instanceIds"] == []
 
 
+def test_harmonyos_developer_knowledge_template(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    client = TestClient(app)
+
+    response = client.get("/api/mcp-library")
+
+    assert response.status_code == 200
+    template = next(
+        item
+        for item in response.json()["templates"]
+        if item["id"] == "harmonyos-developer-knowledge"
+    )
+    assert template["transport"] == "streamable-http"
+    assert template["url"] == "https://connect-api.cloud.huawei.com/api/developerknowledge/mcp"
+    assert template["envKeys"] == []
+    assert [tool["name"] for tool in template["tools"]] == [
+        "searchDocuments",
+        "getDocumentsById",
+    ]
+
+
+def test_install_developer_knowledge_mcp_for_deveco_code_globally(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/harmonyos-developer-knowledge/install", json={
+        "agent": "deveco-code",
+        "scope": "global",
+    })
+
+    assert response.status_code == 200
+    instance = response.json()
+    assert instance["agentType"] == "deveco-code"
+    assert instance["scope"] == "global"
+    assert instance["healthStatus"] == "configured"
+    config_path = tmp_path / "home/.config/deveco/deveco.jsonc"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["harmonyos-developer-knowledge"] == {
+        "type": "remote",
+        "url": "https://connect-api.cloud.huawei.com/api/developerknowledge/mcp",
+        "enabled": True,
+    }
+
+    repeated = client.post("/api/mcp-library/templates/harmonyos-developer-knowledge/install", json={
+        "agent": "deveco-code",
+        "scope": "global",
+    })
+    assert repeated.status_code == 200
+    assert repeated.json()["id"] == instance["id"]
+
+    deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
+    assert deleted.status_code == 200
+    assert "mcp" not in json.loads(config_path.read_text(encoding="utf-8"))
+
+
+def test_developer_knowledge_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
+    project = tmp_path / "HarmonyApp"
+    config_path = project / ".opencode/opencode.json"
+    config_path.parent.mkdir(parents=True)
+    existing = {"type": "remote", "url": "https://example.test/other-mcp", "enabled": True}
+    config_path.write_text(json.dumps({"mcp": {"harmonyos-developer-knowledge": existing}}), encoding="utf-8")
+    client = TestClient(app)
+
+    response = client.post("/api/mcp-library/templates/harmonyos-developer-knowledge/install", json={
+        "agent": "opencode",
+        "projectPath": str(project),
+    })
+
+    assert response.status_code == 409
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["mcp"]["harmonyos-developer-knowledge"] == existing
+
+
 def test_binding_rejects_unknown_instance(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
     client = TestClient(app)

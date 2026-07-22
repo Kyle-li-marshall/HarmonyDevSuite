@@ -169,6 +169,8 @@ export const getMcpAgentTargets = () => api.get<McpAgentTarget[]>('/mcp-library/
 export const installDevecoCli = () => api.post<{ installed: boolean; executable: string; compatible: boolean; detail: string }>('/mcp-library/deveco-cli/install')
 export const installDevecoMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/deveco-cli/install', data)
+export const installDeveloperKnowledgeMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; force?: boolean }) =>
+  api.post<McpInstance>('/mcp-library/templates/harmonyos-developer-knowledge/install', data)
 export const getAndroidStudioMcpStatus = () => api.get<{ running: boolean; endpoint: string; detail: string }>('/mcp-library/android-studio/status')
 export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; endpoint?: string; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/android-studio/install', data)

@@ -22,9 +22,15 @@ router = APIRouter(prefix="/api/mcp-library", tags=["mcp-library"])
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_library.json"
 HOME_DIR = Path.home()
 _LOCK = Lock()
+DEVELOPER_KNOWLEDGE_MCP_ID = "harmonyos-developer-knowledge"
+DEVELOPER_KNOWLEDGE_MCP_URL = "https://connect-api.cloud.huawei.com/api/developerknowledge/mcp"
 
 DEFAULT_TEMPLATES = [
     {"id": "deveco-cli", "name": "DevEco CLI MCP", "category": "harmonyos", "description": "Official HarmonyOS ArkTS/C++ diagnostics MCP server bundled with DevEco CLI (requires DevEco Studio 6.1+)", "transport": "stdio", "command": "devecocli", "args": ["serve", "mcp"], "envKeys": ["PROJECT_PATH", "DEVECO_PATH", "NODE_MAX_OLD_SPACE_SIZE"], "tools": [{"name": "check", "description": "检查 ArkTS 与 C/C++ 文件并返回静态诊断结果", "input": "files[]", "fileTypes": [".ets", ".c/.cpp", ".h/.hpp"]}], "icon": "🔷"},
+    {"id": DEVELOPER_KNOWLEDGE_MCP_ID, "name": "鸿蒙开发者知识 MCP", "category": "harmonyos", "description": "实时检索并获取鸿蒙官方开发者文档，包括 API 参考、开发指南、最佳实践和应用上架规范", "transport": "streamable-http", "command": "", "args": [], "url": DEVELOPER_KNOWLEDGE_MCP_URL, "envKeys": [], "tools": [
+        {"name": "searchDocuments", "description": "检索最新的鸿蒙官方开发者文档并返回匹配片段与文档标识"},
+        {"name": "getDocumentsById", "description": "根据文档标识获取一个或多个文档的完整内容（最多 10 个）"},
+    ], "toolCount": 2, "icon": "📚"},
     {"id": "hypium", "name": "Hypium MCP", "category": "device", "description": "HarmonyOS UI automation and test execution", "transport": "stdio", "command": "node", "args": [], "envKeys": ["HDC_PATH", "DEVICE_SN"], "icon": "📱"},
     {"id": "hdc-device", "name": "HarmonyOS Device", "category": "device", "description": "HDC device discovery, install, launch and diagnostics", "transport": "stdio", "command": "hdc-mcp", "args": [], "envKeys": ["HDC_PATH"], "icon": "🧭"},
     {"id": "android-studio", "name": "Android Studio IDE MCP", "category": "ide", "description": "将当前 Android Studio 工程的检查、搜索、编辑和构建能力提供给 Agent", "transport": "sse", "command": "", "args": [], "url": "", "envKeys": [], "tools": [
@@ -101,6 +107,10 @@ class DevecoInstallPayload(BaseModel):
 
 class AndroidStudioInstallPayload(DevecoInstallPayload):
     endpoint: str = ""
+
+
+class DeveloperKnowledgeInstallPayload(DevecoInstallPayload):
+    scope: Literal["global", "project"] = "project"
 
 
 class HomeGraphInstallPayload(BaseModel):
@@ -184,6 +194,10 @@ def _deveco_mcp_entry(project_path: str) -> dict[str, Any]:
 
 def _android_studio_mcp_entry(endpoint: str) -> dict[str, Any]:
     return {"type": "remote", "url": endpoint, "enabled": True}
+
+
+def _developer_knowledge_mcp_entry() -> dict[str, Any]:
+    return {"type": "remote", "url": DEVELOPER_KNOWLEDGE_MCP_URL, "enabled": True}
 
 
 def _homegraph_mcp_entry() -> dict[str, Any]:
@@ -599,6 +613,73 @@ async def android_studio_status():
     return {"running": running, "endpoint": endpoint, "detail": detail}
 
 
+@router.post("/templates/harmonyos-developer-knowledge/install")
+async def install_developer_knowledge_mcp(payload: DeveloperKnowledgeInstallPayload):
+    spec = _agent_specs()[payload.agent]
+    if not shutil.which(spec["command"]):
+        raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
+
+    project_path = ""
+    if payload.scope == "project":
+        if not payload.projectPath.strip():
+            raise HTTPException(status_code=400, detail="Project path is required for project scope")
+        project_root = Path(payload.projectPath).expanduser().resolve()
+        if not project_root.is_dir():
+            raise HTTPException(status_code=400, detail="Select an existing project directory")
+        project_path = str(project_root)
+        config_path = project_root / spec["projectPath"]
+    else:
+        config_path = spec["globalPath"]
+
+    config = _read_jsonc(config_path)
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise HTTPException(status_code=409, detail=f"The mcp field is not an object in {config_path}")
+    desired = _developer_knowledge_mcp_entry()
+    current = mcp.get(DEVELOPER_KNOWLEDGE_MCP_ID)
+    if current is not None and current != desired and not payload.force:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A different {DEVELOPER_KNOWLEDGE_MCP_ID} configuration already exists in {config_path}",
+        )
+    mcp[DEVELOPER_KNOWLEDGE_MCP_ID] = desired
+    config.setdefault("$schema", "https://opencode.ai/config.json")
+    _write_agent_config(config_path, config)
+
+    data = _load()
+    deployment_key = f"{DEVELOPER_KNOWLEDGE_MCP_ID}:{payload.agent}:{payload.scope}:{project_path}"
+    existing = next((item for item in data["instances"] if item.get("deploymentKey") == deployment_key), None)
+    now = time.time()
+    values = {
+        "templateId": DEVELOPER_KNOWLEDGE_MCP_ID,
+        "name": f"鸿蒙开发者知识 MCP · {spec['name']}",
+        "description": f"鸿蒙官方开发者文档远程检索（{spec['name']} · {payload.scope}）",
+        "transport": "streamable-http",
+        "command": "",
+        "args": [],
+        "url": DEVELOPER_KNOWLEDGE_MCP_URL,
+        "env": {},
+        "enabled": True,
+        "scope": payload.scope,
+        "agentType": payload.agent,
+        "projectPath": project_path,
+        "configPath": str(config_path),
+        "deploymentKey": deployment_key,
+        "healthStatus": "configured",
+        "healthDetail": f"Configuration written to {config_path}",
+        "lastCheckedAt": now,
+        "updatedAt": now,
+    }
+    if existing:
+        existing.update(values)
+        instance = existing
+    else:
+        instance = {"id": f"mcp-{uuid.uuid4().hex[:8]}", **values, "createdAt": now}
+        data["instances"].append(instance)
+    _save(data)
+    return _mask_instance(instance)
+
+
 @router.post("/templates/android-studio/install")
 async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
     spec = _agent_specs()[payload.agent]
@@ -796,6 +877,16 @@ async def delete_instance(instance_id: str):
         expected = _android_studio_mcp_entry(removed.get("url") or "")
         if isinstance(mcp, dict) and mcp.get("android-studio") == expected:
             del mcp["android-studio"]
+            if not mcp:
+                config.pop("mcp", None)
+            _write_agent_config(config_path, config)
+    if removed and removed.get("templateId") == DEVELOPER_KNOWLEDGE_MCP_ID and removed.get("configPath"):
+        config_path = Path(removed["configPath"])
+        config = _read_jsonc(config_path)
+        mcp = config.get("mcp")
+        expected = _developer_knowledge_mcp_entry()
+        if isinstance(mcp, dict) and mcp.get(DEVELOPER_KNOWLEDGE_MCP_ID) == expected:
+            del mcp[DEVELOPER_KNOWLEDGE_MCP_ID]
             if not mcp:
                 config.pop("mcp", None)
             _write_agent_config(config_path, config)

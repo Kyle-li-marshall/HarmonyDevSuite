@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled, Upload } from '@element-plus/icons-vue'
-import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
+import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDeveloperKnowledgeMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
 import type { McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'
 
 const activeTab = ref('market')
@@ -14,6 +14,8 @@ const scenarios = ref<Scenario[]>([])
 const dialogVisible = ref(false)
 const devecoDialogVisible = ref(false)
 const devecoInstalling = ref(false)
+const knowledgeDialogVisible = ref(false)
+const knowledgeInstalling = ref(false)
 const androidDialogVisible = ref(false)
 const androidInstalling = ref(false)
 const androidStatus = ref({ running: false, endpoint: '', detail: '' })
@@ -23,6 +25,7 @@ const homegraphStatus = ref({ installed: false, compatible: false, version: null
 const agentTargets = ref<McpAgentTarget[]>([])
 const projectOptions = ref<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>([])
 const devecoForm = reactive({ agent: 'deveco-code' as 'opencode' | 'deveco-code', scope: 'project' as 'global' | 'project', projectPath: '' })
+const knowledgeForm = reactive({ agent: 'opencode' as 'opencode' | 'deveco-code', scope: 'project' as 'global' | 'project', projectPath: '' })
 const androidForm = reactive({ agent: 'opencode' as 'opencode' | 'deveco-code', scope: 'project' as 'global' | 'project', projectPath: '' })
 const homegraphForm = reactive({ agent: 'opencode' as 'opencode' | 'deveco-code' })
 const devecoCompatibility = computed(() => agentTargets.value[0] ? { ready: agentTargets.value[0].devecoReady, detail: agentTargets.value[0].devecoDetail } : null)
@@ -49,11 +52,13 @@ const form = reactive({
 
 const enabledCount = computed(() => instances.value.filter(item => item.enabled).length)
 const readyCount = computed(() => instances.value.filter(item => ['ready', 'configured'].includes(item.healthStatus)).length)
-const marketTemplates = computed(() => templates.value.filter(item => ['deveco-cli', 'android-studio', 'homegraph'].includes(item.id)))
+const marketTemplates = computed(() => templates.value.filter(item => ['deveco-cli', 'harmonyos-developer-knowledge', 'android-studio', 'homegraph'].includes(item.id)))
 const devecoTools = computed(() => templates.value.find(item => item.id === 'deveco-cli')?.tools || [])
+const knowledgeTools = computed(() => templates.value.find(item => item.id === 'harmonyos-developer-knowledge')?.tools || [])
 const androidTools = computed(() => templates.value.find(item => item.id === 'android-studio')?.tools || [])
 const homegraphTools = computed(() => templates.value.find(item => item.id === 'homegraph')?.tools || [])
 const androidProjectOptions = computed(() => projectOptions.value.filter(project => project.app_type === 'AOS'))
+const knowledgeProjectOptions = computed(() => projectOptions.value.filter(project => !['AOS', 'IOS'].includes(project.app_type || '')))
 
 onMounted(loadData)
 
@@ -81,6 +86,10 @@ function openTemplate(template: McpTemplate) {
     openDevecoSetup()
     return
   }
+  if (template.id === 'harmonyos-developer-knowledge') {
+    openKnowledgeSetup()
+    return
+  }
   if (template.id === 'android-studio') {
     openAndroidSetup()
     return
@@ -90,9 +99,40 @@ function openTemplate(template: McpTemplate) {
     return
   }
   resetForm()
-  Object.assign(form, { templateId: template.id, name: template.name, description: template.description, transport: template.transport, command: template.command, argsText: template.args.join('\n') })
+  Object.assign(form, { templateId: template.id, name: template.name, description: template.description, transport: template.transport, command: template.command, argsText: template.args.join('\n'), url: template.url || '' })
   envRows.value = template.envKeys.map(key => ({ key, value: '' }))
   dialogVisible.value = true
+}
+
+async function openKnowledgeSetup() {
+  knowledgeDialogVisible.value = true
+  try {
+    const [agents, projects] = await Promise.all([getMcpAgentTargets(), getProjects()])
+    agentTargets.value = agents.data
+    projectOptions.value = projects.data
+    const preferred = agentTargets.value.find(item => item.id === 'opencode' && item.installed)
+      || agentTargets.value.find(item => item.installed)
+    if (preferred) knowledgeForm.agent = preferred.id
+    if (!knowledgeForm.projectPath && knowledgeProjectOptions.value.length) knowledgeForm.projectPath = knowledgeProjectOptions.value[0].path
+  } catch {
+    ElMessage.error('自动检测 Code Agent 或项目失败')
+  }
+}
+
+async function installKnowledge() {
+  const target = agentTargets.value.find(item => item.id === knowledgeForm.agent)
+  if (!target?.installed) return ElMessage.warning(`未检测到 ${target?.name || '目标 Code Agent'}`)
+  if (knowledgeForm.scope === 'project' && !knowledgeForm.projectPath) return ElMessage.warning('请选择项目')
+  knowledgeInstalling.value = true
+  try {
+    const result = await installDeveloperKnowledgeMcp({ ...knowledgeForm })
+    knowledgeDialogVisible.value = false
+    ElMessage.success(`鸿蒙开发者知识 MCP 已配置到 ${target.name}`)
+    await loadData(); activeTab.value = 'instances'
+    return result
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || '鸿蒙开发者知识 MCP 配置失败')
+  } finally { knowledgeInstalling.value = false }
 }
 
 async function openHomeGraphSetup() {
@@ -367,8 +407,8 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
           <article v-for="item in marketTemplates" :key="item.id" class="template-card">
             <div class="card-top"><span class="template-icon">{{ item.icon }}</span><el-tag size="small" effect="plain">{{ item.category }}</el-tag></div>
             <h3>{{ item.name }}</h3><p>{{ item.description }}</p>
-            <div class="meta"><span>{{ item.transport === 'sse' ? 'SSE' : item.transport }}</span><span>{{ item.toolCount || item.tools?.length || 0 }} 个工具</span></div>
-            <el-button plain type="primary" @click="openTemplate(item)">{{ ['deveco-cli', 'android-studio', 'homegraph'].includes(item.id) ? '快速配置' : '配置实例' }}</el-button>
+            <div class="meta"><span>{{ item.transport === 'sse' ? 'SSE' : item.transport === 'streamable-http' ? 'HTTP' : item.transport }}</span><span>{{ item.toolCount || item.tools?.length || 0 }} 个工具</span></div>
+            <el-button plain type="primary" @click="openTemplate(item)">{{ ['deveco-cli', 'harmonyos-developer-knowledge', 'android-studio', 'homegraph'].includes(item.id) ? '快速配置' : '配置实例' }}</el-button>
           </article>
         </div>
       </el-tab-pane>
@@ -391,6 +431,43 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="knowledgeDialogVisible" title="配置鸿蒙开发者知识 MCP" width="640px" class="quick-setup-dialog">
+      <p class="dialog-subtitle">将鸿蒙官方开发者文档检索能力写入所选 Code Agent。</p>
+
+      <section class="setup-section">
+        <div class="section-heading"><strong>目标 Code Agent</strong><span>选择要写入 MCP 配置的客户端</span></div>
+        <el-radio-group v-model="knowledgeForm.agent" class="agent-options">
+          <el-radio v-for="agent in agentTargets" :key="agent.id" :value="agent.id" border :disabled="!agent.installed">
+            <span class="agent-name">{{ agent.name }}</span><span class="agent-status" :class="{ offline: !agent.installed }"><i/>{{ agent.installed ? '本机可用' : '本机未找到' }}</span>
+          </el-radio>
+        </el-radio-group>
+      </section>
+
+      <section class="setup-section">
+        <div class="section-heading"><strong>生效范围</strong><span>{{ knowledgeForm.scope === 'project' ? '仅影响所选项目' : '适用于该 Code Agent 的所有项目' }}</span></div>
+        <el-radio-group v-model="knowledgeForm.scope" class="scope-options">
+          <el-radio-button value="project">项目级 <small>推荐</small></el-radio-button>
+          <el-radio-button value="global">全局</el-radio-button>
+        </el-radio-group>
+        <div v-if="knowledgeForm.scope === 'project'" class="project-picker">
+          <el-select v-model="knowledgeForm.projectPath" filterable placeholder="选择项目" style="width:100%">
+            <el-option v-for="project in knowledgeProjectOptions" :key="project.id" :label="project.name" :value="project.path"><span>{{ project.name }}</span><span class="project-path">{{ project.path }}</span></el-option>
+          </el-select>
+          <div v-if="!knowledgeProjectOptions.length" class="field-hint">工程管理中暂无可选项目，请先导入项目。</div>
+        </div>
+      </section>
+
+      <div class="setup-summary knowledge-summary"><span><small>服务类型</small><code>远程 HTTP</code></span><span><small>认证</small><code>无需密钥</code></span><span><small>安全策略</small><code>冲突时不覆盖</code></span></div>
+
+      <section class="tool-section">
+        <div class="section-heading"><strong>开发者知识工具</strong><span>内容与鸿蒙开发者官网准实时同步</span></div>
+        <div v-for="tool in knowledgeTools" :key="tool.name" class="tool-row">
+          <div><code>{{ tool.name }}</code><span>{{ tool.description }}</span></div>
+        </div>
+      </section>
+      <template #footer><el-button @click="knowledgeDialogVisible=false">取消</el-button><el-button type="primary" :loading="knowledgeInstalling" @click="installKnowledge">配置并启用</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="devecoDialogVisible" title="配置 DevEco MCP" width="640px" class="quick-setup-dialog">
       <p class="dialog-subtitle">选择使用位置，其余参数由平台自动完成。</p>
