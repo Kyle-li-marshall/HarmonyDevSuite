@@ -3075,9 +3075,16 @@ class AgentRunner:
             else:
                 flat_nodes.append(node)
 
-        # Ensure per-node output directories exist under output_path
+        # Ensure per-node output directories exist under output_path.
+        # Skip platform-executed nodes (execution_mode starting with "d2c-"):
+        # they don't run through the agent, so they don't need an output dir.
+        # Creating one would leave a stray empty directory next to the real
+        # platform-managed one (e.g. empty "react-preview/" next to the
+        # code-managed "react_preview/" which holds the actual project).
         if output_path:
             for node in flat_nodes:
+                if (node.execution_mode or "").startswith("d2c-"):
+                    continue
                 node_output_dir = os.path.join(output_path, node.id)
                 os.makedirs(node_output_dir, exist_ok=True)
             yield f"[{ts()}] ✓ Per-node output dirs created at: {output_path}"

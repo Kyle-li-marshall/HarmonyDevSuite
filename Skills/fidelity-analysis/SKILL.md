@@ -4,7 +4,9 @@ description: |
   UI 还原度分析专家。分析 Figma 设计稿与鸿蒙 APP 页面之间的还原度差异，
   基于客观指标数据生成结构化的分析报告和修复建议。读取 fidelity_summary.json
   和 metrics.json，结合 Figma 截图和鸿蒙渲染截图，输出符合 report-spec.md
-  规范的 llm_analysis.json 报告。适用场景：UI 还原度评估、设计走查、视觉差异分析。
+  规范的 llm_analysis.json 报告。当分维度报告（位置与尺寸报告/样式报告 等）可用时，
+  额外输出 fix_suggestions.json（含 vp 换算目标值 + 同源聚类 + 定位线索）。
+  适用场景：UI 还原度评估、设计走查、视觉差异分析、d2c 视觉修复 loop。
 ---
 
 # UI 还原度分析
@@ -82,11 +84,52 @@ description: |
 - **修复计划**：按优先级排序的修复步骤，每步包含目标文件和关联问题编号
 - **下一轮迭代关注方向**：建议后续重点关注的方向
 
+### 6. 生成修复建议报告 fix_suggestions.json
+
+**当 DIMENSION REPORTS（位置与尺寸报告 / 样式报告-非文本 等 6 份分维度报告）可用时**，必须额外产出 `fix_suggestions.json`，基于分维度报告的 vp 换算数据和同源聚类生成精准修复建议。
+
+**fix_suggestions.json 结构**：
+
+```json
+{
+  "version": 1,
+  "suggestions": [
+    {
+      "id": "F1",
+      "priority": "P0|P1|P2",
+      "group_id": "G1 (关联分维度报告的聚类ID)",
+      "dim": "S1|S2|S3|S4",
+      "target_files": ["Index.ets"],
+      "locator_hints": ["seq=94 ListItem 父节点 / tabItems ForEach 外层 Row"],
+      "fix_type": "layout|style|content|structure",
+      "description": "问题描述（含同源聚类特征）",
+      "target_values": {"ListItem.padding_top": "5.2vp"},
+      "evidence": [{"report": "位置与尺寸报告", "items": [7,8,9]}],
+      "expected_gain": "+5~8 分",
+      "data_validation": {
+        "source": "数据来源（分维度报告名 + 聚类组）",
+        "figma_node_refs": ["DuxTabBars"],
+        "cross_checked": true
+      }
+    }
+  ],
+  "blocked_props": []
+}
+```
+
+**数据准确性规则（HARD RULES）**：
+
+1. `target_values` 必须从分维度报告的 Figma 列直接取值（vp），**禁止自行换算或从截图估算**
+2. `evidence.items` 必须引用分维度报告里真实存在的编号
+3. 分维度报告标注为「边缘不合格」的项，不得列入 P0/P1
+4. 找不到目标值时，`target_values` 设为 `{}`，并在 `description` 里注明 `target_missing`
+5. `data_validation.cross_checked` 必须为 `true`（已跨报告交叉验证）
+
 ## 输出
 
-将 `llm_analysis.json` 写入报告目录。
+将 `llm_analysis.json` 和 `fix_suggestions.json`（若分维度报告可用）写入报告目录。
 
-> **输出格式规范**：JSON 的结构和字段必须严格遵循 `references/report-spec.md` 中定义的 Schema。在生成报告前，必须先 Read 该规范文件确认字段定义和示例。
+> **输出格式规范**：`llm_analysis.json` 的结构和字段必须严格遵循 `references/report-spec.md` 中定义的 Schema。在生成报告前，必须先 Read 该规范文件确认字段定义和示例。
 
 ## 修复建议编写原则
 

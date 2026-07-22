@@ -392,22 +392,43 @@ scenarios:
     outputs: ["arkui_project"]
     pipeline:
       nodes:
-        - id: figma-parse
+        - id: figma-fetch
           name: "Figma解析"
+          execution_mode: "d2c-figma-fetch"
           skill: null
-          description: "解析Figma设计稿为结构化数据"
+          description: "通过anchor-d2c-mcp获取Figma截图、布局树和React JSX代码，并准备ArkUI壳工程"
+        - id: react-preview
+          name: "React预览"
+          execution_mode: "d2c-react-preview"
+          skill: react-jsx-fix
+          depends_on: [figma-fetch]
+          loop_back_to: react-preview
+          loop_label: "React编译修复循环"
+          max_rounds: 3
+          description: "创建React预览工程，编译验证并修复JSX错误，确保静态资源正常渲染，最多3轮"
         - id: ui-generate
           name: "UI生成"
-          skill: hmos-batch-ui-align
-          description: "生成ArkUI代码"
+          skill: react-to-arkui
+          depends_on: [react-preview]
+          description: "将Figma导出的React/Tailwind DOM翻译为ArkUI/ArkTS代码"
         - id: build
           name: "编译构建"
-          skill: hmos-fix-build-errors
-          description: "编译HarmonyOS项目"
-        - id: validate
+          execution_mode: "d2c-build"
+          skill: arkui-build-fix
+          depends_on: [ui-generate]
+          loop_back_to: ui-generate
+          loop_label: "构建修复循环"
+          max_rounds: 10
+          description: "通过deveco-mcp构建鸿蒙工程，构建失败时回到ui-generate修复代码，最多10轮"
+        - id: fidelity-score
           name: "还原度验证"
-          skill: null
-          description: "验证生成UI与设计稿还原度"
+          execution_mode: "d2c-fidelity-score"
+          skill: arkui-visual-fix
+          depends_on: [build]
+          loop_back_to: ui-generate
+          loop_label: "视觉修复循环"
+          max_rounds: 3
+          description: "对比设计稿与实现截图，输出评分；评分低于阈值时回到ui-generate做视觉修复，最多3轮"
 
   # ================================================================
   # 5. 评测场景

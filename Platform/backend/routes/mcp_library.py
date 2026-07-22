@@ -63,6 +63,7 @@ DEFAULT_TEMPLATES = [
     {"id": "browser", "name": "Browser MCP", "category": "automation", "description": "Browser navigation, inspection and screenshots", "transport": "stdio", "command": "browser-mcp", "args": [], "envKeys": [], "icon": "🌐"},
     {"id": "filesystem", "name": "Filesystem MCP", "category": "utility", "description": "Scoped filesystem resources and file operations", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"], "envKeys": [], "icon": "📁"},
     {"id": "github", "name": "GitHub MCP", "category": "connector", "description": "Repositories, issues, pull requests and code search", "transport": "stdio", "command": "github-mcp-server", "args": ["stdio"], "envKeys": ["GITHUB_TOKEN"], "icon": "🔗"},
+    {"id": "anchor-d2c-mcp", "name": "Anchor D2C MCP", "category": "d2c", "description": "Figma 设计稿转 React 代码 MCP（含截图、布局树、JSX 代码）", "transport": "stdio", "command": "npx", "args": ["-y", "anchor-d2c-mcp@latest", "stdio"], "envKeys": ["FIGMA_ACCESS_TOKEN", "MCP_TEXT_FALLBACK", "ENABLE_IMAGE_EMBED", "ENABLE_VECTOR_EMBED"], "tools": [{"name": "figma_to_code_convert", "description": "将 Figma 节点转换为 React/Tailwind JSX 代码", "input": "url, framework, generationMode"}, {"name": "figma_to_code_fetch_screenshot", "description": "获取 Figma 节点截图", "input": "url"}], "icon": "🎨"},
 ]
 
 
@@ -150,16 +151,32 @@ def _write_agent_config(path: Path, config: dict[str, Any]) -> None:
 
 
 def _deveco_mcp_entry(project_path: str) -> dict[str, Any]:
+    """DevEco MCP server entry.
+
+    Historically this called `devecocli serve mcp`, but that bundled server
+    only exposes the `check` (ArkTS/C++ static analysis) tool. The richer
+    device-interaction tools — `start_app`, `save_ui_screenshot`,
+    `get_app_ui_tree`, `perform_ui_action`, `verify_ui` — live in the
+    DevEco Toolbox package `@deveco-codegenie/mcp` (a.k.a. DevEco MCP),
+    which is what we spawn here. `DEVECO_PATH` must point at the user's
+    DevEco Studio install so the toolbox can locate ohpm/hvigor/hdc.
+    """
     environment = {
         "PROJECT_PATH": project_path or ".",
         "NODE_MAX_OLD_SPACE_SIZE": "8192",
     }
     deveco_path = os.environ.get("DEVECO_PATH")
+    if not deveco_path:
+        # Fallback to the canonical Windows install path so the toolbox
+        # can still find DevEco Studio if the env var wasn't exported.
+        default_win = r"C:\Program Files\Huawei\DevEco Studio"
+        if os.path.isdir(default_win):
+            deveco_path = default_win
     if deveco_path:
         environment["DEVECO_PATH"] = deveco_path
     return {
         "type": "local",
-        "command": ["devecocli", "serve", "mcp"],
+        "command": ["npx", "-y", "@deveco-codegenie/mcp"],
         "environment": environment,
         "enabled": True,
     }

@@ -145,6 +145,7 @@ const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
+const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-figma-to-arkui')
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
@@ -153,6 +154,15 @@ const executionFlowHeight = computed(() => {
   return 'clamp(190px, 22vh, 250px)'
 })
 const artifactFileTitle = computed(() => {
+  if (isFigmaToArkUIScenario.value) {
+    const nodeId = activeNodeId.value
+    if (nodeId === 'figma-fetch') return t('pipelineRun.artifactTitleFigmaFetch')
+    if (nodeId === 'react-preview') return t('pipelineRun.artifactTitleReactPreview')
+    if (nodeId === 'ui-generate') return t('pipelineRun.artifactTitleArkUIGen')
+    if (nodeId === 'build') return t('pipelineRun.artifactTitleArkUIBuild')
+    if (nodeId === 'fidelity' || nodeId === 'fidelity-score') return t('pipelineRun.artifactTitleFidelityCompare')
+    return t('pipelineRun.artifactTitleDefault')
+  }
   if (isFidelityScenario.value) {
     if (activeNodeId.value === 'report') return t('pipelineRun.artifactTitleFidelityReport')
     return t('pipelineRun.artifactTitleFidelity')
@@ -164,6 +174,7 @@ const artifactFileTitle = computed(() => {
   return t('pipelineRun.artifactTitleDefault')
 })
 const artifactEmptyText = computed(() => {
+  if (isFigmaToArkUIScenario.value) return t('pipelineRun.artifactEmptyFigma')
   if (isFidelityScenario.value) return t('pipelineRun.artifactEmptyFidelity')
   return isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp')
 })

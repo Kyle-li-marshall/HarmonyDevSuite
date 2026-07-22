@@ -178,6 +178,29 @@ FIDELITY_REPORT_DELIVERABLES = (
 )
 
 
+# ─── Figma-to-ArkUI D2C scenario deliverables ──────────────────────
+# Each node's explicit artifacts (relative to task_dir). The pipeline
+# writes these paths; we just register them so the frontend artifact
+# browser can display them per-node.
+FIGMA_FETCH_DELIVERABLES = (
+    ("figma_fetch/preview.png", "Figma 设计稿截图"),
+    ("figma_fetch/FigmaNode.jsx", "Figma JSX 代码"),
+    ("figma_fetch/figma_layout_raw.json", "Figma 布局树"),
+    ("figma_fetch/figma_meta.json", "Figma 元信息"),
+)
+REACT_PREVIEW_DELIVERABLES = (
+    ("react_preview/src/figma/FigmaNode.jsx", "React JSX 源码"),
+    ("react_preview/dist/index.html", "React 构建产物"),
+)
+ARKUI_BUILD_KEY_ARTIFACTS = (
+    "hvigor_build.log",
+    "harmony_output/screenshot.png",
+    "harmony_output/inspector_tree.json",
+    "harmony_output/inspector_tree_content.json",
+    "build_errors.json",
+)
+
+
 def get_pipeline_service():
     from main import pipeline_service
     return pipeline_service
@@ -328,6 +351,43 @@ def _collect_files(root: Path, target_root: Path, node_id: str, label: str, task
         if path.suffix.lower() not in ARTIFACT_SUFFIXES or not _is_inside(path, target_root):
             continue
         items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
+    return items
+
+
+def _collect_arkui_build_artifacts(
+    target_root: Path,
+    node_id: str,
+    task_started_at: Optional[float],
+) -> List[dict]:
+    """Scan `build/time-*/round-*/` directories for ArkUI build artifacts.
+
+    The build node nests rounds under time-* groups (fidelity→build
+    loop-back creates a new time-* group). We glob for the key files
+    (hvigor_build.log, harmony_output/screenshot.png, etc.) in every
+    time-*/round-* and return them sorted newest-first so the frontend
+    shows the latest round at the top.
+    """
+    items: List[dict] = []
+    build_root = target_root / node_id
+    if not build_root.is_dir():
+        return items
+    # Glob time-*/round-*/<key_file>
+    for key_file in ARKUI_BUILD_KEY_ARTIFACTS:
+        for path in sorted(
+            build_root.glob(f"time-*/round-*/{key_file}"),
+            key=lambda p: p.parts,
+            reverse=True,
+        ):
+            if not path.is_file():
+                continue
+            # Label by round group + file kind
+            try:
+                time_idx = path.parts[path.parts.index("build") + 1]  # time-N
+                round_idx = path.parts[path.parts.index("build") + 2]  # round-N
+                label = f"{time_idx}/{round_idx} · {key_file.split('/')[-1]}"
+            except (ValueError, IndexError):
+                label = key_file
+            items.append(_artifact_payload(path, target_root, node_id, label, task_started_at))
     return items
 
 
@@ -526,7 +586,117 @@ def _build_task_artifacts(task: TaskExecution, artifact_root: Optional[Path] = N
         if node.id in {"benchmark-score", "score"}:
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_NORMALIZE_DELIVERABLES, task_started_at, task.id, task_output_root))
             result[node.id].extend(_collect_explicit_files(target_root, node.id, KMP_BENCHMARK_SCORE_DELIVERABLES, task_started_at, task.id, task_output_root))
-        # Fidelity evaluation nodes: collect key artifacts explicitly
+        # ─── Figma-to-ArkUI D2C scenario nodes ─────────────────────
+        # Each node has its own artifact directory layout:
+        #   figma-fetch:    figma_fetch/{preview.png, FigmaNode.jsx, ...}
+        #   react-preview:  react_preview/src/figma/FigmaNode.jsx + dist/ +
+        #                  react-preview/round-*/{build_errors,fix_report}.json
+        #   ui-generate:   Myapplication/entry/src/main/ets/**/*.ets +
+        #                  ui-generate/round-*/fix_report.json
+        #   build:         build/time-*/round-*/{hvigor_build.log,
+        #                  harmony_output/screenshot.png, inspector_tree*.json,
+        #                  build_errors.json}
+        #   fidelity:      fidelity/round-*/{figma_baseline, comparison, report}/
+        if node.id == "figma-fetch":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, FIGMA_FETCH_DELIVERABLES, task_started_at, task.id, task_output_root))
+        if node.id == "react-preview":
+            result[node.id].extend(_collect_explicit_files(target_root, node.id, REACT_PREVIEW_DELIVERABLES, task_started_at, task.id, task_output_root))
+            # Loop-back fix artifacts (build_errors.json + fix_report.json
+            # under <node.id>/round-N/)
+            react_loops_dir = target_root / node.id
+            if react_loops_dir.is_dir():
+                for rf in ("build_errors.json", "fix_report.json"):
+                    for path in sorted(react_loops_dir.glob(f"round-*/{rf}"), reverse=True):
+                        if path.is_file() and _is_inside(path, target_root):
+                            try:
+                                round_part = next(p for p in path.parts if p.startswith("round-"))
+                                label = f"{round_part} · {rf}"
+                            except StopIteration:
+                                label = rf
+                            result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
+        if node.id == "ui-generate":
+            # Generated ArkTS source files
+            arkui_src_root = target_root / "Myapplication" / "entry" / "src" / "main" / "ets"
+            if arkui_src_root.is_dir():
+                result[node.id].extend(_collect_files(arkui_src_root, target_root, node.id, "ArkTS 源码", task_started_at))
+            # Loop-back fix artifacts
+            uigen_loops_dir = target_root / node.id
+            if uigen_loops_dir.is_dir():
+                for rf in ("build_errors.json", "fix_report.json"):
+                    for path in sorted(uigen_loops_dir.glob(f"round-*/{rf}"), reverse=True):
+                        if path.is_file() and _is_inside(path, target_root):
+                            try:
+                                round_part = next(p for p in path.parts if p.startswith("round-"))
+                                label = f"{round_part} · {rf}"
+                            except StopIteration:
+                                label = rf
+                            result[node.id].append(_artifact_payload(path, target_root, node.id, label, task_started_at))
+        if node.id == "build":
+            # ArkUI build artifacts (hvigor log, screenshot, UI tree, etc.)
+            # nested under build/time-*/round-*/
+            result[node.id].extend(_collect_arkui_build_artifacts(target_root, node.id, task_started_at))
+        if node.id in ("fidelity", "fidelity-score"):
+            # d2c-figma-to-arkui fidelity node delivers only three user-facing
+            # artifacts per round:
+            #   - report/对比报告.html   (visual comparison HTML report)
+            #   - visual_fix_report.json (agent's visual fix summary)
+            #   - visual_issues.json     (platform-emitted issue list)
+            # Intermediate dirs (figma_baseline/, comparison/, visual/,
+            # harmony_output/, etc.) are NOT surfaced — they're internal to
+            # the fidelity pipeline and would clutter the artifact browser.
+            # The node id in scenarios.yaml is "fidelity-score" but the on-disk
+            # artifact directory is always "fidelity/" (see
+            # _run_d2c_fidelity_node which writes to task_dir / "fidelity"),
+            # so we always scan the "fidelity" subdirectory regardless of id.
+            fidelity_root = target_root / "fidelity"
+            if fidelity_root.is_dir():
+                # Match both legacy fidelity/round-N/ and the current
+                # fidelity/loops/visual-fix/round-N/ layouts.
+                round_dirs = sorted(
+                    list(fidelity_root.glob("round-*"))
+                    + list(fidelity_root.glob("loops/*/round-*")),
+                    reverse=True,
+                )
+                for round_dir in round_dirs:
+                    if not round_dir.is_dir():
+                        continue
+                    # 1) report/对比报告.html
+                    report_html = round_dir / "report" / "对比报告.html"
+                    if report_html.is_file() and _is_inside(report_html, target_root):
+                        result[node.id].append(
+                            _artifact_payload(report_html, target_root, node.id,
+                                             "对比报告", task_started_at)
+                        )
+                    # 1b) 分维度报告 md（6 份，含 vp 换算 + 同源聚类）
+                    for fname, flabel in [
+                        ("位置与尺寸报告", "位置与尺寸报告"),
+                        ("文本内容报告", "文本内容报告"),
+                        ("样式报告-非文本", "样式报告-非文本"),
+                        ("样式报告-文本", "样式报告-文本"),
+                        ("结构概览报告", "结构概览报告"),
+                        ("综合诊断报告", "综合诊断报告"),
+                    ]:
+                        for md_path in sorted(round_dir.glob(f"report/{fname}*.md")):
+                            if md_path.is_file() and _is_inside(md_path, target_root):
+                                result[node.id].append(
+                                    _artifact_payload(md_path, target_root, node.id,
+                                                     flabel, task_started_at)
+                                )
+                    # 2) round-level visual_fix_report.json + visual_issues.json
+                    #    + llm_analysis.json + fix_suggestions.json
+                    for fname, flabel in [
+                        ("visual_fix_report.json", "视觉修复报告"),
+                        ("visual_issues.json", "视觉问题清单"),
+                        ("report/llm_analysis.json", "LLM 分析报告"),
+                        ("report/fix_suggestions.json", "修复建议"),
+                    ]:
+                        fpath = round_dir / fname
+                        if fpath.is_file() and _is_inside(fpath, target_root):
+                            result[node.id].append(
+                                _artifact_payload(fpath, target_root, node.id,
+                                                 flabel, task_started_at)
+                            )
+            # Fidelity evaluation nodes: collect key artifacts explicitly
         if node.id == "figma-baseline":
             result[node.id].extend(_collect_explicit_files(target_root, node.id, FIDELITY_BASELINE_DELIVERABLES, task_started_at, task.id, task_output_root))
         if node.id == "compare":

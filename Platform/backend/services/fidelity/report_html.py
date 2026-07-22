@@ -154,6 +154,35 @@ def _rel_img(target, source_dir):
     return os.path.relpath(str(target), str(source_dir)).replace("\\", "/")
 
 
+def _resolve_asset(assets_dir, n: int, default_ext: str = ".png"):
+    """Return the actual asset path for index N under `assets_dir`.
+
+    The fidelity pipeline writes screenshots to ``assets/<N><ext>`` where
+    ``ext`` follows the source screenshot's actual extension (e.g. Harmony
+    screenshots from hdc are ``.png``, so the file is ``1.png``, not
+    ``1.jpeg``). Callers previously hard-coded ``.jpeg`` for Harmony and
+    ``.png`` for Figma, which broke whenever the source screenshot used a
+    different extension — the HTML referenced a non-existent file.
+
+    This helper tries the caller-supplied ``default_ext`` first, then falls
+    back to any other common image extension actually present on disk. If
+    nothing matches it returns the default-ext path (preserving legacy
+    behaviour for missing assets so the <img> still renders its alt text).
+    """
+    if assets_dir is None:
+        return Path(f"{n}{default_ext}")
+    base = Path(assets_dir)
+    candidates = [base / f"{n}{default_ext}"]
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cand = base / f"{n}{ext}"
+        if cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return candidates[0]
+
+
 def _build_pair_list(leaf_pairs, container_pairs, rw_f=1, rh_f=1):
     """构建配对列表，计算每对的偏差和合格状态。
 
@@ -1112,8 +1141,8 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
     d = r["dims"]
     pairs = _build_pair_list(r["leaf_pairs"], r["container_pairs"], r.get("rw_f", 1), r.get("rh_f", 1))
     all_f, all_h = _build_all_nodes(r.get("fnodes", []), r.get("hnodes", []), r["leaf_pairs"], r["container_pairs"])
-    figma_img = _rel_img(figma_dir / f"{N}.png", out_dir)
-    harmony_img = _rel_img(harmony_dir / f"{N}.jpeg", out_dir)
+    figma_img = _rel_img(_resolve_asset(figma_dir, N, ".png"), out_dir)
+    harmony_img = _rel_img(_resolve_asset(harmony_dir, N, ".jpeg"), out_dir)
     # 坐标归一化图片（与坐标归一化使用相同根节点区域，用于布局分析弹框展示）
     ref_norm_path = out_dir / "visual" / str(N) / "figma_normalized.png"
     cand_norm_path = out_dir / "visual" / str(N) / "harmony_normalized.png"

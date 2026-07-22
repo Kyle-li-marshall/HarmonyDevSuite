@@ -59,6 +59,18 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
                 max_rounds: n.max_rounds || 3,
               }
             }
+            // D2C loop nodes (react-preview / build / fidelity-score) broadcast
+            // loop_round_changed at runtime; on page refresh, restore their
+            // top-right round badge from the persisted current_round/display_round.
+            if (
+              (n.id === 'react-preview' || n.id === 'build' || n.id === 'fidelity-score')
+              && reportedDisplayRound > 0
+            ) {
+              loopRounds.value[n.id] = {
+                round: reportedDisplayRound,
+                max_rounds: Math.max(reportedDisplayRound, n.max_rounds || 3),
+              }
+            }
             if (n.is_loop) {
               for (const sn of n.sub_nodes || []) {
                 nodeStatuses.value[sn.id] = sn.status
@@ -97,7 +109,10 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         stdoutLines.value[msg.node_id].push(msg.line)
       }
       if (msg.type === 'loop_round_changed' && msg.node_id) {
-        loopRounds.value[msg.node_id] = { round: msg.round || 1, max_rounds: msg.max_rounds || 2 }
+        // Use ?? (nullish) instead of || (truthy) so that round=0 (the
+        // "no rounds completed yet" state broadcast at the start of round 1)
+        // is preserved instead of being clobbered to 1.
+        loopRounds.value[msg.node_id] = { round: msg.round ?? 0, max_rounds: msg.max_rounds ?? 3 }
       }
       if (msg.type === 'migrate_validate_round_changed' && msg.node_ids) {
         const round = msg.round ?? 0
@@ -110,8 +125,8 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       }
       if (msg.type === 'functional_test_round_changed' && msg.node_id) {
         loopRounds.value[msg.node_id] = {
-          round: msg.round || 1,
-          max_rounds: msg.max_rounds || 3,
+          round: msg.round ?? 0,
+          max_rounds: msg.max_rounds ?? 3,
         }
       }
       if (msg.type === 'task_cancelled') {

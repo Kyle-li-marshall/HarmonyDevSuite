@@ -59,7 +59,14 @@ function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
 }
 
 function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
-  return props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
+  const runtimeRound = props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
+  if (runtimeRound) return runtimeRound
+  // Default R0/N badge for loop-capable nodes before the first runtime broadcast.
+  const node = props.nodes.find((n: any) => n.id === nodeId)
+  if (node && (node.loop_back_to || (node.max_rounds && node.max_rounds > 1))) {
+    return { round: 0, max_rounds: node.max_rounds || 3 }
+  }
+  return undefined
 }
 </script>
 

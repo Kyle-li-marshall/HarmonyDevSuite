@@ -140,9 +140,17 @@ export interface DeviceInfo {
   model: string
   status: string
   hdc_available?: boolean
+  is_emulator?: boolean
 }
 
-export const getDevices = () => api.get<{ devices: DeviceInfo[]; hdc_available: boolean; hdc_detail: string }>('/devices')
+export const getDevices = () => api.get<{
+  devices: DeviceInfo[]
+  hdc_available: boolean
+  hdc_detail: string
+  emulators: DeviceInfo[]
+  emulator_available: boolean
+  emulator_detail: string
+}>('/devices')
 
 export const getEnvironmentConfig = () => api.get<EnvironmentConfig>('/config')
 export const updateEnvironmentConfig = (data: EnvironmentConfig) => api.put<EnvironmentConfig>('/config', data)

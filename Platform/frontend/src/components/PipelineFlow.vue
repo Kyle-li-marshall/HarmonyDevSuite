@@ -58,7 +58,17 @@ function getDuration(node: PipelineNode): number | null {
 }
 
 function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
-  return props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
+  // Runtime broadcasts (loop_round_changed / migrate_validate_round_changed)
+  const runtimeRound = props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
+  if (runtimeRound) return runtimeRound
+  // Default badge for loop-capable nodes (loop_back_to set or max_rounds > 1)
+  // so the DAG shows R0/N as soon as the node activates, instead of only after
+  // the first loop_round_changed message arrives from the backend.
+  const node = props.nodes.find((n: any) => n.id === nodeId)
+  if (node && (node.loop_back_to || (node.max_rounds && node.max_rounds > 1))) {
+    return { round: 0, max_rounds: node.max_rounds || 3 }
+  }
+  return undefined
 }
 
 const iconMap: Record<string, any> = {
@@ -73,6 +83,11 @@ const iconMap: Record<string, any> = {
   report: Document,
   'figma-baseline': DataAnalysis,
   'compare': Histogram,
+  'figma-fetch': DataAnalysis,
+  'react-preview': VideoPlay,
+  'ui-generate': Coin,
+  'build': Connection,
+  'fidelity-score': Histogram,
 }
 
 const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
@@ -87,6 +102,11 @@ const accentMap: Record<string, { key: string; color: string; soft: string; ring
   report: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
   'figma-baseline': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
   'compare': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
+  'figma-fetch': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
+  'react-preview': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
+  'ui-generate': { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
+  'build': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
+  'fidelity-score': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
 }
 
 const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' }
@@ -117,16 +137,18 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
     }
   }
 
-  function makeLoopEdge(src: string, tgt: string, label: string, route: 'top' | 'bottom'): Edge {
+  function makeLoopEdge(src: string, tgt: string, label: string, route: 'top' | 'bottom' | 'self'): Edge {
+    const isSelfLoop = src === tgt
+    const effectiveRoute = isSelfLoop ? 'self' : route
     return {
       id: `loop-${src}-${tgt}`,
       source: src,
       target: tgt,
       type: 'loop',  // custom edge type
-      sourceHandle: route,
-      targetHandle: route,
+      sourceHandle: effectiveRoute === 'self' ? 'right' : effectiveRoute,
+      targetHandle: effectiveRoute === 'self' ? 'top' : effectiveRoute,
       markerEnd: { type: MarkerType.ArrowClosed, color: '#f59e0b' },
-      data: { route },
+      data: { route: effectiveRoute },
       label,
       zIndex: 10,
     } as Edge
@@ -177,24 +199,15 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   const loopLabelFallback: Record<string, string> = {
     'validate': t('pipeline.codeValidationLoopCompact'),
     'report': t('pipeline.testFeedbackLoop'),
+    'build': t('pipeline.buildFixLoop'),
+    'fidelity-score': t('pipeline.visualFixLoop'),
   }
   let loopIdx = 0
   for (const n of props.nodes) {
     if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
       let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
-      if (n.id === 'validate') {
-        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(n.loop_back_to) || {
-          round: 0,
-          max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(n.loop_back_to)?.max_rounds || 0),
-        }
-        label = `${label} · ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
-      } else if (n.id === 'report') {
-        const functionalRound = getNodeRound('test-execution')
-        if (functionalRound) {
-          label = `${label} ${functionalRound.round}/${functionalRound.max_rounds}`
-        }
-      }
+      // Round info (R2/3) is shown only on the node's top-right badge, not on the loop edge label.
       edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
       loopIdx++
     }
@@ -249,6 +262,14 @@ const fidelityOrder = ['figma-baseline', 'compare', 'report']
 // 'report' is shared with KMP and must NOT be used to detect fidelity).
 const fidelityOnlyNodes = ['figma-baseline', 'compare']
 
+// D2C Figma-to-ArkUI scenario node order
+// Note: react-preview sits between figma-fetch and ui-generate; if it's missing
+// from this list, applyManualLayout() falls back to the branch path and nodes
+// are no longer horizontally aligned (the DAG looks "un-flat / tilted").
+const d2cFigmaOrder = ['figma-fetch', 'react-preview', 'ui-generate', 'build', 'fidelity-score']
+// Unique node IDs that only appear in the D2C Figma scenario (used for detection)
+const d2cFigmaOnlyNodes = ['figma-fetch', 'react-preview', 'fidelity-score']
+
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220   // horizontal gap between nodes
   const mainY = 0    // main row Y
@@ -259,12 +280,16 @@ function applyManualLayout(nodes: Node[]): Node[] {
   // Check if this is a fidelity evaluation scenario (use unique nodes only)
   const isFidelity = nodes.some(n => fidelityOnlyNodes.includes(n.id))
   const isFullMigration = fullMigrationOrder.every(id => nodes.some(node => node.id === id))
+  // Check if this is a D2C Figma-to-ArkUI scenario (use unique nodes only)
+  const isD2cFigma = nodes.some(n => d2cFigmaOnlyNodes.includes(n.id))
   const orderList = isTestExec
     ? testExecOrder
     : isFidelity
       ? fidelityOrder
       : isFullMigration
         ? fullMigrationOrder
+      : isD2cFigma
+        ? d2cFigmaOrder
         : mainRowOrder
 
   // Check if all nodes are on a single row (no branch nodes)
@@ -359,9 +384,14 @@ function fitLeftCenter() {
 
   for (const edge of flowEdges.value) {
     if (!String(edge.id).startsWith('loop-')) continue
-    const route = (edge.data as { route?: 'top' | 'bottom' } | undefined)?.route
-    if (route === 'top') minY -= 85
+    const route = (edge.data as { route?: 'top' | 'bottom' | 'self' } | undefined)?.route
+    if (route === 'top') minY -= 65
     if (route === 'bottom') maxY += 85
+    if (route === 'self') {
+      // 自环圆以右上角为圆心（半径 15）+ 标签在节点上方 40px
+      maxX += 20
+      minY -= 60
+    }
   }
 
   const graphWidth = Math.max(1, maxX - minX)

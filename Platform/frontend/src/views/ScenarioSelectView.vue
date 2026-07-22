@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
+import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElOptionGroup, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
 import { Refresh, QuestionFilled } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
@@ -52,6 +52,9 @@ const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
+// Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
+const emulatorAvailable = ref(false)
+const emulatorDetail = ref('')
 const generatingFeatureTree = ref(false)
 const homeGraphLoading = ref(false)
 const homeGraphInstalling = ref(false)
@@ -147,6 +150,7 @@ const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-
 const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
 const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
 const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
+const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -435,10 +439,20 @@ const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length >
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
   const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
+  // D2C Figma-to-ArkUI 场景：没有 Android/Target 路径，用 workspace_path 占位
+  const d2cWorkspace = isD2cFigmaToArkuiScenario.value
+    ? (form.value.workspace_path?.trim() || '')
+    : ''
   return {
-    android_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/source` : form.value.android_project_path,
-    target_project_path: isBenchmarkScenario.value ? `${benchmarkBase}/target` : form.value.target_project_path,
-    assets_output_path: form.value.assets_output_path || undefined,
+    android_project_path: isBenchmarkScenario.value
+      ? `${benchmarkBase}/source`
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.android_project_path),
+    target_project_path: isBenchmarkScenario.value
+      ? `${benchmarkBase}/target`
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.target_project_path),
+    assets_output_path: isD2cFigmaToArkuiScenario.value
+      ? (d2cWorkspace || undefined)
+      : (form.value.assets_output_path || undefined),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -782,6 +796,17 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
+  // D2C Figma-to-ArkUI 场景：仅需 Figma URL + Token（Token 可在配置页配置）+ 空间站路径（可选）+ 手机设备（可选）
+  const d2cFigmaToArkuiPrompt = isD2cFigmaToArkuiScenario.value
+    ? [
+        'D2C_FIGMA_TO_ARKUI_INPUT:',
+        `FIGMA_URL: ${form.value.figma_url}`,
+        form.value.figma_token ? `FIGMA_TOKEN: ${form.value.figma_token}` : '',
+        form.value.workspace_path ? `WORKSPACE_PATH: ${form.value.workspace_path}` : '',
+        form.value.device_sn ? `DEVICE_SN: ${form.value.device_sn}` : '',
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
   const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
     ? `report_output_path: ${form.value.report_output_path}\n`
     : ''
@@ -795,7 +820,7 @@ function buildSubmitPrompt() {
       ].filter(Boolean).join('\n')
     : ''
   const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -900,7 +925,6 @@ const disabledScenarioIds = new Set([
   'incremental-feature-kmp',
   'incremental-feature-arkts',
   'd2c-figma-to-composeui',
-  'd2c-figma-to-arkui',
   'android-to-kmp-e2e',
   'dfx-crash',
   'dfx-freeze',
@@ -939,10 +963,25 @@ async function loadDevices() {
   deviceLoading.value = true
   try {
     const res = await getDevices()
-    deviceList.value = res.data.devices || []
+    const realDevices = (res.data.devices || []).map((d) => ({ ...d, is_emulator: d.is_emulator ?? false }))
+    const emulators = (res.data.emulators || []).filter(
+      (e) => !realDevices.some((d) => d.device_sn === e.device_sn),
+    )
+    deviceList.value = [...realDevices, ...emulators]
+    emulatorAvailable.value = !!res.data.emulator_available
+    emulatorDetail.value = res.data.emulator_detail || ''
+    // Surface emulator CLI failures so the user knows why the list may be empty.
+    const emuDetail = res.data.emulator_detail
+    if (emuDetail && !res.data.emulator_available && !res.data.hdc_available) {
+      ElMessage.warning(emuDetail)
+    }
   } catch { deviceList.value = [] }
   finally { deviceLoading.value = false }
 }
+
+// Device list partitioned by source for grouped dropdown display.
+const realDeviceList = computed(() => deviceList.value.filter((d) => !d.is_emulator))
+const emulatorList = computed(() => deviceList.value.filter((d) => d.is_emulator))
 
 async function onDeviceDropdownVisible(visible: boolean) {
   if (visible) {
@@ -958,7 +997,7 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isUiFidelityScenario.value) {
@@ -971,6 +1010,9 @@ async function submitTask() {
     if (!form.value.harmony_screenshot) {
       ElMessage.warning(t('scenarios.harmonyScreenshotRequired')); return
     }
+  }
+  if (isD2cFigmaToArkuiScenario.value && !form.value.figma_url) {
+    ElMessage.warning(t('scenarios.figmaUrlRequired')); return
   }
   if (selectedNodeIds.value.size === 0) {
     ElMessage.warning(t('scenarios.selectAtLeastOneNode')); return
@@ -1250,6 +1292,58 @@ async function submitTask() {
           <input ref="harmonyScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_screenshot')" />
           <input ref="harmonyInspectorTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_inspector_tree')" />
         </template>
+        <template v-else-if="isD2cFigmaToArkuiScenario">
+          <!-- Figma URL -->
+          <el-form-item :label="t('scenarios.figmaUrl')" required>
+            <el-input v-model="form.figma_url" :placeholder="t('scenarios.figmaUrlPlaceholder')" />
+          </el-form-item>
+          <!-- Figma Token（可在配置页面配置） -->
+          <el-form-item :label="t('scenarios.figmaToken')">
+            <el-input
+              v-model="form.figma_token"
+              :placeholder="figmaTokenConfiguredInEnv ? t('scenarios.figmaTokenPlaceholderConfigured') : t('scenarios.figmaTokenPlaceholder')"
+              show-password
+            />
+            <p v-if="figmaTokenConfiguredInEnv" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.figmaTokenHintConfigured') }}</p>
+          </el-form-item>
+          <!-- 空间站路径（可选，后续 agent 在该目录下工作） -->
+          <el-form-item :label="t('scenarios.workspacePath')">
+            <el-input v-model="form.workspace_path" :placeholder="t('scenarios.workspacePathPlaceholder')" />
+          </el-form-item>
+          <!-- 手机设备：真机 + 鸿蒙模拟器（含未启动的） -->
+          <el-form-item :label="t('scenarios.deviceSelect')">
+            <div class="flex gap-2 w-full">
+              <el-select
+                v-model="form.device_sn"
+                :placeholder="t('scenarios.deviceSelectPlaceholder')"
+                filterable
+                :loading="deviceLoading"
+                class="flex-1"
+                @visible-change="onDeviceDropdownVisible"
+              >
+                <el-option-group v-if="realDeviceList.length" :label="t('scenarios.deviceGroupReal')">
+                  <el-option
+                    v-for="d in realDeviceList"
+                    :key="d.device_sn"
+                    :label="`${d.model || d.device_sn} (${d.device_sn})`"
+                    :value="d.device_sn"
+                  />
+                </el-option-group>
+                <el-option-group v-if="emulatorList.length" :label="t('scenarios.deviceGroupEmulator')">
+                  <el-option
+                    v-for="d in emulatorList"
+                    :key="d.device_sn"
+                    :label="`${d.model || d.device_sn}${d.status === 'online' ? '' : ' (' + t('scenarios.emulatorOffline') + ')'}`"
+                    :value="d.device_sn"
+                  />
+                </el-option-group>
+              </el-select>
+              <el-button :icon="Refresh" :loading="deviceLoading" @click="loadDevices" />
+            </div>
+            <p v-if="!realDeviceList.length && !emulatorList.length && emulatorDetail" class="text-[12px] text-[var(--text-muted)] mt-1">{{ emulatorDetail }}</p>
+            <p v-else-if="emulatorList.length" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.emulatorHint') }}</p>
+          </el-form-item>
+        </template>
         <template v-else>
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
             <el-select
@@ -1340,14 +1434,14 @@ async function submitTask() {
             <div class="flex gap-2 w-full">
               <el-select
                 v-model="form.device_sn"
-                :placeholder="t('scenarios.deviceSelectPlaceholder')"
+                :placeholder="t('scenarios.deviceSelectPlaceholderRealOnly')"
                 filterable
                 :loading="deviceLoading"
                 class="flex-1"
                 @visible-change="onDeviceDropdownVisible"
               >
                 <el-option
-                  v-for="d in deviceList"
+                  v-for="d in realDeviceList"
                   :key="d.device_sn"
                   :label="`${d.model || d.device_sn} (${d.device_sn})`"
                   :value="d.device_sn"

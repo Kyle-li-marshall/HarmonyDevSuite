@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,160 @@ def _get_hos_scrcpy_libs_dir() -> str:
 def _find_hdc_path() -> str:
     resolution = resolve_hdc()
     return str(resolution.path) if resolution.path else ""
+
+
+def _find_emulator_path() -> str:
+    """Locate the DevEco `Emulator` CLI. Searches configured deveco_path, PATH and EMULATOR_PATH env.
+
+    DevEco Studio layout differs by OS:
+      - macOS:  <deveco_path>/Contents/tools/emulator/Emulator  (deveco_path is the .app bundle)
+      - Windows: <deveco_path>/tools/emulator/Emulator.exe        (deveco_path is the install dir)
+    The binary is named `Emulator` (capital E) on both platforms; Windows adds `.exe`.
+    `os.path.isfile` does NOT auto-append `.exe`, so we probe both stem and `.exe`.
+    """
+    exe_names = ["Emulator.exe", "emulator.exe", "Emulator", "emulator"] if sys.platform == "win32" else ["Emulator", "emulator"]
+
+    def _probe_dir(base) -> str | None:
+        for name in exe_names:
+            full = os.path.join(str(base), name)
+            if os.path.isfile(full):
+                return full
+        return None
+
+    # 1) configured deveco_path
+    try:
+        tools = get_platform_config().get("tools", {}) or {}
+    except Exception:
+        tools = {}
+    deveco_path = tools.get("deveco_path") or ""
+    if deveco_path:
+        from pathlib import Path as _Path
+        root = _Path(deveco_path).expanduser()
+        # macOS .app bundle: deveco_path may point to the bundle or its Contents dir
+        contents = root if root.name == "Contents" else root / "Contents"
+        candidates = [
+            contents / "tools" / "emulator",
+            root / "tools" / "emulator",        # Windows install root
+            root / "Contents" / "tools" / "emulator",
+        ]
+        for c in candidates:
+            found = _probe_dir(c)
+            if found:
+                return found
+    # 2) EMULATOR_PATH env (explicit pointer to the binary)
+    env_path = os.environ.get("EMULATOR_PATH")
+    if env_path and os.path.isfile(env_path):
+        return env_path
+    # 3) PATH lookup (case-insensitive on Windows via shutil.which)
+    for name in exe_names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return ""
+
+
+def _list_emulator_avds() -> tuple[list[dict], str]:
+    """Return (emulators, detail). Uses `Emulator -list` to enumerate local HarmonyOS emulators.
+
+    The official `Emulator -list` command (supported since DevEco Studio 6.0.0 Beta3) lists all
+    configured emulator instances, including ones that are not currently running. Output is one
+    name per line, e.g. "Huawei_Phone", "Pura 90". We also tolerate table/JSON-like output for
+    forward compatibility. `-list-avds` is used as a fallback (older DevEco / Android-style).
+    """
+    emu_path = _find_emulator_path()
+    if not emu_path:
+        return [], "Emulator CLI not found (configure deveco_path in Environment Config)"
+    # Try the official `-list` first; fall back to `-list-avds` for older/alternate builds.
+    result: subprocess.CompletedProcess | None = None
+    last_err = ""
+    for flag in ("-list", "-list-avds"):
+        try:
+            result = subprocess.run(
+                [emu_path, flag],
+                capture_output=True, text=True, timeout=10,
+                creationflags=WIN_FLAGS,
+            )
+        except subprocess.TimeoutExpired:
+            last_err = f"Emulator {flag} timed out"
+            continue
+        except OSError as exc:
+            last_err = f"Emulator command failed: {exc}"
+            continue
+        if result.returncode == 0 and (result.stdout or "").strip():
+            break
+        last_err = (result.stderr or result.stdout or "unknown error").strip() or last_err
+        result = None
+    if result is None:
+        return [], f"Emulator list failed: {last_err or 'no output'}"
+
+    stdout = (result.stdout or "")
+    emulators = _parse_emulator_list_output(stdout)
+    return emulators, ""
+
+
+def _parse_emulator_list_output(stdout: str) -> list[dict]:
+    """Parse `Emulator -list` output into emulator records.
+
+    Tolerates: one-name-per-line, "name | state" tables, and JSON arrays of objects.
+    """
+    emulators: list[dict] = []
+    seen: set[str] = set()
+    text = stdout.strip()
+    skip_headers = {"[empty]", "available arm devices:", "available devices:",
+                    "name", "emulator name", "device", "id"}
+
+    # JSON array form (forward compat): [{"name": "Pura 90", ...}, ...]
+    if text.startswith("[") or text.startswith("{"):
+        try:
+            import json as _json
+            data = _json.loads(text)
+            if isinstance(data, dict):
+                data = data.get("emulators") or data.get("list") or []
+            if isinstance(data, list):
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or item.get("emulatorName") or item.get("hvd") or "").strip()
+                    if not name or name in seen:
+                        continue
+                    seen.add(name)
+                    status = str(item.get("status") or item.get("state") or "offline").lower()
+                    emulators.append({
+                        "device_sn": name,
+                        "model": name,
+                        "status": "online" if status == "online" or status == "running" else "offline",
+                        "is_emulator": True,
+                    })
+            if emulators:
+                return emulators
+        except Exception:
+            pass  # fall through to line parsing
+
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line or line.lower() in skip_headers:
+            continue
+        # Table form: "Pura 90  | running" or "Pura 90  running"
+        name = line
+        status = "offline"
+        for sep in ("|", "\t"):
+            if sep in line:
+                parts = [p.strip() for p in line.split(sep) if p.strip()]
+                if parts:
+                    name = parts[0]
+                    if len(parts) > 1:
+                        status = "online" if parts[1].lower() in {"online", "running", "connected"} else "offline"
+                break
+        if name.lower() in skip_headers or name in seen:
+            continue
+        seen.add(name)
+        emulators.append({
+            "device_sn": name,
+            "model": name,
+            "status": status,
+            "is_emulator": True,
+        })
+    return emulators
 
 
 def _ensure_jvm():
@@ -214,6 +369,7 @@ async def list_devices():
                         "device_sn": sn,
                         "status": "online",
                         "model": "",
+                        "is_emulator": False,
                     })
 
                 for d in devices:
@@ -246,7 +402,24 @@ async def list_devices():
     except Exception as e:
         hdc_detail = str(e)
 
-    return {"devices": devices, "hdc_available": hdc_available, "hdc_detail": hdc_detail}
+    # Enumerate local HarmonyOS phone emulators (even when not running).
+    emulators, emulator_detail = await asyncio.to_thread(_list_emulator_avds)
+
+    # Mark any hdc-detected device whose SN matches a known emulator name as a running emulator.
+    emulator_names = {e["device_sn"] for e in emulators}
+    for d in devices:
+        if d.get("device_sn") in emulator_names:
+            d["is_emulator"] = True
+            d["status"] = "online"
+
+    return {
+        "devices": devices,
+        "hdc_available": hdc_available,
+        "hdc_detail": hdc_detail,
+        "emulators": emulators,
+        "emulator_available": bool(emulators),
+        "emulator_detail": emulator_detail,
+    }
 
 
 async def _detect_screenshot_method(device_sn: str) -> str | None:

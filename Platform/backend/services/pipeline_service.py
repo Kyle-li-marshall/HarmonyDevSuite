@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import signal
 import subprocess
 import sys
@@ -34,6 +35,11 @@ from services.node_boundary_service import NodeBoundaryService
 from services.stdout_capture import StdoutCapture
 
 logger = logging.getLogger(__name__)
+
+# D2C fidelity threshold: scores at or above this value skip the visual fix loop.
+# Uses the denoised (清洗对比) total score from process_pair; the visual_score
+# field is not considered for the loop decision.
+FIDELITY_THRESHOLD = 90
 
 
 class PipelineService:
@@ -227,9 +233,9 @@ class PipelineService:
             available_subagents=scenario.pipeline.available_subagents,
         )
         # 使用任务输出目录作为产物路径
-        # For eval-ui-fidelity with workspace_path, create task directory under workspace
+        # For eval-ui-fidelity / d2c-figma-to-arkui with workspace_path, create task directory under workspace
         workspace_path = None
-        if request.scenario_id == "eval-ui-fidelity" and request.custom_prompt:
+        if request.scenario_id in ("eval-ui-fidelity", "d2c-figma-to-arkui") and request.custom_prompt:
             for line in request.custom_prompt.splitlines():
                 line = line.strip()
                 if line.startswith("WORKSPACE_PATH:"):
@@ -1061,12 +1067,15 @@ class PipelineService:
         self._append_migrate_validate_round_log(task_id, node_id, line)
         if task_id in self._sse_queues and node_id in self._sse_queues[task_id]:
             await self._sse_queues[task_id][node_id].put(line)
-        await self._broadcast_ws(task_id, {
+        # Fire-and-forget WebSocket broadcast — do NOT await.
+        # Awaiting _broadcast_ws can block the event loop if ws.send_json
+        # waits on a slow/full TCP send buffer.
+        asyncio.create_task(self._broadcast_ws(task_id, {
             "type": "stdout_line",
             "task_id": task_id,
             "node_id": node_id,
             "line": line,
-        })
+        }))
 
     async def complete_node_by_id(self, task_id: str, node_id: str, status: str, error: Optional[str] = None):
         node = self._find_node_by_id(task_id, node_id)
@@ -1958,17 +1967,23 @@ class PipelineService:
         # Fidelity report node has a skill (fidelity-analysis) — it runs the
         # objective report script first, then proceeds as a normal E2E skill node.
         fidelity_report_nodes = [n for n in execution_nodes if n.execution_mode == "fidelity-report"]
+        # D2C platform-executed nodes (figma-fetch / react-preview / build / fidelity-score)
+        d2c_fetch_nodes = [n for n in execution_nodes if n.execution_mode == "d2c-figma-fetch"]
+        d2c_react_preview_nodes = [n for n in execution_nodes if n.execution_mode == "d2c-react-preview"]
+        d2c_build_nodes = [n for n in execution_nodes if n.execution_mode == "d2c-build"]
+        d2c_fidelity_nodes = [n for n in execution_nodes if n.execution_mode == "d2c-fidelity-score"]
         # nodes_to_execute includes direct nodes so that _compute_stages can
         # correctly resolve depends_on chains (e.g. report depends on
         # test-execution).  Direct nodes are skipped during stage execution
         # below and triggered via their own logic.
         benchmark_ids = {n.id for n in prepare_nodes + normalize_nodes + auto_direct_nodes}
         fidelity_script_ids = {n.id for n in fidelity_baseline_nodes + fidelity_compare_nodes}
+        d2c_platform_ids = {n.id for n in d2c_fetch_nodes + d2c_react_preview_nodes + d2c_build_nodes + d2c_fidelity_nodes}
         nodes_to_execute = [
             n for n in execution_nodes
-            if n.id not in benchmark_ids and n.id not in fidelity_script_ids
+            if n.id not in benchmark_ids and n.id not in fidelity_script_ids and n.id not in d2c_platform_ids
         ]
-        all_special_ids = benchmark_ids | fidelity_script_ids | {n.id for n in direct_nodes}
+        all_special_ids = benchmark_ids | fidelity_script_ids | d2c_platform_ids | {n.id for n in direct_nodes}
         if all_special_ids:
             for skill_name in list(skill_to_node.keys()):
                 if skill_to_node[skill_name] is not None and getattr(skill_to_node[skill_name], "id", None) in all_special_ids:
@@ -1992,10 +2007,21 @@ class PipelineService:
             for node in fidelity_report_nodes:
                 await self._run_fidelity_report_node(task_id, task, node)
 
+            # ── D2C Figma-to-ArkUI platform nodes ──
+            # figma-fetch runs first (platform Python, calls anchor-d2c-mcp)
+            for node in d2c_fetch_nodes:
+                await self._run_d2c_fetch_node(task_id, task, node, runner, all_active_nodes)
+            # react-preview runs after figma-fetch (creates + validates React project)
+            for node in d2c_react_preview_nodes:
+                await self._run_d2c_react_preview_node(task_id, task, node, runner, all_active_nodes)
+
             prompt_override = self._build_benchmark_prompt_override(task)
             # Inject fidelity artifacts paths for the report node (LLM analysis)
             if fidelity_report_nodes or fidelity_compare_nodes:
                 prompt_override = self._build_fidelity_prompt_override(task, prompt_override)
+            # Inject D2C context for the ui-generate agent node
+            if d2c_fetch_nodes:
+                prompt_override = self._build_d2c_prompt_override(task, prompt_override or "")
 
             if not e2e_skill_nodes and (normalize_nodes or auto_direct_nodes):
                 for node in normalize_nodes:
@@ -2253,6 +2279,17 @@ class PipelineService:
                     await self._cleanup_processes(task_id, "terminated")
                     return
 
+            # ── D2C build + fidelity-score nodes (after ui-generate E2E) ──
+            if d2c_build_nodes:
+                for node in d2c_build_nodes:
+                    await self._run_d2c_build_node(task_id, task, node, runner, all_active_nodes)
+                    # If build failed and marked task as FAILED, skip fidelity
+                    if task.status != TaskStatus.RUNNING:
+                        break
+            if d2c_fidelity_nodes and task.status == TaskStatus.RUNNING:
+                for node in d2c_fidelity_nodes:
+                    await self._run_d2c_fidelity_node(task_id, task, node, runner, all_active_nodes)
+
             # Mark remaining non-direct, non-deferred nodes: IN_PROGRESS → COMPLETED, PENDING → COMPLETED
             for node in flat_nodes:
                 if node.id in direct_node_ids or node.id in deferred_node_ids:
@@ -2455,7 +2492,7 @@ class PipelineService:
             # Mark direct/prepare/normalize/score nodes as failed too — they
             # were removed from flat_nodes (line ~647) so the loop above
             # skips them, leaving them stuck in PENDING forever.
-            for node in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes:
+            for node in direct_nodes + prepare_nodes + normalize_nodes + auto_direct_nodes + d2c_fetch_nodes + d2c_build_nodes + d2c_fidelity_nodes:
                 if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
                     await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
             # Mark parent loop/container nodes as failed too
@@ -2633,10 +2670,19 @@ class PipelineService:
         skill_to_node: dict,
         prompt_override: Optional[str],
         all_active_nodes: List[PipelineNode],
+        mirror_to_node_id: Optional[str] = None,
     ):
         """Run a single E2E node in its own opencode process.
 
         This is the building block for both serial and parallel stage execution.
+
+        Args:
+            mirror_to_node_id: If set, every stdout line emitted by this node's
+                agent will also be appended to this node_id's stdout buffer
+                (and SSE stream). Used by platform-executed nodes (e.g.
+                react-preview / build / fidelity) to surface the fix-loop
+                agent's output on the parent platform node, so the user can
+                see the entire flow in one place.
         """
         # For e2e-test-design, each node should only see its own EXECUTION
         # PIPELINE steps. The full multi-step prompt_override causes later
@@ -2853,6 +2899,21 @@ class PipelineService:
                     "node_id": node_key,
                     "line": line,
                 })
+                # Mirror to a platform parent node (e.g. react-preview) so the
+                # user sees the fix-loop agent output in the same stream.
+                if mirror_to_node_id and node_key != mirror_to_node_id:
+                    mirror_node = next((n for n in task.pipeline.nodes if n.id == mirror_to_node_id), None)
+                    if mirror_node:
+                        self._stdout_buffers[task_id][mirror_to_node_id].append(line)
+                        mirror_node.stdout_lines.append(line)
+                        if mirror_to_node_id in self._sse_queues.get(task_id, {}):
+                            await self._sse_queues[task_id][mirror_to_node_id].put(line)
+                        await self._broadcast_ws(task_id, {
+                            "type": "stdout_line",
+                            "task_id": task_id,
+                            "node_id": mirror_to_node_id,
+                            "line": line,
+                        })
                 # Mirror to parent loop node
                 for parent_node in task.pipeline.nodes:
                     if parent_node.is_loop and parent_node.sub_nodes:
@@ -3766,6 +3827,31 @@ class PipelineService:
         except Exception as e:
             logger.warning("Failed to copy skill: %s", e)
 
+        # ── Copy D2C skills for d2c-figma-to-arkui scenario ──
+        if task.scenario_id == "d2c-figma-to-arkui":
+            d2c_skills_root = skills_root / "figma-to-arkui"
+            if d2c_skills_root.exists():
+                for d2c_skill_name in ("react-to-arkui", "arkui-build-fix", "arkui-visual-fix", "react-jsx-fix"):
+                    src = d2c_skills_root / d2c_skill_name
+                    if not src.exists():
+                        continue
+                    dst = skills_dir / d2c_skill_name
+                    if dst.is_symlink() or dst.exists():
+                        try:
+                            if dst.is_symlink():
+                                dst.unlink()
+                            elif dst.is_dir():
+                                shutil.rmtree(dst, ignore_errors=True)
+                        except Exception:
+                            pass
+                    try:
+                        shutil.copytree(str(src), str(dst))
+                        logger.info("Copied D2C skill: %s -> %s", src, dst)
+                    except Exception as e:
+                        logger.warning("Failed to copy D2C skill %s: %s", d2c_skill_name, e)
+            else:
+                logger.warning("D2C skills root not found at %s", d2c_skills_root)
+
     def _build_fidelity_prompt_override(self, task: TaskExecution, base_prompt: str) -> str:
         """Inject fidelity artifact paths into the prompt for the report-llm node."""
         from services.fidelity_service import _task_output_dir
@@ -3783,6 +3869,28 @@ class PipelineService:
             figma_dir = out_dir / "figma_baseline"
         else:
             figma_dir = comparison_dir / "figma_data"
+        # Discover dimension reports (written by write_s1_report etc.)
+        # File names embed the round N; fall back to "1" when not found.
+        dim_files = {
+            "S1": None, "S2": None, "S3_non_text": None,
+            "S3_text": None, "structure": None, "summary": None,
+        }
+        name_map = {
+            "S1": "位置与尺寸报告",
+            "S2": "文本内容报告",
+            "S3_non_text": "样式报告-非文本",
+            "S3_text": "样式报告-文本",
+            "structure": "结构概览报告",
+            "summary": "综合诊断报告",
+        }
+        try:
+            for key, prefix in name_map.items():
+                matches = sorted(report_dir.glob(f"{prefix}_*.md"))
+                if matches:
+                    dim_files[key] = str(matches[-1])
+        except Exception:
+            pass
+
         guard = [
             "",
             "FIDELITY EVALUATION ARTIFACTS:",
@@ -3795,11 +3903,1346 @@ class PipelineService:
             f"Figma screenshot: {figma_dir}/figma_screenshot.png",
             f"Harmony screenshot: {comparison_dir}/harmony_screenshot.png",
             "",
+            "DIMENSION REPORTS (vp-converted, data-validated):",
+            "-" * 40,
+        ]
+        for key, prefix in name_map.items():
+            path = dim_files.get(key)
+            if path:
+                guard.append(f"{key} ({prefix}): {path}")
+            else:
+                guard.append(f"{key} ({prefix}): NOT FOUND")
+        guard.extend([
+            "",
             "Read fidelity_summary.json and metrics.json to understand the evaluation results.",
-            "Analyze the differences and write llm_analysis.json to the report directory.",
+            "Read the DIMENSION REPORTS above for vp-converted target values and same-source",
+            "clusters — these contain pre-validated data you MUST use as source of truth for",
+            "target_values. Do NOT recompute vp/px conversions yourself.",
+            "",
+            "OUTPUT REQUIREMENT — produce TWO files in the report directory:",
+            "1. llm_analysis.json (existing schema, see references/report-spec.md)",
+            "2. fix_suggestions.json (new schema below)",
+            "",
+            "fix_suggestions.json schema:",
+            json.dumps({
+                "version": 1,
+                "suggestions": [
+                    {
+                        "id": "F1",
+                        "priority": "P0|P1|P2",
+                        "group_id": "G1 (关联分维度报告的聚类ID)",
+                        "dim": "S1|S2|S3|S4",
+                        "target_files": ["Index.ets"],
+                        "locator_hints": ["seq=94 ListItem 父节点 / tabItems ForEach 外层 Row"],
+                        "fix_type": "layout|style|content|structure",
+                        "description": "ListItem 内 13 项 Text Δy≈0.02 同源，修父节点 ListItem 的 space/padding",
+                        "target_values": {"ListItem.padding_top": "5.2vp", "ListItem.space": "0"},
+                        "evidence": [{"report": "位置与尺寸报告", "items": [7, 8, 9, 15, 18, 21, 22, 24, 25, 26]}],
+                        "expected_gain": "+5~8 分",
+                        "data_validation": {
+                            "source": "位置与尺寸报告 G4 组 + S3 非文本 G2 组",
+                            "figma_node_refs": ["DuxTabBars", "ListItem"],
+                            "cross_checked": True,
+                        },
+                    }
+                ],
+                "blocked_props": [],
+            }, ensure_ascii=False, indent=2),
+            "",
+            "DATA ACCURACY RULES for fix_suggestions.json:",
+            "- target_values MUST be copied from the dimension reports' Figma column (vp values)",
+            "- DO NOT estimate vp values from screenshots or guess",
+            "- Each suggestion's evidence.items MUST reference actual 编号 in the dimension reports",
+            "- If a dimension report marks an item as '边缘不合格', do NOT include it as P0/P1",
+            "- If you cannot find target value in reports, set target_values to {} and note in description",
+            "- data_validation.cross_checked MUST be True (you cross-checked across reports)",
+            "",
+        ])
+        return base_prompt + "\n" + "\n".join(guard)
+
+    # ── D2C Figma-to-ArkUI support ──────────────────────────────────
+
+    @staticmethod
+    def _load_mcp_bindings_for_scenario(scenario_id: str) -> list[dict]:
+        """Read MCP instance configs bound to this scenario from mcp_library.json."""
+        library_path = Path(__file__).resolve().parent.parent / "data" / "mcp_library.json"
+        if not library_path.exists():
+            return []
+        try:
+            data = json.loads(library_path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        bindings = data.get("bindings", [])
+        instances = {i["id"]: i for i in data.get("instances", [])}
+        templates = {t["id"]: t for t in data.get("templates", [])}
+        result: list[dict] = []
+        for binding in bindings:
+            if binding.get("scenarioId") != scenario_id:
+                continue
+            for inst_id in binding.get("instanceIds", []):
+                inst = instances.get(inst_id)
+                if not inst or not inst.get("enabled", True):
+                    continue
+                tmpl = templates.get(inst.get("templateId", ""), {})
+                cmd = inst.get("command") or tmpl.get("command") or ""
+                args = inst.get("args") or tmpl.get("args", [])
+                command = [cmd] + list(args) if cmd else list(args)
+                # Resolve env keys
+                env: dict[str, str] = {}
+                for key in (tmpl.get("envKeys") or []):
+                    val = os.environ.get(key, "")
+                    if val:
+                        env[key] = val
+                # Instance-level env overrides
+                for k, v in (inst.get("env") or {}).items():
+                    env[k] = v
+                key_name = inst.get("name", "").lower().replace(" ", "-") or tmpl.get("id", "")
+                result.append({
+                    "key": key_name,
+                    "command": command,
+                    "env": env,
+                    "transport": inst.get("transport") or tmpl.get("transport", "stdio"),
+                })
+        return result
+
+    def _build_d2c_prompt_override(self, task: TaskExecution, base_prompt: str) -> str:
+        """Inject D2C context paths for the ui-generate agent node."""
+        task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+        guard = [
+            "",
+            "D2C FIGMA TO ARKUI CONTEXT:",
+            "-" * 40,
+            f"Reference screenshot: {task_dir}/figma_fetch/preview.png",
+            f"React JSX source: {task_dir}/figma_fetch/FigmaNode.jsx",
+            f"Figma layout tree: {task_dir}/figma_fetch/figma_layout_raw.json",
+            f"React preview project: {task_dir}/react_preview/",
+            f"ArkUI project path: {task_dir}/Myapplication",
+            f"Workspace path: {task_dir}",
+            "",
+            "Read the reference screenshot and React JSX, then follow the react-to-arkui skill",
+            "to translate the static DOM into ArkUI/ArkTS pages in the ArkUI project.",
+            "",
+            "CRITICAL — ENTRY PAGE WIRING:",
+            "The ArkUI shell's EntryAbility.ets calls windowStage.loadContent('pages/Index')",
+            "on app startup. You MUST write the main translated page content to",
+            "entry/src/main/ets/pages/Index.ets — do NOT leave it as an empty/placeholder",
+            "shell. If you create additional page files (e.g. MessagePage.ets), you MUST",
+            "also: (1) register them in entry/src/main/resources/base/profile/main_pages.json",
+            "under the \"src\" array, AND (2) update EntryAbility.ets's loadContent call",
+            "to point at the correct entry page. An unregistered or unwired page will cause",
+            "the app to launch with the wrong/blank page.",
             "",
         ]
         return base_prompt + "\n" + "\n".join(guard)
+
+    @staticmethod
+    def _build_d2c_build_fix_prompt(task: TaskExecution, attempt: int, max_rounds: int, errors: list, build_errors_path: str) -> str:
+        task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+        # Render structured error records (dict with file/line/message) as
+        # readable text for the prompt. Falls back to str() for legacy shapes.
+        err_lines = []
+        for e in (errors or [])[:20]:
+            if isinstance(e, dict):
+                sev = e.get("severity", "error")
+                fp = e.get("file") or "(unknown file)"
+                ln = e.get("line") or 0
+                col = e.get("col") or 0
+                msg = e.get("message") or ""
+                code = e.get("code") or ""
+                err_lines.append(f"[{sev}] {fp}:{ln}:{col} {code} {msg}".strip())
+            else:
+                err_lines.append(str(e))
+        errors_text = "\n".join(err_lines) if err_lines else "(no error details extracted)"
+
+        # round_dir is the parent dir of build_errors.json — Agent writes
+        # its build_fix_report.json there too, so the build node can verify.
+        round_dir = str(Path(build_errors_path).parent)
+        fix_report_path = str(Path(round_dir) / "build_fix_report.json")
+
+        return "\n".join([
+            "",
+            "D2C BUILD FIX CONTEXT:",
+            "-" * 40,
+            f"Build attempt: {attempt}/{max_rounds}",
+            f"Build errors file: {build_errors_path}",
+            f"Fix report file (write here): {fix_report_path}",
+            f"Round working dir: {round_dir}",
+            f"ArkUI project path: {task_dir}/Myapplication",
+            "",
+            "Build errors:",
+            errors_text,
+            "",
+            "You are in a BUILD FIX loop. The ArkUI code has already been generated.",
+            "Do NOT redo the full react-to-arkui workflow.",
+            "Follow the arkui-build-fix skill: read build_errors.json, fix the specific",
+            "ArkTS compilation errors at the file/line indicated, and write",
+            f"build_fix_report.json to {fix_report_path}.",
+            "Make minimal necessary changes. Do NOT simplify UI structure or replace",
+            "real content with placeholders. Do NOT call MCP tools for building.",
+            "",
+        ])
+
+    @staticmethod
+    def _build_d2c_visual_fix_prompt(task: TaskExecution, attempt: int, max_rounds: int, issues: list, visual_issues_path: str, round_dir: str, llm_analysis_path: str = "", comparison_dir: str = "", report_dir: str = "", fix_suggestions_path: str = "", figma_screenshot_path: str = "", figma_layout_path: str = "", harmony_screenshot_path: str = "", harmony_layout_path: str = "") -> str:
+        task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+        issues_text = ""
+        for issue in issues:
+            if isinstance(issue, dict):
+                issues_text += f"- {issue.get('issue', '')} (severity: {issue.get('severity', 'medium')}, area: {issue.get('area', '')})\n"
+            else:
+                issues_text += f"- {issue}\n"
+        lines = [
+            "",
+            "D2C VISUAL FIX CONTEXT:",
+            "-" * 40,
+            f"Fidelity round: {attempt}/{max_rounds}",
+            f"Visual issues file: {visual_issues_path}",
+            f"Reference screenshot (Figma): {figma_screenshot_path or f'{task_dir}/figma_fetch/preview.png'}",
+            f"Figma layout tree: {figma_layout_path or f'{task_dir}/figma_fetch/figma_layout_raw.json'}",
+            f"Implementation screenshot (Harmony): {harmony_screenshot_path or f'{round_dir}/harmony_output/screenshot.png'}",
+            f"Harmony inspector tree: {harmony_layout_path or f'{round_dir}/harmony_output/inspector_tree_content.json'}",
+            f"ArkUI project path: {task_dir}/Myapplication",
+            f"Comparison artifacts dir: {comparison_dir}",
+            f"Report artifacts dir: {report_dir}",
+        ]
+        # LLM analysis report (llm_analysis.json) produced by the
+        # fidelity-analysis skill at the start of this round. Pass it to
+        # the visual-fix agent so it can follow the structured analysis
+        # (problem list / fix plan / priority) instead of only the raw
+        # issue hints.
+        if llm_analysis_path:
+            lines.append(f"LLM analysis report: {llm_analysis_path}")
+        # fix_suggestions.json (new) — produced by fidelity-analysis LLM
+        # alongside llm_analysis.json. Contains vp-converted target_values
+        # + same-source clusters + locator_hints, sourced from dimension
+        # reports. Agent MUST use target_values from this file.
+        if fix_suggestions_path:
+            lines.append(f"Fix suggestions: {fix_suggestions_path}")
+        # 6 份分维度报告（vp 换算 + 同源聚类 + 数据验证）
+        # Agent 按需读取对应维度报告，获取具体数值。
+        dim_files = {
+            "S1": "位置与尺寸报告",
+            "S2": "文本内容报告",
+            "S3_non_text": "样式报告-非文本",
+            "S3_text": "样式报告-文本",
+            "structure": "结构概览报告",
+            "summary": "综合诊断报告",
+        }
+        try:
+            report_dir_path = Path(report_dir) if report_dir else None
+            if report_dir_path and report_dir_path.exists():
+                lines.append("")
+                lines.append("DIMENSION REPORTS (vp-converted, data-validated):")
+                lines.append("-" * 40)
+                for key, prefix in dim_files.items():
+                    matches = sorted(report_dir_path.glob(f"{prefix}_*.md"))
+                    if matches:
+                        lines.append(f"{key} ({prefix}): {matches[-1]}")
+        except Exception:
+            pass
+        lines.extend([
+            "",
+            "Issues this round:",
+            issues_text,
+            "",
+            "You are in a VISUAL FIX loop. Follow the arkui-visual-fix skill:",
+            "read visual_issues.json, compare reference and implementation screenshots,",
+        ])
+        if llm_analysis_path:
+            lines.extend([
+                "read the LLM analysis report (llm_analysis.json) for structured problem",
+                "list and fix plan,",
+            ])
+        lines.extend([
+            "fix the visual issues, and write visual_fix_report.json.",
+            "The comparison/ and report/ directories above contain the full objective",
+            "metrics (metrics.json, fidelity_summary.json) and HTML reports — consult",
+            "them to locate the exact diffs (node pairs, dimension scores, unmatched",
+            "nodes) before editing the ArkUI project.",
+        ])
+        if fix_suggestions_path:
+            lines.extend([
+                "",
+                "FIX SUGGESTIONS GUIDANCE:",
+                "-" * 40,
+                "Read fix_suggestions.json FIRST. Each suggestion has:",
+                "- priority (execute P0 first, then P1, P2 — fix as many as possible)",
+                "- target_files + locator_hints (where to edit)",
+                "- target_values (exact vp values from dimension reports, DO NOT recompute)",
+                "- evidence (which dimension report items support this)",
+                "- data_validation.cross_checked (must be True, else skip the suggestion)",
+                "",
+                "HARD RULES:",
+                "1. target_values MUST come from fix_suggestions.json (sourced from dimension",
+                "   reports). DO NOT estimate vp from screenshots.",
+                "2. If fix_suggestions.json is missing, fall back to dimension reports directly.",
+                "3. After editing, write visual_fix_report.json with actual edits",
+                "   (file, property, old, new) so the loop can record & detect oscillation.",
+                "",
+            ])
+        lines.extend([
+            "Make minimal necessary changes. Do NOT simplify UI structure or replace",
+            "real content with placeholders. Do NOT call MCP tools for building.",
+            "",
+        ])
+        return "\n".join(lines)
+
+    async def _run_d2c_fetch_node(
+        self, task_id: str, task: TaskExecution, node: PipelineNode,
+        runner: AgentRunner, all_active_nodes: List[PipelineNode],
+    ):
+        """Platform node: call anchor-d2c-mcp to get Figma data + prepare projects."""
+        from services.d2c_service import D2cFigmaService
+
+        await self._activate_node(task_id, task, node)
+        try:
+            # Parse inputs from custom_prompt
+            figma_url = ""
+            figma_token = ""
+            for line in (task.custom_prompt or "").splitlines():
+                line = line.strip()
+                if line.startswith("FIGMA_URL:"):
+                    figma_url = line.split(":", 1)[1].strip()
+                elif line.startswith("FIGMA_TOKEN:"):
+                    figma_token = line.split(":", 1)[1].strip()
+
+            if not figma_url:
+                raise ValueError("FIGMA_URL not found in task prompt")
+            if "node-id" not in figma_url:
+                raise ValueError("FIGMA_URL must contain node-id parameter")
+
+            # Figma token fallback from environment config
+            if not figma_token:
+                try:
+                    figma_token = (get_platform_config().get("figma") or {}).get("token", "")
+                except Exception:
+                    pass
+            if not figma_token:
+                raise ValueError("FIGMA_TOKEN not configured. Set it in the Environment Config page.")
+
+            task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+            task_dir.mkdir(parents=True, exist_ok=True)
+
+            # Load MCP configs (deveco-mcp + anchor-d2c-mcp)
+            mcp_configs = self._load_mcp_bindings_for_scenario(task.scenario_id)
+
+            # Set up environment for MCP
+            env = {"FIGMA_ACCESS_TOKEN": figma_token, "MCP_TEXT_FALLBACK": "true", "ENABLE_IMAGE_EMBED": "true", "ENABLE_VECTOR_EMBED": "true"}
+            for c in mcp_configs:
+                if "anchor-d2c" in c.get("key", ""):
+                    c["env"] = {**c.get("env", {}), **env}
+
+            svc = D2cFigmaService()
+
+            async def on_log(msg: str):
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fetch] {msg}")
+
+            await self.write_node_stdout(task_id, node.id, "[d2c-fetch] Fetching Figma design data via anchor-d2c-mcp...")
+
+            logs, result = await svc.fetch_figma_design(
+                task_id, task_dir, figma_url, figma_token, mcp_configs, on_log,
+            )
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fetch] {line}")
+
+            # ArkUI shell
+            await self.write_node_stdout(task_id, node.id, "[d2c-fetch] Preparing ArkUI shell project...")
+            arkui_path = await svc.prepare_arkui_shell(task_dir, on_log)
+            await self.write_node_stdout(task_id, node.id, f"[d2c-fetch] ArkUI shell: {arkui_path}")
+
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[d2c-fetch] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_d2c_react_preview_node(
+        self, task_id: str, task: TaskExecution, node: PipelineNode,
+        runner: AgentRunner, all_active_nodes: List[PipelineNode],
+    ):
+        """Platform node: create React preview project + build validation + fix loop."""
+        from services.d2c_service import D2cFigmaService
+
+        await self._activate_node(task_id, task, node)
+        try:
+            task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+            svc = D2cFigmaService()
+            max_rounds = node.max_rounds or 3
+
+            react_dir = task_dir / "react_preview"
+            jsx_path = task_dir / "figma_fetch" / "FigmaNode.jsx"
+            figma_fetch_dir = task_dir / "figma_fetch"
+
+            async def on_log(msg: str):
+                await self.write_node_stdout(task_id, node.id, f"[react-preview] {msg}")
+
+            await self.write_node_stdout(task_id, node.id, "[react-preview] Creating React preview project...")
+
+            # Stage 1: Create template + copy assets
+            logs = await svc._create_react_template(react_dir, jsx_path)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[react-preview] {line}")
+
+            logs = await svc._copy_react_assets(figma_fetch_dir, react_dir)
+            for line in logs:
+                await self.write_node_stdout(task_id, node.id, f"[react-preview] {line}")
+
+            # Stage 2: npm install
+            success, err_msg = await svc._npm_install(react_dir, on_log)
+            if not success:
+                await self.write_node_stdout(task_id, node.id, f"[react-preview] {err_msg}")
+                await self._complete_node(task_id, task, node, NodeStatus.FAILED, err_msg)
+                raise RuntimeError(err_msg)
+            await self.write_node_stdout(task_id, node.id, "[react-preview] npm install succeeded")
+
+            # Stage 3: Build validation loop
+            # dev_proc is tracked so it can be terminated in finally, preventing
+            # the Vite server from lingering and holding port 5173 after the
+            # node finishes or fails.
+            dev_proc: Optional[asyncio.subprocess.Process] = None
+            try:
+                for attempt in range(1, max_rounds + 1):
+                    if task.status != TaskStatus.RUNNING:
+                        return
+
+                    if attempt > 1:
+                        node.current_round = attempt - 1
+                        node.display_round = attempt - 1
+                        node.max_rounds = max_rounds
+                        await self._broadcast_ws(task_id, {
+                            "type": "loop_round_changed",
+                            "task_id": task_id,
+                            "node_id": node.id,
+                            "round": attempt - 1,
+                            "max_rounds": max_rounds,
+                        })
+
+                    await self.write_node_stdout(task_id, node.id, f"[react-preview] Round {attempt}/{max_rounds}: validating build...")
+
+                    build_ok, errors = await svc._npm_build_validate(react_dir, on_log)
+
+                    if build_ok:
+                        await self.write_node_stdout(task_id, node.id, f"[react-preview] Build succeeded (attempt {attempt})")
+                        # Start dev server briefly to verify runtime, then close it
+                        react_url, dev_proc = await svc._start_dev_server(react_dir, on_log)
+                        if react_url:
+                            await self.write_node_stdout(task_id, node.id, f"[react-preview] Runtime verified: {react_url}")
+                        else:
+                            await self.write_node_stdout(task_id, node.id, "[react-preview] Dev server failed to start (build passed)")
+                        await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+                        await self._persist_task_async(task)
+                        return
+
+                    # Build failed
+                    await self.write_node_stdout(task_id, node.id, f"[react-preview] Build failed (attempt {attempt}/{max_rounds})")
+
+                    if attempt >= max_rounds:
+                        error = f"React build failed after {max_rounds} rounds. Last errors: {'; '.join(errors[:3])}"
+                        await self.write_node_stdout(task_id, node.id, f"[react-preview] {error}")
+                        await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
+                        task.status = TaskStatus.FAILED
+                        task.ended_at = datetime.now()
+                        await self._persist_task_async(task)
+                        await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
+                        return
+
+                    # Write build_errors.json for agent to read.
+                    # Use the agent_runner-created per-node output dir
+                    # (task_dir / "react-preview", named after fix_node.id)
+                    # for fix-loop artifacts, so react_preview/ holds only the
+                    # React project itself (src/dist/public/...) and
+                    # react-preview/ holds agent fix outputs (build_errors,
+                    # fix_report, etc.). The dir is created lazily here in
+                    # case the agent_runner's makedirs ran before the first
+                    # build attempt; mkdir(exist_ok=True) is a no-op if so.
+                    loops_dir = task_dir / node.id / f"round-{attempt}"
+                    loops_dir.mkdir(parents=True, exist_ok=True)
+                    build_errors_path = loops_dir / "build_errors.json"
+
+                    # List available assets
+                    assets_dir = react_dir / "public" / "assets"
+                    available_assets = [f.name for f in assets_dir.iterdir()] if assets_dir.exists() else []
+
+                    build_errors_path.write_text(json.dumps({
+                        "round": attempt,
+                        "project_path": str(react_dir),
+                        "jsx_path": str(react_dir / "src" / "figma" / "FigmaNode.jsx"),
+                        "assets_dir": str(assets_dir),
+                        "available_assets": available_assets,
+                        "errors": [{"file": "src/figma/FigmaNode.jsx", "line": 0, "message": e} for e in errors],
+                    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                    # Run agent fix with react-jsx-fix skill.
+                    # fix_node.id reuses the parent platform node's id so that
+                    # agent_runner's per-node output dir collapses into the
+                    # parent's directory instead of creating stray top-level
+                    # task dirs like "react-fix-1/".
+                    fix_node = PipelineNode(
+                        id=node.id,
+                        name=f"{node.name} (Fix R{attempt})",
+                        skill="react-jsx-fix",
+                        subagent_type=node.subagent_type,
+                        description="Fix React JSX compilation errors",
+                        execution_mode="",
+                        is_loop=False,
+                        max_rounds=1,
+                        sub_nodes=[],
+                        depends_on=[],
+                        loop_back_to=None,
+                        loop_label=None,
+                    )
+
+                    fix_prompt = self._build_d2c_react_fix_prompt(
+                        task, attempt, max_rounds, errors, str(build_errors_path),
+                    )
+
+                    skill_to_node: Dict[str, PipelineNode] = {"react-jsx-fix": fix_node, fix_node.id: fix_node}
+                    await self._run_single_e2e_node(
+                        task_id, task, runner, fix_node,
+                        skill_to_node, fix_prompt, all_active_nodes,
+                        mirror_to_node_id=node.id,
+                    )
+
+                    # Verify fix_report.json
+                    fix_report_path = loops_dir / "fix_report.json"
+                    if not fix_report_path.exists():
+                        await self.write_node_stdout(task_id, node.id, "[react-preview] Warning: fix_report.json not produced")
+                    else:
+                        await self.write_node_stdout(task_id, node.id, "[react-preview] Agent fix report received")
+
+                await self._complete_node(task_id, task, node, NodeStatus.FAILED, "React build failed after max rounds")
+            finally:
+                # Always terminate the dev server so it doesn't linger and
+                # hold port 5173 after the node finishes or fails.
+                # On Windows, `npm run dev` spawns a child node.exe (Vite)
+                # that survives kill() on the npm.cmd shim — we must kill
+                # the whole tree via taskkill /T (see kill_process_tree).
+                if dev_proc is not None:
+                    from services.d2c_service import kill_process_tree
+                    try:
+                        await kill_process_tree(dev_proc, timeout=5)
+                        await self.write_node_stdout(task_id, node.id, "[react-preview] Dev server stopped")
+                    except Exception:
+                        pass
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[react-preview] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    @staticmethod
+    def _build_d2c_react_fix_prompt(task: TaskExecution, attempt: int, max_rounds: int, errors: list[str], build_errors_path: str) -> str:
+        task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+        errors_text = "\n".join(errors[:20]) if errors else "(no error details extracted)"
+        # fix_report.json goes in the same dir as build_errors.json (per
+        # react-jsx-fix SKILL.md §3). That dir is the per-node output dir
+        # (task_dir/react-preview/round-N) created by pipeline_service and
+        # reused by agent_runner's per-node makedirs — keeping fix-loop
+        # artifacts out of the react_preview/ project tree.
+        fix_report_path = Path(build_errors_path).parent / "fix_report.json"
+        return "\n".join([
+            "",
+            "REACT PREVIEW FIX CONTEXT:",
+            "-" * 40,
+            f"Build attempt: {attempt}/{max_rounds}",
+            f"Build errors file: {build_errors_path}",
+            f"Fix report file: {fix_report_path}",
+            f"React project path: {task_dir}/react_preview",
+            f"JSX file to fix: {task_dir}/react_preview/src/figma/FigmaNode.jsx",
+            f"Static assets directory: {task_dir}/react_preview/public/assets",
+            "",
+            "Build errors:",
+            errors_text,
+            "",
+            "You are in a REACT JSX FIX loop. The MCP-generated JSX has compilation errors.",
+            "Follow the react-jsx-fix skill: read build_errors.json, fix the specific",
+            "JSX compilation errors (syntax, imports, asset paths), and write fix_report.json",
+            f"to {fix_report_path}.",
+            "Make minimal necessary changes. Do NOT rewrite the entire JSX or simplify",
+            "the UI structure. Fix asset paths to use /assets/<filename> format.",
+            "",
+        ])
+
+    async def _run_d2c_build_node(
+        self, task_id: str, task: TaskExecution, node: PipelineNode,
+        runner: AgentRunner, all_active_nodes: List[PipelineNode],
+    ):
+        """Platform node: call `devecocli build` + loop back to ui-generate on failure.
+
+        Each round spawns `devecocli build --build-mode debug` (see
+        D2cFigmaService.build_project). On failure (non-zero exit code), the
+        ui-generate node is reset and re-run with the arkui-build-fix skill so
+        the Agent fixes the ArkTS code, then the next round re-runs the build.
+        """
+        from services.d2c_service import D2cFigmaService
+
+        await self._activate_node(task_id, task, node)
+        try:
+            task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+            # Load MCP bindings so run_and_capture can talk to the
+            # DevEco Toolbox MCP (deveco-mcp) for start_app +
+            # perform_ui_action + get_app_ui_tree after a successful build.
+            mcp_configs = self._load_mcp_bindings_for_scenario(task.scenario_id)
+            svc = D2cFigmaService()
+            max_rounds = node.max_rounds or 3
+
+            # The build node can be re-entered multiple times by the
+            # fidelity node's visual-fix loop (fidelity → ui-generate →
+            # build → fidelity → ...). Each re-entry is a new "time" —
+            # we nest rounds under time-1/, time-2/, etc. so the worst
+            # case (fidelity 3 rounds × build 3 rounds = 9 build rounds)
+            # has a clear directory structure:
+            #   build/time-1/round-1
+            #   build/time-1/round-2
+            #   build/time-1/round-3   (fidelity round 1 finishes here)
+            #   build/time-2/round-1
+            #   ...
+            # The fidelity node picks the newest time-* / newest round-* as
+            # the build artifacts to score.
+            build_root = task_dir / node.id
+            build_root.mkdir(parents=True, exist_ok=True)
+            existing_times = [
+                p for p in build_root.iterdir()
+                if p.is_dir() and p.name.startswith("time-")
+            ]
+            def _time_num(p):
+                try:
+                    return int(p.name.split("-", 1)[1])
+                except Exception:
+                    return -1
+            existing_times.sort(key=_time_num, reverse=True)
+            if existing_times:
+                # If the latest time-* has no completed rounds (e.g. an
+                # earlier build crashed before writing anything), reuse it;
+                # otherwise start a new time-*.
+                latest_time = existing_times[0]
+                any_round_done = any(
+                    (latest_time / f"round-{r}" / "hvigor_build.log").exists()
+                    for r in range(1, max_rounds + 1)
+                )
+                if any_round_done:
+                    time_index = _time_num(latest_time) + 1
+                else:
+                    time_index = _time_num(latest_time)
+            else:
+                time_index = 1
+            time_dir = build_root / f"time-{time_index}"
+            time_dir.mkdir(parents=True, exist_ok=True)
+            await self.write_node_stdout(task_id, node.id, f"[d2c-build] Build round group: time-{time_index}")
+
+            def _fmt_errors(err_list: list) -> str:
+                """Render structured error records as a readable string for
+                stdout / task_failed broadcasts. Accepts both the new
+                dict-shaped records ({file, line, message, ...}) and
+                legacy plain strings."""
+                lines = []
+                for e in err_list:
+                    if isinstance(e, dict):
+                        sev = e.get("severity", "error")
+                        fp = e.get("file") or "(unknown file)"
+                        ln = e.get("line") or 0
+                        msg = e.get("message") or ""
+                        code = e.get("code") or ""
+                        lines.append(f"[{sev}] {fp}:{ln} {code} {msg}".strip())
+                    else:
+                        lines.append(str(e))
+                return "\n".join(lines)
+
+            for attempt in range(1, max_rounds + 1):
+                if task.status != TaskStatus.RUNNING:
+                    return
+
+                # Create the per-round output dir at the TOP of each round
+                # (before build_project writes hvigor_build.log into it)
+                # so that round-1 / round-2 / round-3 all exist on disk —
+                # previously round-N was only created when attempt < max_rounds,
+                # which is why the last round left no directory.
+                # Rounds nest under the current time-* group so the
+                # directory tree shows the loop-back history.
+                round_dir = time_dir / f"round-{attempt}"
+                round_dir.mkdir(parents=True, exist_ok=True)
+
+                # Broadcast loop round at the START of each round with
+                # round = attempt - 1 (= number of already-completed rounds)
+                # so the frontend DAG shows R0/3 as soon as the loop node
+                # activates and counts up as each round begins.
+                node.current_round = attempt - 1
+                node.display_round = attempt - 1
+                node.max_rounds = max_rounds
+                await self._broadcast_ws(task_id, {
+                    "type": "loop_round_changed",
+                    "task_id": task_id,
+                    "node_id": node.id,
+                    "round": attempt - 1,
+                    "max_rounds": max_rounds,
+                })
+
+                await self.write_node_stdout(task_id, node.id, f"[d2c-build] Round {attempt}/{max_rounds}: building...")
+
+                async def on_log(msg: str):
+                    full_line = f"[d2c-build] {msg}"
+                    target_node = self._find_node_by_id(task_id, node.id)
+                    if target_node:
+                        target_node.stdout_lines.append(full_line)
+                    if task_id not in self._stdout_buffers:
+                        self._stdout_buffers[task_id] = {}
+                    if node.id not in self._stdout_buffers[task_id]:
+                        self._stdout_buffers[task_id][node.id] = []
+                    self._stdout_buffers[task_id][node.id].append(full_line)
+                    # Fire-and-forget WebSocket broadcast — do NOT await.
+                    # Awaiting _broadcast_ws can block the event loop if
+                    # ws.send_json waits on a slow/full TCP send buffer.
+                    asyncio.create_task(self._broadcast_ws(task_id, {
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "line": full_line,
+                    }))
+
+                # Per-round hvigor log path so each round's build log is
+                # preserved separately under round-N/hvigor_build.log
+                # instead of all rounds overwriting the same file.
+                round_log_path = round_dir / "hvigor_build.log"
+                logs, result = await svc.build_project(
+                    task_dir, mcp_configs=mcp_configs,
+                    on_log=on_log, log_path=str(round_log_path),
+                )
+                for line in logs:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-build] {line}")
+
+                # Broadcast round = attempt (this round just finished) so the
+                # badge reflects the total number of rounds actually executed.
+                # Without this, the last round (max_rounds) would leave the
+                # badge stuck at R(N-1)/N because no next-round start broadcast
+                # ever fires after the final build completes.
+                node.current_round = attempt
+                node.display_round = attempt
+                await self._broadcast_ws(task_id, {
+                    "type": "loop_round_changed",
+                    "task_id": task_id,
+                    "node_id": node.id,
+                    "round": attempt,
+                    "max_rounds": max_rounds,
+                })
+
+                if result["success"]:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-build] Build succeeded (attempt {attempt})")
+
+                    # ─── Run + Screenshot (single MCP session) ───────
+                    # Build success → run_and_capture does 4 tools in ONE
+                    # MCP session: tools/list → start_app → perform_ui_action
+                    # (screenshot) → get_app_ui_tree. Keeping all calls in
+                    # one session preserves the MCP server's internal
+                    # "device ready" state — re-spawning between start_app
+                    # and screenshot caused "Timeout waiting for emulator
+                    # to start" because the new server process had to
+                    # re-discover the device.
+                    run_log_path = round_dir / "deveco_mcp_run.log"
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-build] App running; capturing screenshot + UI tree via DevEco MCP...")
+                    try:
+                        run_logs, run_result = await svc.run_and_capture(
+                            task_dir, round_dir, mcp_configs=mcp_configs,
+                            on_log=on_log, log_path=str(run_log_path),
+                        )
+                        for line in run_logs:
+                            await self.write_node_stdout(task_id, node.id, f"[d2c-build] {line}")
+                    except Exception as e:
+                        await self.write_node_stdout(task_id, node.id, f"[d2c-build] run_and_capture failed: {e}")
+                        await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+                        task.status = TaskStatus.FAILED
+                        task.ended_at = datetime.now()
+                        await self._persist_task_async(task)
+                        await self._broadcast_ws(task_id, {
+                            "type": "task_failed", "task_id": task_id, "error": f"run_and_capture failed: {e}",
+                        })
+                        return
+
+                    if not run_result.get("success"):
+                        # run_and_capture failure = device/launch/screenshot
+                        # issue, NOT an ArkTS compile error. Looping back to
+                        # ui-generate won't help (the Agent can't fix a dead
+                        # emulator or a missing device by editing ArkTS). So
+                        # we don't loop back here — the node fails outright.
+                        run_errors = run_result.get("errors", [])
+                        err_msg = _fmt_errors(run_errors) or "run_and_capture failed"
+                        await self.write_node_stdout(task_id, node.id, f"[d2c-build] run_and_capture failed (attempt {attempt}/{max_rounds}); aborting build node (not a code-fixable error).")
+                        await self._complete_node(task_id, task, node, NodeStatus.FAILED, err_msg)
+                        task.status = TaskStatus.FAILED
+                        task.ended_at = datetime.now()
+                        await self._persist_task_async(task)
+                        await self._broadcast_ws(task_id, {
+                            "type": "task_failed", "task_id": task_id, "error": err_msg,
+                        })
+                        return
+                    # Run + screenshot + UI tree all done in one session.
+                    screenshot_path = run_result.get("screenshot_path")
+                    if screenshot_path:
+                        await self.write_node_stdout(task_id, node.id, f"[d2c-build] Screenshot saved: {screenshot_path}")
+                    inspector_path = run_result.get("inspector_tree_path")
+                    if inspector_path:
+                        await self.write_node_stdout(task_id, node.id, f"[d2c-build] UI tree saved: {inspector_path}")
+
+                    # Build + run + screenshot + UI tree all succeeded →
+                    # the build node is DONE. Don't fall through to the
+                    # failure loop-back block below.
+                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED, "Build + run + screenshot succeeded")
+                    return
+
+                # Build failed → check failure type to decide between
+                # hard-abort and loop-back to ui-generate.
+                errors = result.get("errors", [])
+                failure_type = result.get("failure_type", "")
+
+                if failure_type == "sync":
+                    # project_sync failed (ohpm install / hvigor configure /
+                    # dependency issue). The arkui-build-fix Agent can't fix
+                    # these by editing ArkTS code, so loop-back is pointless.
+                    # Abort the build node immediately on the first sync
+                    # failure, regardless of attempt number.
+                    err_msg = _fmt_errors(errors) or "project_sync failed"
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-build] project_sync failed (attempt {attempt}/{max_rounds}); aborting build node (not a code-fixable error).")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, err_msg)
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": err_msg,
+                    })
+                    return
+
+                # build_project failure (ArkTS compile errors) → loop back
+                # to ui-generate with arkui-build-fix skill so the Agent
+                # can patch the code and we re-build next round.
+                await self.write_node_stdout(task_id, node.id, f"[d2c-build] Build failed (attempt {attempt}/{max_rounds}), looping back to ui-generate for fix...")
+
+                if attempt >= max_rounds:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-build] Build failed after {max_rounds} attempts")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, _fmt_errors(errors))
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": _fmt_errors(errors),
+                    })
+                    return
+
+                # Write build_errors.json for the agent to read (per
+                # arkui-build-fix SKILL.md). Uses the per-round dir created
+                # above so fix reports don't overwrite each other across rounds.
+                # `errors` is already a list of structured records with
+                # {file, line, col, severity, code, message, suggestion} as
+                # produced by D2cFigmaService._parse_arkts_errors. We pass
+                # them through verbatim so the Agent has real file/line to fix.
+                build_errors_path = round_dir / "build_errors.json"
+                build_errors_path.write_text(json.dumps({
+                    "round": attempt,
+                    "project_path": str(task_dir / "Myapplication"),
+                    "errors": errors,
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                # Reset ui-generate node and switch skill to arkui-build-fix
+                # so the Agent only fixes ArkTS compile errors (no full re-gen).
+                ui_node = next((n for n in task.pipeline.nodes if n.id == "ui-generate"), None)
+                if not ui_node:
+                    await self.write_node_stdout(task_id, node.id, "[d2c-build] ui-generate node not found; cannot loop back for fix")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, _fmt_errors(errors))
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": _fmt_errors(errors),
+                    })
+                    return
+
+                self._reset_node_for_resume(task_id, ui_node)
+                ui_node.skill = "arkui-build-fix"
+                fix_prompt = self._build_d2c_build_fix_prompt(
+                    task, attempt, max_rounds, errors, str(build_errors_path),
+                )
+
+                skill_to_node: Dict[str, PipelineNode] = {"arkui-build-fix": ui_node, ui_node.id: ui_node}
+                await self._run_single_e2e_node(
+                    task_id, task, runner, ui_node,
+                    skill_to_node, fix_prompt, all_active_nodes,
+                    mirror_to_node_id=node.id,
+                )
+
+                # Restore ui-generate skill after the fix agent ran.
+                ui_node.skill = "react-to-arkui"
+
+                # Verify build_fix_report.json (informational only)
+                fix_report_path = round_dir / "build_fix_report.json"
+                if not fix_report_path.exists():
+                    await self.write_node_stdout(task_id, node.id, "[d2c-build] Warning: build_fix_report.json not produced")
+                else:
+                    await self.write_node_stdout(task_id, node.id, "[d2c-build] Agent fix report received")
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[d2c-build] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_d2c_fidelity_node(
+        self, task_id: str, task: TaskExecution, node: PipelineNode,
+        runner: AgentRunner, all_active_nodes: List[PipelineNode],
+    ):
+        """Platform node: fidelity score + visual fix loop."""
+        from services.d2c_service import D2cFigmaService
+
+        # Short-circuit if a prior stage (e.g. build) already failed the task.
+        # We mark the node as SKIPPED instead of activating it, so the UI
+        # doesn't show "running" forever.
+        if task.status != TaskStatus.RUNNING:
+            await self._complete_node(task_id, task, node, NodeStatus.SKIPPED,
+                                      f"Skipped: task status is {task.status.value}")
+            return
+
+        await self._activate_node(task_id, task, node)
+        try:
+            task_dir = Path(task.assets_output_path).expanduser() if task.assets_output_path else Path(task.target_project_path)
+            # Load MCP bindings so run_and_capture can talk to the
+            # DevEco Toolbox MCP (deveco-mcp) for start_app +
+            # perform_ui_action + get_app_ui_tree. Same path as the build
+            # node uses post-build.
+            mcp_configs = self._load_mcp_bindings_for_scenario(task.scenario_id)
+            svc = D2cFigmaService()
+            max_rounds = node.max_rounds or 3
+
+            # Figma baseline paths (from figma-fetch)
+            figma_screenshot = task_dir / "figma_fetch" / "preview.png"
+            figma_layout = task_dir / "figma_fetch" / "figma_layout_raw.json"
+
+            score_history: list[dict] = []
+
+            for attempt in range(1, max_rounds + 1):
+                if task.status != TaskStatus.RUNNING:
+                    return
+
+                if attempt > 1:
+                    node.current_round = attempt - 1
+                    node.display_round = attempt - 1
+                    node.max_rounds = max_rounds
+                    await self._broadcast_ws(task_id, {
+                        "type": "loop_round_changed",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "round": attempt - 1,
+                        "max_rounds": max_rounds,
+                    })
+
+                # Fidelity node workspace: task_dir/fidelity/. Loop artifacts
+                # live under fidelity/loops/visual-fix/round-N/ so they stay
+                # with the fidelity node's workspace, not in task root.
+                round_dir = task_dir / "fidelity" / "loops" / "visual-fix" / f"round-{attempt}"
+                round_dir.mkdir(parents=True, exist_ok=True)
+
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Round {attempt}/{max_rounds}: fetching harmony output...")
+
+                async def on_log(msg: str):
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] {msg}")
+
+                # Step 1: Locate the latest build artifacts.
+                # The fidelity node NEVER re-launches the app itself — it
+                # always reuses the screenshot + UI tree captured by the
+                # build node's last round. The build node is re-entered by
+                # the visual-fix loop (fidelity → ui-generate → build), so
+                # after each visual-fix iteration the build node has
+                # already re-built + re-run + re-captured; fidelity just
+                # picks the newest time-*/round-*/harmony_output.
+                build_root = task_dir / "build"
+                last_build_round_dir = None
+                if build_root.exists():
+                    # Glob all time-* / round-* dirs and pick the newest by
+                    # (time_index, round_index) tuple.
+                    candidates: list[tuple[int, int, Path]] = []
+                    for time_p in build_root.iterdir():
+                        if not (time_p.is_dir() and time_p.name.startswith("time-")):
+                            continue
+                        try:
+                            t_num = int(time_p.name.split("-", 1)[1])
+                        except Exception:
+                            continue
+                        for round_p in time_p.iterdir():
+                            if not (round_p.is_dir() and round_p.name.startswith("round-")):
+                                continue
+                            try:
+                                r_num = int(round_p.name.split("-", 1)[1])
+                            except Exception:
+                                continue
+                            # Only consider rounds that actually produced a
+                            # harmony_output (i.e. build + run + screenshot
+                            # all succeeded). Otherwise we might pick an
+                            # in-progress or failed build round.
+                            if (round_p / "harmony_output" / "screenshot.png").exists():
+                                candidates.append((t_num, r_num, round_p))
+                    if candidates:
+                        # Highest time first, then highest round.
+                        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+                        last_build_round_dir = candidates[0][2]
+                if not last_build_round_dir:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] No build/time-*/round-*/harmony_output found; cannot score.")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, "build artifacts not found")
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": "build artifacts not found",
+                    })
+                    return
+
+                # Copy build's harmony_output into this round's workspace so
+                # all downstream scoring + report paths stay local to round_dir.
+                src_harmony = last_build_round_dir / "harmony_output"
+                dst_harmony = round_dir / "harmony_output"
+                if src_harmony.exists():
+                    if dst_harmony.exists():
+                        shutil.rmtree(dst_harmony, ignore_errors=True)
+                    shutil.copytree(str(src_harmony), str(dst_harmony))
+                    rel = last_build_round_dir.relative_to(build_root)
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Reusing build artifacts from build/{rel}/harmony_output")
+                else:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Build's harmony_output not found at {src_harmony}; cannot score.")
+                    await self._complete_node(task_id, task, node, NodeStatus.FAILED, "build harmony_output missing")
+                    task.status = TaskStatus.FAILED
+                    task.ended_at = datetime.now()
+                    await self._persist_task_async(task)
+                    await self._broadcast_ws(task_id, {
+                        "type": "task_failed", "task_id": task_id, "error": "build harmony_output missing",
+                    })
+                    return
+
+                harmony_screenshot = dst_harmony / "screenshot.png"
+                # Prefer the extracted content file (just the ArkUI
+                # component tree) over the full MCP envelope.
+                harmony_inspector = dst_harmony / "inspector_tree_content.json"
+                if not harmony_inspector.exists():
+                    harmony_inspector = dst_harmony / "inspector_tree.json"
+
+                # Step 2+3: Score fidelity
+                await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Running fidelity comparison...")
+
+                score_logs, score_result = await svc.score_fidelity(
+                    task, round_dir,
+                    figma_screenshot, figma_layout,
+                    harmony_screenshot, harmony_inspector,
+                    on_log,
+                )
+                for line in score_logs:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] {line}")
+
+                overall_score = score_result.get("overall_score", 0)
+                issues = score_result.get("issues", [])
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Score: {overall_score}/100, issues: {len(issues)}")
+
+                # Broadcast round = attempt (this round just finished) so the
+                # badge reflects the total number of rounds actually executed.
+                # Without this, the last round (max_rounds) would leave the
+                # badge stuck at R(N-1)/N because no next-round start broadcast
+                # ever fires after the final round completes.
+                node.current_round = attempt
+                node.display_round = attempt
+                await self._broadcast_ws(task_id, {
+                    "type": "loop_round_changed",
+                    "task_id": task_id,
+                    "node_id": node.id,
+                    "round": attempt,
+                    "max_rounds": max_rounds,
+                })
+
+                # Append to score history
+                score_history.append({
+                    "round": attempt,
+                    "score": overall_score,
+                    "issues_count": len(issues),
+                    "issues_summary": [i.get("issue", str(i)) if isinstance(i, dict) else str(i) for i in issues[:3]],
+                })
+
+                # Write score_history.json under the fidelity workspace
+                fidelity_dir = task_dir / "fidelity"
+                fidelity_dir.mkdir(parents=True, exist_ok=True)
+                (fidelity_dir / "score_history.json").write_text(
+                    json.dumps(score_history, ensure_ascii=False, indent=2), encoding="utf-8",
+                )
+
+                # Step 4: Check if done.
+                # Loop trigger is based on the denoised (清洗对比) total score only.
+                # The `issues` list is NOT used for the loop decision — it is only
+                # passed to the visual-fix agent when the loop actually runs.
+                if overall_score >= FIDELITY_THRESHOLD:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Passed (score={overall_score})")
+
+                    # Copy final round products to top-level directories
+                    for sub in ["harmony_output", "figma_baseline", "comparison", "report"]:
+                        src = round_dir / sub
+                        dst = task_dir / sub
+                        if src.exists():
+                            if dst.exists():
+                                shutil.rmtree(dst, ignore_errors=True)
+                            shutil.copytree(str(src), str(dst))
+
+                    # Generate d2c_summary.md
+                    summary_lines = ["# D2C Summary\n", f"Final score: {overall_score}/100\n", "\n## Score History\n"]
+                    summary_lines.append("| Round | Score | Issues |\n|-------|-------|--------|")
+                    for entry in score_history:
+                        summary_lines.append(f"| {entry['round']} | {entry['score']} | {entry['issues_count']} |")
+                    (task_dir / "d2c_summary.md").write_text("\n".join(summary_lines), encoding="utf-8")
+
+                    # Step 4.5: Mandatory LLM analysis report.
+                    # Run the fidelity-analysis skill once to produce
+                    # llm_analysis.json under the final report directory.
+                    await self._run_d2c_fidelity_llm_analysis(
+                        task_id, task, node, runner, task_dir, all_active_nodes,
+                    )
+
+                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+                    await self._persist_task_async(task)
+                    return
+
+                # Step 5: Visual fix loop
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Score below threshold, entering visual fix loop...")
+
+                if attempt >= max_rounds:
+                    await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Max rounds reached. Final score: {overall_score}")
+
+                    # Copy final round products to top-level
+                    for sub in ["harmony_output", "figma_baseline", "comparison", "report"]:
+                        src = round_dir / sub
+                        dst = task_dir / sub
+                        if src.exists():
+                            if dst.exists():
+                                shutil.rmtree(dst, ignore_errors=True)
+                            shutil.copytree(str(src), str(dst))
+
+                    # Generate d2c_summary.md
+                    summary_lines = ["# D2C Summary\n", f"Final score: {overall_score}/100 (max rounds reached)\n", "\n## Score History\n"]
+                    summary_lines.append("| Round | Score | Issues |\n|-------|-------|--------|")
+                    for entry in score_history:
+                        summary_lines.append(f"| {entry['round']} | {entry['score']} | {entry['issues_count']} |")
+                    (task_dir / "d2c_summary.md").write_text("\n".join(summary_lines), encoding="utf-8")
+
+                    # Step 5.5: Mandatory LLM analysis report (max rounds path).
+                    await self._run_d2c_fidelity_llm_analysis(
+                        task_id, task, node, runner, task_dir, all_active_nodes,
+                    )
+
+                    await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+                    await self._persist_task_async(task)
+                    return
+
+                # Write visual_issues.json
+                visual_issues_path = round_dir / "visual_issues.json"
+                visual_issues_path.write_text(json.dumps({
+                    "round": attempt,
+                    "overall_score": overall_score,
+                    "issues": issues,
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                # Step 5.1: Generate this round's LLM analysis report BEFORE
+                # invoking the visual-fix agent, so the agent can consume
+                # llm_analysis.json (structured problem list / fix plan /
+                # priority) together with the comparison/report artifacts.
+                # The analysis targets round_dir (not task_dir) so it sees
+                # this round's metrics, not a stale top-level copy.
+                round_comparison_dir = round_dir / "comparison"
+                round_report_dir = round_dir / "report"
+                await self.write_node_stdout(
+                    task_id, node.id,
+                    f"[d2c-fidelity] Round {attempt}: preparing LLM analysis + artifacts for visual-fix agent",
+                )
+                await self.write_node_stdout(
+                    task_id, node.id,
+                    f"[d2c-fidelity] Round {attempt}: comparison artifacts -> {round_comparison_dir}",
+                )
+                await self.write_node_stdout(
+                    task_id, node.id,
+                    f"[d2c-fidelity] Round {attempt}: report artifacts -> {round_report_dir}",
+                )
+                await self._run_d2c_fidelity_llm_analysis(
+                    task_id, task, node, runner, round_dir, all_active_nodes,
+                )
+                round_llm_analysis_path = round_report_dir / "llm_analysis.json"
+                if round_llm_analysis_path.exists():
+                    await self.write_node_stdout(
+                        task_id, node.id,
+                        f"[d2c-fidelity] Round {attempt}: LLM analysis report -> {round_llm_analysis_path}",
+                    )
+                else:
+                    await self.write_node_stdout(
+                        task_id, node.id,
+                        f"[d2c-fidelity] Round {attempt}: Warning — llm_analysis.json not produced, visual-fix agent will run without it",
+                    )
+
+                # Reset ui-generate + build nodes
+                ui_node = next((n for n in task.pipeline.nodes if n.id == "ui-generate"), None)
+                build_node = next((n for n in task.pipeline.nodes if n.id == "build"), None)
+
+                if ui_node:
+                    self._reset_node_for_resume(task_id, ui_node)
+                    ui_node.skill = "arkui-visual-fix"
+                    fix_suggestions_path = round_report_dir / "fix_suggestions.json"
+                    # Harmony screenshot + inspector tree (from build artifacts)
+                    harmony_shot = str(dst_harmony / "screenshot.png") if dst_harmony else ""
+                    harmony_insp = str(dst_harmony / "inspector_tree_content.json") if dst_harmony else ""
+                    if not harmony_insp and dst_harmony:
+                        alt = dst_harmony / "inspector_tree.json"
+                        harmony_insp = str(alt) if alt.exists() else ""
+                    fix_prompt = self._build_d2c_visual_fix_prompt(
+                        task, attempt, max_rounds, issues,
+                        str(visual_issues_path), str(round_dir),
+                        str(round_llm_analysis_path) if round_llm_analysis_path.exists() else "",
+                        str(round_comparison_dir), str(round_report_dir),
+                        str(fix_suggestions_path) if fix_suggestions_path.exists() else "",
+                        str(task_dir / "figma_fetch" / "preview.png"),
+                        str(task_dir / "figma_fetch" / "figma_layout_raw.json"),
+                        harmony_shot,
+                        harmony_insp,
+                    )
+                    await self.write_node_stdout(
+                        task_id, node.id,
+                        f"[d2c-fidelity] Round {attempt}: handing off to visual-fix agent "
+                        f"(comparison={round_comparison_dir}, report={round_report_dir}, "
+                        f"llm_analysis={round_llm_analysis_path if round_llm_analysis_path.exists() else 'N/A'}, "
+                        f"fix_suggestions={'yes' if fix_suggestions_path.exists() else 'N/A'})",
+                    )
+
+                    skill_to_node: Dict[str, PipelineNode] = {"arkui-visual-fix": ui_node, ui_node.id: ui_node}
+                    await self._run_single_e2e_node(
+                        task_id, task, runner, ui_node,
+                        skill_to_node, fix_prompt, all_active_nodes,
+                        mirror_to_node_id=node.id,
+                    )
+
+                    # Verify visual_fix_report.json
+                    fix_report_path = round_dir / "visual_fix_report.json"
+                    if not fix_report_path.exists():
+                        await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Warning: visual_fix_report.json not produced")
+                    else:
+                        await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Agent fix report received")
+
+                    # Reset ui-generate skill back
+                    ui_node.skill = "react-to-arkui"
+
+                # Rebuild after visual fix
+                if build_node:
+                    self._reset_node_for_resume(task_id, build_node)
+                    await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Rebuilding after visual fix (full build-fix loop)...")
+
+                    await self._run_d2c_build_node(
+                        task_id, task, build_node, runner, all_active_nodes,
+                    )
+                    # _run_d2c_build_node sets task.status=FAILED + returns
+                    # on hard failure; check build_node.status too.
+                    if build_node.status != NodeStatus.COMPLETED:
+                        await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Rebuild failed after visual fix")
+                        await self._complete_node(task_id, task, node, NodeStatus.FAILED, "Rebuild failed after visual fix")
+                        if task.status != TaskStatus.FAILED:
+                            task.status = TaskStatus.FAILED
+                            task.ended_at = datetime.now()
+                        await self._persist_task_async(task)
+                        await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": "Rebuild failed"})
+                        return
+                    await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Rebuild succeeded; continuing to next fidelity round")
+
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            await self._persist_task_async(task)
+        except Exception as e:
+            await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] [ERROR] {type(e).__name__}: {e}")
+            await self._complete_node(task_id, task, node, NodeStatus.FAILED, str(e))
+            raise
+
+    async def _run_d2c_fidelity_llm_analysis(
+        self, task_id: str, task: TaskExecution, node: PipelineNode,
+        runner: AgentRunner, task_dir: Path, all_active_nodes: List[PipelineNode],
+    ):
+        """Run the fidelity-analysis skill once to produce llm_analysis.json.
+
+        Reuses the same capability as the eval-ui-fidelity scenario's
+        fidelity-report node (skill=fidelity-analysis). That scenario relies
+        on the main dispatch loop to (a) inject artifact paths via
+        ``_build_fidelity_prompt_override`` and (b) run the node through the
+        normal E2E skill stage. The d2c-fidelity-score node is platform-
+        executed and bypasses that dispatch, so we drive the same two steps
+        directly here: build the prompt with the shared helper, then run a
+        transient fidelity-analysis node via ``_run_single_e2e_node``.
+
+        ``task_dir`` is either the task's top-level output dir (when called
+        from the Passed / Max-rounds path) or a per-round dir (when called
+        from the visual-fix loop). _task_output_dir must resolve to it, so we
+        blank out WORKSPACE_PATH in the prompt copy and override
+        assets_output_path to task_dir — the same trick score_fidelity uses.
+        """
+        import copy as _copy
+        from models.models import PipelineNode as _PN
+        from services.fidelity_service import _task_output_dir
+
+        # Throwaway shallow copy; never mutate the real task object.
+        # Override WORKSPACE_PATH -> "" so _task_output_dir falls through to
+        # task.assets_output_path, then point assets_output_path at task_dir
+        # so out_dir == task_dir (covers both task_dir and round_dir cases).
+        # Append FIGMA_INPUT_MODE: url so figma_dir resolves to
+        # out_dir/figma_baseline (d2c layout) rather than comparison/figma_data.
+        task_for_prompt = _copy.copy(task)
+        task_for_prompt.assets_output_path = str(task_dir)
+        task_for_prompt.custom_prompt = (task.custom_prompt or "") + "\nFIGMA_INPUT_MODE: url\nWORKSPACE_PATH: \n"
+
+        out_dir = _task_output_dir(task_for_prompt, {})
+        report_dir = out_dir / "report"
+        summary_path = report_dir / "fidelity_summary.json"
+        metrics_path = out_dir / "comparison" / "metrics.json"
+
+        if not summary_path.exists() or not metrics_path.exists():
+            await self.write_node_stdout(
+                task_id, node.id,
+                f"[d2c-fidelity] Skipping LLM analysis: missing summary/metrics "
+                f"(summary={summary_path}, metrics={metrics_path})",
+            )
+            return
+
+        await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] Generating LLM analysis report (fidelity-analysis) under {report_dir}...")
+
+        # Transient node carrying the fidelity-analysis skill. Its output is
+        # mirrored onto the parent fidelity-score node so the user sees the
+        # analysis logs in the same stream.
+        analysis_node = _PN(
+            id="d2c-fidelity-llm-analysis",
+            name="还原度LLM分析",
+            skill="fidelity-analysis",
+            description="基于客观指标和截图生成 llm_analysis.json",
+        )
+        self._stdout_buffers.setdefault(task_id, {})[analysis_node.id] = []
+        self._sse_queues.setdefault(task_id, {})[analysis_node.id] = asyncio.Queue()
+
+        # Reuse the eval-ui-fidelity prompt injector on the throwaway copy.
+        # Because WORKSPACE_PATH is blanked and assets_output_path=task_dir,
+        # _task_output_dir returns task_dir; url mode puts figma_dir at
+        # task_dir/figma_baseline — matching where score_fidelity placed the
+        # figma baseline for this round (or where Step 4 copied it for the
+        # final top-level case).
+        prompt = self._build_fidelity_prompt_override(task_for_prompt, task_for_prompt.custom_prompt)
+
+        skill_to_node: Dict[str, PipelineNode] = {
+            "fidelity-analysis": analysis_node,
+            analysis_node.id: analysis_node,
+        }
+
+        # _run_single_e2e_node reads task fields from `task` (the real one);
+        # only the prompt carries the analysis instructions, so passing the
+        # original task here is fine.
+        try:
+            await self._run_single_e2e_node(
+                task_id, task, runner, analysis_node,
+                skill_to_node, prompt, all_active_nodes,
+                mirror_to_node_id=node.id,
+            )
+            llm_report_path = report_dir / "llm_analysis.json"
+            if llm_report_path.exists():
+                await self.write_node_stdout(task_id, node.id, f"[d2c-fidelity] LLM analysis report generated: {llm_report_path}")
+            else:
+                await self.write_node_stdout(task_id, node.id, "[d2c-fidelity] Warning: llm_analysis.json not produced")
+        except Exception as exc:
+            await self.write_node_stdout(
+                task_id, node.id,
+                f"[d2c-fidelity] LLM analysis failed: {type(exc).__name__}: {exc}",
+            )
 
     def _build_benchmark_prompt_override(self, task: TaskExecution) -> str:
         prompt = task.custom_prompt or ""
@@ -4604,11 +6047,19 @@ class PipelineService:
             )
             if not is_managed_output and not is_fidelity_workspace:
                 raise ValueError(f"Refusing to delete unmanaged task output path: {output_path}")
+            def _on_rmtree_error(func, path, exc_info):  # py3.12: (func, path, exc_info); py3.13: (func, path, exc)
+                # Windows: git object files (and some others) are read-only; clear and retry.
+                try:
+                    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+                    func(path)
+                except Exception:
+                    pass
+
             # For fidelity workspace, delete the task_id directory
             if is_fidelity_workspace and output_path.name == "output":
-                shutil.rmtree(output_path.parent)
+                shutil.rmtree(output_path.parent, onexc=_on_rmtree_error)
             else:
-                shutil.rmtree(output_path)
+                shutil.rmtree(output_path, onexc=_on_rmtree_error)
 
         task_file = self._data_dir / f"{task_id}.json"
         task_file.unlink(missing_ok=True)

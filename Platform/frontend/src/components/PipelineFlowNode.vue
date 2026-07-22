@@ -115,6 +115,14 @@ function getStatus(node: PipelineNode): NodeStatus {
     <!-- Bottom handle (for loop-back edges going below) -->
     <Handle id="bottom" type="target" :position="Position.Bottom" class="pf-handle pf-handle-bottom" />
 
+    <!-- Loop round badge (top-right corner, absolute so it doesn't
+         push status row content and cause wrapping) -->
+    <span
+      v-if="data.loopRounds && !['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"
+      class="pf-loop-badge"
+      :title="`Round ${data.loopRounds.round}/${data.loopRounds.max_rounds}`"
+    >R{{ data.loopRounds.round }}/{{ data.loopRounds.max_rounds }}</span>
+
     <span class="pf-icon-wrap">
       <el-icon class="pf-main-icon">
         <component :is="data.icon || DataAnalysis" />
@@ -127,9 +135,6 @@ function getStatus(node: PipelineNode): NodeStatus {
       </el-icon>
       <span>{{ statusText(data.status) }}</span>
       <span v-if="data.duration">{{ formatDuration(data.duration) }}</span>
-      <span
-        v-if="data.loopRounds && !['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"
-      >R{{ data.loopRounds.round }}/{{ data.loopRounds.max_rounds }}</span>
     </span>
     <span v-if="data.pipelineNode.sub_nodes?.length" class="pf-sub-strip">
       <span
@@ -190,6 +195,7 @@ function getStatus(node: PipelineNode): NodeStatus {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
+  position: relative;  /* anchor for the absolute loop badge */
   width: 130px;
   height: 120px;
   box-sizing: border-box;
@@ -205,6 +211,28 @@ function getStatus(node: PipelineNode): NodeStatus {
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   text-align: center;
   overflow: hidden;
+}
+
+/* Loop round badge: top-right corner, taken out of flow so it
+   never pushes/wraps the status row. Compact pill style. */
+.pf-loop-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 24px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--node-color) 14%, white);
+  color: color-mix(in srgb, var(--node-color) 78%, #14213d);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  letter-spacing: 0.2px;
+  border: 1px solid color-mix(in srgb, var(--node-color) 32%, white);
+  pointer-events: none;
+  z-index: 4;
 }
 
 .pf-node:hover,

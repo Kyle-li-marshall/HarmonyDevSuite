@@ -486,7 +486,10 @@ class FidelityService:
         #
         # The HTML report expects:
         #   - assets/figma/{N}.png        (Figma screenshot)
-        #   - assets/harmony/{N}.jpeg     (Harmony screenshot)
+        #   - assets/harmony/{N}.{ext}    (Harmony screenshot, ext = source
+        #                                  screenshot's actual suffix; .png
+        #                                  for hdc screenshots, .jpeg for
+        #                                  legacy captures)
         #   - visual/{N}/figma_normalized.png   (normalized Figma image)
         #   - visual/{N}/harmony_normalized.png (normalized Harmony image)
         #
@@ -623,6 +626,34 @@ class FidelityService:
                 if denoised_for_report:
                     write_report(denoised_for_report, report_dir)
                     logs.append("Markdown 报告生成完成")
+                    # 6 份分维度报告（供修复 agent 按需读取，含 vp 换算 + 同源聚类）
+                    # 失败不阻塞主流程（对比报告已生成）
+                    try:
+                        from services.fidelity.report_md import (
+                            write_s1_report, write_s2_report,
+                            write_s3_non_text_report, write_s3_text_report,
+                            write_structure_brief, write_summary_report,
+                        )
+                        dim_reports = [
+                            ("位置与尺寸报告", write_s1_report),
+                            ("文本内容报告", write_s2_report),
+                            ("样式报告-非文本", write_s3_non_text_report),
+                            ("样式报告-文本", write_s3_text_report),
+                            ("结构概览报告", write_structure_brief),
+                            ("综合诊断报告", write_summary_report),
+                        ]
+                        for label, fn in dim_reports:
+                            try:
+                                fn(denoised_for_report, report_dir)
+                                # 找到刚生成的 md 文件（按 label 前缀匹配）
+                                for f in report_dir.glob(f"{label}*.md"):
+                                    logs.append(f"  - {label}: {f}")
+                            except Exception as sub_exc:
+                                logger.warning("分维度报告 %s 失败: %s", fn.__name__, sub_exc)
+                                logs.append(f"  - {label}: 生成失败 ({sub_exc})")
+                        logs.append("分维度报告生成完成")
+                    except Exception as sub_exc:
+                        logger.warning("分维度报告批量生成失败: %s", sub_exc)
                 else:
                     # Fall back to using denoised as-is (may be partial)
                     logs.append("警告: 无法重建完整对比结果，使用序列化数据生成报告")
