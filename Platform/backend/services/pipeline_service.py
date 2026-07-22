@@ -4643,6 +4643,7 @@ class PipelineService:
                         run_logs, run_result = await svc.run_and_capture(
                             task_dir, round_dir, mcp_configs=mcp_configs,
                             on_log=on_log, log_path=str(run_log_path),
+                            hvd=task.device_sn or "Pura 90",
                         )
                         for line in run_logs:
                             await self.write_node_stdout(task_id, node.id, f"[d2c-build] {line}")
