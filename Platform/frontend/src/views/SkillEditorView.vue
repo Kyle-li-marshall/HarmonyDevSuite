@@ -3,7 +3,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill, updateSkillMeta } from '../api'
 import { ElMessage, ElInput } from 'element-plus'
-import { Refresh, Download, Edit, View, Search, Star } from '@element-plus/icons-vue'
+import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bashLang from 'highlight.js/lib/languages/bash'
@@ -40,8 +40,75 @@ interface Category {
   skill_count: number
 }
 
+type SkillSource = 'local' | 'modelscope' | 'matrix'
+
+interface ModelScopeSkill {
+  id: string
+  display_name: string
+  description: string
+  developer?: string
+  source_url?: string
+  category?: string
+  tags?: string[]
+  logo_url?: string
+  view_count?: number
+  downloads?: number
+  last_modified?: string
+  license?: string
+  locales?: {
+    zh?: {
+      description?: string
+      category?: string
+    }
+  }
+}
+
+interface MatrixSkill {
+  id: string
+  name: string
+  enName?: string
+  description?: string
+  repository?: string
+  sourceUrl?: string
+  version?: string
+  latestVersion?: string
+  download?: number
+  view?: number
+  updateTime?: string
+  overallScore?: string
+  securityScore?: string
+  owner?: {
+    enName?: string
+    cnName?: string
+    image?: string
+  }
+  organization?: {
+    name?: string
+    enName?: string
+    image?: string
+    link?: string
+  }
+  categoryList?: Array<{
+    cnName?: string
+    enName?: string
+  }>
+  tags?: Array<{
+    name?: string
+    enName?: string
+  }>
+}
+
 const categories = ref<Record<string, Category>>({})
 const categoryLoading = ref(true)
+const externalLoading = ref(false)
+const externalLoadFailed = ref(false)
+const externalSyncProgress = ref('')
+const lastExternalSyncAt = ref('')
+const externalTotals = ref({ matrix: 0, modelscope: 0 })
+const MATRIX_PAGE_SIZE = 100
+const MATRIX_CONCURRENCY = 6
+const MODELSCOPE_PAGE_SIZE = 50
+const MODELSCOPE_HARMONY_QUERIES = ['HarmonyOS', 'OpenHarmony', 'ArkTS', 'ArkUI', 'HMOS', '鸿蒙']
 const activeCategory = ref<string>('')
 const activeSkill = ref<string>('')
 const files = ref<SkillFile[]>([])
@@ -203,9 +270,249 @@ const taskTagKeywords: Record<string, string[]> = {
 interface SkillWithMeta extends Skill {
   categoryName: string
   categoryKey: string
-  address: string
-  homepage: string
+  address?: string
+  homepage?: string
   tags: string[]
+  capability: string
+  source: SkillSource
+  sourceLabel: string
+  isExternal: boolean
+  externalId?: string
+  developer?: string
+  logoUrl?: string
+  viewCount?: number
+  remoteDownloads?: number
+  updatedAt?: string
+  license?: string
+}
+
+interface ExternalCatalogCache {
+  version: number
+  savedAt: string
+  totals: {
+    matrix: number
+    modelscope: number
+  }
+  skills: SkillWithMeta[]
+}
+
+const EXTERNAL_CACHE_VERSION = 5
+const EXTERNAL_CACHE_DB = 'harmony-suite-skill-catalog'
+const EXTERNAL_CACHE_STORE = 'catalogs'
+const EXTERNAL_CACHE_KEY = 'external-skills'
+
+function openExternalCache(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(EXTERNAL_CACHE_DB, 1)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(EXTERNAL_CACHE_STORE)) {
+        db.createObjectStore(EXTERNAL_CACHE_STORE)
+      }
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+async function readExternalCache(): Promise<ExternalCatalogCache | null> {
+  try {
+    const db = await openExternalCache()
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(EXTERNAL_CACHE_STORE, 'readonly')
+      const request = transaction.objectStore(EXTERNAL_CACHE_STORE).get(EXTERNAL_CACHE_KEY)
+      request.onsuccess = () => {
+        db.close()
+        const cache = request.result as ExternalCatalogCache | undefined
+        resolve(cache?.version === EXTERNAL_CACHE_VERSION ? cache : null)
+      }
+      request.onerror = () => {
+        db.close()
+        reject(request.error)
+      }
+    })
+  } catch {
+    return null
+  }
+}
+
+async function writeExternalCache(cache: ExternalCatalogCache): Promise<boolean> {
+  try {
+    const db = await openExternalCache()
+    const serializableCache = JSON.parse(JSON.stringify(cache)) as ExternalCatalogCache
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(EXTERNAL_CACHE_STORE, 'readwrite')
+      transaction.objectStore(EXTERNAL_CACHE_STORE).put(serializableCache, EXTERNAL_CACHE_KEY)
+      transaction.oncomplete = () => {
+        db.close()
+        resolve(true)
+      }
+      transaction.onerror = () => {
+        db.close()
+        reject(transaction.error)
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
+const capabilityNames = [
+  '全部',
+  'HarmonyOS Skills',
+  'DFX Skills',
+  '迁移与跨平台',
+  '测试与质量',
+  'UI 与设计',
+  '构建与发布',
+  '需求与架构',
+  'AI 与数据',
+  '内容与办公',
+  '开发工具与自动化',
+  '通用工具',
+] as const
+
+interface CapabilityRule {
+  name: string
+  strong: RegExp[]
+  weak: RegExp[]
+}
+
+const capabilityRules: CapabilityRule[] = [
+  {
+    name: 'DFX Skills',
+    strong: [
+      /\bdfx\b|crash|\banr\b|app[ -]?freeze|faultlog|fault[ -]?analysis|mem(ory)?[ -]?leak|\boom\b/i,
+      /diagnos|troubleshoot|root[ -]?cause|stability|reliability/i,
+      /profiler|profiling|performance[ -]?(analysis|optimization)|trace[ -]?analysis|observability/i,
+      /vulnerab|security[ -]?(scan|audit|analysis)/i,
+      /故障|崩溃|闪退|卡死|卡顿|泄漏|根因|诊断|稳定性|性能分析|安全扫描/i,
+    ],
+    weak: [/debug|performance|memory|trace|monitor|security|deprecated|调试|性能|内存|监控|安全|废弃/i],
+  },
+  {
+    name: '迁移与跨平台',
+    strong: [
+      /migrat|migration|convert|conversion|transformer|porting|android[ -]?to|cross[ -]?platform|kmp/i,
+      /flutter|react[ -]?native|uni[ -]?app|taro|cordova/i,
+      /迁移|转换|转译|跨平台/i,
+    ],
+    weak: [/adaptation|adapter|compatib|\bport\b|适配|兼容/i],
+  },
+  {
+    name: '测试与质量',
+    strong: [
+      /\btest(s|ing)?\b|unit[ -]?test|integration[ -]?test|e2e|instrument[ -]?test/i,
+      /validator|validation|verifier|verification|checker|checklist|lint|linter|code[ -]?quality|static[ -]?analysis/i,
+      /code[ -]?review|testcase|coverage|benchmark|assert/i,
+      /测试|验证|校验|检查|审查|质量|覆盖率|基准/i,
+    ],
+    weak: [/review|audit|syntax|规范|用例/i],
+  },
+  {
+    name: '构建与发布',
+    strong: [
+      /\bbuild\b|compiler|compile|deploy|deployment|release|publish|packag|installer|installation/i,
+      /hvigor|ohpm|signing|artifact|\bci\b|\bcd\b/i,
+      /构建|编译|部署|发布|打包|安装|签名/i,
+    ],
+    weak: [/pipeline|environment|dependency|dependencies|流水线|环境|依赖/i],
+  },
+  {
+    name: 'UI 与设计',
+    strong: [
+      /figma|ui[ /-]?ux|\bux\b|visual|frontend[ -]?design|design[ -]?system|screenshot/i,
+      /layout|styling|stylesheet|\bcss\b|animation|transition|theme|accessibility/i,
+      /界面|视觉|设计系统|截图|布局|样式|动画|交互|无障碍/i,
+    ],
+    weak: [/frontend|front[ -]?end|component|design|前端|组件|设计/i],
+  },
+  {
+    name: '需求与架构',
+    strong: [
+      /requirement|\bprd\b|\bspec\b|specification|architecture|architect/i,
+      /intent|feature[ -]?tree|source[ -]?(code[ -]?)?analysis|analysis[ -]?team/i,
+      /knowledge[ -]?(retriever|base)|documentation|document[ -]?(generator|writer)|research/i,
+      /需求|规格|架构|意图|特性树|源码分析|知识库|文档生成|调研/i,
+    ],
+    weak: [/planning|plan|analysis|knowledge|documentation|document|需求|规划|分析|知识|文档/i],
+  },
+  {
+    name: 'AI 与数据',
+    strong: [
+      /\bai\b|artificial intelligence|\bllm\b|prompt|\brag\b|embedding|vector/i,
+      /machine[ -]?learning|deep[ -]?learning|image[ -]?generation|video[ -]?generation|speech|\bnlp\b/i,
+      /database|\bsql\b|data[ -]?(analysis|processing|science|pipeline)/i,
+      /人工智能|大模型|提示词|向量|机器学习|深度学习|数据库|数据分析|图像生成|视频生成|语音/i,
+    ],
+    weak: [/agent|model|ocr|audio|智能体|模型|数据/i],
+  },
+  {
+    name: '内容与办公',
+    strong: [
+      /\bpdf\b|\bpptx?\b|\bdocx?\b|\bxlsx?\b|spreadsheet|slide[ -]?deck|presentation/i,
+      /copywriting|content[ -]?(writing|creation)|blog|newsletter|email[ -]?(writing|campaign)|social[ -]?media/i,
+      /marketing|\bseo\b|advertising|translation|localization/i,
+      /文案|写作|内容创作|演示文稿|幻灯片|表格|办公|营销|翻译|本地化/i,
+    ],
+    weak: [/content|writing|writer|document|内容|写作|文档/i],
+  },
+  {
+    name: 'HarmonyOS Skills',
+    strong: [
+      /harmonyos|openharmony|\bhmos\b|arkts|arkui|deveco|ascf/i,
+      /鸿蒙|元服务|stage[ -]?model|system[ -]?ability/i,
+    ],
+    weak: [/huawei|ohos|华为/i],
+  },
+  {
+    name: '开发工具与自动化',
+    strong: [
+      /\bmcp\b|\bcli\b|command[ -]?line|automation|automate|workflow/i,
+      /github|gitlab|\bgit\b|terminal|shell|browser|scraper|crawler|filesystem|file[ -]?system/i,
+      /developer[ -]?tool|devtool|toolkit/i,
+      /自动化|工作流|命令行|终端|浏览器|爬虫|开发工具/i,
+    ],
+    weak: [/\bsdk\b|\bapi\b|tool|工具/i],
+  },
+]
+
+function matchingPatternCount(patterns: RegExp[], text: string): number {
+  return patterns.reduce((count, pattern) => count + Number(pattern.test(text)), 0)
+}
+
+function classifyCapability(skillName: string, skillDesc: string, metadata: string): string {
+  const name = skillName.toLowerCase()
+  const description = skillDesc.toLowerCase()
+  const context = metadata.toLowerCase()
+
+  // A strong name match expresses the skill's primary purpose more reliably than prose.
+  let titleWinner = ''
+  let titleScore = 0
+  for (const rule of capabilityRules) {
+    const score = matchingPatternCount(rule.strong, name)
+    if (score > titleScore) {
+      titleWinner = rule.name
+      titleScore = score
+    }
+  }
+  if (titleWinner) return titleWinner
+
+  let bestName = '通用工具'
+  let bestScore = 0
+  for (const rule of capabilityRules) {
+    const score =
+      matchingPatternCount(rule.strong, description) * 3
+      + matchingPatternCount(rule.strong, context) * 2
+      + matchingPatternCount(rule.weak, name) * 3
+      + matchingPatternCount(rule.weak, description)
+      + matchingPatternCount(rule.weak, context)
+    if (score > bestScore) {
+      bestName = rule.name
+      bestScore = score
+    }
+  }
+  return bestName
 }
 
 function getSkillTags(skillName: string, skillDesc: string, categoryName: string): string[] {
@@ -229,20 +536,379 @@ const allSkillsWithTags = computed<SkillWithMeta[]>(() => {
         ...skill,
         categoryName: cat.name,
         categoryKey: catKey,
-        address: `https://gitcode.com/openharmony-skills/${skill.name}`,
-        homepage: 'https://gitcode.com/HarmonyOS_Skills/harmonyos-agent-skills',
         tags: getSkillTags(skill.name, skill.description, cat.name),
+        capability: classifyCapability(skill.name, skill.description, cat.name),
+        source: 'local',
+        sourceLabel: '本地',
+        isExternal: false,
       })
     }
   }
   return result
 })
 
+const matrixSkillSeeds: SkillWithMeta[] = [
+  {
+    name: 'hmos-arkui-develop-skill',
+    description: '编写、审查或改进 ArkUI 代码，覆盖状态管理、组件结构、布局、动画和导航等开发场景。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-arkui-develop-skill',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-arkui-develop-skill',
+    tags: ['代码生成', '开发自验'],
+    capability: 'HarmonyOS Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 14832,
+    remoteDownloads: 6077,
+  },
+  {
+    name: 'hmos-arkts-knowledge-retriever',
+    description: '检索 ArkTS 语言指南，为代码开发、审查和调试提供可追溯的语法与 API 参考。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-arkts-knowledge-retriever',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-arkts-knowledge-retriever',
+    tags: ['需求分析', '开发自验'],
+    capability: 'HarmonyOS Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 14690,
+    remoteDownloads: 7105,
+  },
+  {
+    name: 'hmos-jscrash-analysis',
+    description: '分析 HarmonyOS/OpenHarmony 应用的 JS Crash 日志，定位 ArkTS/JS 层闪退根因并给出修复建议。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-jscrash-analysis',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-jscrash-analysis',
+    tags: ['DFX', '需求分析'],
+    capability: 'DFX Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 918,
+    remoteDownloads: 754,
+  },
+  {
+    name: 'hmos-cppcrash-analysis',
+    description: '分析 Native 层 CppCrash 故障日志，结合信号、寄存器和调用栈定位根因。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-cppcrash-analysis',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-cppcrash-analysis',
+    tags: ['DFX', '需求分析'],
+    capability: 'DFX Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 967,
+    remoteDownloads: 827,
+  },
+  {
+    name: 'hmos-appfreeze-analysis',
+    description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-appfreeze-analysis',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-appfreeze-analysis',
+    tags: ['DFX', '需求分析'],
+    capability: 'DFX Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 810,
+    remoteDownloads: 688,
+  },
+  {
+    name: 'deveco-studio-codelinter',
+    description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'DevEco',
+    categoryKey: 'matrix:deveco-studio-codelinter',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/deveco-studio-codelinter',
+    tags: ['开发自验', 'DFX'],
+    capability: '测试验证',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+    viewCount: 870,
+    remoteDownloads: 668,
+  },
+]
+
+const externalSkills = ref<SkillWithMeta[]>([...matrixSkillSeeds])
+
+function modelScopeSkillToCatalog(skill: ModelScopeSkill): SkillWithMeta {
+  const name = skill.display_name || skill.id.split('/').pop() || skill.id
+  const description = skill.locales?.zh?.description || skill.description || ''
+  const categoryName = skill.locales?.zh?.category || skill.category || 'ModelScope'
+  const capability = classifyCapability(
+    name,
+    description,
+    `${categoryName} ${(skill.tags || []).join(' ')}`,
+  )
+  const sourcePage = `https://modelscope.cn/skills/${skill.id}`
+  return {
+    name,
+    description,
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName,
+    categoryKey: `modelscope:${skill.id}`,
+    address: sourcePage,
+    homepage: skill.source_url || undefined,
+    tags: getSkillTags(name, description, categoryName),
+    capability,
+    source: 'modelscope',
+    sourceLabel: 'ModelScope',
+    isExternal: true,
+    externalId: skill.id,
+    developer: skill.developer || skill.id.split('/')[0].replace(/^@/, ''),
+    logoUrl: skill.logo_url,
+    viewCount: skill.view_count,
+    remoteDownloads: skill.downloads,
+    updatedAt: skill.last_modified,
+    license: skill.license,
+  }
+}
+
+function matrixSkillToCatalog(skill: MatrixSkill): SkillWithMeta {
+  const name = skill.name || skill.enName || skill.id
+  const description = skill.description || ''
+  const categoryName = skill.organization?.name
+    || skill.categoryList?.[0]?.cnName
+    || skill.categoryList?.[0]?.enName
+    || 'Matrix'
+  const platformPage = `https://matrix.openharmony.cn/#/skillSquare/details?id=${encodeURIComponent(skill.id)}`
+  const apiTags = (skill.tags || [])
+    .map(tag => tag.name || tag.enName || '')
+    .filter(Boolean)
+  const taskTags = getSkillTags(name, description, categoryName)
+  return {
+    name,
+    description,
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName,
+    categoryKey: `matrix:${skill.id}`,
+    address: platformPage,
+    homepage: skill.repository || skill.sourceUrl || undefined,
+    tags: [...new Set([...apiTags, ...taskTags])].slice(0, 4),
+    capability: classifyCapability(name, description, apiTags.join(' ')),
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    externalId: skill.id,
+    developer: skill.owner?.cnName || skill.owner?.enName || skill.organization?.name,
+    logoUrl: skill.organization?.image || skill.owner?.image,
+    viewCount: skill.view === undefined ? undefined : Number(skill.view),
+    remoteDownloads: skill.download === undefined ? undefined : Number(skill.download),
+    updatedAt: skill.updateTime,
+  }
+}
+
+async function fetchMatrixSkills(pageNum: number) {
+  const response = await fetch('/external/matrix/registry/skill/skills', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      categoryId: '',
+      keyword: '',
+      orgId: '',
+      pageNum,
+      pageSize: MATRIX_PAGE_SIZE,
+      statusList: ['2', '3', '5'],
+      tagIds: [],
+      scenarioIds: [],
+    }),
+  })
+  if (!response.ok) throw new Error('Matrix request failed')
+  const payload = await response.json()
+  if (payload?.code !== '20000') throw new Error(payload?.message || 'Matrix request failed')
+  return {
+    total: Number(payload?.data?.count || 0),
+    skills: (payload?.data?.list || []) as MatrixSkill[],
+  }
+}
+
+async function fetchAllMatrixSkills() {
+  const firstPage = await fetchMatrixSkills(1)
+  const totalPages = Math.ceil(firstPage.total / MATRIX_PAGE_SIZE)
+  const skills = [...firstPage.skills]
+  externalTotals.value.matrix = firstPage.total
+  externalSyncProgress.value = `正在同步 Matrix ${skills.length}/${firstPage.total}`
+
+  for (let page = 2; page <= totalPages; page += MATRIX_CONCURRENCY) {
+    const pageNumbers = Array.from(
+      { length: Math.min(MATRIX_CONCURRENCY, totalPages - page + 1) },
+      (_, index) => page + index,
+    )
+    const results = await Promise.all(pageNumbers.map(fetchMatrixSkills))
+    for (const result of results) skills.push(...result.skills)
+    externalSyncProgress.value = `正在同步 Matrix ${Math.min(skills.length, firstPage.total)}/${firstPage.total}`
+  }
+
+  const uniqueSkills = new Map(skills.map(skill => [skill.id, skill]))
+  return { total: firstPage.total, skills: [...uniqueSkills.values()] }
+}
+
+async function fetchModelScopeSkills(search: string) {
+  const params = new URLSearchParams({
+    page_number: '1',
+    page_size: String(MODELSCOPE_PAGE_SIZE),
+    search,
+  })
+  const response = await fetch(`https://modelscope.cn/openapi/v1/skills?${params}`)
+  if (!response.ok) throw new Error('ModelScope request failed')
+  const payload = await response.json()
+  if (payload?.success !== true) throw new Error('ModelScope request failed')
+  return {
+    total: Number(payload?.data?.total || 0),
+    skills: (payload?.data?.skills || []) as ModelScopeSkill[],
+  }
+}
+
+async function fetchHarmonyModelScopeSkills() {
+  const requests = await Promise.allSettled(MODELSCOPE_HARMONY_QUERIES.map(fetchModelScopeSkills))
+  const results = requests
+    .filter((request): request is PromiseFulfilledResult<Awaited<ReturnType<typeof fetchModelScopeSkills>>> =>
+      request.status === 'fulfilled')
+    .map(request => request.value)
+  if (results.length === 0) throw new Error('ModelScope requests failed')
+  const uniqueSkills = new Map<string, ModelScopeSkill>()
+  for (const result of results) {
+    for (const skill of result.skills) uniqueSkills.set(skill.id, skill)
+  }
+  return {
+    total: uniqueSkills.size,
+    skills: [...uniqueSkills.values()],
+  }
+}
+
+async function refreshExternalSkills(showMessage = false) {
+  externalLoading.value = true
+  externalLoadFailed.value = false
+  externalSyncProgress.value = '正在同步外部目录'
+  try {
+    const [matrixRequest, modelScopeRequest] = await Promise.allSettled([
+      fetchAllMatrixSkills(),
+      fetchHarmonyModelScopeSkills(),
+    ])
+    const matrixResult = matrixRequest.status === 'fulfilled' ? matrixRequest.value : null
+    const modelScopeResult = modelScopeRequest.status === 'fulfilled' ? modelScopeRequest.value : null
+    if (!matrixResult && !modelScopeResult) throw new Error('External catalogs unavailable')
+
+    const cachedMatrixSkills = externalSkills.value.filter(skill => skill.source === 'matrix')
+    const cachedModelScopeSkills = externalSkills.value.filter(skill => skill.source === 'modelscope')
+    const matrixSkills = matrixResult
+      ? matrixResult.skills.map(matrixSkillToCatalog)
+      : cachedMatrixSkills
+    const modelScopeSkills = modelScopeResult
+      ? modelScopeResult.skills.map(modelScopeSkillToCatalog)
+      : cachedModelScopeSkills
+
+    externalLoadFailed.value = !matrixResult || !modelScopeResult
+    externalTotals.value = {
+      matrix: matrixResult?.total || externalTotals.value.matrix || matrixSkills.length,
+      modelscope: modelScopeResult?.total || externalTotals.value.modelscope || modelScopeSkills.length,
+    }
+    externalSkills.value = [...matrixSkills, ...modelScopeSkills]
+    lastExternalSyncAt.value = new Date().toISOString()
+    const cacheSaved = await writeExternalCache({
+      version: EXTERNAL_CACHE_VERSION,
+      savedAt: lastExternalSyncAt.value,
+      totals: { ...externalTotals.value },
+      skills: externalSkills.value,
+    })
+    if (showMessage) {
+      if (!cacheSaved) ElMessage.warning('目录已更新，但本地缓存写入失败')
+      else if (externalLoadFailed.value) ElMessage.warning('部分目录更新失败，已保留本地缓存')
+      else ElMessage.success('外部 Skill 目录已更新')
+    }
+  } catch {
+    externalLoadFailed.value = true
+    if (!lastExternalSyncAt.value) {
+      externalSkills.value = [...matrixSkillSeeds]
+      externalTotals.value = {
+        matrix: matrixSkillSeeds.length,
+        modelscope: 0,
+      }
+    }
+    if (showMessage) {
+      ElMessage.warning(lastExternalSyncAt.value
+        ? '目录更新失败，继续使用本地缓存'
+        : '外部目录暂时不可用，已显示内置示例')
+    }
+  } finally {
+    externalLoading.value = false
+    externalSyncProgress.value = ''
+  }
+}
+
+async function initializeExternalSkills() {
+  const cache = await readExternalCache()
+  if (cache) {
+    externalSkills.value = cache.skills
+    externalTotals.value = cache.totals
+    lastExternalSyncAt.value = cache.savedAt
+    externalLoadFailed.value = false
+    return
+  }
+  await refreshExternalSkills(false)
+}
+
+const lastExternalSyncLabel = computed(() => {
+  if (!lastExternalSyncAt.value) return ''
+  const date = new Date(lastExternalSyncAt.value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+})
+
+const catalogSkills = computed<SkillWithMeta[]>(() => [
+  ...allSkillsWithTags.value,
+  ...externalSkills.value,
+])
+
 // Tag counts
 const tagCounts = computed(() => {
   const counts: Record<string, number> = {}
   for (const tag of taskTagNames) counts[tag] = 0
-  for (const skill of allSkillsWithTags.value) {
+  for (const skill of catalogSkills.value) {
     for (const tag of skill.tags) {
       if (counts[tag] !== undefined) counts[tag]++
     }
@@ -254,8 +920,38 @@ const tagCounts = computed(() => {
 const selectedSubCategories = ref<Set<string>>(new Set())
 const selectedTags = ref<Set<string>>(new Set())
 const activeBigCategory = ref<string>('')
+const selectedCapability = ref<string>('全部')
+const selectedSource = ref<'all' | SkillSource>('all')
 const sortBy = ref<'default' | 'name' | 'count' | 'favorite'>('default')
 const viewMode = ref<'grid' | 'list'>('grid')
+const hasActiveFilters = computed(() =>
+  selectedCapability.value !== '全部'
+  || selectedSource.value !== 'all'
+  || selectedTags.value.size > 0
+  || Boolean(searchText.value)
+)
+
+const capabilityCounts = computed(() => {
+  const counts: Record<string, number> = { 全部: catalogSkills.value.length }
+  for (const name of capabilityNames) {
+    if (name !== '全部') counts[name] = 0
+  }
+  for (const skill of catalogSkills.value) {
+    counts[skill.capability] = (counts[skill.capability] || 0) + 1
+  }
+  return counts
+})
+
+const sourceCounts = computed(() => {
+  const counts: Record<string, number> = {
+    all: catalogSkills.value.length,
+    local: 0,
+    matrix: 0,
+    modelscope: 0,
+  }
+  for (const skill of catalogSkills.value) counts[skill.source]++
+  return counts
+})
 
 function selectBigCategory(bn: string) {
   if (activeBigCategory.value === bn) {
@@ -323,11 +1019,14 @@ function clearFilters() {
   selectedTags.value = new Set()
   searchText.value = ''
   activeBigCategory.value = ''
+  selectedCapability.value = '全部'
+  selectedSource.value = 'all'
 }
 
 // --- Favorites & Download counts (localStorage) ---
 const favorites = ref<Map<string, number>>(new Map()) // key -> timestamp
 const downloadCounts = ref<Map<string, number>>(new Map()) // key -> count
+const failedLogoUrls = ref<Set<string>>(new Set())
 
 const STORAGE_KEY_FAV = 'skill_favorites'
 const STORAGE_KEY_DL = 'skill_download_counts'
@@ -377,6 +1076,49 @@ function getDownloadCount(categoryName: string, skillName: string): number {
   return downloadCounts.value.get(skillKey(categoryName, skillName)) || 0
 }
 
+function displayDownloadCount(skill: SkillWithMeta): number {
+  return skill.isExternal
+    ? skill.remoteDownloads || 0
+    : getDownloadCount(skill.categoryKey, skill.name)
+}
+
+function formatMetric(value?: number): string {
+  const amount = value || 0
+  if (amount >= 10000) return `${(amount / 10000).toFixed(amount >= 100000 ? 0 : 1)}万`
+  if (amount >= 1000) return `${(amount / 1000).toFixed(1)}k`
+  return String(amount)
+}
+
+function formatDate(value?: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+}
+
+function hasUsableLogo(skill: SkillWithMeta): boolean {
+  return Boolean(skill.logoUrl && !failedLogoUrls.value.has(skill.logoUrl))
+}
+
+function handleLogoError(url?: string) {
+  if (!url) return
+  failedLogoUrls.value.add(url)
+  failedLogoUrls.value = new Set(failedLogoUrls.value)
+}
+
+function skillAvatarText(skill: SkillWithMeta): string {
+  const parts = skill.name.split(/[-_\s/]+/).filter(Boolean)
+  if (parts.length > 1) {
+    return parts.slice(0, 2).map(part => part[0]).join('').toUpperCase()
+  }
+  return skill.name.slice(0, 2).toUpperCase()
+}
+
+function openSource(skill: SkillWithMeta) {
+  if (!skill.address) return
+  window.open(skill.address, '_blank', 'noopener,noreferrer')
+}
+
 function incrementDownloadCount(categoryName: string, skillName: string) {
   const key = skillKey(categoryName, skillName)
   const count = (downloadCounts.value.get(key) || 0) + 1
@@ -387,7 +1129,13 @@ function incrementDownloadCount(categoryName: string, skillName: string) {
 
 // All skills for right-side card grid
 const filteredAllSkills = computed<SkillWithMeta[]>(() => {
-  let result = allSkillsWithTags.value
+  let result = catalogSkills.value
+  if (selectedCapability.value !== '全部') {
+    result = result.filter(skill => skill.capability === selectedCapability.value)
+  }
+  if (selectedSource.value !== 'all') {
+    result = result.filter(skill => skill.source === selectedSource.value)
+  }
   // Filter by selected sub-categories
   if (selectedSubCategories.value.size > 0) {
     result = result.filter(s => selectedSubCategories.value.has(s.categoryName))
@@ -410,19 +1158,19 @@ const filteredAllSkills = computed<SkillWithMeta[]>(() => {
   if (sortBy.value === 'name') {
     sorted.sort((a, b) => a.name.localeCompare(b.name))
   } else if (sortBy.value === 'count') {
-    sorted.sort((a, b) => getDownloadCount(b.categoryName, b.name) - getDownloadCount(a.categoryName, a.name))
+    sorted.sort((a, b) => displayDownloadCount(b) - displayDownloadCount(a))
   } else if (sortBy.value === 'favorite') {
     sorted.sort((a, b) => {
-      const af = favorites.value.get(skillKey(a.categoryName, a.name)) || 0
-      const bf = favorites.value.get(skillKey(b.categoryName, b.name)) || 0
+      const af = favorites.value.get(skillKey(a.categoryKey, a.name)) || 0
+      const bf = favorites.value.get(skillKey(b.categoryKey, b.name)) || 0
       return bf - af
     })
   }
   // Always push favorited to top (unless sortBy is 'favorite' which already handles it)
   if (sortBy.value !== 'favorite') {
     sorted.sort((a, b) => {
-      const af = favorites.value.has(skillKey(a.categoryName, a.name))
-      const bf = favorites.value.has(skillKey(b.categoryName, b.name))
+      const af = favorites.value.has(skillKey(a.categoryKey, a.name))
+      const bf = favorites.value.has(skillKey(b.categoryKey, b.name))
       if (af && !bf) return -1
       if (!af && bf) return 1
       return 0
@@ -430,6 +1178,19 @@ const filteredAllSkills = computed<SkillWithMeta[]>(() => {
   }
   return sorted
 })
+
+const visibleSkillLimit = ref(120)
+const visibleSkills = computed(() => filteredAllSkills.value.slice(0, visibleSkillLimit.value))
+
+function showMoreSkills() {
+  visibleSkillLimit.value += 120
+}
+
+watch(
+  [selectedCapability, selectedSource, selectedTags, searchText, sortBy, viewMode],
+  () => { visibleSkillLimit.value = 120 },
+  { deep: true },
+)
 
 // Editor dialog state
 const editorDialogVisible = ref(false)
@@ -446,10 +1207,11 @@ const detailLoading = ref(false)
 function openDetail(skill: SkillWithMeta) {
   detailSkill.value = skill
   detailVisible.value = true
-  detailTab.value = 'detail'
+  detailTab.value = skill.isExternal ? 'info' : 'detail'
   detailFiles.value = []
   detailFileContent.value = ''
   detailActiveFile.value = ''
+  if (skill.isExternal) return
   // Load files
   activeCategory.value = skill.categoryKey
   activeSkill.value = skill.name
@@ -489,8 +1251,6 @@ const baseInfoForm = ref({
   name: '',
   description: '',
   categoryName: '',
-  address: '',
-  homepage: ''
 })
 
 function openBaseInfoEdit() {
@@ -499,8 +1259,6 @@ function openBaseInfoEdit() {
     name: detailSkill.value.name,
     description: detailSkill.value.description,
     categoryName: detailSkill.value.categoryKey,
-    address: `https://gitcode.com/openharmony-skills/${detailSkill.value.name}`,
-    homepage: 'https://gitcode.com/HarmonyOS_Skills/harmonyos-agent-skills'
   }
   baseInfoDialogVisible.value = true
 }
@@ -523,8 +1281,6 @@ async function saveBaseInfo() {
       ...detailSkill.value,
       name: res.data.name,
       categoryKey: res.data.category,
-      address: baseInfoForm.value.address,
-      homepage: baseInfoForm.value.homepage,
       description: baseInfoForm.value.description,
     }
     baseInfoDialogVisible.value = false
@@ -547,7 +1303,7 @@ function openEditor(skill: SkillWithMeta) {
 onMounted(async () => {
   loadFavorites()
   loadDownloadCounts()
-  await loadCategories()
+  await Promise.all([loadCategories(), initializeExternalSkills()])
 })
 
 async function loadCategories() {
@@ -695,22 +1451,23 @@ function fileIcon(name: string): string {
         </el-input>
       </div>
 
-      <!-- Big Categories: 任务/框架/其他/组织 in one row -->
-      <div class="big-cat-row">
-        <div
-          v-for="bn in bigCategoryNames"
-          :key="bn"
-          :class="['big-cat-item', { active: activeBigCategory === bn }]"
-          @click="selectBigCategory(bn)"
+      <!-- Capability-first navigation -->
+      <div class="sidebar-group capability-group">
+        <div class="group-header"><span class="group-name">能力分类</span></div>
+        <button
+          v-for="capability in capabilityNames"
+          :key="capability"
+          :class="['capability-item', { active: selectedCapability === capability }]"
+          @click="selectedCapability = capability"
         >
-          <span class="big-cat-name">{{ bn }}</span>
-          <span class="big-cat-count">{{ bigCategories[bn]?.skill_count || 0 }}</span>
-        </div>
+          <span>{{ capability }}</span>
+          <small>{{ capabilityCounts[capability] || 0 }}</small>
+        </button>
       </div>
 
-      <!-- 热门任务 with task tags -->
+      <!-- Secondary task filters -->
       <div class="sidebar-group hot-group">
-        <div class="group-header"><span class="group-name">🔥 热门任务</span></div>
+        <div class="group-header"><span class="group-name">任务类型</span></div>
         <div class="tag-cloud">
           <button
             v-for="tag in taskTagNames"
@@ -730,16 +1487,33 @@ function fileIcon(name: string): string {
       <!-- Toolbar -->
       <div class="ms-toolbar">
         <div class="result-count">
-          共 <strong>{{ filteredAllSkills.length }}</strong> 个技能
-          <el-button v-if="selectedSubCategories.size > 0 || selectedTags.size > 0 || searchText" text size="small" type="primary" @click="clearFilters">清除筛选</el-button>
+          <span class="result-summary"><strong>{{ filteredAllSkills.length }}</strong><span>个技能</span></span>
+          <span v-if="externalLoading" class="sync-status syncing">{{ externalSyncProgress }}</span>
+          <span v-else-if="externalLoadFailed" class="sync-status warning">部分外部目录暂不可用</span>
+          <span v-else-if="lastExternalSyncLabel" class="sync-status">更新于 {{ lastExternalSyncLabel }}</span>
         </div>
         <div class="toolbar-right">
+          <el-select v-model="selectedSource" size="small" class="source-select">
+            <el-option :label="`全部来源 ${sourceCounts.all}`" value="all" />
+            <el-option :label="`本地 ${sourceCounts.local}`" value="local" />
+            <el-option :label="`Matrix ${sourceCounts.matrix}/${externalTotals.matrix || sourceCounts.matrix}`" value="matrix" />
+            <el-option :label="`ModelScope ${sourceCounts.modelscope}/${externalTotals.modelscope || sourceCounts.modelscope}`" value="modelscope" />
+          </el-select>
           <el-select v-model="sortBy" size="small" class="sort-select">
             <el-option label="默认排序" value="default" />
             <el-option label="名称排序" value="name" />
             <el-option label="下载排序" value="count" />
             <el-option label="收藏排序" value="favorite" />
           </el-select>
+          <el-button
+            size="small"
+            :icon="Refresh"
+            :loading="externalLoading"
+            title="重新同步 Matrix 和 ModelScope"
+            @click="refreshExternalSkills(true)"
+          >
+            更新 Skills
+          </el-button>
           <div class="view-toggle">
             <button :class="['view-btn', { active: viewMode === 'grid' }]" @click="viewMode = 'grid'">▦</button>
             <button :class="['view-btn', { active: viewMode === 'list' }]" @click="viewMode = 'list'">☰</button>
@@ -748,14 +1522,12 @@ function fileIcon(name: string): string {
       </div>
 
       <!-- Active filter tags -->
-      <div v-if="selectedSubCategories.size > 0 || selectedTags.size > 0" class="filter-tags">
-        <el-tag
-          v-for="catName in selectedSubCategories"
-          :key="'cat-' + catName"
-          closable
-          size="small"
-          @close="toggleSubCategory(catName)"
-        >{{ catName }}</el-tag>
+      <div v-if="hasActiveFilters" class="filter-tags">
+        <span class="filter-label">当前筛选</span>
+        <el-tag v-if="selectedCapability !== '全部'" closable size="small" @close="selectedCapability = '全部'">{{ selectedCapability }}</el-tag>
+        <el-tag v-if="selectedSource !== 'all'" closable size="small" type="info" @close="selectedSource = 'all'">
+          {{ selectedSource === 'local' ? '本地' : selectedSource === 'matrix' ? 'Matrix' : 'ModelScope' }}
+        </el-tag>
         <el-tag
           v-for="tag in selectedTags"
           :key="'tag-' + tag"
@@ -764,6 +1536,11 @@ function fileIcon(name: string): string {
           type="warning"
           @close="toggleTag(tag)"
         >{{ tag }}</el-tag>
+        <el-tag v-if="searchText" closable size="small" type="info" @close="searchText = ''">搜索：{{ searchText }}</el-tag>
+        <button class="clear-filter-btn" title="清除全部筛选" @click="clearFilters">
+          <el-icon><Close /></el-icon>
+          清除
+        </button>
       </div>
 
       <!-- Empty -->
@@ -772,27 +1549,40 @@ function fileIcon(name: string): string {
       <!-- Grid view -->
       <div v-else-if="viewMode === 'grid'" class="ms-card-grid">
         <article
-          v-for="skill in filteredAllSkills"
-          :key="skill.categoryName + '/' + skill.name"
-          :class="['ms-card', { favorited: isFavorited(skill.categoryName, skill.name) }]"
+          v-for="skill in visibleSkills"
+          :key="skill.categoryKey + '/' + skill.name"
+          :class="['ms-card', { favorited: isFavorited(skill.categoryKey, skill.name) }]"
           @click="openDetail(skill)"
         >
           <div class="ms-card-top">
             <div class="ms-card-avatar">
-              <span class="ms-card-icon">{{ skill.has_workflow ? '🔧' : skill.has_roles ? '👥' : '📄' }}</span>
+              <img
+                v-if="hasUsableLogo(skill)"
+                :src="skill.logoUrl"
+                :alt="skill.name"
+                class="ms-card-logo"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                @error="handleLogoError(skill.logoUrl)"
+              />
+              <span v-else :class="['avatar-fallback', `avatar-${skill.source}`]">{{ skillAvatarText(skill) }}</span>
             </div>
             <div class="ms-card-title-wrap">
               <h3 class="ms-card-title">{{ skill.name }}</h3>
-              <span class="ms-cat-badge">{{ skill.categoryName }}</span>
+              <span class="ms-cat-badge">{{ skill.capability }}</span>
             </div>
-            <div class="ms-card-tags">
-              <span v-for="tag in skill.tags" :key="tag" class="ms-tag-badge" :class="{ selected: selectedTags.has(tag) }">{{ tag }}</span>
-            </div>
+            <span :class="['source-badge', `source-${skill.source}`]">{{ skill.sourceLabel }}</span>
           </div>
-          <p class="ms-card-desc">{{ skill.description }}</p>
+          <p v-if="skill.description" class="ms-card-desc">{{ skill.description }}</p>
           <div class="ms-card-info">
+            <span v-if="skill.developer" class="ms-stat-item">{{ skill.developer }}</span>
+            <span v-if="skill.isExternal && skill.viewCount !== undefined" class="ms-stat-item">浏览 {{ formatMetric(skill.viewCount) }}</span>
+            <span v-if="skill.isExternal && skill.remoteDownloads !== undefined" class="ms-stat-item">下载 {{ formatMetric(skill.remoteDownloads) }}</span>
             <span class="ms-stat-item" v-if="skill.has_workflow">🔧 workflow</span>
             <span class="ms-stat-item" v-if="skill.has_roles">👥 roles</span>
+          </div>
+          <div class="ms-card-tags">
+            <span v-for="tag in skill.tags.slice(0, 3)" :key="tag" class="ms-tag-badge" :class="{ selected: selectedTags.has(tag) }">{{ tag }}</span>
           </div>
           <!-- Bottom action bar -->
           <div class="ms-card-bar">
@@ -801,19 +1591,23 @@ function fileIcon(name: string): string {
               详情
             </button>
             <span class="ms-bar-sep">|</span>
-            <button class="ms-bar-btn" :class="{ active: isFavorited(skill.categoryName, skill.name) }" @click.stop="toggleFavorite(skill.categoryName, skill.name)" title="收藏">
-              <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorited(skill.categoryName, skill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
+            <button class="ms-bar-btn" :class="{ active: isFavorited(skill.categoryKey, skill.name) }" @click.stop="toggleFavorite(skill.categoryKey, skill.name)" title="收藏">
+              <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorited(skill.categoryKey, skill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
               </svg>
-              {{ favorites.has(skillKey(skill.categoryName, skill.name)) ? '已收藏' : '收藏' }}
+              {{ favorites.has(skillKey(skill.categoryKey, skill.name)) ? '已收藏' : '收藏' }}
             </button>
             <span class="ms-bar-sep">|</span>
-            <button class="ms-bar-btn" @click.stop="handleDownload(skill.categoryKey, skill.name)" title="下载">
+            <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="handleDownload(skill.categoryKey, skill.name)" title="下载">
               <el-icon><Download /></el-icon>
-              {{ getDownloadCount(skill.categoryKey, skill.name) }}
+              {{ displayDownloadCount(skill) }}
             </button>
-            <span class="ms-bar-sep">|</span>
-            <button class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
+            <button v-else class="ms-bar-btn" @click.stop="openSource(skill)" title="打开来源">
+              <el-icon><Link /></el-icon>
+              来源
+            </button>
+            <span v-if="!skill.isExternal" class="ms-bar-sep">|</span>
+            <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
               <el-icon><Edit /></el-icon>
               编辑
             </button>
@@ -824,47 +1618,69 @@ function fileIcon(name: string): string {
       <!-- List view -->
       <div v-else class="ms-list">
         <article
-          v-for="skill in filteredAllSkills"
-          :key="skill.categoryName + '/' + skill.name"
-          :class="['ms-list-row', { favorited: isFavorited(skill.categoryName, skill.name) }]"
-          @click="selectSkill(skill.name); activeCategory = skill.categoryName"
+          v-for="skill in visibleSkills"
+          :key="skill.categoryKey + '/' + skill.name"
+          :class="['ms-list-row', { favorited: isFavorited(skill.categoryKey, skill.name) }]"
+          @click="openDetail(skill)"
         >
-          <span class="ms-list-icon">{{ skill.has_workflow ? '🔧' : skill.has_roles ? '👥' : '📄' }}</span>
+          <span class="ms-list-icon">
+            <img
+              v-if="hasUsableLogo(skill)"
+              :src="skill.logoUrl"
+              :alt="skill.name"
+              class="ms-card-logo"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+              @error="handleLogoError(skill.logoUrl)"
+            />
+            <span v-else :class="['avatar-fallback', `avatar-${skill.source}`]">{{ skillAvatarText(skill) }}</span>
+          </span>
           <div class="ms-list-main">
             <div class="ms-list-title">
               <strong>{{ skill.name }}</strong>
-              <span class="ms-cat-badge">{{ skill.categoryName }}</span>
+              <span class="ms-cat-badge">{{ skill.capability }}</span>
+              <span :class="['source-badge', `source-${skill.source}`]">{{ skill.sourceLabel }}</span>
             </div>
-            <p>{{ skill.description }}</p>
+            <p v-if="skill.description">{{ skill.description }}</p>
           </div>
           <div class="ms-list-tags">
             <span v-for="tag in skill.tags" :key="tag" class="ms-tag-badge small" :class="{ selected: selectedTags.has(tag) }">{{ tag }}</span>
           </div>
           <!-- Bottom action bar -->
           <div class="ms-card-bar">
-            <button class="ms-bar-btn" :class="{ active: isFavorited(skill.categoryName, skill.name) }" @click.stop="toggleFavorite(skill.categoryName, skill.name)" title="收藏">
-              <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorited(skill.categoryName, skill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
+            <button class="ms-bar-btn" :class="{ active: isFavorited(skill.categoryKey, skill.name) }" @click.stop="toggleFavorite(skill.categoryKey, skill.name)" title="收藏">
+              <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorited(skill.categoryKey, skill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
               </svg>
-              {{ favorites.has(skillKey(skill.categoryName, skill.name)) ? '已收藏' : '收藏' }}
+              {{ favorites.has(skillKey(skill.categoryKey, skill.name)) ? '已收藏' : '收藏' }}
             </button>
             <span class="ms-bar-sep">|</span>
-            <button class="ms-bar-btn" @click.stop="handleDownload(skill.categoryKey, skill.name)" title="下载">
+            <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="handleDownload(skill.categoryKey, skill.name)" title="下载">
               <el-icon><Download /></el-icon>
-              {{ getDownloadCount(skill.categoryKey, skill.name) }}
+              {{ displayDownloadCount(skill) }}
             </button>
-            <span class="ms-bar-sep">|</span>
-            <button class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
+            <button v-else class="ms-bar-btn" @click.stop="openSource(skill)" title="打开来源">
+              <el-icon><Link /></el-icon>
+              来源
+            </button>
+            <span v-if="!skill.isExternal" class="ms-bar-sep">|</span>
+            <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
               <el-icon><Edit /></el-icon>
               编辑
             </button>
           </div>
         </article>
       </div>
+
+      <div v-if="visibleSkills.length < filteredAllSkills.length" class="load-more-row">
+        <el-button @click="showMoreSkills">
+          显示更多（{{ visibleSkills.length }}/{{ filteredAllSkills.length }}）
+        </el-button>
+      </div>
     </section>
 
     <!-- Editor Dialog -->
-    <el-dialog v-model="editorDialogVisible" :title="activeSkill ? `编辑: ${activeSkill}` : '技能编辑器'" width="900px" class="skill-editor-dialog" destroy-on-close top="5vh">
+    <el-dialog v-model="editorDialogVisible" :title="activeSkill ? `编辑: ${activeSkill}` : '技能编辑器'" width="min(900px, 94vw)" class="skill-editor-dialog" destroy-on-close top="5vh">
       <div class="dialog-body">
         <div class="dialog-file-bar">
           <div class="file-tree-inline">
@@ -897,35 +1713,49 @@ function fileIcon(name: string): string {
     </el-dialog>
 
     <!-- Detail Dialog -->
-    <el-dialog v-model="detailVisible" :title="detailSkill?.name || '技能详情'" width="860px" class="skill-detail-dialog" destroy-on-close top="3vh">
+    <el-dialog v-model="detailVisible" :title="detailSkill?.name || '技能详情'" width="min(860px, 94vw)" class="skill-detail-dialog" destroy-on-close top="3vh">
       <div v-if="detailSkill" class="detail-page">
         <!-- Header -->
         <div class="detail-header">
-          <div class="detail-avatar">{{ detailSkill.has_workflow ? '🔧' : detailSkill.has_roles ? '👥' : '📄' }}</div>
+          <div class="detail-avatar">
+            <img
+              v-if="hasUsableLogo(detailSkill)"
+              :src="detailSkill.logoUrl"
+              :alt="detailSkill.name"
+              class="detail-logo"
+              referrerpolicy="no-referrer"
+              @error="handleLogoError(detailSkill.logoUrl)"
+            />
+            <span v-else :class="['avatar-fallback', `avatar-${detailSkill.source}`]">{{ skillAvatarText(detailSkill) }}</span>
+          </div>
           <div class="detail-title-area">
             <h2 class="detail-title">{{ detailSkill.name }}</h2>
             <div class="detail-meta-row">
-              <span class="ms-cat-badge">{{ detailSkill.categoryName }}</span>
+              <span class="ms-cat-badge">{{ detailSkill.capability }}</span>
+              <span :class="['source-badge', `source-${detailSkill.source}`]">{{ detailSkill.sourceLabel }}</span>
               <span v-for="tag in detailSkill.tags" :key="tag" class="ms-tag-badge">{{ tag }}</span>
               <span class="ms-stat-item" v-if="detailSkill.has_workflow">🔧 workflow</span>
               <span class="ms-stat-item" v-if="detailSkill.has_roles">👥 roles</span>
             </div>
           </div>
           <div class="detail-header-actions">
-            <button class="ms-bar-btn" :class="{ active: isFavorited(detailSkill.categoryName, detailSkill.name) }" @click="toggleFavorite(detailSkill.categoryName, detailSkill.name)" title="收藏">
-              <svg viewBox="0 0 24 24" width="18" height="18" :fill="isFavorited(detailSkill.categoryName, detailSkill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
+            <button class="ms-bar-btn" :class="{ active: isFavorited(detailSkill.categoryKey, detailSkill.name) }" @click="toggleFavorite(detailSkill.categoryKey, detailSkill.name)" title="收藏">
+              <svg viewBox="0 0 24 24" width="18" height="18" :fill="isFavorited(detailSkill.categoryKey, detailSkill.name) ? '#e25555' : 'none'" stroke="currentColor" stroke-width="2">
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
               </svg>
-              {{ favorites.has(skillKey(detailSkill.categoryName, detailSkill.name)) ? '已收藏' : '收藏' }}
+              {{ favorites.has(skillKey(detailSkill.categoryKey, detailSkill.name)) ? '已收藏' : '收藏' }}
             </button>
-            <el-button plain size="small" :icon="Edit" @click="openBaseInfoEdit">基础信息编辑</el-button>
-            <el-button plain size="small" :icon="Download" @click="handleDownload(detailSkill.categoryKey, detailSkill.name)">下载</el-button>
-            <el-button type="primary" size="small" :icon="Edit" @click="detailVisible = false; openEditor(detailSkill)">编辑</el-button>
+            <el-button v-if="detailSkill.isExternal" type="primary" size="small" :icon="Link" @click="openSource(detailSkill)">打开来源</el-button>
+            <template v-else>
+              <el-button plain size="small" :icon="Edit" @click="openBaseInfoEdit">基础信息编辑</el-button>
+              <el-button plain size="small" :icon="Download" @click="handleDownload(detailSkill.categoryKey, detailSkill.name)">下载</el-button>
+              <el-button type="primary" size="small" :icon="Edit" @click="detailVisible = false; openEditor(detailSkill)">编辑</el-button>
+            </template>
           </div>
         </div>
 
         <!-- Description -->
-        <div class="detail-desc-section">
+        <div v-if="detailSkill.description" class="detail-desc-section">
           <h4>描述</h4>
           <p>{{ detailSkill.description }}</p>
         </div>
@@ -936,26 +1766,53 @@ function fileIcon(name: string): string {
             <span class="info-label">名称</span>
             <span class="info-value">{{ detailSkill.name }}</span>
           </div>
-          <div class="detail-info-row">
+          <div v-if="detailSkill.description" class="detail-info-row">
             <span class="info-label">描述</span>
             <span class="info-value">{{ detailSkill.description }}</span>
           </div>
           <div class="detail-info-row">
             <span class="info-label">分类</span>
-            <span class="info-value">{{ detailSkill.categoryName }}</span>
+            <span class="info-value">{{ detailSkill.capability }}</span>
           </div>
           <div class="detail-info-row">
-            <span class="info-label">地址</span>
+            <span class="info-label">来源</span>
+            <span class="info-value">{{ detailSkill.sourceLabel }}<template v-if="detailSkill.developer"> · {{ detailSkill.developer }}</template></span>
+          </div>
+          <div v-if="detailSkill.updatedAt" class="detail-info-row">
+            <span class="info-label">更新时间</span>
+            <span class="info-value">{{ formatDate(detailSkill.updatedAt) }}</span>
+          </div>
+          <div v-if="detailSkill.address" class="detail-info-row">
+            <span class="info-label">来源页面</span>
             <span class="info-value"><a :href="detailSkill.address" target="_blank" class="detail-link">{{ detailSkill.address }}</a></span>
           </div>
-          <div class="detail-info-row">
-            <span class="info-label">主页</span>
+          <div v-if="detailSkill.homepage && detailSkill.homepage !== detailSkill.address" class="detail-info-row">
+            <span class="info-label">代码仓库</span>
             <span class="info-value"><a :href="detailSkill.homepage" target="_blank" class="detail-link">{{ detailSkill.homepage }}</a></span>
           </div>
         </div>
 
+        <div v-if="detailSkill.isExternal" class="external-summary">
+          <div v-if="detailSkill.viewCount !== undefined" class="external-metric">
+            <span>浏览量</span>
+            <strong>{{ formatMetric(detailSkill.viewCount) }}</strong>
+          </div>
+          <div v-if="detailSkill.remoteDownloads !== undefined" class="external-metric">
+            <span>下载量</span>
+            <strong>{{ formatMetric(detailSkill.remoteDownloads) }}</strong>
+          </div>
+          <div v-if="detailSkill.categoryName !== 'Matrix' && detailSkill.categoryName !== 'ModelScope'" class="external-metric">
+            <span>平台分类</span>
+            <strong>{{ detailSkill.categoryName }}</strong>
+          </div>
+          <div v-if="detailSkill.license" class="external-metric">
+            <span>许可协议</span>
+            <strong>{{ detailSkill.license }}</strong>
+          </div>
+        </div>
+
         <!-- Tabs -->
-        <el-tabs v-model="detailTab" class="detail-tabs">
+        <el-tabs v-if="!detailSkill.isExternal" v-model="detailTab" class="detail-tabs">
           <el-tab-pane label="详情" name="detail">
             <div v-if="detailLoading" class="editor-loading">{{ t('common.loading') }}</div>
             <article v-else-if="detailActiveFile" class="detail-content markdown-preview" v-html="renderMarkdown(detailFileContent)"></article>
@@ -1016,7 +1873,7 @@ function fileIcon(name: string): string {
     </el-dialog>
 
     <!-- Base Info Edit Dialog -->
-    <el-dialog v-model="baseInfoDialogVisible" title="编辑基础信息" width="600px" class="base-info-dialog" destroy-on-close append-to-body>
+    <el-dialog v-model="baseInfoDialogVisible" title="编辑基础信息" width="min(600px, 92vw)" class="base-info-dialog" destroy-on-close append-to-body>
       <el-form :model="baseInfoForm" label-width="80px" class="base-info-form">
         <el-form-item label="名称">
           <el-input v-model="baseInfoForm.name" placeholder="请输入技能名称" />
@@ -1028,12 +1885,6 @@ function fileIcon(name: string): string {
           <el-select v-model="baseInfoForm.categoryName" placeholder="请选择分类" style="width:100%">
             <el-option v-for="(cat, catKey) in categories" :key="catKey" :label="cat.name" :value="catKey" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="地址">
-          <el-input v-model="baseInfoForm.address" placeholder="请输入仓库地址" />
-        </el-form-item>
-        <el-form-item label="主页">
-          <el-input v-model="baseInfoForm.homepage" placeholder="请输入主页地址" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -1052,20 +1903,16 @@ function fileIcon(name: string): string {
 .sidebar-title{font-size:16px;font-weight:700;color:var(--text-primary,#1a1a1a);padding:16px 16px 8px;text-align:center}
 .sidebar-search{padding:0 12px 12px}
 
-/* Big category row: 任务/框架/其他/组织 */
-.big-cat-row{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--border-subtle,#f0f0f0)}
-.big-cat-item{display:flex;flex-direction:column;align-items:center;padding:10px 4px;cursor:pointer;transition:all 0.15s;border-bottom:2px solid transparent}
-.big-cat-item:hover{background:rgba(0,0,0,0.02)}
-.big-cat-item.active{background:rgba(0,102,255,0.04);border-bottom-color:var(--accent-blue,#0066ff)}
-.big-cat-name{font-size:12px;font-weight:600;color:var(--text-secondary,#555)}
-.big-cat-item.active .big-cat-name{color:var(--accent-blue,#0066ff)}
-.big-cat-count{font-size:10px;color:var(--text-muted,#aaa);margin-top:2px}
-.big-cat-item.active .big-cat-count{color:var(--accent-blue,#0066ff)}
-
 .sidebar-group{padding:8px 0;border-bottom:1px solid var(--border-subtle,#f0f0f0)}
 .sidebar-group:last-child{border-bottom:0}
 .group-header{display:flex;justify-content:space-between;align-items:center;padding:6px 14px}
 .group-name{font-size:13px;font-weight:600;color:var(--text-primary,#1a1a1a)}
+.capability-group{padding-bottom:8px}
+.capability-item{display:flex;width:100%;align-items:center;justify-content:space-between;min-height:34px;padding:7px 14px;border:0;border-left:3px solid transparent;background:transparent;color:var(--text-secondary,#555);font-size:12px;cursor:pointer;text-align:left}
+.capability-item:hover{background:#f7f8fa;color:var(--text-primary,#222)}
+.capability-item.active{border-left-color:#0066ff;background:#edf4ff;color:#075fcc;font-weight:600}
+.capability-item small{min-width:24px;color:var(--text-muted,#999);font-size:10px;text-align:right}
+.capability-item.active small{color:#075fcc}
 .group-items{list-style:none;margin:0;padding:0}
 .group-item{display:flex;justify-content:space-between;align-items:center;padding:6px 14px 6px 20px;cursor:pointer;font-size:12px;color:var(--text-secondary,#555);transition:background 0.1s}
 .group-item:hover{background:rgba(0,0,0,0.02);color:var(--text-primary,#1a1a1a)}
@@ -1095,33 +1942,54 @@ function fileIcon(name: string): string {
 
 /* ---- Right Content ---- */
 .ms-content{flex:1;overflow-y:auto;padding:16px 24px}
-.ms-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-.result-count{font-size:13px;color:var(--text-muted,#888)}
-.result-count strong{color:var(--text-primary,#1a1a1a);font-size:15px}
+.ms-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:32px;margin-bottom:12px}
+.result-count{display:flex;align-items:center;gap:12px;min-width:0;color:var(--text-muted,#888)}
+.result-summary{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
+.result-summary strong{color:var(--text-primary,#1a1a1a);font-size:20px;line-height:1;font-weight:700}
+.result-summary span{font-size:12px;color:#64748b}
+.sync-status{display:inline-flex;align-items:center;gap:6px;color:#64748b;font-size:11px;white-space:nowrap}
+.sync-status::before{content:'';width:5px;height:5px;border-radius:50%;background:#94a3b8;flex-shrink:0}
+.sync-status.syncing{color:#2563eb}
+.sync-status.syncing::before{background:#3b82f6}
+.sync-status.warning{color:#b45309}
+.sync-status.warning::before{background:#d97706}
 .toolbar-right{display:flex;align-items:center;gap:10px}
+.source-select{width:150px}
 .sort-select{width:120px}
 .view-toggle{display:flex;border:1px solid var(--border-subtle,#e0e0e0);border-radius:6px;overflow:hidden}
 .view-btn{padding:4px 10px;border:none;background:#fff;color:var(--text-muted,#999);cursor:pointer;font-size:14px;line-height:1}
 .view-btn.active{background:var(--accent-blue,#0066ff);color:#fff}
 
-.filter-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.filter-tags{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 0 10px;margin:-2px 0 14px;border-bottom:1px solid var(--border-subtle,#e8eaed)}
+.filter-label{margin-right:2px;color:#94a3b8;font-size:11px;white-space:nowrap}
+.clear-filter-btn{display:inline-flex;align-items:center;gap:3px;margin-left:auto;padding:3px 2px;border:0;background:transparent;color:#64748b;font-size:11px;cursor:pointer}
+.clear-filter-btn:hover{color:#2563eb}
 
 /* Card grid */
 .ms-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
-.ms-card{background:#fff;border:1px solid var(--border-subtle,#e8eaed);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;min-height:auto;cursor:pointer;transition:box-shadow 0.2s,border-color 0.15s}
+.ms-card{background:#fff;border:1px solid var(--border-subtle,#e8eaed);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;min-height:174px;cursor:pointer;transition:box-shadow 0.2s,border-color 0.15s}
 .ms-card:hover{box-shadow:0 4px 20px rgba(0,0,0,0.08);border-color:#d0d4d9}
 .ms-card.favorited{border-color:#e25555;box-shadow:0 2px 12px rgba(226,85,85,0.12)}
 
 .ms-card-avatar{width:36px;height:36px;border-radius:8px;background:#f0f4ff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .ms-card-icon{font-size:20px;line-height:1}
+.ms-card-logo{width:100%;height:100%;border-radius:8px;object-fit:cover}
+.avatar-fallback{width:100%;height:100%;border-radius:inherit;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;letter-spacing:0;color:#334155;background:#eef2f7}
+.avatar-local{color:#334155;background:#e2e8f0}
+.avatar-matrix{color:#9a3412;background:#ffedd5}
+.avatar-modelscope{color:#047857;background:#d1fae5}
 .ms-card-top{display:flex;align-items:flex-start;gap:8px;margin-bottom:4px}
 .ms-card-title-wrap{flex:1;min-width:0}
 .ms-card-title{margin:0 0 2px;font-size:14px;font-weight:600;color:var(--text-primary,#1a1a1a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ms-card-tags{display:flex;flex-wrap:wrap;gap:3px;justify-content:flex-end;flex-shrink:0;max-width:40%}
-.ms-card-desc{font-size:11px;color:var(--text-secondary,#666);line-height:1.4;margin:0 0 4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
-.ms-card-info{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:11px}
+.ms-card-tags{display:flex;flex-wrap:wrap;gap:4px;min-height:18px;margin-bottom:6px}
+.ms-card-desc{font-size:11px;color:var(--text-secondary,#666);line-height:1.45;margin:0 0 7px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ms-card-info{display:flex;align-items:center;gap:8px;min-height:18px;margin-bottom:4px;font-size:11px}
 .ms-cat-badge{background:#eef2ff;color:#4f46e5;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:600}
 .ms-stat-item{font-size:11px;color:var(--text-muted,#999)}
+.source-badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border:1px solid transparent;border-radius:4px;font-size:9px;font-weight:650;white-space:nowrap}
+.source-local{border-color:#cbd5e1;background:#f8fafc;color:#475569}
+.source-matrix{border-color:#f5c2a8;background:#fff7ed;color:#b45309}
+.source-modelscope{border-color:#a7d7c5;background:#ecfdf5;color:#047857}
 
 /* Bottom action bar */
 .ms-card-bar{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--border-subtle,#f0f0f0);margin-top:auto}
@@ -1146,6 +2014,7 @@ function fileIcon(name: string): string {
 .ms-list-title strong{font-size:14px;color:var(--text-primary,#1a1a1a)}
 .ms-list-main p{margin:0;font-size:12px;color:var(--text-muted,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-list-tags{display:flex;flex-direction:column;gap:3px;align-items:flex-end;flex-shrink:0;margin-right:12px}
+.load-more-row{display:flex;justify-content:center;padding:22px 0 8px}
 
 /* ---- Editor Dialog ---- */
 .dialog-body{display:flex;flex-direction:column;gap:0}
@@ -1205,6 +2074,8 @@ function fileIcon(name: string): string {
 .detail-page{display:flex;flex-direction:column;gap:16px}
 .detail-header{display:flex;align-items:flex-start;gap:16px}
 .detail-avatar{width:56px;height:56px;border-radius:12px;background:#f0f4ff;display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0}
+.detail-logo{width:100%;height:100%;border-radius:12px;object-fit:cover}
+.detail-avatar .avatar-fallback{font-size:16px}
 .detail-title-area{flex:1;min-width:0}
 .detail-title{margin:0 0 6px;font-size:20px;font-weight:700;color:var(--text-primary,#1a1a1a)}
 .detail-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
@@ -1215,7 +2086,7 @@ function fileIcon(name: string): string {
 .detail-info-row{display:flex;border-bottom:1px solid var(--border-subtle,#f0f0f0)}
 .detail-info-row:last-child{border-bottom:none}
 .info-label{width:120px;flex-shrink:0;padding:8px 12px;font-size:12px;font-weight:600;color:var(--text-muted,#888);background:#fafafa}
-.info-value{flex:1;padding:8px 12px;font-size:13px;color:var(--text-primary,#333)}
+.info-value{flex:1;min-width:0;padding:8px 12px;font-size:13px;color:var(--text-primary,#333);overflow-wrap:anywhere}
 .detail-tabs{margin-top:4px}
 .detail-content{font-size:13px;line-height:1.7;color:var(--text-primary,#333);max-height:400px;overflow-y:auto;padding:12px;background:#fafafa;border-radius:8px}
 .detail-content h1{font-size:18px;margin:12px 0 8px}
@@ -1236,6 +2107,11 @@ function fileIcon(name: string): string {
 .detail-file-size{font-size:11px;color:var(--text-muted,#aaa)}
 .detail-link{color:#0066ff;text-decoration:none;font-size:12px;word-break:break-all}
 .detail-link:hover{text-decoration:underline}
+.external-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--border-subtle,#e8eaed);border-radius:8px;overflow:hidden}
+.external-metric{display:flex;min-width:0;flex-direction:column;gap:4px;padding:12px 14px;border-right:1px solid var(--border-subtle,#e8eaed)}
+.external-metric:last-child{border-right:0}
+.external-metric span{font-size:11px;color:var(--text-muted,#888)}
+.external-metric strong{overflow:hidden;color:var(--text-primary,#222);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
 .version-section{margin-top:16px}
 .version-title{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--text-primary,#1a1a1a)}
 .version-table{width:100%;border-collapse:collapse;font-size:12px}
@@ -1243,4 +2119,31 @@ function fileIcon(name: string): string {
 .version-table td{padding:8px 10px;border:1px solid var(--border-subtle,#e8eaed);color:var(--text-primary,#333);vertical-align:middle}
 .version-table tbody tr:hover{background:#f9fbfd}
 .sha-cell{font-family:monospace;font-size:11px;color:var(--text-muted,#888)}
+
+@media (max-width: 980px){
+  .ms-page{display:block;overflow-y:auto}
+  .ms-sidebar{width:100%;overflow:visible;border-right:0;border-bottom:1px solid var(--border-subtle,#e8eaed)}
+  .sidebar-title{text-align:left}
+  .capability-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .capability-group .group-header{grid-column:1/-1}
+  .ms-content{overflow:visible;padding:14px 16px}
+  .ms-toolbar{align-items:flex-start;gap:10px;flex-wrap:wrap}
+  .result-count{min-height:28px}
+  .toolbar-right{flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+  .ms-card-grid{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+  .external-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .external-metric:nth-child(2){border-right:0}
+  .external-metric:nth-child(-n+2){border-bottom:1px solid var(--border-subtle,#e8eaed)}
+}
+
+@media (max-width: 760px){
+  .result-count{width:100%;justify-content:space-between}
+  .toolbar-right{width:100%;justify-content:flex-start;margin-left:0}
+  .source-select{flex:1;min-width:140px}
+  .filter-label{width:100%;margin-bottom:2px}
+  .detail-header{flex-wrap:wrap}
+  .detail-title-area{min-width:calc(100% - 72px)}
+  .detail-header-actions{width:100%;justify-content:flex-end;flex-wrap:wrap}
+  .info-label{width:88px}
+}
 </style>
