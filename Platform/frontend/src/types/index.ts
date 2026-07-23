@@ -173,6 +173,8 @@ export interface WsNodeInit {
   max_rounds?: number
   current_round: number
   display_round?: number
+  started_at?: string
+  duration_seconds?: number | null
   sub_nodes: { id: string; name: string; status: NodeStatus }[]
 }
 

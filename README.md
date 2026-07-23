@@ -93,7 +93,7 @@ conda create -n myenv python=3.11
 conda activate myenv
 
 cd Platform/backend
-pip install -r requestments.txt
+pip install -r requirements.txt
 
 # 1.1安装测试执行环境依赖
 pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple

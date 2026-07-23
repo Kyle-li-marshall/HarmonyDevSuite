@@ -1521,11 +1521,12 @@ class AgentRunner:
         return skills
 
     @staticmethod
-    def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None):
+    def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None, extra_allowed_paths: Optional[List[str]] = None):
         """Create or update .opencode/opencode.json with external_directory permission.
 
-        Pre-authorizes the Android source path and the target project path (if provided)
-        so the agent never pauses for interactive approval during pipeline runs.
+        Pre-authorizes the Android source path, the target project path (if provided),
+        and any extra user-input file/directory paths so the agent never pauses
+        for interactive approval during pipeline runs.
         """
         opencode_dir = root / ".opencode"
         opencode_dir.mkdir(parents=True, exist_ok=True)
@@ -1555,6 +1556,21 @@ class AgentRunner:
         if target_path:
             target_root = Path(target_path).expanduser().resolve()
             paths_to_allow.append(str(target_root).replace("\\", "/") + "/**")
+        # Pre-authorize extra user-input paths (e.g. heap snapshot, sourcemap, project dir)
+        for raw_path in extra_allowed_paths or []:
+            raw_path = raw_path.strip()
+            if not raw_path:
+                continue
+            resolved = Path(raw_path).expanduser()
+            # Use os.path.abspath for non-existent paths (resolve() requires existence)
+            abs_path = os.path.abspath(str(resolved)).replace("\\", "/")
+            if os.path.isdir(abs_path):
+                paths_to_allow.append(abs_path + "/**")
+            else:
+                # For file paths, authorize the parent directory so the agent
+                # can also read related files in the same location
+                parent = os.path.dirname(abs_path)
+                paths_to_allow.append(parent + "/**")
 
         # If all patterns already configured, skip
         all_configured = all(ext_dir.get(p) == "allow" for p in paths_to_allow) if paths_to_allow else True
@@ -1575,6 +1591,28 @@ class AgentRunner:
             )
         except Exception:
             pass
+
+    @staticmethod
+    def _parse_custom_prompt_paths(custom_prompt: Optional[str]) -> List[str]:
+        """Extract user-input file/directory paths from custom_prompt for pre-authorization.
+
+        Scans for known path keys (e.g. HEAP_SNAPSHOT_PATH, PROJECT_PATH,
+        SOURCEMAP_PATH) in the custom prompt and returns their values.
+        Only local paths (starting with /, ~, or .) are included.
+        """
+        if not custom_prompt:
+            return []
+        paths: List[str] = []
+        path_keys = ["HEAP_SNAPSHOT_PATH", "PROJECT_PATH", "SOURCEMAP_PATH"]
+        for line in custom_prompt.splitlines():
+            stripped = line.strip()
+            for key in path_keys:
+                prefix = f"{key}:"
+                if stripped.upper().startswith(prefix):
+                    value = stripped[len(prefix):].strip()
+                    if value and (value.startswith("/") or value.startswith("~") or value.startswith(".")):
+                        paths.append(value)
+        return paths
 
     def _setup_kmp_shared_assets(self, roots: List[Path]) -> None:
         """Materialize tool-neutral KMP contracts and foundation knowledge."""
@@ -1638,7 +1676,7 @@ class AgentRunner:
                     + ", ".join(missing_outputs)
                 )
 
-    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None, required_skills: Optional[List[str]] = None) -> int:
+    def _setup_target_skills(self, target_path: str, extra_opencode_roots: Optional[List[str]] = None, android_path: Optional[str] = None, required_skills: Optional[List[str]] = None, extra_allowed_paths: Optional[List[str]] = None) -> int:
         """Setup skills in target project for OpenCode.
 
         OpenCode: symlinks in .opencode/skills/{name}/ for target and optional
@@ -1650,7 +1688,8 @@ class AgentRunner:
         config, so this method does not touch .deveco.
 
         If android_path is provided, also writes .opencode/opencode.json with
-        external_directory permission to pre-authorize the Android source tree.
+        external_directory permission to pre-authorize the Android source tree
+        and any extra user-input paths.
         """
         target = Path(target_path) if target_path else None
         all_skills = self._get_all_skills()
@@ -1680,9 +1719,9 @@ class AgentRunner:
             opencode_dir = root / ".opencode" / "skills"
             opencode_dir.mkdir(parents=True, exist_ok=True)
             opencode_dirs.append(opencode_dir)
-            # Pre-authorize Android source tree + target project in external_directory permission
+            # Pre-authorize Android source tree + target project + extra user-input paths
             if android_path:
-                self._ensure_opencode_permission_config(root, android_path, target_path)
+                self._ensure_opencode_permission_config(root, android_path, target_path, extra_allowed_paths)
 
         count = 0
         install_errors: List[str] = []
@@ -3400,10 +3439,14 @@ class AgentRunner:
         async with self._skills_lock:
             if skills_key not in self._skills_setup_done:
                 yield f"[{ts()}] Setting up skills in target and execution directories..."
-                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path, node_skill_names)
+                extra_paths = self._parse_custom_prompt_paths(custom_prompt)
+                skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path, node_skill_names, extra_paths)
                 self._skills_setup_done.add(skills_key)
                 yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode + execution-dir .opencode skills)"
-                yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path} and target: {target_path}"
+                if extra_paths:
+                    yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path}, target: {target_path}, and {len(extra_paths)} user-input path(s)"
+                else:
+                    yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path} and target: {target_path}"
             else:
                 yield f"[{ts()}] Skills already set up for this target — skipping (parallel-safe)"
 
