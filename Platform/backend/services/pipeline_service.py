@@ -581,6 +581,109 @@ class PipelineService:
                     return node
         return None
 
+    @classmethod
+    def _infer_arkts_oom_stage(
+        cls,
+        line: str,
+        skill_to_node: Dict[str, PipelineNode],
+    ) -> Optional[PipelineNode]:
+        """Detect ArkTS OOM skill stage transitions from agent stdout.
+
+        The skill (harmonyos-arkts-memory-leak-diagnosis) runs as a single
+        agent invocation through 7 internal stages.  Different models may
+        output either Chinese markers ("进入阶段二") or English markers
+        ("▶ [SKILL:arkts-oom-stage2]", "proceed to Stage 2") to signal
+        transitions.  This method parses those markers to infer which stage
+        is currently active and returns the matching pipeline node.
+
+        Key design:
+        1. Match both Chinese and English transition markers.  English
+           patterns are safe because the caller already guards with
+           ``in_model_text`` (only model reasoning text, not tool
+           calls/results) and ``arkts_tool_call_seen`` (skip initial
+           planning output).
+        2. When a pattern matches but the stage is already IN_PROGRESS or
+           COMPLETED, **continue** checking later stages instead of
+           returning None.  This handles lines like
+           "阶段二完成。…进入阶段三：代码信息预处理。" where a
+           later-stage transition marker coexists with an earlier-stage
+           activity reference.
+
+        Chinese stage indicators (reference run ses_07c796f6cffeAXaGpx9X5ehtBU):
+          Stage 2: "进入阶段二"
+          Stage 3: "进入阶段三"
+          Stage 4: "进入阶段四"
+          Stage 5: "进入阶段五" / "构建阶段五"
+          Stage 6: "进入阶段六"
+          Stage 7: "进入阶段七"
+
+        English stage indicators (reference run task-b118ac51):
+          Stage 2: "[skill:arkts-oom-stage2]" / "proceed to stage 2" / "proceeding to stage 2"
+          Stage 3: "[skill:arkts-oom-stage3]" / "proceed to stage 3" / "proceeding to stage 3"
+          Stage 4: "[skill:arkts-oom-stage4]" / "proceed to stage 4" / "proceeding to stage 4"
+          Stage 5: "[skill:arkts-oom-stage5]" / "proceed to stage 5" / "proceeding to stage 5"
+          Stage 6: "[skill:arkts-oom-stage6]" / "proceed to stage 6" / "proceeding to stage 6"
+          Stage 7: "[skill:arkts-oom-stage7]" / "proceed to stage 7" / "proceeding to stage 7"
+        """
+        normalized = line.lower()
+        # Chinese "进入阶段X" and English "[skill:arkts-oom-stageX]" /
+        # "proceed(ing) to stage X" are all reliable transition markers.
+        # The caller ensures we only see model reasoning text (🤖 context)
+        # and at least one tool call has occurred, so false positives
+        # from initial planning or tool-call lines are excluded.
+        stage_indicators = [
+            ("arkts-oom-stage2", [
+                "进入阶段二",
+                "[skill:arkts-oom-stage2]",
+                "proceed to stage 2",
+                "proceeding to stage 2",
+            ]),
+            ("arkts-oom-stage3", [
+                "进入阶段三",
+                "[skill:arkts-oom-stage3]",
+                "proceed to stage 3",
+                "proceeding to stage 3",
+            ]),
+            ("arkts-oom-stage4", [
+                "进入阶段四",
+                "[skill:arkts-oom-stage4]",
+                "proceed to stage 4",
+                "proceeding to stage 4",
+            ]),
+            ("arkts-oom-stage5", [
+                "进入阶段五", "构建阶段五",
+                "[skill:arkts-oom-stage5]",
+                "proceed to stage 5",
+                "proceeding to stage 5",
+            ]),
+            ("arkts-oom-stage6", [
+                "进入阶段六",
+                "[skill:arkts-oom-stage6]",
+                "proceed to stage 6",
+                "proceeding to stage 6",
+            ]),
+            ("arkts-oom-stage7", [
+                "进入阶段七",
+                "[skill:arkts-oom-stage7]",
+                "proceed to stage 7",
+                "proceeding to stage 7",
+            ]),
+        ]
+        for node_id, patterns in stage_indicators:
+            matched = any(p in normalized for p in patterns)
+            if not matched:
+                continue
+            node = skill_to_node.get(node_id)
+            if node and node.status == NodeStatus.PENDING:
+                # This stage is starting — return it for activation
+                return node
+            # Stage already IN_PROGRESS or COMPLETED — a pattern matched
+            # but the stage isn't transitioning.  Continue checking later
+            # stages: the same line may contain a transition marker for a
+            # later stage (e.g. "阶段二完成…进入阶段三…").
+            continue
+        return None
+
     @staticmethod
     def _is_validate_node(node: PipelineNode) -> bool:
         return node.id in {"validate", "phase3-validate"} or node.skill == "kmp-test-validator-team"
@@ -1116,7 +1219,118 @@ class PipelineService:
             "node_id": node.id,
             "status": node.status.value,
             "duration_seconds": node.duration_seconds,
+            "started_at": node.started_at.isoformat() if node.started_at else None,
         })
+        # Write stage artifact for ArkTS OOM nodes
+        if node.id.startswith("arkts-oom-stage"):
+            self._write_arkts_oom_stage_artifact(task_id, task, node)
+
+    def _write_arkts_oom_stage_artifact(self, task_id: str, task: TaskExecution, node):
+        """Write a concise markdown summary file for an ArkTS OOM stage node.
+
+        Instead of dumping raw stdout, this filters the agent's output to
+        show only key events (tool calls, step starts, model text headlines)
+        so the summary is human-readable.  Written to
+        ``<output_path>/<node.id>/stage_summary.md``.
+        """
+        import os
+        from pathlib import Path
+        raw_root = task.assets_output_path or task.target_project_path
+        if not raw_root:
+            return
+        output_root = str(Path(raw_root).expanduser().resolve())
+        stage_dir = os.path.join(output_root, node.id)
+        os.makedirs(stage_dir, exist_ok=True)
+
+        # Gather stdout lines buffered for this node
+        lines = self._stdout_buffers.get(task_id, {}).get(node.id, [])
+        # Also include lines stored on the node object
+        if not lines and hasattr(node, "stdout_lines"):
+            lines = node.stdout_lines or []
+
+        # Build stage number from node id (e.g. arkts-oom-stage3 → 3)
+        stage_num = ""
+        suffix = node.id.replace("arkts-oom-stage", "")
+        if suffix.isdigit():
+            stage_num = f"阶段 {suffix}"
+
+        started = node.started_at.strftime("%Y-%m-%d %H:%M:%S") if node.started_at else "—"
+        ended = node.ended_at.strftime("%Y-%m-%d %H:%M:%S") if node.ended_at else "—"
+        dur = f"{node.duration_seconds:.1f}s" if node.duration_seconds else "—"
+        status_label = {"completed": "已完成", "failed": "失败", "skipped": "跳过"}.get(
+            node.status.value if hasattr(node.status, "value") else str(node.status),
+            node.status.value if hasattr(node.status, "value") else str(node.status),
+        )
+
+        md_lines = [
+            f"# {stage_num}: {node.name}" if stage_num else f"# {node.name}",
+            "",
+            f"> {node.description or ''}",
+            "",
+            f"| 项目 | 值 |",
+            f"|------|------|",
+            f"| 状态 | {status_label} |",
+            f"| 开始时间 | {started} |",
+            f"| 结束时间 | {ended} |",
+            f"| 耗时 | {dur} |",
+            "",
+            "## 关键步骤",
+            "",
+        ]
+
+        # Filter stdout lines: keep only model input (📥) and output (🤖)
+        # content, skip tool calls, step starts, patches, and logs.
+        filtered = []
+        in_model_output = False  # 🤖 block — keep continuation lines
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                in_model_output = False
+                continue
+            # Model output header — keep
+            if "🤖" in stripped:
+                in_model_output = True
+                if len(stripped) > 120:
+                    filtered.append(stripped[:117] + "...")
+                else:
+                    filtered.append(stripped)
+                continue
+            # Model input header (tool result) — keep header, skip verbose body
+            if "📥" in stripped:
+                in_model_output = False
+                if len(stripped) > 120:
+                    filtered.append(stripped[:117] + "...")
+                else:
+                    filtered.append(stripped)
+                continue
+            # Continuation line (│) — keep only if in model output block
+            if stripped.startswith("│"):
+                if in_model_output:
+                    if len(stripped) > 120:
+                        filtered.append(stripped[:117] + "...")
+                    else:
+                        filtered.append(stripped)
+                continue
+            # Any other line type (🔧 tool call, ▶ step, 📝 patch, 📋 log) — skip
+            in_model_output = False
+
+        # Limit to 80 filtered lines
+        max_filtered = 80
+        if len(filtered) > max_filtered:
+            md_lines.extend(filtered[:max_filtered])
+            md_lines.append("")
+            md_lines.append(f"... (共 {len(filtered)} 条关键日志，已截断)")
+        else:
+            md_lines.extend(filtered)
+
+        md_lines.append("")
+
+        artifact_path = os.path.join(stage_dir, "stage_summary.md")
+        try:
+            with open(artifact_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(md_lines))
+        except Exception:
+            pass
 
     async def _activate_node(self, task_id: str, task: TaskExecution, node):
         """Mark a node as in_progress, init its buffers, and broadcast."""
@@ -1136,6 +1350,7 @@ class PipelineService:
             "task_id": task_id,
             "node_id": node.id,
             "status": "in_progress",
+            "started_at": node.started_at.isoformat() if node.started_at else None,
         })
 
     async def _activate_node_with_parent(self, task_id: str, task: TaskExecution, node):
@@ -3143,6 +3358,17 @@ class PipelineService:
         # lingering across subsequent pipeline stages.
         local_pids: List[int] = []
 
+        # Track whether the current stdout line belongs to model text
+        # output (🤖) vs tool call (🔧) / tool result (📥) / log (📋).
+        # Stage transitions are only inferred from model reasoning text,
+        # NOT from tool calls/results (which may contain skill-internal
+        # file names and stage references like "进入阶段二" in SKILL.md).
+        in_model_text = False
+        # Also require at least one tool call before detecting transitions,
+        # to skip the model's initial planning output which may list all
+        # stages with "进入阶段X" markers.
+        arkts_tool_call_seen = False
+
         agent_gen = runner.run_e2e(
             nodes=[node],
             android_path=task.android_project_path,
@@ -3234,6 +3460,46 @@ class PipelineService:
                 active_nodes.append(active_node)
                 if active_node not in all_active_nodes:
                     all_active_nodes.append(active_node)
+
+            # ArkTS OOM stage inference — detect skill-internal stage transitions.
+            # ONLY infer from model reasoning text (🤖), never from tool
+            # calls (🔧) or tool results (📥) which may contain SKILL.md
+            # content with stage references like "进入阶段二".
+            # Also require at least one tool call first, to skip the model's
+            # initial planning output which may list all stages.
+            #
+            # Note: "▶" is tricky — it appears both in step-start event
+            # headers ("[ts] ▶ Starting: ...") and inside model text
+            # continuation lines ("  │ ▶ [SKILL:arkts-oom-stage2]").
+            # Only reset in_model_text for event-header lines (start with
+            # "["); continuation lines (start with "  │") keep the current
+            # context so stage markers inside model text are not missed.
+            if "🤖" in line:
+                in_model_text = True
+            elif "🔧" in line:
+                in_model_text = False
+                arkts_tool_call_seen = True
+            elif any(m in line for m in ("📥", "📝", "📋")):
+                in_model_text = False
+            elif line.startswith("[") and "▶" in line:
+                in_model_text = False
+
+            if in_model_text and arkts_tool_call_seen:
+                arkts_stage = self._infer_arkts_oom_stage(line, skill_to_node)
+                if arkts_stage and arkts_stage is not active_node and arkts_stage.status != NodeStatus.COMPLETED:
+                    for node_to_complete in list(active_nodes):
+                        if node_to_complete.status == NodeStatus.IN_PROGRESS:
+                            await self._complete_node(task_id, task, node_to_complete, NodeStatus.COMPLETED)
+                            try:
+                                all_active_nodes.remove(node_to_complete)
+                            except ValueError:
+                                pass
+                    active_nodes = []
+                    active_node = arkts_stage
+                    await self._activate_node_with_parent(task_id, task, active_node)
+                    active_nodes.append(active_node)
+                    if active_node not in all_active_nodes:
+                        all_active_nodes.append(active_node)
 
             # Regular stdout line
             target_nodes = [n for n in active_nodes if n.status == NodeStatus.IN_PROGRESS]
@@ -3502,6 +3768,14 @@ class PipelineService:
                     all_active_nodes.remove(node_to_complete)
                 except ValueError:
                     pass
+
+        # Auto-complete remaining PENDING arkts-oom-stage nodes that were not
+        # activated via stdout detection (e.g. agent finished early or stage
+        # indicators were not matched).  This prevents the pipeline executor
+        # from trying to run them as separate skill-less agent invocations.
+        for n in task.pipeline.nodes:
+            if n.id.startswith("arkts-oom-stage") and n.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
+                await self._complete_node(task_id, task, n, NodeStatus.COMPLETED)
 
     @staticmethod
     def _node_artifact_requirements(

@@ -43,6 +43,8 @@ async def task_ws(websocket: WebSocket, task_id: str):
                     "max_rounds": n.max_rounds,
                     "current_round": n.current_round,
                     "display_round": n.display_round,
+                    "started_at": n.started_at.isoformat() if n.started_at else None,
+                    "duration_seconds": n.duration_seconds,
                     "sub_nodes": [
                         {"id": sn.id, "name": sn.name, "status": sn.status.value}
                         for sn in n.sub_nodes
