@@ -116,6 +116,35 @@ const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.
 const NODE_WIDTH = 130
 const NODE_HEIGHT = 120
 
+const incrementalKmpNodeIds = [
+  'scope-bind',
+  'diff-analyze',
+  'incremental-migrate',
+  'validate',
+  'test-design',
+  'test-execution',
+  'report',
+]
+
+const legacyIncrementalDependencies: Record<string, string[]> = {
+  'scope-bind': [],
+  'diff-analyze': ['scope-bind'],
+  'incremental-migrate': ['diff-analyze'],
+  'validate': ['incremental-migrate'],
+  'test-design': ['diff-analyze'],
+  'test-execution': ['validate', 'test-design'],
+  'report': ['test-execution'],
+}
+
+function isLegacyIncrementalGraph(nodes: PipelineNode[]): boolean {
+  const nodeIds = new Set(nodes.map(node => node.id))
+  const hasIncrementalNodes = incrementalKmpNodeIds.every(id => nodeIds.has(id))
+  const hasPersistedTopology = nodes.some(node =>
+    Boolean(node.loop_back_to) || Boolean(node.depends_on?.length),
+  )
+  return hasIncrementalNodes && !hasPersistedTopology
+}
+
 function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   const nodeMap = new Map<string, PipelineNode>()
   for (const n of props.nodes) {
@@ -123,8 +152,19 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   }
 
   const edgeList: Edge[] = []
-  const hasAnyDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
-  const hasAnyLoop = props.nodes.some(n => n.loop_back_to)
+  const useLegacyIncrementalDemo = isLegacyIncrementalGraph(props.nodes)
+  const dependenciesFor = (node: PipelineNode) =>
+    useLegacyIncrementalDemo
+      ? legacyIncrementalDependencies[node.id] || []
+      : node.depends_on || []
+  const loopBackToFor = (node: PipelineNode) => {
+    if (node.loop_back_to) return node.loop_back_to
+    if (useLegacyIncrementalDemo && (node.id === 'validate' || node.id === 'report')) {
+      return 'incremental-migrate'
+    }
+    return null
+  }
+  const hasAnyDeps = props.nodes.some(n => dependenciesFor(n).length > 0)
 
   function makeEdge(src: string, tgt: string): Edge {
     return {
@@ -156,7 +196,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
   if (hasAnyDeps) {
     for (const n of props.nodes) {
-      for (const dep of (n.depends_on || [])) {
+      for (const dep of dependenciesFor(n)) {
         if (nodeMap.has(dep)) {
           // test-design → test-execution: use smoothstep (折线) since they're on different rows
           if (dep === 'test-design' && n.id === 'test-execution') {
@@ -178,7 +218,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
               target: n.id,
               type: 'smoothstep',
               sourceHandle: 'top',
-              targetHandle: 'left',
+              targetHandle: 'bottom',
               markerEnd: { type: MarkerType.ArrowClosed, color: '#6f7f95' },
               style: { stroke: '#6f7f95', strokeWidth: 2 },
               pathOptions: { borderRadius: 8 },
@@ -204,11 +244,21 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   }
   let loopIdx = 0
   for (const n of props.nodes) {
-    if (n.loop_back_to && nodeMap.has(n.loop_back_to)) {
+    const loopBackTo = loopBackToFor(n)
+    if (loopBackTo && nodeMap.has(loopBackTo)) {
       const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
       let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
-      // Round info (R2/3) is shown only on the node's top-right badge, not on the loop edge label.
-      edgeList.push(makeLoopEdge(n.id, n.loop_back_to, label, route))
+      if (n.id === 'validate') {
+        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(loopBackTo) || {
+          round: 0,
+          max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(loopBackTo)?.max_rounds || 0),
+        }
+        label = `${label} · ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
+      } else if (n.id === 'report') {
+        const functionalRound = getNodeRound('test-execution') || { round: 0, max_rounds: 3 }
+        label = `${label} · ${functionalRound.round}/${functionalRound.max_rounds}`
+      }
+      edgeList.push(makeLoopEdge(n.id, loopBackTo, label, route))
       loopIdx++
     }
   }
@@ -273,7 +323,7 @@ const d2cFigmaOnlyNodes = ['figma-fetch', 'react-preview', 'fidelity-score']
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220   // horizontal gap between nodes
   const mainY = 0    // main row Y
-  const branchY = -180 // test-design row Y (above)
+  const branchY = -230 // test-design row Y (above all loop edges)
 
   // Check if this is a test-execution scenario
   const isTestExec = nodes.some(n => n.id === 'case-exec')
@@ -306,16 +356,17 @@ function applyManualLayout(nodes: Node[]): Node[] {
     })
   }
 
+  const branchNodes = nodes.filter(node => !orderList.includes(node.id))
   return nodes.map(node => {
     const mainIdx = orderList.indexOf(node.id)
     if (mainIdx !== -1) {
       // Main row: place left to right
       return { ...node, position: { x: mainIdx * gapX, y: mainY } }
     }
-    // Branch nodes (test-design etc.): place below incremental-migrate
-    // Use node index as fallback to avoid overlap
-    const fallbackIdx = nodes.indexOf(node)
-    return { ...node, position: { x: 2 * gapX, y: branchY + fallbackIdx * 100 } }
+    // Keep test generation above analysis so its vertical input and upper
+    // horizontal output stay clear of both loop-back edges.
+    const branchIdx = branchNodes.findIndex(branch => branch.id === node.id)
+    return { ...node, position: { x: (1 + branchIdx) * gapX, y: branchY } }
   })
 }
 
@@ -382,11 +433,21 @@ function fitLeftCenter() {
     maxY = Math.max(maxY, node.position.y + height)
   }
 
+  const flowNodeMap: Record<string, any> = {}
+  for (const node of flowNodes.value) flowNodeMap[node.id] = node
   for (const edge of flowEdges.value) {
     if (!String(edge.id).startsWith('loop-')) continue
     const route = (edge.data as { route?: 'top' | 'bottom' | 'self' } | undefined)?.route
-    if (route === 'top') minY -= 65
-    if (route === 'bottom') maxY += 85
+    const sourceNode = flowNodeMap[String(edge.source)]
+    const targetNode = flowNodeMap[String(edge.target)]
+    if (!sourceNode || !targetNode) continue
+    const endpointTop = Math.min(sourceNode.position.y, targetNode.position.y)
+    const endpointBottom = Math.max(
+      sourceNode.position.y + Number(sourceNode.height || NODE_HEIGHT),
+      targetNode.position.y + Number(targetNode.height || NODE_HEIGHT),
+    )
+    if (route === 'top') minY = Math.min(minY, endpointTop - 85)
+    if (route === 'bottom') maxY = Math.max(maxY, endpointBottom + 85)
     if (route === 'self') {
       // 自环圆以右上角为圆心（半径 15）+ 标签在节点上方 40px
       maxX += 20
@@ -425,7 +486,7 @@ function fitLeftCenter() {
   ) - minY * viewportZoom
 
   setViewport({
-    x: isSingleRow ? centeredX : centeredX - 150,
+    x: centeredX,
     y: centeredY,
     zoom: viewportZoom,
   })
@@ -442,8 +503,9 @@ function scheduleFitView(delay = 50) {
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
   // Use manual layout for DAG with depends_on, dagre fallback for simple serial
-  const hasDeps = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
-  flowNodes.value = hasDeps ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
+  const hasDisplayTopology = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
+    || isLegacyIncrementalGraph(props.nodes)
+  flowNodes.value = hasDisplayTopology ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 
   // Apply initial zoom on first render — don't override user zoom afterwards

@@ -84,8 +84,22 @@ test('renders migrate-validation rounds on the loop edge instead of its nodes', 
   const nodeSource = await readFile(new URL('../src/components/PipelineFlowNode.vue', import.meta.url), 'utf8')
 
   assert.ok(flowSource.includes("n.id === 'validate'"))
-  assert.ok(flowSource.includes('getNodeRound(n.id) || getNodeRound(n.loop_back_to)'))
+  assert.ok(flowSource.includes('getNodeRound(n.id) || getNodeRound(loopBackTo)'))
   assert.ok(flowSource.includes('round: 0'), 'shows 0/max before the migrate-validation loop starts')
   assert.ok(flowSource.includes('migrateValidateRound.round}/${migrateValidateRound.max_rounds}'))
+  assert.ok(flowSource.includes("getNodeRound('test-execution') || { round: 0, max_rounds: 3 }"))
   assert.ok(nodeSource.includes("!['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"))
+})
+
+test('uses a display-only loop topology for legacy incremental KMP tasks', async () => {
+  const source = await readFile(new URL('../src/components/PipelineFlow.vue', import.meta.url), 'utf8')
+
+  assert.ok(source.includes('isLegacyIncrementalGraph(props.nodes)'))
+  assert.ok(source.includes("'validate': ['incremental-migrate']"))
+  assert.ok(source.includes("'test-design': ['diff-analyze']"))
+  assert.ok(source.includes("'test-execution': ['validate', 'test-design']"))
+  assert.ok(source.includes("node.id === 'validate' || node.id === 'report'"))
+  assert.ok(source.includes('const branchY = -230'))
+  assert.ok(source.includes("sourceHandle: 'top'"))
+  assert.ok(source.includes("targetHandle: 'bottom'"))
 })

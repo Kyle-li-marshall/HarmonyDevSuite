@@ -10,12 +10,17 @@ Resolve every Harmony capability through this order:
 
 1. Reuse an existing production implementation in the target.
 2. Use a verified KMP library with the required `ohosArm64` variant and runtime semantics.
-3. Call a verified Harmony Native C API from `ohosMain` through Kotlin/Native platform bindings or `cinterop`.
-4. Call a verified ArkTS system Kit through a typed ArkTS/NAPI bridge when the capability belongs to Ability, WindowStage, permission UI, lifecycle, or another ArkTS-only surface.
-5. Use a documented C API + ArkTS hybrid when native data processing and host lifecycle/system integration are both required.
-6. Mark the capability blocked only after the preceding production routes have concrete unavailable or insufficient evidence.
+3. Use a verified Harmony native/ArkTS package from the external-capability registry through a typed host bridge when it is not a KMP library.
+4. Call a verified Harmony Native C API from `ohosMain` through Kotlin/Native platform bindings or `cinterop`.
+5. Call a verified ArkTS system Kit through a typed ArkTS/NAPI bridge when the capability belongs to Ability, WindowStage, permission UI, lifecycle, or another ArkTS-only surface.
+6. Use a documented C API + ArkTS hybrid when native data processing and host lifecycle/system integration are both required.
+7. Mark the capability blocked only after the preceding production routes have concrete unavailable or insufficient evidence.
 
 Do not choose a route from memory. Inspect the target's installed SDK/API level, native headers and libraries, ArkTS declaration files, existing `harmonyApp` host code, and build configuration before recording symbols or signatures.
+
+When the KMP foundation catalog has no match, consult `external-capabilities/index.json` before declaring the capability unavailable. Read only the matching record and cookbook, then re-run its target-local probe. Registry evidence can nominate a route; only target compile/package/runtime evidence can verify it.
+
+For example, `@ohos/webrtc` is an ArkTS HAR backed by native libraries, not an `ohosMain` KMP dependency. Its contract route is `arkts_bridge` (or `hybrid_capi_arkts` when additional native processing is introduced), with WebRTC ownership in the Harmony host and a bounded typed bridge from KMP.
 
 ## Canonical Contract
 
@@ -91,3 +96,5 @@ An implemented Harmony capability requires:
 - successful device/runtime evidence when `runtimeVerificationRequired` is true.
 
 Missing device, SDK, signing or hardware is an environment blocker. It does not consume a code remediation round, but it also cannot produce final PASS.
+
+Do not promote a component-level probe to end-to-end acceptance. WebRTC factory initialization and local camera capture can be device-verified while SDP/ICE negotiation, SFU publication, audio device integration or video rendering remain blocked. Record those statuses separately.

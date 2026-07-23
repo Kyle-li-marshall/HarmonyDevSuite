@@ -1,77 +1,82 @@
-# Workflow: Android Feature to KMP Migration Contract
+# Workflow: Android Scope to KMP Migration Contract
 
-## Outcome
+## Overview
 
-Compile exactly one canonical artifact at `.a2c/kmp-migration/migration_contract.json`. The workflow is read-only for both input projects.
-
-## 1. Establish scope
-
-- Read the feature selection tree and expand selected leaf nodes.
-- Record entry points, required behavior, supporting dependencies, boundaries and explicit out-of-scope destinations.
-- Preserve raw identifiers and original source paths so later evidence remains traceable.
-
-Gate: at least one concrete entry point exists, or the contract is blocked with the missing selection recorded.
-
-## 2. Inspect source and target
-
-Run the following bounded analyses. They may be performed concurrently only when the execution environment supports it; their outputs are facts to merge, not deliverables.
-
-### `source-closure-analyzer`
-
-Start at each selected entry and recursively follow UI inflation/binding, includes, adapters and ViewHolder bindings, events, state owners, use cases, repositories, APIs/DAOs, resources, navigation and platform integrations. Stop only at a recorded scope boundary or an external dependency.
-
-### `target-capability-analyzer`
-
-Inspect the real target KMP project before proposing mappings. Discover modules/source sets, existing libraries, DI/production wiring, resources, navigation, required targets and executable Gradle tasks. Record limitations such as missing OHOS implementations.
-
-For each JVM/Android-only dependency, check target reuse, the Harmony KMP foundation catalog, verified KMP replacements, an `expect/actual` implementation and a bounded port. Put evidence and outcomes in `alternativesChecked`. `accepted_fixture` is valid only with explicit `scenario_contract` or `user_instruction` authorization; deterministic-fixture requirements in scenario scope, acceptance criteria or known risks are scenario authorization, while explicit caller approval is user authorization. It must report preserved behavior, `missingCapabilities`, `userImpact` and the interface named by `replacementBoundary`.
-
-For every Android system capability reachable from the scope, inspect the target Harmony SDK/API level, native headers/libraries, ArkTS declarations, existing `harmonyApp` host and OHOS source sets. Write one `platformCapabilityDecisions` item for each required Harmony capability. Check production routes in order: existing implementation, verified KMP library, OHOS C API, ArkTS Bridge, then hybrid CAPI/ArkTS. Record exact surface/symbol evidence and planned production files/binding; do not stop at an `expect/actual` boundary.
-
-For an incremental UI-bearing slice, a dependency that remains `blocked` after those checks may carry a source-derived `migrationFallback`. Keep the production decision blocked, select only UI/state/interaction/navigation acceptance ids that can be exercised through source-derived domain models, and keep the real data/platform acceptance ids blocked. The fallback must preserve the real repository/state/UI boundary and declare replacement-required impact; it may not be used when a production alternative is available.
-
-Gate: every required target has a source set decision and a discovered build command, and every required Harmony platform capability has a schema-valid production route or an evidence-backed blocker.
-
-## 3. Derive contracts
-
-### `behavior-contract-analyzer`
-
-- Build `uiContract.renderTree` from XML plus runtime mutations, not XML alone.
-- Build `uiContract.criticalLayoutContracts` for source-backed anchors, overlays, sibling constraints, scrolling/collapse topology and state/data/orientation variants that a render tree alone would lose; use an empty array when none exist.
-- Record states, bindings, events, resources and navigation effects.
-- Create behavior contracts with trigger, inputs, branch conditions, mutations, side effects, async/lifecycle semantics and expected state.
-- Link each fact to `sourceEvidence`.
-
-Gate: every selected user action and observable state is either contracted or explicitly unknown.
-Every critical layout contract must cite source evidence, link affected acceptance ids in both directions and define target requirements plus forbidden flattening patterns.
-
-## 4. Plan vertical slices
-
-### `migration-slice-planner`
-
-For each user-observable capability, define a vertical slice that can be implemented and gated independently. Order prerequisites explicitly. Assign acceptance items for behavior, UI, navigation, resources, production wiring and target builds.
-
-An acceptance item must include:
-
-- stable id and kind;
-- source evidence ids;
-- exactly one owning slice;
-- machine-executable validation where possible;
-- screenshot/device evidence when UI fidelity cannot be established statically.
-
-Do not use “file exists”, “report says complete”, or JSON field presence as feature acceptance.
-When a dependency uses `accepted_fixture`, assign every affected acceptance id to that decision so implementation and validation can report the accepted difference mechanically. Acceptance items must exercise the behavior-preserving fixture through the same state, event and navigation contracts as the future production adapter; a static sample render is not preserved behavior.
-When a blocked dependency has `migrationFallback`, assign its renderable acceptance ids to the fallback and its real data/platform acceptance ids to the blocked production decision. They may share a slice, but the two readiness outcomes must remain distinct.
-
-## 5. Compile and validate
-
-Merge all facts into `.a2c/kmp-migration/migration_contract.json` using schema version `2.0`. Resolve contradictions against source code and target build configuration, and retain uncertainty explicitly.
-
-Run:
-
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
-  --kind contract .a2c/kmp-migration/migration_contract.json
+```mermaid
+graph LR
+  L[Leader: pre-flight and scope] --> G{Inputs valid?}
+  G -- No --> B[BLOCKED with missing input]
+  G -- Yes --> S[source-closure-analyzer]
+  G -- Yes --> T[target-capability-analyzer]
+  S --> C[behavior-contract-analyzer]
+  T --> C
+  C --> P[migration-slice-planner]
+  P --> V[Validate migration_contract.json]
+  V -- Fail --> P
+  V -- Pass --> O[Canonical contract]
 ```
 
-Completion requires exit code 0. Report the canonical artifact path and unresolved blockers only. Human-readable reports, when requested, are rendered from this contract after validation.
+Compile exactly one canonical index at `.a2c/kmp-migration/migration_contract.json`. The workflow is read-only for Android source and target KMP projects. Detailed contract shards are parts of that contract, not parallel reports.
+
+## Detailed Steps
+
+### Step 0 — Pre-flight dependencies and inputs
+
+- **Executor**: Leader
+- **Input**: [dependencies.yaml](dependencies.yaml), `scope_mode`, Android root, target KMP root, optional selection/screenshots
+- **Action**: report missing dependencies; require `scope_mode` exactly `full_project` or `selected_feature`; resolve all input paths
+- **Output**: dependency/input status
+- **Serial / Parallel**: serial
+- **Quality gate**: missing required input is BLOCKED. Missing optional tools may use an explicitly reported equivalent; never narrow scope silently.
+
+### Step 1 — Establish scope
+
+- **Executor**: Leader
+- **Input**: validated inputs
+- **Action**: for `full_project`, inventory every included Gradle module, manifest/application entry, navigation root, user-visible feature, background component, and cross-cutting dependency. For `selected_feature`, bind selected leaves plus their required closure.
+- **Output**: resolved entries, required/supporting scope, boundaries, raw identifiers, and paths
+- **Serial / Parallel**: serial
+- **Quality gate**: at least one concrete entry exists. Full-project coverage reconciles every discovered reachable module/entry; selected-feature coverage has a concrete selection or explicitly named feature.
+
+### Step 2 — Close source and target capabilities
+
+- **Executor**: `source-closure-analyzer` and `target-capability-analyzer`
+- **Input**: resolved scope, Android source, KMP target, foundation/external capability knowledge
+- **Action**: run both roles concurrently when supported. Source follows UI/events/state/data/navigation/resources/lifecycle/platform paths. Target discovers modules/source sets/build commands/DI/navigation/resources and closes every Harmony/dependency route.
+- **Output**: source evidence graph plus target/dependency/platform capability decisions
+- **Serial / Parallel**: parallel fan-out, then Leader consistency merge
+- **Quality gate**: every source fact has path/symbol evidence; every required target has a discovered build command; every required Harmony capability has one production route or evidence-backed blocker.
+
+### Step 3 — Derive behavior contracts
+
+- **Executor**: `behavior-contract-analyzer`
+- **Input**: source closure and target constraints
+- **Action**: derive render tree, critical layout topology, states, bindings, events, semantics, navigation/back behavior, behavior branches, call edges, data flows, lifecycle/async semantics, and unknown validation needs
+- **Output**: `uiContract` and `behaviorContracts`
+- **Serial / Parallel**: serial after Step 2
+- **Quality gate**: every observable state/action is contracted or explicitly unknown; every contract cites source evidence.
+
+### Step 4 — Plan vertical slices
+
+- **Executor**: `migration-slice-planner`
+- **Input**: source, target, and behavior contracts
+- **Action**: collapse dependency SCCs, order dependency-first slices, assign every acceptance item to one slice, and attach executable build/test/UI/platform evidence
+- **Output**: `migrationTopology`, `slices`, and `acceptanceItems`
+- **Serial / Parallel**: serial
+- **Quality gate**: slices are acyclic and vertical; ownership is one-to-one; blocked production work and source-derived fallback acceptance remain distinct.
+
+### Step 5 — Compile and validate the contract
+
+- **Executor**: Leader
+- **Input**: all role outputs
+- **Action**: write the compact index and optional contract shards, resolve contradictions against source/target evidence, then run the shared validator with `--kind contract`
+- **Output**: `.a2c/kmp-migration/migration_contract.json` plus referenced shards
+- **Serial / Parallel**: serial
+- **Quality gate**: validator exit code 0. On failure, return the exact field/evidence error to the owning role; do not publish a partial PASS.
+
+## Acceptance Criteria
+
+- The contract and all referenced shards pass schema and semantic validation.
+- Every requested entry, observable behavior, critical layout, dependency, target, navigation boundary, and platform capability is covered or explicitly blocked/unknown with evidence.
+- Every acceptance item cites source evidence, has one owning vertical slice, and names executable validation.
+- No Markdown report, legacy SPEC, guessed task, or unverified target capability acts as an authoritative fact source.

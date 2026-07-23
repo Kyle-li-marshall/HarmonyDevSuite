@@ -1,10 +1,32 @@
 ---
 name: android-to-kmp-migrator-team
-description: Implement an evidence-backed Android feature in an existing KMP project from migration_contract.json, migrating UI to CMP and logic to KMP as production-wired vertical slices.
-metadata:
-  version: "2.0"
-  kind: team-skill
-  roles: dependency-resolver,logic-implementer,ui-implementer,slice-gate
+description: |
+  Four-role Android-to-KMP implementation swarm that delivers production-wired vertical slices and implementation_ledger.json.
+  Use after a validated migration_contract.json exists for an Android migration scope.
+  Do NOT use for source analysis, independent final validation, or non-Android projects.
+version: "2.0"
+kind: swarm-skill
+roles:
+  - id: dependency-resolver
+    kind: ai_agent
+    purpose: Resolve the active slice's target, library, platform, and production-binding dependencies.
+    skills: []
+    tools: [rg, gradle]
+  - id: logic-implementer
+    kind: ai_agent
+    purpose: Implement shared domain, data, state, effects, and required platform adapters.
+    skills: []
+    tools: [rg, gradle]
+  - id: ui-implementer
+    kind: ai_agent
+    purpose: Implement contracted UI states, interactions, navigation, semantics, and resources in CMP.
+    skills: []
+    tools: [rg, gradle]
+  - id: slice-gate
+    kind: ai_agent
+    purpose: Independently gate each slice before ledger entries become implemented.
+    skills: []
+    tools: [rg, gradle, python3, git]
 ---
 
 # Android to KMP Vertical-Slice Implementer
@@ -23,6 +45,17 @@ The primary deliverable is production KMP/Harmony code. The ledger is a small
 machine projection written after code and focused gates exist. Do not create
 Markdown migration reports, status narratives or duplicate planning artifacts.
 
+## Roles
+
+| id | Purpose | Dispatch point | Role file |
+|---|---|---|---|
+| `dependency-resolver` | Close target and platform dependencies | At the start of each slice | [roles/dependency-resolver.md](roles/dependency-resolver.md) |
+| `logic-implementer` | Implement data/domain/state/platform behavior | After dependency decisions | [roles/logic-implementer.md](roles/logic-implementer.md) |
+| `ui-implementer` | Implement CMP UI/resources/events/navigation | After state contracts are ready | [roles/ui-implementer.md](roles/ui-implementer.md) |
+| `slice-gate` | Execute independent focused gates | Before ledger status changes | [roles/slice-gate.md](roles/slice-gate.md) |
+
+Before dispatching a teammate, read its role file and inline the `## Inline Persona for Teammate` section into the dispatch prompt.
+
 ## Required references
 
 - [workflow.md](workflow.md)
@@ -33,8 +66,15 @@ Markdown migration reports, status narratives or duplicate planning artifacts.
 - [references/harmony-system-capability-routing.md](references/harmony-system-capability-routing.md) when Android platform/system APIs or a required Harmony capability is in scope
 - [references/mpcore-back-navigation.md](references/mpcore-back-navigation.md) only when Harmony/OHOS uses MPCore and capability `system.navigation.back` is in the selected scope
 - [references/harmonyos-kmp-foundation-libraries.md](references/harmonyos-kmp-foundation-libraries.md) only when a real target gap requires a library compatible with OHOS/HarmonyOS
+- [references/external-capabilities/index.json](references/external-capabilities/index.json) when a required Harmony capability is absent from the KMP foundation catalog or depends on a native/ArkTS package; then read only the matching capability record and cookbook
 
 When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, prefer those task-local directories over repository-relative or globally installed copies. Before adding or replacing a dependency, read the shared foundation catalog, `foundation-api-knowledge/index.json`, and the selected cookbook. The links above are the local-development fallback.
+
+The external-capability registry is evidence for route discovery, not blanket authorization. Re-check the target API level, ABI, package version and runtime gate named by the selected record. An ArkTS HAR or native package is not a KMP foundation library and normally closes through `arkts_bridge` or `hybrid_capi_arkts`.
+
+## Workflow
+
+Follow [workflow.md](workflow.md) and [bind.md](bind.md). Execute one dependency-ready vertical slice at a time and do not publish a final PASS; the validator owns that verdict.
 
 ## Execution rules
 
@@ -98,3 +138,13 @@ python3 <KMP shared contracts>/validate_migration_artifacts.py \
 Without a prompt-provided path, fall back to `../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py`. Validator failure means the implementation node is incomplete.
 
 Legacy reports may be rendered deterministically from the contract and ledger for UI compatibility. The migration agent must not spend implementation time producing them.
+
+## Files
+
+| File | Purpose | When to read |
+|---|---|---|
+| [workflow.md](workflow.md) | Vertical-slice topology, detailed steps, gates, and completion criteria | Before implementation |
+| [bind.md](bind.md) | Budgets, mutation boundaries, retries, and degradation rules | Before dispatch and on failures |
+| [roles/](roles/) | Four implementation and gate personas | Before each role dispatch |
+| [dependencies.yaml](dependencies.yaml) | Startup skills/tools contract | At pre-flight |
+| [references/](references/) | UI, production wiring, Harmony host, platform, and capability guidance | When the active slice triggers the matching topic |

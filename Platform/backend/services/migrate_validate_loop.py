@@ -1020,10 +1020,12 @@ class MigrateValidateLoopService:
         if not isinstance(payload, dict):
             return False
         report_only_types = {
+            "artifact_contract",
             "missing_contract",
             "report_target_mismatch",
             "ledger_evidence_mismatch",
             "acceptance_evidence_mismatch",
+            "validation_report_contract",
         }
         for raw_issue in payload.get("blockingIssues", []):
             if not isinstance(raw_issue, dict):

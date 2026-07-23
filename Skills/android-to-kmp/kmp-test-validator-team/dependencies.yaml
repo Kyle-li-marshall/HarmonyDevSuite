@@ -1,38 +1,12 @@
-# dependencies.yaml — Teamskill startup dependency check
-#
-# Agent reads this file in SKILL.md Workflow Step 0 (pre-flight).
-# Each entry is checked. Results are reported to the user, who decides go/no-go.
-#
-# THIS FILE IS POPULATED FROM STAGE 2 AUTO-MATCHING RESULTS.
-# Do NOT fill it from scratch — it codifies what was discovered during the
-# local scan in Stage 2 (and optional post-generation community enrichment).
-
-skills:
-  # --- Local skills (discovered in Stage 2 auto-matching) ---
-  - name: android-project-analyst
-    source: local
-    required: false
-    purpose: Analyze Android source project structure and patterns for fidelity comparison
-
-  - name: harmonyos-app
-    source: local
-    required: false
-    purpose: KMP/HarmonyOS development patterns and best practices
+skills: []
 
 tools:
-  # --- Local tools (probed in Stage 2 auto-matching via `where`/`which`) ---
+  - name: python3
+    required: true
+    purpose: Run contract, ledger, and validation-result schema and semantic checks.
+  - name: rg
+    required: false
+    purpose: Trace source-to-target symbols and scan for incomplete production patterns; equivalent read-only search is acceptable.
   - name: gradle
     required: true
-    purpose: Execute KMP build and test commands
-
-  - name: java
-    required: true
-    purpose: Java runtime for Gradle execution
-
-  - name: git
-    required: true
-    purpose: Track file changes and compare versions
-
-  - name: kotlin
-    required: false
-    purpose: Kotlin compiler for direct compilation checks
+    purpose: Execute existing focused tests and every required target build through the project wrapper or installed Gradle.

@@ -84,6 +84,9 @@ class HomeTransAgentInstallTests(unittest.TestCase):
                     self.assertTrue(
                         (shared / "foundation-knowledge/foundation-api-knowledge/index.json").is_file()
                     )
+                    self.assertTrue(
+                        (shared / "foundation-knowledge/external-capabilities/index.json").is_file()
+                    )
 
     def test_kmp_migrator_installs_portable_mpcore_back_reference(self):
         with tempfile.TemporaryDirectory() as tmp:

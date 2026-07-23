@@ -1,72 +1,93 @@
-# Workflow: Evidence-Driven KMP Migration Validation
+# Workflow: Independent Evidence-Driven KMP Validation
 
-## 1. Check the contract boundary
+## Overview
 
-The `contract-checker` loads `migration_contract.json` and `implementation_ledger.json`, runs the shared validator for both, and checks:
-
-- contract evidence paths still exist in Android source;
-- target file/symbol references still exist;
-- each acceptance item appears once in the ledger and keeps its owning slice;
-- each required Harmony capability has exactly one `platformCapabilityDecisions` item and every non-blocked decision has exactly one route-matching `platformImplementations` item;
-- required targets/build commands match the current KMP project;
-- no `implemented` entry lacks tests, gate evidence or production wiring.
-
-Invalid inputs yield `BLOCKED` with concrete artifact errors. Do not continue using legacy reports as substitutes.
-
-## 2. Perform static source-to-target audit
-
-The `static-migration-auditor` independently traces each acceptance item:
-
-- source trigger/branch/state/side effect to target logic and tests;
-- XML/runtime UI contract to CMP tree, state bindings, events, semantics and resources;
-- each `criticalLayoutContracts` item to its real target parent/child topology, modifier/slot ownership, scroll owner, state rules and variants;
-- navigation action and arguments to the real target integration seam;
-- repository/service interface through DI/factory to a production implementation;
-- common code through all required platform boundaries;
-- each Harmony platform decision from its common boundary through the selected KMP-library, OHOS C API, ArkTS Bridge or hybrid route to the declared production binding and installed SDK symbols.
-- Harmony full-screen transition through the CMP event bridge to ArkTS `window.Window` calls, including restoration of initial system bars/layout on exit; reject `fillMaxSize()` as host-window evidence.
-
-Reject a route that ends at `expect/actual`, interface declarations, generated headers, bridge types or prose without the selected production implementation. For `ohos_capi`, inspect the native source/build linkage and declared SDK symbols. For `arkts_bridge`, inspect the `.ets` host call and generated/declared bridge surface. For hybrid routes, require both closures plus explicit error and lifecycle behavior.
-
-Search relevant production source sets for stubs, fakes, fallback demo data, TODO/placeholder paths, character icons and Android-only APIs in common code. Record findings against acceptance ids.
-
-For each detected fixture, require a matching `accepted_fixture` dependency decision and ledger `dependencyDecisionId`. Verify its behavior-preserving fixture binding stays behind `replacementBoundary`, is selected only for debug/assessment runtime, covers only authorized acceptance ids and preserves the declared capabilities through the real UI/state/repository path. Reject direct Composable sample data or a primary technical unavailable/error screen that bypasses that path. An unreferenced fixture is a failure.
-
-For `source_derived_fallback`, require a blocked dependency decision with a matching `migrationFallback`, ledger `dependencyDecisionId`, `productionReadiness: blocked_by_dependency`, and the exact repository/use-case replacement boundary. Verify the fallback drives source-derived domain models through the real state/UI path and that the blocked production adapter is not represented by an always-throwing default binding. Missing or incorrect fallback wiring is `NEEDS_MIGRATION_FIX`, not an external-only blocker.
-
-## 3. Execute behavior and target gates
-
-The `build-test-runner` executes, rather than merely quotes:
-
-- focused existing tests referenced by ledger entries;
-- broader affected-module/common tests where practical;
-- every contract `targetCapabilities.buildCommands` command.
-
-For each check record id, acceptance ids, kind, exact command, `executed`, exit code and raw log path. A command not executed is blocked evidence unless an authorized fixture declares it in `notEvaluatedChecks`; then report it as an accepted difference. Never emit a successful `network-smoke` for deterministic data that made no real request. A zero exit code proves only what that command covers.
-
-Execute every runtime check named by a platform capability decision when `runtimeVerificationRequired` is true. Write one `platformCapabilityResults` item per decision and link its evidence ids to those executed checks. Missing device/runtime infrastructure is `BLOCKED`; it does not turn an unverified implementation into PASS.
-
-## 4. Execute UI and navigation evidence
-
-The `ui-evidence-runner` validates each required state and user action on a runnable target. Capture stable screenshots and interaction evidence for loading/content/empty/error/transient states represented by the contract. Match viewport, density, font scale, locale, theme and controlled data with the Android baseline.
-
-Use structural/semantic inspection when screenshots are not required. If a required runtime state cannot be produced, record `BLOCKED` for its acceptance id; do not infer it from preview code or a successful build.
-
-For each critical layout id, execute a `ui-structure` or `ui-runtime` check, attach the id through `checks[].layoutContractIds`, and write exactly one `layoutResults` entry. A ledger mechanism string or successful compile is not evidence. Without comparable screenshots, limit the verdict to structural/behavioral UI fidelity and leave pixel parity not evaluated.
-
-## 5. Route gaps without mutation
-
-The `gap-router` groups static, build, test, UI and platform failures by `acceptanceId` and platform decision id. Each gap identifies source evidence, target evidence, responsible layer, user-visible impact and exact rerun commands. Platform layers use `harmony-capability-resolution`, `harmony-capi`, `harmony-arkts-bridge` or `harmony-production-binding` so the migration loop returns the defect to the correct implementation surface. This validator remains read-only; the implementation node owns fixes and a future validation run consumes its new ledger/logs.
-
-## 6. Produce and validate the result
-
-Write `.a2c/kmp-migration/validation_result.json` with one acceptance result per contract item, one layout result per critical layout contract, one platform capability result per decision, normalized checks containing raw evidence paths, an `acceptedDifferences` array, and `migrationFallbacks` evidence when used. Each migration fallback carries `dependencyDecisionId`, `missingCapabilities`, `userImpact`, `notEvaluatedChecks`, evidence ids and `replacementRequired: true`; its final status cannot be PASS. Derive `finalStatus` mechanically from the verdict policy; never accept a role's prose verdict as authority.
-
-Run:
-
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
-  --kind result .a2c/kmp-migration/validation_result.json
+```mermaid
+graph LR
+  L[Leader: pre-flight] --> C[contract-checker]
+  C -- Invalid --> B[BLOCKED artifact errors]
+  C -- Valid --> S[static-migration-auditor]
+  C -- Valid --> T[build-test-runner]
+  C -- Valid --> U[ui-evidence-runner]
+  S --> G[gap-router]
+  T --> G
+  U --> G
+  G --> R[Leader: validation_result.json]
+  R --> V[Validate result]
+  V -- Fail --> R
+  V -- Pass --> O[PASS / FAIL / PARTIAL / BLOCKED]
 ```
 
-Only a schema-valid result with all required acceptance results PASS may report final PASS. Generate optional Markdown after validation from this result.
+Validate independently and read-only. Source, target production/test code, build files, contract, and ledger are immutable to every validator role. The only authoritative output is `.a2c/kmp-migration/validation_result.json`.
+
+## Detailed Steps
+
+### Step 0 — Pre-flight dependencies and immutable inputs
+
+- **Executor**: Leader
+- **Input**: [dependencies.yaml](dependencies.yaml), contract, ledger, Android/KMP roots, implementation logs, optional baselines
+- **Action**: report missing dependencies, resolve shared validator/foundation paths, and snapshot input locations
+- **Output**: read-only validation context
+- **Serial / Parallel**: serial
+- **Quality gate**: missing canonical inputs is BLOCKED. No validator role may create tests or repair code/artifacts.
+
+### Step 1 — Check canonical boundary
+
+- **Executor**: `contract-checker`
+- **Input**: canonical inputs and roots
+- **Action**: run schema/semantic validation and verify evidence paths, acceptance/slice ownership, target symbols, tests/logs, build commands, production wiring, and platform decision mappings
+- **Output**: valid boundary or precise artifact errors
+- **Serial / Parallel**: serial
+- **Quality gate**: invalid boundary stops downstream execution with affected acceptance ids; legacy reports cannot substitute.
+
+### Step 2 — Perform independent static audit
+
+- **Executor**: `static-migration-auditor`
+- **Input**: validated inputs and source/target trees
+- **Action**: trace every acceptance item, critical layout, dependency/fixture/fallback, navigation path, production binding, and Harmony host/CAPI/ArkTS/hybrid/MPCore route; scan for incomplete paths
+- **Output**: acceptance-addressed static traces and defects
+- **Serial / Parallel**: parallel with Steps 3 and 4 after Step 1
+- **Quality gate**: every finding contains source/target evidence, severity, impact, and required runtime check; declarations and compilation are not parity proof.
+
+### Step 3 — Execute existing tests, builds, and platform commands
+
+- **Executor**: `build-test-runner`
+- **Input**: contract commands and ledger test/log references
+- **Action**: execute focused tests, affected-module checks, every required target build, and every required platform runtime command
+- **Output**: normalized checks with exact command, cwd, executed status, exit code, log, and acceptance ids
+- **Serial / Parallel**: independent commands may run in parallel within [bind.md](bind.md) limits
+- **Quality gate**: unexecuted required command is non-PASS; environment blockers remain distinct from code-owned failures; fixture traffic cannot satisfy real checks.
+
+### Step 4 — Execute UI, navigation, and device evidence
+
+- **Executor**: `ui-evidence-runner`
+- **Input**: contracted states/actions/layouts, runnable target, optional matched Android baseline
+- **Action**: exercise required states, navigation, semantics, screenshots, layout topology, Harmony window/insets/fullscreen/network, and back priority under matched configuration
+- **Output**: UI/layout/platform evidence or explicit blockers
+- **Serial / Parallel**: parallel with Steps 2 and 3 where environment permits
+- **Quality gate**: required unreachable state/evidence remains BLOCKED; preview code and successful builds cannot replace runtime proof.
+
+### Step 5 — Route gaps without mutation
+
+- **Executor**: `gap-router`
+- **Input**: all static/build/test/UI/platform findings
+- **Action**: normalize gaps by acceptance/platform id, observed/expected behavior, responsible layer, impact, suggested fix scope, and focused rerun commands
+- **Output**: deterministic migration routes and environment-only blockers
+- **Serial / Parallel**: serial integration
+- **Quality gate**: no file is edited; the implementation node owns fixes and code-owned gaps route to migration; only genuine external runtime/infrastructure absence remains environment-only BLOCKED.
+
+### Step 6 — Produce and validate final result
+
+- **Executor**: Leader
+- **Input**: normalized evidence and gap routing
+- **Action**: write one acceptance result per contract item, one layout result per critical layout, one platform result per decision, checks/evidence, accepted differences, and fallback evidence; derive verdict mechanically; run shared validator with `--kind result`
+- **Output**: `.a2c/kmp-migration/validation_result.json`
+- **Serial / Parallel**: serial
+- **Quality gate**: schema/semantic validator exit code 0. PASS requires every required item/result/check to satisfy the SKILL verdict policy.
+
+## Acceptance Criteria
+
+- Validation remains read-only and no role remediates or adds tests.
+- All required acceptance, layout, target-build, behavior, UI, and platform results have executed or explicitly blocked evidence.
+- Code-owned defects are not masked by infrastructure blockers; authorized differences/fallbacks cannot create false production PASS.
+- Final status is mechanically consistent with evidence and the validated `validation_result.json` is the only final fact source.

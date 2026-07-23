@@ -1,38 +1,15 @@
-# dependencies.yaml — Teamskill startup dependency check
-#
-# Agent reads this file in SKILL.md Workflow Step 0 (pre-flight).
-# Each entry is checked. Results are reported to the user, who decides go/no-go.
-#
-# THIS FILE IS POPULATED FROM STAGE 2 AUTO-MATCHING RESULTS.
-# Do NOT fill it from scratch — it codifies what was discovered during the
-# local scan in Stage 2 (and optional post-generation community enrichment).
-
-skills:
-  # --- Local skills (discovered in Stage 2 auto-matching) ---
-  - name: android-project-analyst
-    source: local
-    required: true
-    purpose: Analyze Legacy Android project structure, architecture, and code patterns for migration planning
-
-  - name: kmp-test-validator
-    source: local
-    required: false
-    purpose: Validate migrated KMP project after migration report is ready (optional, can be invoked separately)
+skills: []
 
 tools:
-  # --- Local tools (probed in Stage 2 auto-matching via `where`/`which`) ---
-  - name: gradle
-    required: true
-    purpose: Build and check KMP target project during incremental build check
-
-  - name: git
-    required: true
-    purpose: Track changed files and manage migration workspace state
-
-  - name: jq
-    required: false
-    purpose: Parse JSON node outputs for integration (optional, fallback to text parsing)
-
   - name: rg
     required: false
-    purpose: Search source code for patterns during analysis (optional, fallback to grep)
+    purpose: Trace contract evidence and scan changed production source sets; equivalent search is acceptable if unavailable.
+  - name: gradle
+    required: true
+    purpose: Execute discovered focused tests and required target build commands through the project wrapper or installed Gradle.
+  - name: python3
+    required: true
+    purpose: Validate the implementation ledger after each completed slice.
+  - name: git
+    required: false
+    purpose: Identify changed target files without treating unrelated workspace changes as migration output.

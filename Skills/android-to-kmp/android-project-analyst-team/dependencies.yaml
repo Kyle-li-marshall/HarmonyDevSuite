@@ -1,35 +1,12 @@
-# dependencies.yaml — Teamskill startup dependency check
-#
-# Agent reads this file in SKILL.md Workflow Step 0 (pre-flight).
-# Each entry is checked. Results are reported to the user, who decides go/no-go.
-#
-# THIS FILE IS POPULATED FROM STAGE 2 AUTO-MATCHING RESULTS.
-# Do NOT fill it from scratch — it codifies what was discovered during the
-# local scan in Stage 2 (and optional post-generation community enrichment).
-
 skills: []
-  # No external skills required — all analysis is performed by inline personas.
-  # Each role operates on source code analysis without requiring specialized skills.
 
 tools:
-  # --- Essential tools for Android project analysis ---
+  - name: rg
+    required: false
+    purpose: Fast source, symbol, resource, and configuration search; an equivalent read-only search may be used if unavailable.
   - name: gradle
-    required: true
-    purpose: Read build.gradle files to understand project structure, dependencies, and SDK versions
-
-  - name: grep
-    required: true
-    purpose: Search for patterns in source code (API endpoints, annotations, class declarations)
-
-  - name: find
-    required: true
-    purpose: Locate source files by pattern (Activities, Fragments, layouts, resources)
-
-  # --- Optional but helpful tools ---
-  - name: jq
     required: false
-    purpose: Parse JSON configuration files if present (e.g., config.json, api-config.json)
-
-  - name: git
-    required: false
-    purpose: Understand project history, identify recent changes, analyze commit patterns
+    purpose: Discover real project modules and target tasks; wrapper/configuration inspection is allowed when no global Gradle executable exists.
+  - name: python3
+    required: true
+    purpose: Run the shared migration artifact schema and semantic validator.

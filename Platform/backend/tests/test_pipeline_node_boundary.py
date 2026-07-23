@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -190,8 +191,50 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
         self.assertIn("CURRENT NODE EXECUTION BOUNDARY", prompt)
         self.assertIn("diff-analyze", prompt)
         self.assertIn("FEATURE TREE SELECTION", prompt)
+        self.assertIn("scope_mode=selected_feature", prompt)
+        self.assertNotIn("scope_mode=full_project", prompt)
         self.assertIn("不得修改目标工程源码", prompt)
         self.assertNotIn("PHASE 2 IMPLEMENT EVERYTHING", prompt)
+
+    def test_analysis_skill_receives_explicit_scope_mode_for_full_and_selected_scenarios(self):
+        full_node = PipelineNode(
+            id="analyze",
+            name="全量分析",
+            skill="android-project-analyst-team",
+        )
+        full_prompt = PipelineService._build_node_scoped_prompt(
+            AgentRunner(),
+            full_node,
+            "/android",
+            "/target",
+            "/output",
+            "",
+            "full-migration-android-to-kmp-validate-loop",
+        )
+
+        selected_node = PipelineNode(
+            id="diff-analyze",
+            name="范围分析",
+            skill="android-project-analyst-team",
+        )
+        selected_prompt = PipelineService._build_node_scoped_prompt(
+            AgentRunner(),
+            selected_node,
+            "/android",
+            "/target",
+            "/output",
+            "FEATURE TREE SELECTION",
+            "incremental-android-to-kmp",
+        )
+
+        self.assertIn("ANDROID ANALYSIS SCOPE INPUT", full_prompt)
+        self.assertIn("scope_mode=full_project", full_prompt)
+        self.assertNotIn("scope_mode=selected_feature", full_prompt)
+        self.assertIn("all included Gradle modules", full_prompt)
+        self.assertIn("legacy View/XML features", full_prompt)
+        self.assertIn("scope_mode=selected_feature", selected_prompt)
+        self.assertNotIn("scope_mode=full_project", selected_prompt)
+        self.assertIn("scope binding or explicit feature selection", selected_prompt)
 
     def test_real_diff_prompt_omits_implementation_and_hap_sections(self):
         node = PipelineNode(id="diff-analyze", name="差异分析", skill="android-project-analyst-team")
@@ -536,12 +579,56 @@ class PipelineNodeBoundaryTests(unittest.TestCase):
             root = Path(tmp)
             runner = ArtifactRepairRunner(root / "output")
             task, node, _ = self._run_diff(root, runner)
+            shared_contract_root = (
+                root / "target" / AgentRunner.KMP_SHARED_ASSET_PATH / "contracts"
+            )
         self.assertEqual(2, runner.calls)
         self.assertEqual(NodeStatus.COMPLETED, node.status)
         self.assertEqual(TaskStatus.RUNNING, task.status)
         self.assertTrue(any("artifact-gate" in line for line in node.stdout_lines))
-        self.assertIn("migration_contract.schema.json", runner.prompts[-1])
-        self.assertIn("validate_migration_artifacts.py --kind contract", runner.prompts[-1])
+        self.assertIn(
+            str(shared_contract_root / "migration_contract.schema.json"),
+            runner.prompts[-1],
+        )
+        self.assertIn(
+            f"{shared_contract_root / 'validate_migration_artifacts.py'} --kind contract",
+            runner.prompts[-1],
+        )
+        self.assertNotIn(
+            ".opencode/skills/kmp-migration-orchestrator",
+            runner.prompts[-1],
+        )
+        self.assertIn("do not copy, replace, or invoke a global/user-installed validator", runner.prompts[-1])
+
+    def test_artifact_validation_preserves_each_validator_error_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = TaskExecution(
+                id="task-errors",
+                scenario_id="incremental-android-to-kmp",
+                pipeline=Pipeline(nodes=[]),
+                android_project_path=str(root / "android"),
+                target_project_path=str(root / "target"),
+                assets_output_path=str(root / "output"),
+            )
+            artifact = root / "output/.a2c/kmp-migration/implementation_ledger.json"
+            artifact.parent.mkdir(parents=True)
+            artifact.write_text("{}", encoding="utf-8")
+            completed = type("Completed", (), {
+                "returncode": 1,
+                "stderr": "ERROR: first semantic error\nERROR: final semantic error",
+                "stdout": "",
+            })()
+            with patch("services.pipeline_service.subprocess.run", return_value=completed):
+                errors = PipelineService(root / "data")._canonical_artifact_validation_errors(
+                    task,
+                    artifact,
+                    "implementation_ledger.json",
+                )
+
+        self.assertEqual(2, len(errors))
+        self.assertIn("first semantic error", errors[0])
+        self.assertIn("final semantic error", errors[1])
 
     def test_diff_promotes_valid_node_local_contract_without_agent_rewrite(self):
         with tempfile.TemporaryDirectory() as tmp:

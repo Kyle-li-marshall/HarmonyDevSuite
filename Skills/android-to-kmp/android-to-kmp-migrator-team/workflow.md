@@ -1,57 +1,93 @@
-# Workflow: Production Android-to-KMP Slices
+# Workflow: Production Android-to-KMP Vertical Slices
 
-## 1. Preflight
+## Overview
 
-Read `.a2c/kmp-migration/migration_contract.json`, validate it, then compare its target capability snapshot with the current KMP workspace. Stop on schema failure, missing source evidence, changed required targets or invented build commands.
-
-Create `.a2c/kmp-migration/implementation_ledger.json` with one `not_started` entry per acceptance item. Do not create parallel role reports.
-
-## 2. Select the next vertical slice
-
-Choose the first slice whose dependencies are satisfied. Inspect its source evidence directly before editing. Confirm the acceptance items cover behavior, UI/resources, navigation, production wiring and required targets as applicable.
-
-## 3. Implement in dependency order
-
-Keep every step scoped to the selected slice:
-
-1. **foundation** — minimal Gradle/source-set/platform seams required by the contract; reuse existing target choices. For Harmony targets, read `harmony-system-capability-routing.md`, implement each selected `platformCapabilityDecisions` route, and close `module.json5` permissions and window host policy. Keep window calls in the ArkTS host; expose only the smallest typed event bridge needed for CMP to request a contracted runtime transition.
-2. **data/domain** — models, parsers, use cases, repository contracts and real production implementations. For an authorized `accepted_fixture`, implement a behavior-preserving fixture behind `replacementBoundary`, retain the `dependencyDecisionId`, and keep fixture values out of Composables. For an incremental blocked dependency with `migrationFallback`, keep the production adapter blocked and implement the source-derived replacement-required adapter behind the same production interface.
-3. **state** — state holder, events, async/lifecycle behavior and one-shot effects with focused tests.
-4. **CMP UI/resources** — compile the contracted layout skeleton first, then add semantic components, all states/variants, bindings, events, navigation calls and cross-platform resources. Map every `criticalLayoutContracts` id in `layoutMappings`. An authorized fixture renders the migrated product UI; do not expose a primary technical unavailable/error screen for its dependency.
-5. **integration** — real DI/factory/navigation entry registration and platform actuals for every required target. Select an authorized fixture only through an explicit debug/assessment binding. Select a contract-owned incremental migration fallback explicitly through the repository factory; the future production adapter must replace only that binding without changing UI, state or navigation code. Never bind an always-throwing unavailable implementation.
-6. **slice gate** — tests, target builds, platform implementation closure, current HAP packaging, capability runtime evidence and UI evidence where required.
-
-Do not split these into independent “completed” layer phases: a slice remains `not_started` or `partial` until the observable path reaches production integration.
-
-## 4. Gate the slice
-
-Follow [roles/slice-gate.md](roles/slice-gate.md). At minimum:
-
-- run focused common tests for the slice;
-- run the contract’s discovered build command for every required target;
-- verify every non-out-of-scope `platformCapabilityDecisions` item has one matching `platformImplementations` entry whose route, files, production binding and SDK symbols agree with the contract;
-- run Harmony `network-smoke`, `window-insets` and `window-fullscreen-transition` device checks when named by `platformContracts`; HAP assembly is not a substitute. Do not run or claim a check listed by an accepted fixture as not evaluable;
-- scan changed production source sets for stubs, fake/sample fallback data, TODO placeholders, Android APIs in common code and character icons;
-- reject `BlockedRepository`, fixed `NotImplementedError`/`UnsupportedOperationException`, and any default binding that deterministically converts a migration dependency gap into the primary technical error UI;
-- verify each event reaches state or a one-shot effect and each rendered field is state/resource-backed;
-- for an authorized fixture, exercise every declared preserved state and navigation identity through repository/state APIs and list real network/extraction checks in `notEvaluatedChecks` rather than running fake smoke checks;
-- verify every critical layout mapping preserves target topology, modifier/slot ownership, scroll ownership, state rules and variants; compilation alone is insufficient;
-- when a baseline screenshot exists, capture comparable target states and retain evidence paths;
-- when runtime UI evidence is unavailable, keep UI acceptance unverified for the validator rather than claiming parity.
-
-On failure, fix within the current slice and rerun the failing command. Record the final executed commands and logs, including failed attempts when useful for diagnosis.
-
-## 5. Update the ledger
-
-Mark an acceptance item `implemented` only after its code path is integrated and slice gates pass. Record target file/symbol/source-set, concrete production binding, tests and gate log paths. For an authorized fixture, record `implementationKind: accepted_fixture` and its `dependencyDecisionId`. For a contract-owned incremental migration fallback, only its listed renderable items may be `implemented`; record `implementationKind: source_derived_fallback`, the blocked decision id and `productionReadiness: blocked_by_dependency`, while the real data/platform item remains `blocked`. Never downgrade a required item silently.
-
-Maintain `layoutMappings` alongside acceptance entries. Use exactly one mapping for each `criticalLayoutContracts` id; keep `partial` or `blocked` when source state rules, variants, scroll behavior or structural relationships remain unimplemented.
-
-Validate after every completed slice:
-
-```bash
-python3 ../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py \
-  --kind ledger .a2c/kmp-migration/implementation_ledger.json
+```mermaid
+graph LR
+  L[Leader: pre-flight contract] --> N{Next slice ready?}
+  N -- No --> B[BLOCKED with dependency evidence]
+  N -- Yes --> D[dependency-resolver]
+  D --> G[logic-implementer]
+  G --> U[ui-implementer]
+  U --> I[Leader: production integration]
+  I --> S[slice-gate]
+  S -- Fail --> F[Owning implementation role fixes]
+  F --> S
+  S -- Pass --> E[Update and validate ledger]
+  E --> N
 ```
 
-Repeat until all contract slices are implemented or explicitly blocked. Hand the contract, ledger, changed target and raw logs to the independent validator.
+Implement one dependency-ready user-observable vertical slice at a time. The primary deliverable is production KMP/Harmony code; `.a2c/kmp-migration/implementation_ledger.json` is the canonical machine projection after code and focused gates exist.
+
+## Detailed Steps
+
+### Step 0 — Pre-flight dependencies and canonical contract
+
+- **Executor**: Leader
+- **Input**: [dependencies.yaml](dependencies.yaml), migration contract, Android evidence, target KMP root
+- **Action**: report missing dependencies, validate the contract, resolve task-local shared contracts/foundation knowledge, and compare target capability snapshot with the current workspace
+- **Output**: executable run context and initial one-entry-per-acceptance ledger
+- **Serial / Parallel**: serial
+- **Quality gate**: schema failure, missing source evidence, changed required targets, or invented build commands is BLOCKED; do not create parallel reports.
+
+### Step 1 — Select the next vertical slice
+
+- **Executor**: Leader
+- **Input**: ordered topology and current ledger
+- **Action**: choose the first slice whose dependencies are satisfied; load only its shard plus dependency shards; re-inspect source evidence
+- **Output**: active slice with behavior/UI/navigation/platform/build gates
+- **Serial / Parallel**: serial
+- **Quality gate**: a slice must close an observable path through required layers and production integration; layer-only work is not a completed slice.
+
+### Step 2 — Resolve dependencies and platform route
+
+- **Executor**: `dependency-resolver`
+- **Input**: active slice, target workspace, capability knowledge
+- **Action**: reuse target capabilities first, then fill platform implementations or add verified dependencies/adapters. For Harmony capabilities, close SDK/CAPI/ArkTS/hybrid route, linkage/package probes, and production binding before dependent UI/state work.
+- **Output**: target changes and production route evidence
+- **Serial / Parallel**: serial before implementation
+- **Quality gate**: every non-blocked capability has a concrete route for all required targets. Authorized fixtures/fallbacks retain exact contract ids and replacement boundaries.
+
+### Step 3 — Implement data/domain/state/platform behavior
+
+- **Executor**: `logic-implementer`
+- **Input**: active slice and dependency resolution
+- **Action**: implement models, parsers, use cases, repository interfaces/production implementations, state, events/effects, async/lifecycle behavior, platform adapters, focused tests, and bindings
+- **Output**: complete non-UI production behavior path and tests
+- **Serial / Parallel**: serial; bounded independent source-set work may run concurrently under the same slice
+- **Quality gate**: contracted call edges and critical data flows reach real sinks; no no-op/fixed failure/fake production path; focused tests exist.
+
+### Step 4 — Implement CMP UI and resources
+
+- **Executor**: `ui-implementer`
+- **Input**: UI/behavior contract and implemented state path
+- **Action**: implement critical layout skeleton, all states/variants, semantics, resource-backed fields, events, navigation effects, and layout mappings
+- **Output**: integrated CMP UI/resources and evidence needs
+- **Serial / Parallel**: serial after state contract is executable
+- **Quality gate**: every contracted state/action/layout maps to real target code; no sample screen, character icon, placeholder navigation, or Android common-code dependency.
+
+### Step 5 — Integrate production entry path
+
+- **Executor**: Leader
+- **Input**: role outputs
+- **Action**: complete real DI/factory/navigation registration and all required platform actual/host bindings; select authorized fixture/fallback only through its explicit assessment/replacement seam
+- **Output**: runnable observable slice
+- **Serial / Parallel**: serial
+- **Quality gate**: production entry reaches concrete implementations for every non-blocked acceptance item; real blocked data/platform items remain blocked.
+
+### Step 6 — Gate, fix, and update ledger
+
+- **Executor**: `slice-gate`, then owning implementation role on failure
+- **Input**: active slice code, candidate ledger entries, tests/build/runtime/UI evidence
+- **Action**: execute focused tests, every required target build, platform/HAP/runtime checks, production/static scans, and UI/layout evidence. On code-owned failure, return to the responsible role and rerun. After PASS, write exact symbols/bindings/tests/logs and validate ledger with `--kind ledger`.
+- **Output**: validated ledger state for the slice
+- **Serial / Parallel**: gate may execute independent commands in parallel within [bind.md](bind.md) limits; fixes are bounded and rerun the failed gate
+- **Quality gate**: validator exit code 0 and no unverified required item marked implemented. Final migration PASS remains owned by the independent validator.
+
+## Acceptance Criteria
+
+- Every contract acceptance item has exactly one ledger entry with accurate status and evidence.
+- Implemented entries trace through real target symbols, production bindings, focused tests, executed target gates, and required UI/platform evidence.
+- Every critical layout and non-blocked platform decision has one route-matching implementation entry.
+- Unauthorized Stub/Fake/Mock/sample/placeholder/no-op/always-failing production paths are absent.
+- Remaining blockers preserve user impact, replacement boundary, and rerun requirements instead of being concealed.

@@ -1,13 +1,35 @@
 ---
 name: android-project-analyst-team
-description: Analyze a selected Android feature and its existing KMP target, then compile one source-backed migration_contract.json for incremental UI-to-CMP and logic-to-KMP migration. Use before implementation when there is no reference KMP application.
-metadata:
-  version: "2.0"
-  kind: team-skill
-  roles: source-closure-analyzer,target-capability-analyzer,behavior-contract-analyzer,migration-slice-planner
+description: |
+  Four-role Android-to-KMP analysis swarm that compiles one source-backed migration_contract.json.
+  Use before full-project or selected-feature UI-to-CMP and logic-to-KMP implementation.
+  Do NOT use for implementation, validation, or non-Android projects.
+version: "2.0"
+kind: swarm-skill
+roles:
+  - id: source-closure-analyzer
+    kind: ai_agent
+    purpose: Close the requested Android source scope into path- and symbol-backed evidence.
+    skills: []
+    tools: [rg]
+  - id: target-capability-analyzer
+    kind: ai_agent
+    purpose: Discover real KMP targets, build commands, production seams, and Harmony capability routes.
+    skills: []
+    tools: [rg, gradle]
+  - id: behavior-contract-analyzer
+    kind: ai_agent
+    purpose: Derive observable UI, behavior, navigation, and data-flow contracts from source evidence.
+    skills: []
+    tools: [rg]
+  - id: migration-slice-planner
+    kind: ai_agent
+    purpose: Compile evidence into dependency-ordered vertical slices and acceptance items.
+    skills: []
+    tools: [python3]
 ---
 
-# Android Incremental KMP Contract Compiler
+# Android to KMP Contract Compiler
 
 Analyze only. Do not edit either the Android source or the target KMP workspace. The authoritative contract index is:
 
@@ -18,18 +40,34 @@ For a medium or large project, store detailed behavior contracts under
 `migration_contract.json.contractShards`. Shards are physical parts of the same
 contract, not additional reports or fact sources.
 
-The contract describes what the selected Android feature actually does, what the existing KMP project can support, and which vertical slices must be implemented. It is not a speculative redesign and does not assume a reference KMP app.
+The contract describes what the requested Android scope actually does, what the existing KMP project can support, and which vertical slices must be implemented. It is not a speculative redesign and does not assume a reference KMP app.
 
 ## Required inputs
 
+- `scope_mode`, exactly one of `full_project` or `selected_feature`.
 - Android source root.
 - Existing target KMP root.
-- Selected feature scope, preferably `source_analysis/feature_scope_selection.json`.
+- For `selected_feature`, a selected feature scope, preferably `source_analysis/feature_scope_selection.json` or the task-local `scope_binding.json`.
 - Optional device screenshots or runnable source application for visual baselines.
 
-If selection is absent, infer the narrowest user-visible feature requested by the caller and record the assumption in `scope`. Do not silently expand to a whole-app rewrite.
+Treat a missing or unsupported `scope_mode` as BLOCKED. Do not infer the mode from project size, existing Compose/KMP code, a discovered entry point, or the absence of a selection file.
 
-## Roles and boundaries
+### `scope_mode=full_project`
+
+- Analyze the complete reachable Android application across every included Gradle application/library module, Android manifest entry, navigation root, UI technology, background component, data/domain path, resource family and platform integration.
+- Use legacy View/XML features as migration source evidence even when no Compose counterpart exists. The absence of an existing Compose implementation is migration work, not an out-of-scope reason.
+- Do not select the narrowest feature and do not use `feature_scope_selection.json` or `scope_binding.json` to narrow the closure.
+- Set `migration_contract.json.scope.mode` to `full_project`.
+- Before completion, reconcile discovered modules and user-visible entry points against contract entries, slices, shards and explicit boundaries. Uncovered reachable functionality blocks completion.
+
+### `scope_mode=selected_feature`
+
+- Analyze only the selected leaves plus their required navigation, UI, state, data, resource and platform dependency closure.
+- If no selection artifact exists, infer the narrowest user-visible feature only when the caller explicitly named that feature, and record the assumption. Otherwise report the missing selection as BLOCKED instead of choosing an arbitrary entry point.
+- Set `migration_contract.json.scope.mode` to `selected_feature`.
+- Do not silently expand to a whole-app rewrite.
+
+## Roles
 
 1. `source-closure-analyzer` follows the selected entry through Activity/Fragment, XML/includes, adapter/ViewHolder, presenter or ViewModel, repository/API/DAO, navigation, resources, lifecycle and platform APIs. It emits evidence facts, never prose claims without paths and symbols.
 2. `target-capability-analyzer` inspects the target before planning: modules, source sets, Gradle tasks, Android/OHOS targets, dependency injection seams, production data implementations, navigation and Compose Multiplatform Resources.
@@ -38,11 +76,11 @@ If selection is absent, infer the narrowest user-visible feature requested by th
 
 Read each matching role file before performing that role. Intermediate notes may be held in memory or temporary files, but they are not independent facts and must not be presented as deliverables.
 
-## Procedure
+## Workflow
 
 Follow [workflow.md](workflow.md). For XML-driven UI, also follow [references/android-xml-analysis.md](references/android-xml-analysis.md).
 
-When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, those task-local directories are authoritative. Read the foundation catalog and `foundation-api-knowledge/index.json` before making dependency decisions.
+When the task prompt provides `KMP shared contracts` and `KMP foundation knowledge`, those task-local directories are authoritative. Read the foundation catalog and `foundation-api-knowledge/index.json` before making dependency decisions. If a required Harmony capability is not a KMP foundation library, consult the migrator knowledge's `external-capabilities/index.json` and only the matching record before declaring it unavailable; re-check that evidence against the actual target API level and ABI.
 
 The final document must conform to `migration_contract.schema.json` under `KMP shared contracts`, and must be validated with `validate_migration_artifacts.py` from that same directory:
 
@@ -68,7 +106,7 @@ For local development without prompt-provided paths, fall back to `../kmp-migrat
 - `platformContracts` closes host behavior for every required platform. For Harmony this includes capability-derived permissions, `module.json5`, explicit `windowPolicy`, system/navigation bars, inset ownership, IME behavior and runtime acceptance checks. Derive dynamic full-screen `transitions` from Android window/player callbacks and orientation evidence; never replace them with `fullscreenSupport: true`.
 - Every capability named by a required Harmony `platformContracts` item has exactly one `platformCapabilityDecisions` entry. Inspect the installed target SDK and choose `reuse_existing`, verified `kmp_library`, `ohos_capi`, `arkts_bridge`, `hybrid_capi_arkts`, `blocked`, or `out_of_scope`. `expect/actual` alone and prose such as “call ArkTS later” are not implementation routes.
 - A production platform decision records exact SDK/library surface and symbols, generated Kotlin/native/ArkTS/manifest surfaces, production binding, error/lifecycle semantics, runtime checks and whether device verification is required. A blocker is valid only after existing implementation, KMP library, C API, ArkTS Bridge and hybrid alternatives have evidence-backed outcomes.
-- Every external dependency has a structured `dependencyDecisions` entry. Before declaring a JVM/Android-only dependency unavailable, inspect the target, foundation catalog, verified KMP replacements, `expect/actual` feasibility and a bounded port; record each candidate in `alternativesChecked` with evidence.
+- Every external dependency has a structured `dependencyDecisions` entry. Before declaring a JVM/Android-only dependency unavailable, inspect the target, foundation catalog, matching external Harmony capability records, verified KMP replacements, `expect/actual` feasibility and a bounded port; record each candidate in `alternativesChecked` with evidence. A registry match is a candidate, not completion: record its API/ABI boundary and the compile/package/runtime probes still required.
 - Use `decision: accepted_fixture` only when `allowedBy` cites an explicit scenario contract or user instruction and no checked production alternative is available. Explicit deterministic-fixture language in scenario scope, acceptance criteria or known risks maps to `allowedBy: scenario_contract`; explicit caller approval maps to `allowedBy: user_instruction`.
 - Define an authorized fallback as a behavior-preserving fixture: record source-derived models and the loading/content/empty/error/retry/refresh/pagination/navigation capabilities it must preserve, plus `missingCapabilities`, `userImpact`, `replacementBoundary` and affected acceptance ids. Otherwise choose a production decision or `blocked`; never write an informal “mock for now” decision.
 - For the incremental migration scenario, when a required production dependency is proven `blocked` but source evidence is sufficient to complete the selected UI, state, interaction and navigation contracts, keep `decision: blocked` and add `migrationFallback.kind: source_derived`. List only the renderable acceptance ids, source evidence, preserved and missing capabilities, user impact, the repository/use-case `replacementBoundary`, and `replacementRequired: true`.
@@ -81,3 +119,13 @@ For local development without prompt-provided paths, fall back to `../kmp-migrat
 ## Compatibility projections
 
 Legacy SPEC Markdown, `ui_tree.json`, resource matrices or human summaries may be generated only by deterministic compatibility tooling when a downstream consumer still requires them. Do not spend analysis-agent time writing or polishing them.
+
+## Files
+
+| File | Purpose | When to read |
+|---|---|---|
+| [workflow.md](workflow.md) | Swarm topology, detailed stages, gates, and completion criteria | Before dispatching roles |
+| [bind.md](bind.md) | Budgets, visibility rules, failure handling, and scale behavior | Before dispatch and on failures |
+| [roles/](roles/) | The four source, target, behavior, and slice-planning personas | Inline the matching persona before each dispatch |
+| [dependencies.yaml](dependencies.yaml) | Required and optional startup capabilities | At pre-flight |
+| [references/android-xml-analysis.md](references/android-xml-analysis.md) | XML/View and runtime-layout analysis rules | For XML-driven UI |

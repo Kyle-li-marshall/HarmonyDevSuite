@@ -37,6 +37,7 @@ from services.node_boundary_service import NodeBoundaryService
 from services.stdout_capture import StdoutCapture
 
 logger = logging.getLogger(__name__)
+KMP_SHARED_ASSET_PATH = AgentRunner.KMP_SHARED_ASSET_PATH
 
 # D2C fidelity threshold: scores at or above this value skip the visual fix loop.
 # Uses the denoised (清洗对比) total score from process_pair; the visual_score
@@ -1553,6 +1554,85 @@ class PipelineService:
         finally:
             self._finish_migrate_validate_round_context(task_id)
 
+    async def _route_recoverable_artifact_gate_issue(
+        self,
+        task_id: str,
+        task: TaskExecution,
+        migrate_node: PipelineNode,
+        validate_node: PipelineNode,
+        loop_service: MigrateValidateLoopService,
+        round_root: Path,
+        round_num: int,
+        attempt_num: int,
+        max_rounds: int,
+        issue: ValidationGapIssue,
+        phase: str,
+    ) -> str:
+        """Route a loop-node artifact failure through remediation, not task failure."""
+        report = ValidationGapReport(
+            taskId=task.id,
+            round=round_num,
+            verdict="NEEDS_MIGRATION_FIX",
+            summary=(
+                f"The {phase} node produced a missing or invalid canonical artifact. "
+                "The issue is recoverable by the owning node."
+            ),
+            blockingIssues=[issue],
+            artifactRefs={
+                "contract": str(self._task_kmp_artifact_root(task) / "migration_contract.json"),
+                "ledger": str(self._task_kmp_artifact_root(task) / "implementation_ledger.json"),
+                "validationReport": str(
+                    self._task_kmp_artifact_root(task) / "validation_result.json"
+                ),
+            },
+        )
+        loop_service.write_gap_report_artifacts(report, round_root)
+        owner_node = migrate_node if phase == "migrate" else validate_node
+        if attempt_num < max_rounds:
+            next_round_root = loop_service.round_root(
+                self._task_kmp_artifact_root(task), round_num + 1
+            )
+            fix_request = loop_service.write_fix_request(report, next_round_root)
+            await self.write_node_stdout(
+                task_id,
+                owner_node.id,
+                "[migrate-validate-loop] recoverable artifact gate issue; "
+                f"retry request: {fix_request}",
+            )
+            self._write_migrate_validate_round_state(
+                task_id,
+                task,
+                status="needs_migration_fix",
+                phase=phase,
+                verdict=report.verdict,
+                action="rerun_migrate",
+                reason="canonical artifact gate failed inside remediation loop",
+                nextRound=round_num + 1,
+                fixRequest=str(fix_request),
+            )
+            self._finish_migrate_validate_round_context(task_id)
+            return "retry"
+
+        if validate_node.status in {NodeStatus.PENDING, NodeStatus.IN_PROGRESS}:
+            await self._complete_node(
+                task_id,
+                task,
+                validate_node,
+                NodeStatus.SKIPPED,
+                "validation deferred: canonical artifact repair budget exhausted",
+            )
+        self._write_migrate_validate_round_state(
+            task_id,
+            task,
+            status="completed_with_remaining_gaps",
+            phase=phase,
+            verdict=report.verdict,
+            action="complete_partial",
+            reason="artifact remediation budget exhausted; preserving partial output",
+        )
+        self._finish_migrate_validate_round_context(task_id)
+        return "complete"
+
     async def _run_migrate_validate_edge_loop_impl(
         self,
         task_id: str,
@@ -1714,6 +1794,24 @@ class PipelineService:
                 )
                 self._finish_migrate_validate_round_context(task_id)
                 return True
+            artifact_gate_raw = round_context.pop("artifact_gate_issue", None)
+            if isinstance(artifact_gate_raw, dict):
+                action = await self._route_recoverable_artifact_gate_issue(
+                    task_id,
+                    task,
+                    migrate_node,
+                    validate_node,
+                    loop_service,
+                    round_root,
+                    round_num,
+                    attempt_num,
+                    max_rounds,
+                    ValidationGapIssue.model_validate(artifact_gate_raw),
+                    "migrate",
+                )
+                if action == "retry":
+                    continue
+                return True
             if task.status != TaskStatus.RUNNING:
                 self._write_migrate_validate_round_state(
                     task_id,
@@ -1739,6 +1837,25 @@ class PipelineService:
                 skill_to_node, loop_prompt, active_nodes,
             )
 
+            round_context = self._migrate_validate_round_contexts.get(task_id, {})
+            artifact_gate_raw = round_context.pop("artifact_gate_issue", None)
+            if isinstance(artifact_gate_raw, dict):
+                action = await self._route_recoverable_artifact_gate_issue(
+                    task_id,
+                    task,
+                    migrate_node,
+                    validate_node,
+                    loop_service,
+                    round_root,
+                    round_num,
+                    attempt_num,
+                    max_rounds,
+                    ValidationGapIssue.model_validate(artifact_gate_raw),
+                    "validate",
+                )
+                if action == "retry":
+                    continue
+                return True
             if task.status != TaskStatus.RUNNING:
                 self._write_migrate_validate_round_state(
                     task_id,
@@ -1765,20 +1882,39 @@ class PipelineService:
             except (ValidationGapReportMissing, ValidationGapReportInvalid) as exc:
                 error = f"validation_gap_report_invalid: {exc}"
                 await self.write_node_stdout(task_id, validate_node.id, f"[migrate-validate-loop] {error}")
-                await self._complete_node(task_id, task, validate_node, NodeStatus.FAILED, error)
-                task.status = TaskStatus.FAILED
-                task.ended_at = datetime.now()
-                self._write_migrate_validate_round_state(
+                action = await self._route_recoverable_artifact_gate_issue(
                     task_id,
                     task,
-                    status="failed",
-                    phase="decision",
-                    error=error,
+                    migrate_node,
+                    validate_node,
+                    loop_service,
+                    round_root,
+                    round_num,
+                    attempt_num,
+                    max_rounds,
+                    ValidationGapIssue(
+                        id=f"validation-gap-report-round-{round_num}",
+                        type="validation_report_contract",
+                        severity="blocker",
+                        contractRef=str(round_root / "validation_gap_report.json"),
+                        targetRef=str(round_root / "validation_gap_report.json"),
+                        evidence=error,
+                        expected=(
+                            "validation_gap_report.json exists and satisfies the "
+                            "migrate/validate loop schema"
+                        ),
+                        actual=error,
+                        suggestedFixScope=[
+                            str(round_root / "validation_gap_report.json")
+                        ],
+                        rerunRequired=[validate_node.id],
+                        responsibleLayer="validation artifact",
+                    ),
+                    "validate",
                 )
-                self._finish_migrate_validate_round_context(task_id)
-                await self._persist_task_async(task)
-                await self._broadcast_ws(task_id, {"type": "task_failed", "task_id": task_id, "error": error})
-                return False
+                if action == "retry":
+                    continue
+                return True
 
             report = loop_service.with_deterministic_blockers(task, artifact_root, report)
             if requires_production_change and not changed_production_sources:
@@ -3462,7 +3598,11 @@ class PipelineService:
                 return [f"validator_unavailable: {path}: {exc}"]
             if completed.returncode != 0:
                 detail = (completed.stderr or completed.stdout or "semantic validation failed").strip()
-                return [f"schema_or_semantic_invalid: {path}: {detail[:1000]}"]
+                detail_lines = [line.strip() for line in detail.splitlines() if line.strip()]
+                return [
+                    f"schema_or_semantic_invalid: {path}: {line}"
+                    for line in (detail_lines or ["semantic validation failed"])
+                ][:20]
 
         if (
             relative == "migration_contract.json"
@@ -3628,23 +3768,24 @@ class PipelineService:
             task_id, node.id,
             f"[artifact-gate] missing {', '.join(item['name'] for item in missing)}; repair attempt 1/1",
         )
-        shared_skill_root = (
+        shared_contract_root = (
             Path(task.target_project_path).resolve()
-            / ".opencode/skills/kmp-migration-orchestrator"
+            / KMP_SHARED_ASSET_PATH
+            / "contracts"
         )
         canonical_repairs = {
             "migration-contract": (
-                shared_skill_root / "assets/migration_contract.schema.json",
+                shared_contract_root / "migration_contract.schema.json",
                 "contract",
                 artifact_root / "migration_contract.json",
             ),
             "implementation-ledger": (
-                shared_skill_root / "assets/implementation_ledger.schema.json",
+                shared_contract_root / "implementation_ledger.schema.json",
                 "ledger",
                 artifact_root / "implementation_ledger.json",
             ),
             "validation-result": (
-                shared_skill_root / "assets/validation_result.schema.json",
+                shared_contract_root / "validation_result.schema.json",
                 "result",
                 artifact_root / "validation_result.json",
             ),
@@ -3655,10 +3796,11 @@ class PipelineService:
             if not repair:
                 continue
             schema_path, artifact_kind, artifact_path = repair
-            validator_path = shared_skill_root / "scripts/validate_migration_artifacts.py"
+            validator_path = shared_contract_root / "validate_migration_artifacts.py"
             canonical_repair_lines.extend([
                 f"Canonical artifact {item['name']}: read and follow {schema_path} exactly.",
                 "Do not invent a legacy/custom schema and do not treat JSON parsing as validation.",
+                "Use only this task-local validator copied from the Suite; do not copy, replace, or invoke a global/user-installed validator.",
                 f"Required semantic command: python3 {validator_path} --kind {artifact_kind} {artifact_path}",
                 "The command must exit 0 before stopping.",
             ])
@@ -3686,6 +3828,53 @@ class PipelineService:
 
         error = "artifact_gate_failed: " + ", ".join(item["name"] for item in remaining)
         await self.write_node_stdout(task_id, node.id, f"[artifact-gate] {error}")
+        round_context = self._migrate_validate_round_contexts.get(task_id)
+        is_loop_node = (
+            isinstance(round_context, dict)
+            and (
+                node.id in {"incremental-migrate", "migrate", "validate", "phase3-validate"}
+                or node.skill in {
+                    "android-to-kmp-migrator-team",
+                    "kmp-test-validator-team",
+                }
+            )
+        )
+        if is_loop_node:
+            validation_errors = [
+                str(validation_error)
+                for item in remaining
+                for validation_error in item.get("validationErrors", [])
+            ]
+            accepted_paths = [
+                str((artifact_root / relative).resolve())
+                for item in remaining
+                for relative in item.get("acceptedPaths", [])
+            ]
+            round_context["artifact_gate_issue"] = ValidationGapIssue(
+                id=f"artifact-gate-{node.id}-round-{round_context.get('round', 0)}",
+                type="artifact_contract",
+                severity="blocker",
+                contractRef=str(request_path),
+                targetRef=", ".join(accepted_paths),
+                evidence="\n".join(validation_errors) or error,
+                expected="Current-node canonical artifacts pass the Suite validator",
+                actual=error,
+                suggestedFixScope=accepted_paths,
+                rerunRequired=[node.id],
+                responsibleLayer=(
+                    "migration artifact"
+                    if node.skill == "android-to-kmp-migrator-team"
+                    or node.id in {"incremental-migrate", "migrate"}
+                    else "validation artifact"
+                ),
+            ).model_dump()
+            await self.write_node_stdout(
+                task_id,
+                node.id,
+                "[artifact-gate] queued as recoverable migrate/validate loop issue",
+            )
+            await self._complete_node(task_id, task, node, NodeStatus.COMPLETED)
+            return False
         await self._complete_node(task_id, task, node, NodeStatus.FAILED, error)
         task.status = TaskStatus.FAILED
         task.ended_at = datetime.now()
@@ -3749,6 +3938,29 @@ class PipelineService:
                 "不得修改目标工程源码、资源、Gradle 或 HarmonyOS 工程配置。",
                 "不得运行 Gradle compile/build/assemble/publish/test。",
                 "不得运行 ohpm、hvigor、HAP 签名、安装或设备测试。",
+            ])
+        if node.skill == "android-project-analyst-team":
+            scope_mode = "full_project" if is_full_kmp else "selected_feature"
+            external_capability_index = (
+                Path(target_path).expanduser()
+                / KMP_SHARED_ASSET_PATH
+                / "foundation-knowledge"
+                / "external-capabilities"
+                / "index.json"
+            )
+            boundary_lines.extend([
+                "ANDROID ANALYSIS SCOPE INPUT:",
+                f"scope_mode={scope_mode}",
+                "The scope_mode value is required and authoritative. Pass it to android-project-analyst-team before establishing source scope; do not infer or replace it.",
+                (
+                    "For scope_mode=full_project, inventory the complete reachable application across all included Gradle modules, manifest/navigation entries, legacy View/XML features, data paths, resources, and platform integrations. Do not choose the narrowest feature and do not exclude a feature because it lacks a Compose counterpart."
+                    if is_full_kmp
+                    else
+                    "For scope_mode=selected_feature, use the task scope binding or explicit feature selection as the hard boundary. Do not expand to the complete application."
+                ),
+                "Harmony host/native capability lookup:",
+                f"  {external_capability_index}",
+                "When the KMP foundation catalog has no match, read only the matching external capability record before declaring the route unavailable. Registry evidence nominates a candidate; record target API/ABI/version and remaining compile/package/runtime gates.",
             ])
         parts = [generated, "\n".join(boundary_lines)]
         if node.skill == "testcase-gen" and "kmp" in scenario_id:
@@ -5593,6 +5805,10 @@ class PipelineService:
             f"{task.target_project_path}/.opencode/skills/android-to-kmp-migrator-team/"
             "references/foundation-api-knowledge/index.json"
         )
+        external_capability_index_path = (
+            f"{task.target_project_path}/{KMP_SHARED_ASSET_PATH}/"
+            "foundation-knowledge/external-capabilities/index.json"
+        )
         guard = [
             "",
             "BENCHMARK WORKSPACE PATH OVERRIDE:",
@@ -5610,6 +5826,8 @@ class PipelineService:
             "-" * 40,
             f"Use the project-local HarmonyOS KMP foundation library reference for dependency decisions: {foundation_library_path}",
             f"Use the fixed foundation API knowledge base for selected foundation-library APIs: {foundation_api_knowledge_path}",
+            f"When no KMP foundation entry matches a Harmony host/native capability, consult the external-capability index: {external_capability_index_path}",
+            "Read only the matching record/cookbook and re-check its API, ABI, package version, compile, package, and runtime gates before selecting or blocking the route.",
             "Do not infer APIs from library names and do not probe Maven during normal benchmark migration.",
             "When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.",
             f"Record dependency decisions and their source/API evidence in `{canonical}/migration_contract.json`; record the selected target coordinates, files, implementation status, and blockers in `{canonical}/implementation_ledger.json`.",

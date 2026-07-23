@@ -4,46 +4,35 @@
 
 | Item | Limit | Reason |
 |---|---|---|
-| `max_parallel_teammates` | 4 | Phase 1 runs 4 foundation analysts in parallel |
-| `total_wall_clock_budget` | 30 min | Upper bound for full analysis including all phases |
-| `total_token_budget` | 500k tokens | Budget across all 7 roles; prevents one analyst from exhausting context |
-| `per_phase_wall_clock` | 10 min per phase | Each phase should complete within 10 minutes |
-| `per_role_token_budget` | 70k per role | Symmetric allocation for each analyst |
+| `max_parallel_teammates` | 2 | Only source and target discovery are independent; behavior and planning consume their outputs. |
+| `total_wall_clock_budget` | 120 min | Supports multi-module source closure without silently reducing requested scope. |
+| `total_token_budget` | 360k tokens | Bounds four roles while allowing contract shards for large projects. |
+| `per_role_wall_clock` | 45 min | Prevents one discovery path from starving contract compilation. |
 
 ## Behavioral Constraints
 
-- **Leader-as-orchestrator only**: the Leader dispatches teammates and integrates outputs into SPEC. The Leader does NOT perform analysis, write node artifacts, or substitute any role's work.
-- **Phase isolation**: Each phase MUST NOT modify upstream phase outputs — only read and build upon them.
-- **Parallel isolation in Phase 1**: The 4 foundation analysts run in parallel and MUST NOT see each other's output during their work — isolation ensures independent analysis.
-- **Sequential dependency enforcement**: Phase 2/3/4 roles MUST receive outputs from their declared dependencies. Leader MUST NOT dispatch a role until all its dependencies have completed successfully.
-- **Quality gate enforcement**: Each phase transition requires a quality gate pass. Failed gates trigger explicit halt and user notification — no silent degradation.
-- **Source path discipline**: Every claim in node outputs MUST cite source file paths. Claims without evidence MUST be marked as "assumption" or "unknown".
-- **No code modification**: This is an analysis-only skill. No role may modify source code in any way.
+- **Leader-as-orchestrator**: the Leader resolves inputs, dispatches roles, reconciles evidence, writes the canonical contract, and runs validation. It must not replace a missing role with unsupported prose.
+- **Phase visibility**: source and target roles run independently during discovery. Behavior receives both validated outputs; slice planning receives source, target, and behavior outputs.
+- **Read-only boundary**: no role edits Android source or target KMP files.
+- **Evidence wins**: contradictions are resolved against raw source and target build configuration; unresolved runtime behavior remains unknown with a validation need.
+- **Single fact source**: intermediate notes and compatibility reports never outrank `migration_contract.json` and its referenced shards.
 
 ## Failure Handling
 
-### (a) Teammate failure
+### Teammate failure
 
 | Failure mode | Response |
 |---|---|
-| Teammate timeout | Retry once (single retry only). On 2nd timeout, mark role's section in the Final Report as `[ROLE MISSING — teammate timed out]` and proceed with remaining phases if dependencies allow. |
-| Malformed teammate output (does not match Output Schema) | Re-dispatch with the schema explicitly inlined and a "your previous output was malformed" preamble. Max 1 retry. On 2nd malformed output, mark as `[ROLE MISSING — malformed output]` and proceed if dependencies allow. |
-| Teammate returns `BLOCKED` verdict | Halt the pipeline. Surface the blocking reason to user. Do NOT proceed to dependent phases. |
-| Teammate returns `PARTIAL` verdict | Proceed to dependent phases. Flag the partial coverage in verification.md. |
+| Timeout | Retry once with the active module/slice narrowed only for execution, not scope. On second timeout, record the uncovered closure as BLOCKED. |
+| Malformed or evidence-free output | Re-dispatch once with the role output schema and missing evidence ids inlined. On second failure, block contract completion. |
+| Conflicting role outputs | Re-open the cited source/target evidence. If runtime-only, retain the conflict as unknown and add an executable validation need. |
 
-### (b) Input over-scale degradation
+### Input over-scale degradation
 
-| Trigger condition | Degraded mode |
+| Trigger | Degraded mode |
 |---|---|
-| Project size > 500k LOC | Warn user. Reduce to Phase 1 only (foundation analysis). Skip Phases 2-4. Generate partial SPEC with explicit scope limitation. |
-| Module count > 20 | Warn user. Focus on main app module only. Document excluded modules in verification.md. |
-| API count > 100 | Warn user. Sample top 50 most-used APIs. Document sampling approach in api-analyst output. |
-| Resource count > 1000 | Warn user. Focus on resources referenced in code. Document excluded resources in resource-analyst output. |
+| Contract index becomes too large for one context | Partition detailed behavior by dependency-ordered `contractShards`; keep full scope in the canonical index. |
+| Source graph exceeds one pass | Process Gradle modules/SCCs in bounded batches and reconcile all discovered entries before completion. |
+| Optional `rg` or Gradle listing unavailable | Use equivalent read-only search/configuration inspection and record the limitation; never reduce scope. |
 
-### Escalation rules
-
-- If any Phase 1 role returns `[ROLE MISSING]`, the run is **DEGRADED** — proceed with available foundation outputs, flag missing coverage in verification.md.
-- If Phase 2/3/4 dependencies are missing, **HALT** — cannot proceed without required inputs. Emit partial report with explicit "HALTED: missing dependencies" header.
-- If `total_wall_clock_budget` is exceeded, halt all in-flight teammates, emit whatever partial outputs exist, and tag the report `INCOMPLETE: budget exceeded`.
-- If `total_token_budget` is exceeded mid-run, halt new dispatches, allow in-flight to complete, emit partial report tagged `INCOMPLETE: token budget exceeded`.
-- If 50%+ of roles return `[ROLE MISSING]` or `BLOCKED`, the run is **FAILED** — emit a partial report with explicit "FAILED: insufficient role coverage" header and surface to user.
+If more than half the required closure remains unverified or the wall/token budget expires, emit a BLOCKED contract state with exact uncovered modules/entries rather than a partial PASS.

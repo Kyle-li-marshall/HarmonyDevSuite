@@ -1579,8 +1579,10 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
     command, agent_label = _build_vibe_agent_command(task.coding_agent_type, actual_port)
 
     try:
-        import os as _os
-        env = dict(_os.environ)
+        runtime_runner = AgentRunner(coding_agent_type=task.coding_agent_type)
+        if task.coding_agent_type == CodingAgentType.DEVECO_CODER:
+            runtime_runner._sync_deveco_ui_verification_config(_Path(target))
+        env = runtime_runner._agent_env()
         # Remove password env to avoid auth popup - local use doesn't need auth
         env.pop("OPENCODE_SERVER_PASSWORD", None)
         env.pop("OPENCODE_SERVER_USERNAME", None)
@@ -2051,10 +2053,12 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
     command = [executable, "serve", "--port", str(actual_port), "--hostname", "127.0.0.1", "--cors", "http://127.0.0.1:5173", "--cors", "http://localhost:5173"]
 
     try:
-        import os as _os
         import time
 
-        env = dict(_os.environ)
+        runtime_runner = AgentRunner(coding_agent_type=CodingAgentType(selected_agent_type))
+        if selected_agent_type == CodingAgentType.DEVECO_CODER.value:
+            runtime_runner._sync_deveco_ui_verification_config(_Path(target))
+        env = runtime_runner._agent_env()
         env.pop("OPENCODE_SERVER_PASSWORD", None)
         env.pop("OPENCODE_SERVER_USERNAME", None)
 

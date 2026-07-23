@@ -34,11 +34,26 @@ class AgentRunner:
         "kmp-test-validator-team",
     })
     KMP_SHARED_ASSET_PATH = Path(".a2c") / "agent-assets" / "kmp-shared"
+    DEVECO_UI_PROVIDER_ID = "suite-ui-vision"
+    DEVECO_UI_API_KEY_ENV = "HARMONY_SUITE_UI_API_KEY"
 
     def _agent_env(self) -> dict:
         """Build env dict for agent subprocesses, includes SUITE_ROOT."""
-        return {**os.environ, "PYTHONUNBUFFERED": "1", "NODE_NO_BUFFER": "1", "FORCE_COLOR": "0",
-                "SUITE_ROOT": str(self.SUITE_ROOT)}
+        env = {
+            **os.environ,
+            "PYTHONUNBUFFERED": "1",
+            "NODE_NO_BUFFER": "1",
+            "FORCE_COLOR": "0",
+            "SUITE_ROOT": str(self.SUITE_ROOT),
+        }
+        if self.coding_agent_type == CodingAgentType.DEVECO_CODER:
+            multimodal_model = (
+                (get_platform_config().get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+            )
+            api_key = str(multimodal_model.get("api_key") or "").strip()
+            if bool(multimodal_model.get("enabled", True)) and api_key:
+                env[self.DEVECO_UI_API_KEY_ENV] = api_key
+        return env
 
     def __init__(
         self,
@@ -188,6 +203,188 @@ class AgentRunner:
         except Exception:
             pass
         return "opencode/big-pickle"
+
+    @staticmethod
+    def _read_jsonc_object(path: Path) -> dict:
+        """Read the JSON/JSONC subset used by DevEco Code configuration."""
+        text = path.read_text(encoding="utf-8")
+        result: List[str] = []
+        in_string = False
+        escaped = False
+        index = 0
+        while index < len(text):
+            char = text[index]
+            if escaped:
+                result.append(char)
+                escaped = False
+                index += 1
+                continue
+            if char == "\\" and in_string:
+                result.append(char)
+                escaped = True
+                index += 1
+                continue
+            if char == '"':
+                in_string = not in_string
+                result.append(char)
+                index += 1
+                continue
+            if not in_string and char == "/" and index + 1 < len(text):
+                next_char = text[index + 1]
+                if next_char == "/":
+                    index += 2
+                    while index < len(text) and text[index] != "\n":
+                        index += 1
+                    continue
+                if next_char == "*":
+                    end = text.find("*/", index + 2)
+                    if end < 0:
+                        raise ValueError(f"unterminated block comment in {path}")
+                    index = end + 2
+                    continue
+            result.append(char)
+            index += 1
+
+        cleaned = re.sub(r",\s*([}\]])", r"\1", "".join(result))
+        value = json.loads(cleaned)
+        if not isinstance(value, dict):
+            raise ValueError(f"DevEco configuration must be a JSON object: {path}")
+        return value
+
+    @staticmethod
+    def _write_json_object_atomic(path: Path, value: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+            os.replace(temporary_name, path)
+        except Exception:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+            raise
+
+    def _sync_deveco_ui_verification_config(self, project_root: Path) -> tuple[str, Optional[Path]]:
+        """Bridge Suite's visual model config into DevEco Code's project config.
+
+        The API key is deliberately passed through an environment variable so it
+        is not duplicated into each target project's configuration file.
+        """
+        if self.coding_agent_type != CodingAgentType.DEVECO_CODER:
+            return "skipped", None
+
+        root = Path(project_root).expanduser()
+        config_path = root / ".deveco" / "deveco.jsonc"
+        multimodal_model = (
+            (get_platform_config().get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+        )
+        enabled = bool(multimodal_model.get("enabled", True))
+        model_name = str(multimodal_model.get("name") or "").strip()
+        base_url = str(multimodal_model.get("base_url") or "").strip()
+        api_key = str(multimodal_model.get("api_key") or "").strip()
+        complete = enabled and bool(model_name and base_url and api_key)
+
+        if config_path.exists():
+            try:
+                config = self._read_jsonc_object(config_path)
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"cannot merge DevEco UI model config at {config_path}: {exc}") from exc
+        else:
+            if not complete:
+                return "skipped", None
+            config = {}
+
+        provider = config.get("provider")
+        if not isinstance(provider, dict):
+            provider = {}
+            config["provider"] = provider
+        agents = config.get("agent")
+        if not isinstance(agents, dict):
+            agents = {}
+            config["agent"] = agents
+
+        if not complete:
+            changed = provider.pop(self.DEVECO_UI_PROVIDER_ID, None) is not None
+            ui_verification = agents.get("ui_verification")
+            if (
+                isinstance(ui_verification, dict)
+                and str(ui_verification.get("model") or "").startswith(
+                    f"{self.DEVECO_UI_PROVIDER_ID}/"
+                )
+            ):
+                agents.pop("ui_verification", None)
+                changed = True
+            if not provider:
+                config.pop("provider", None)
+            if not agents:
+                config.pop("agent", None)
+            if changed:
+                self._write_json_object_atomic(config_path, config)
+                return "removed", config_path
+            return "skipped", None
+
+        try:
+            temperature = float(multimodal_model.get("temperature", 0.1))
+        except (TypeError, ValueError):
+            temperature = 0.1
+        try:
+            max_tokens = int(multimodal_model.get("max_tokens", 4096))
+        except (TypeError, ValueError):
+            max_tokens = 4096
+
+        provider[self.DEVECO_UI_PROVIDER_ID] = {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "HarmonyAINativeSUITE UI Vision",
+            "options": {
+                "baseURL": base_url,
+                "apiKey": f"{{env:{self.DEVECO_UI_API_KEY_ENV}}}",
+            },
+            "models": {
+                model_name: {
+                    "name": model_name,
+                    "modalities": {
+                        "input": ["text", "image"],
+                        "output": ["text"],
+                    },
+                    "options": {
+                        "temperature": temperature,
+                        "maxTokens": max_tokens,
+                    },
+                },
+            },
+        }
+        agents["ui_verification"] = {
+            "mode": "subagent",
+            "model": f"{self.DEVECO_UI_PROVIDER_ID}/{model_name}",
+            "hidden": True,
+        }
+        if "$schema" not in config:
+            config["$schema"] = "https://opencode.ai/config.json"
+        self._write_json_object_atomic(config_path, config)
+        return "configured", config_path
+
+    def _sync_deveco_ui_verification_roots(self, roots: List[Path]) -> List[tuple[str, Path]]:
+        results: List[tuple[str, Path]] = []
+        seen: set[str] = set()
+        for root in roots:
+            try:
+                key = str(Path(root).expanduser().resolve())
+            except OSError:
+                key = str(Path(root).expanduser())
+            if key in seen:
+                continue
+            seen.add(key)
+            status, path = self._sync_deveco_ui_verification_config(Path(root))
+            if path is not None:
+                results.append((status, path))
+        return results
 
     def build_prompt(self, node: PipelineNode, android_path: str, target_path: str, output_path: str) -> str:
         if node.skill:
@@ -393,6 +590,8 @@ class AgentRunner:
 
         # Pre-authorize Android source tree in external_directory permission
         self._ensure_opencode_permission_config(Path(target_path), android_path)
+        for status, config_path in self._sync_deveco_ui_verification_roots([Path(target_path)]):
+            yield f"[{ts()}] DevEco UI verification config {status}: {config_path}"
 
         semaphore = asyncio.Semaphore(max_concurrency)
         queue: asyncio.Queue = asyncio.Queue()
@@ -540,6 +739,8 @@ class AgentRunner:
                 yield f"[{ts()}] Prompt sent to agent ({len(prompt)} chars)"
                 # Pre-authorize Android source tree in external_directory permission
                 self._ensure_opencode_permission_config(Path(target_path), android_path)
+                for status, config_path in self._sync_deveco_ui_verification_roots([Path(target_path)]):
+                    yield f"[{ts()}] DevEco UI verification config {status}: {config_path}"
                 cmd_args = self._build_agent_cmd([
                     "run", "--format", "json", "--dir", target_path,
                     "--dangerously-skip-permissions",
@@ -680,6 +881,8 @@ class AgentRunner:
 
         # Pre-authorize Android source tree in external_directory permission
         self._ensure_opencode_permission_config(Path(target_path), android_path)
+        for status, config_path in self._sync_deveco_ui_verification_roots([Path(target_path)]):
+            yield f"[{ts()}] DevEco UI verification config {status}: {config_path}"
 
         cmd_args = self._build_agent_cmd([
             "run",
@@ -739,6 +942,8 @@ class AgentRunner:
 
         # Pre-authorize Android source tree in external_directory permission
         self._ensure_opencode_permission_config(Path(target_path), android_path)
+        for status, config_path in self._sync_deveco_ui_verification_roots([Path(target_path)]):
+            yield f"[{ts()}] DevEco UI verification config {status}: {config_path}"
 
         cmd_args = self._build_agent_cmd([
             "run",
@@ -1387,8 +1592,13 @@ class AgentRunner:
             "foundation-knowledge/harmonyos-kmp-foundation-libraries.md": migrator_refs / "harmonyos-kmp-foundation-libraries.md",
         }
         knowledge_source = migrator_refs / "foundation-api-knowledge"
+        external_capability_source = migrator_refs / "external-capabilities"
 
-        missing_sources = [str(path) for path in [*sources.values(), knowledge_source] if not path.exists()]
+        missing_sources = [
+            str(path)
+            for path in [*sources.values(), knowledge_source, external_capability_source]
+            if not path.exists()
+        ]
         if missing_sources:
             raise RuntimeError(
                 "KMP shared asset source is missing: " + ", ".join(missing_sources)
@@ -1409,10 +1619,16 @@ class AgentRunner:
                 shared_root / "foundation-knowledge" / "foundation-api-knowledge",
                 dirs_exist_ok=True,
             )
+            shutil.copytree(
+                external_capability_source,
+                shared_root / "foundation-knowledge" / "external-capabilities",
+                dirs_exist_ok=True,
+            )
 
             required_outputs = [
                 *(shared_root / relative_path for relative_path in sources),
                 shared_root / "foundation-knowledge" / "foundation-api-knowledge" / "index.json",
+                shared_root / "foundation-knowledge" / "external-capabilities" / "index.json",
             ]
             missing_outputs = [str(path) for path in required_outputs if not path.is_file()]
             if missing_outputs:
@@ -2047,6 +2263,10 @@ class AgentRunner:
                 f"{target_path}/.opencode/skills/android-to-kmp-migrator-team/"
                 "references/foundation-api-knowledge/index.json"
             )
+            external_capability_index_path = (
+                f"{target_path}/{self.KMP_SHARED_ASSET_PATH}/foundation-knowledge/"
+                "external-capabilities/index.json"
+            )
             prompt_parts.append("KMP ORCHESTRATOR CONTRACT:")
             prompt_parts.append("-" * 40)
             prompt_parts.append("This incremental Android-to-KMP pipeline MUST use /kmp-migration-orchestrator as the governing migration contract.")
@@ -2078,6 +2298,9 @@ class AgentRunner:
             prompt_parts.append("It MUST also use the fixed API knowledge base for selected foundation-library APIs; do not infer APIs from library names and do not probe Maven during normal migration:")
             prompt_parts.append(f"  {foundation_api_knowledge_path}")
             prompt_parts.append("When a knowledge-base entry has a `cookbook` path, read that cookbook and follow its recommended imports, replacement patterns, and HarmonyOS constraints before writing code.")
+            prompt_parts.append("When no KMP foundation entry matches a required Harmony host/native capability, consult the external-capability index before declaring it unavailable:")
+            prompt_parts.append(f"  {external_capability_index_path}")
+            prompt_parts.append("Read only the matching external record and cookbook. Treat it as a candidate route, re-check target API/ABI/version, and run its target-local compile/package/runtime gates; do not classify an ArkTS HAR as a KMP foundation library.")
             prompt_parts.append(f"Keep dependency inventory, alternatives, selected foundation APIs, and user impact in {kmp_artifact_root}/migration_contract.json dependencyDecisions; keep concrete target coordinates/files/status in implementation_ledger.json. Do not create a parallel dependency report.")
             prompt_parts.append("Inventory Android-only source Gradle dependencies/imports including Hilt/Dagger, Retrofit/OkHttp, Room/SQLite, DataStore/SharedPreferences/MMKV, Coil/Glide/Picasso, WorkManager, Firebase, protobuf/Wire, paging, logging, crypto, and test libraries.")
             prompt_parts.append("For each in-scope dependency choose exactly one decision: reuse_existing, replace_with_foundation_library, wrap_with_expect_actual, accepted_fixture, out_of_scope, or blocked.")
@@ -3206,6 +3429,17 @@ class AgentRunner:
                 agent_workspace,
                 output_path,
             )
+
+        try:
+            deveco_config_results = await asyncio.to_thread(
+                self._sync_deveco_ui_verification_roots,
+                [Path(target_path), Path(execution_dir)],
+            )
+        except RuntimeError as exc:
+            yield f"[{ts()}] [ERROR] {exc}"
+            raise
+        for status, config_path in deveco_config_results:
+            yield f"[{ts()}] DevEco UI verification config {status}: {config_path}"
 
         yield ""
 

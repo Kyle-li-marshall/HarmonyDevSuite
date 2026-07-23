@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[3]
 ORCHESTRATOR = ROOT / "Skills/android-to-kmp/kmp-migration-orchestrator"
@@ -1170,6 +1172,124 @@ class MigrationArtifactValidatorTests(unittest.TestCase):
 
 
 class SkillStructureTests(unittest.TestCase):
+    def test_v2_team_skills_have_one_authoritative_role_set(self):
+        teams = {
+            "android-project-analyst-team": {
+                "source-closure-analyzer",
+                "target-capability-analyzer",
+                "behavior-contract-analyzer",
+                "migration-slice-planner",
+            },
+            "android-to-kmp-migrator-team": {
+                "dependency-resolver",
+                "logic-implementer",
+                "ui-implementer",
+                "slice-gate",
+            },
+            "kmp-test-validator-team": {
+                "contract-checker",
+                "static-migration-auditor",
+                "build-test-runner",
+                "ui-evidence-runner",
+                "gap-router",
+            },
+        }
+
+        for team_name, expected_roles in teams.items():
+            with self.subTest(team=team_name):
+                root = ROOT / "Skills/android-to-kmp" / team_name
+                skill = (root / "SKILL.md").read_text(encoding="utf-8")
+                frontmatter = yaml.safe_load(skill.split("---", 2)[1])
+                declared_roles = {role["id"] for role in frontmatter["roles"]}
+                packaged_roles = {path.stem for path in (root / "roles").glob("*.md")}
+
+                self.assertEqual("2.0", frontmatter["version"])
+                self.assertEqual("swarm-skill", frontmatter["kind"])
+                self.assertEqual(expected_roles, declared_roles)
+                self.assertEqual(expected_roles, packaged_roles)
+                for required_file in ("workflow.md", "bind.md", "dependencies.yaml"):
+                    self.assertTrue((root / required_file).is_file(), required_file)
+                self.assertFalse((root / "MIGRATION.md").exists(), "MIGRATION.md")
+
+                for required_section in ("## Workflow", "## Roles", "## Files"):
+                    self.assertIn(required_section, skill)
+                workflow = (root / "workflow.md").read_text(encoding="utf-8")
+                for required_section in (
+                    "## Overview",
+                    "## Detailed Steps",
+                    "## Acceptance Criteria",
+                    "```mermaid",
+                ):
+                    self.assertIn(required_section, workflow)
+
+                bind = (root / "bind.md").read_text(encoding="utf-8")
+                for required_section in (
+                    "## Resource Constraints",
+                    "## Behavioral Constraints",
+                    "## Failure Handling",
+                ):
+                    self.assertIn(required_section, bind)
+
+                dependencies = yaml.safe_load(
+                    (root / "dependencies.yaml").read_text(encoding="utf-8")
+                )
+                self.assertIn("skills", dependencies)
+                self.assertIn("tools", dependencies)
+                declared_tools = {
+                    tool
+                    for role in frontmatter["roles"]
+                    for tool in role.get("tools", [])
+                }
+                dependency_tools = {tool["name"] for tool in dependencies["tools"]}
+                self.assertLessEqual(declared_tools, dependency_tools)
+
+                for role_file in (root / "roles").glob("*.md"):
+                    role = role_file.read_text(encoding="utf-8")
+                    for required_section in (
+                        "## Identity",
+                        "## Success Criteria",
+                        "## Boundary",
+                        "## Output Schema",
+                        "## Inline Persona for Teammate",
+                    ):
+                        self.assertIn(required_section, role, role_file.name)
+                    self.assertIn('> *"', role, role_file.name)
+                    self.assertIn("**Forbidden**", role, role_file.name)
+                    self.assertIn("**Mandatory**", role, role_file.name)
+
+    def test_validator_package_has_no_mutating_remediation_role(self):
+        root = ROOT / "Skills/android-to-kmp/kmp-test-validator-team"
+        combined = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (root / "SKILL.md", root / "workflow.md", *(root / "roles").glob("*.md"))
+        )
+
+        for forbidden in (
+            "remediator",
+            "Route to remediator",
+            "Apply targeted fixes",
+            "edits KMP target files",
+        ):
+            self.assertNotIn(forbidden, combined)
+        self.assertIn("implementation node owns fixes", combined)
+
+    def test_analyst_skill_requires_explicit_full_or_selected_scope_mode(self):
+        root = ROOT / "Skills/android-to-kmp/android-project-analyst-team"
+        skill = (root / "SKILL.md").read_text(encoding="utf-8")
+        workflow = (root / "workflow.md").read_text(encoding="utf-8")
+        source_role = (root / "roles/source-closure-analyzer.md").read_text(encoding="utf-8")
+
+        for phrase in (
+            "scope_mode=full_project",
+            "scope_mode=selected_feature",
+            "missing or unsupported `scope_mode` as BLOCKED",
+            "absence of an existing Compose implementation is migration work",
+            "every included Gradle module",
+        ):
+            self.assertIn(phrase, skill + workflow + source_role)
+        self.assertIn("Set `migration_contract.json.scope.mode` to `full_project`", skill)
+        self.assertIn("Set `migration_contract.json.scope.mode` to `selected_feature`", skill)
+
     def test_analyst_skill_compiles_one_source_backed_migration_contract(self):
         root = ROOT / "Skills/android-to-kmp/android-project-analyst-team"
         skill = (root / "SKILL.md").read_text(encoding="utf-8")

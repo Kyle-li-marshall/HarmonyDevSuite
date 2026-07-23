@@ -1,10 +1,37 @@
 ---
 name: kmp-test-validator-team
-description: Independently and read-only validate an incremental Android-to-KMP migration from its contract, implementation ledger, source, target code, tests, builds and UI/device evidence.
-metadata:
-  version: "2.0"
-  kind: team-skill
-  roles: contract-checker,static-migration-auditor,build-test-runner,ui-evidence-runner,gap-router
+description: |
+  Five-role read-only validation swarm for Android-to-KMP migration evidence and validation_result.json.
+  Use after migration_contract.json and implementation_ledger.json exist.
+  Do NOT use to remediate, edit tests, or implement migration code.
+version: "2.0"
+kind: swarm-skill
+roles:
+  - id: contract-checker
+    kind: ai_agent
+    purpose: Validate canonical artifacts, ids, ownership, evidence paths, and platform implementation mappings.
+    skills: []
+    tools: [python3, rg]
+  - id: static-migration-auditor
+    kind: ai_agent
+    purpose: Independently trace source behavior to target production code and detect incomplete migration paths.
+    skills: []
+    tools: [rg]
+  - id: build-test-runner
+    kind: ai_agent
+    purpose: Execute existing focused tests, target builds, and required platform runtime commands without edits.
+    skills: []
+    tools: [gradle, python3]
+  - id: ui-evidence-runner
+    kind: ai_agent
+    purpose: Exercise contracted UI states, navigation, screenshots, and Harmony runtime behavior without edits.
+    skills: []
+    tools: [gradle]
+  - id: gap-router
+    kind: ai_agent
+    purpose: Convert evidence failures into acceptance-addressed work for the migration node without mutation.
+    skills: []
+    tools: [rg]
 ---
 
 # Independent KMP Migration Validator
@@ -57,7 +84,7 @@ For every incremental `source_derived_fallback`, trace `CMP UI -> state holder -
 
 `FAIL` means evidence proves nonconformance. `BLOCKED` means only external runtime evidence or infrastructure could not be executed, so correctness remains unknown. If any code-owned gap exists alongside an environment blocker, route it as `NEEDS_MIGRATION_FIX`; the environment blocker must not mask remediation. Environment-only `BLOCKED` is recorded as unverified runtime evidence and does not make the overall migration task fail. Missing screenshots must not fail non-visual scopes, but required visual parity without comparable evidence is `BLOCKED`, never PASS.
 
-## Procedure
+## Workflow
 
 Follow [workflow.md](workflow.md) and the role files. Preserve all commands and logs even when a later gate fails. Do not reuse a status written by the migrator as validation evidence.
 
@@ -71,3 +98,12 @@ python3 <KMP shared contracts>/validate_migration_artifacts.py \
 ```
 
 Without a prompt-provided path, fall back to `../kmp-migration-orchestrator/scripts/validate_migration_artifacts.py`. A result that fails this validation cannot be published as PASS.
+
+## Files
+
+| File | Purpose | When to read |
+|---|---|---|
+| [workflow.md](workflow.md) | Read-only validation topology, detailed stages, and verdict criteria | Before dispatching roles |
+| [bind.md](bind.md) | Budgets, strict mutation boundary, failures, and environment-blocker behavior | Before dispatch and on failures |
+| [roles/](roles/) | Five contract, static, build/test, UI, and routing personas | Before each role dispatch |
+| [dependencies.yaml](dependencies.yaml) | Startup tools and optional capabilities | At pre-flight |
