@@ -17,6 +17,7 @@ from services.environment_config_service import (
     save_autotest_config,
     save_runtime_config,
 )
+from utils.which import which
 
 router = APIRouter(prefix="/api/config", tags=["config"])
 HOMEGRAPH_MIN_VERSION = (1, 4, 0)

@@ -15,6 +15,7 @@ from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
 from services.agent_status_service import AgentStatusService
 from services.environment_config_service import get_config_paths, get_platform_config
+from utils.which import which
 
 
 @dataclass(frozen=True)

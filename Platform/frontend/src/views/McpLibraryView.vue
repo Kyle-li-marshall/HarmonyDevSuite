@@ -50,27 +50,33 @@ const form = reactive({
   scope: 'global' as 'global' | 'project' | 'scenario',
 })
 
-const enabledCount = computed(() => instances.value.filter(item => item.enabled).length)
-const readyCount = computed(() => instances.value.filter(item => ['ready', 'configured'].includes(item.healthStatus)).length)
-const marketTemplates = computed(() => templates.value.filter(item => ['deveco-cli', 'harmonyos-developer-knowledge', 'android-studio', 'homegraph'].includes(item.id)))
-const devecoTools = computed(() => templates.value.find(item => item.id === 'deveco-cli')?.tools || [])
-const knowledgeTools = computed(() => templates.value.find(item => item.id === 'harmonyos-developer-knowledge')?.tools || [])
-const androidTools = computed(() => templates.value.find(item => item.id === 'android-studio')?.tools || [])
-const homegraphTools = computed(() => templates.value.find(item => item.id === 'homegraph')?.tools || [])
-const androidProjectOptions = computed(() => projectOptions.value.filter(project => project.app_type === 'AOS'))
-const knowledgeProjectOptions = computed(() => projectOptions.value.filter(project => !['AOS', 'IOS'].includes(project.app_type || '')))
+const enabledCount = computed(() => (instances.value || []).filter(item => item.enabled).length)
+const readyCount = computed(() => (instances.value || []).filter(item => ['ready', 'configured'].includes(item.healthStatus)).length)
+const marketTemplates = computed(() => (templates.value || []).filter(item => ['deveco-cli', 'harmonyos-developer-knowledge', 'android-studio', 'homegraph'].includes(item.id)))
+const devecoTools = computed(() => (templates.value || []).find(item => item.id === 'deveco-cli')?.tools || [])
+const knowledgeTools = computed(() => (templates.value || []).find(item => item.id === 'harmonyos-developer-knowledge')?.tools || [])
+const androidTools = computed(() => (templates.value || []).find(item => item.id === 'android-studio')?.tools || [])
+const homegraphTools = computed(() => (templates.value || []).find(item => item.id === 'homegraph')?.tools || [])
+const androidProjectOptions = computed(() => (projectOptions.value || []).filter(project => project.app_type === 'AOS'))
+const knowledgeProjectOptions = computed(() => (projectOptions.value || []).filter(project => !['AOS', 'IOS'].includes(project.app_type || '')))
 
 onMounted(loadData)
 
 async function loadData() {
   loading.value = true
   try {
-    const [library, scenarioResult] = await Promise.all([getMcpLibrary(), getScenarios()])
-    templates.value = library.data.templates
-    instances.value = library.data.instances
-    bindings.value = library.data.bindings
-    scenarios.value = scenarioResult.data
-  } catch {
+    // Use absolute URL with explicit port to bypass any proxy/cache issues
+    const baseUrl = `${window.location.protocol}//${window.location.hostname}:21002`
+    const res = await fetch(`${baseUrl}/api/mcp-library`, { headers: { 'Accept': 'application/json' } })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const libraryRes = await res.json()
+    templates.value = libraryRes?.templates || []
+    instances.value = libraryRes?.instances || []
+    bindings.value = libraryRes?.bindings || []
+    const scenarioResult = await getScenarios().catch(() => ({ data: [] as any[] }))
+    scenarios.value = scenarioResult.data || []
+  } catch (e) {
+    console.error('[MCP] loadData error:', e)
     ElMessage.error('MCP 库加载失败')
   } finally { loading.value = false }
 }

@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from functools import lru_cache
 
+from utils.which import which
+
 
 def _clean_output(value: str) -> str:
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value or "")
@@ -32,7 +34,7 @@ def _has_fts5(node_command: str) -> bool:
         "d.exec('create virtual table x using fts5(v)')"
     )
     try:
-        result = subprocess.run([node_command, "-e", probe], capture_output=True, text=True, timeout=15)
+        result = subprocess.run([node_command, "-e", probe], capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace")
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -61,7 +63,7 @@ def _run(args: list[str], project_path: str, timeout: int) -> subprocess.Complet
     try:
         process = subprocess.Popen(
             [*command, *args], cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, start_new_session=True,
+            text=True, start_new_session=True, encoding="utf-8", errors="replace",
         )
         try:
             stdout, stderr = process.communicate(timeout=timeout)
@@ -137,6 +139,21 @@ def update_index(project_path: str, *, force_init: bool = False) -> dict[str, An
     result = _run(args, str(root), 900)
     if result.returncode != 0:
         detail = _clean_output(result.stderr or result.stdout)
+        # HomeGraph sync may hit internal RangeError (e.g. negative count on
+        # edge cases).  Fall back to a full re-init so the task can proceed.
+        if not initialize and "RangeError" in detail:
+            shutil.rmtree(root / ".homegraph", ignore_errors=True)
+            init_result = _run(["init", "-i", str(root)], str(root), 900)
+            if init_result.returncode != 0:
+                init_detail = _clean_output(init_result.stderr or init_result.stdout)
+                raise RuntimeError(init_detail or "HomeGraph 索引初始化失败 (sync 回退)")
+            return {
+                "installed": True,
+                "indexed": True,
+                "status": "ready",
+                "action": "reinitialized",
+                "detail": _clean_output(init_result.stdout or init_result.stderr) or "索引已重建 (sync 回退)",
+            }
         raise RuntimeError(detail or "HomeGraph 索引操作失败")
     return {
         "installed": True,

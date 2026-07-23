@@ -4,7 +4,7 @@ export default {
     projects: '空间站',
     scenarios: '预设场景',
     orchestrate: '编排',
-    skills: '技能库',
+    skills: 'SKILL 库',
     mcpLibrary: 'MCP 库',
     projectManagement: '工程管理',
     vibeCoding: '氛围编程',

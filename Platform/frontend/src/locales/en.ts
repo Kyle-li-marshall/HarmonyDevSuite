@@ -4,7 +4,7 @@ export default {
     projects: 'Workspaces',
     scenarios: 'Preset Scenarios',
     orchestrate: 'Orchestrate',
-    skills: 'Skills',
+    skills: 'SKILL Library',
     mcpLibrary: 'MCP Library',
     projectManagement: 'Projects',
     vibeCoding: 'VibeCoding',

@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from models.models import CodingAgentType
+from utils.which import which
 
 # Windows: prevent console window popups for subprocess calls
 _SUBPROCESS_KWARGS = {}

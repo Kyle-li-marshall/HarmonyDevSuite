@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from pathlib import Path
 import io
 import zipfile
+import shutil
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
@@ -161,3 +162,70 @@ async def download_skill(category: str, skill_name: str):
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename={skill_name}.zip"},
     )
+
+
+class SkillMetaUpdate(BaseModel):
+    new_name: str | None = None
+    new_category: str | None = None
+    description: str | None = None
+
+
+@router.put("/{category}/{skill_name}/meta")
+async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate):
+    """Update skill metadata: rename directory, move category, update SKILL.md description."""
+    skill_dir = _resolve_skill_dir(category, skill_name)
+    if not skill_dir.exists() or not skill_dir.is_dir():
+        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+
+    changes = []
+
+    # 1. Update description in SKILL.md
+    if req.description is not None:
+        skill_md = skill_dir / "SKILL.md"
+        if skill_md.exists():
+            lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            # Find the first non-empty, non---, non-# line and replace it
+            replaced = False
+            for i, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+                    lines[i] = req.description + "\n"
+                    replaced = True
+                    break
+            if not replaced:
+                # Prepend description after any frontmatter/title
+                lines.insert(0, req.description + "\n")
+            skill_md.write_text("".join(lines), encoding="utf-8")
+            changes.append("description")
+
+    # 2. Rename skill directory
+    final_name = req.new_name if req.new_name else skill_name
+    final_category = req.new_category if req.new_category else category
+
+    if req.new_name and req.new_name != skill_name:
+        new_dir = skill_dir.parent / req.new_name
+        if new_dir.exists():
+            raise HTTPException(409, f"Target skill {req.new_name} already exists")
+        skill_dir.rename(new_dir)
+        skill_dir = new_dir
+        changes.append("name")
+
+    # 3. Move category
+    if req.new_category and req.new_category != category:
+        target_cat_dir = SKILLS_DIR / req.new_category
+        if not target_cat_dir.exists():
+            target_cat_dir.mkdir(parents=True, exist_ok=True)
+        new_dir = target_cat_dir / final_name
+        if new_dir.exists() and new_dir != skill_dir:
+            raise HTTPException(409, f"Target skill {req.new_category}/{final_name} already exists")
+        if new_dir != skill_dir:
+            shutil.move(str(skill_dir), str(new_dir))
+            skill_dir = new_dir
+        changes.append("category")
+
+    return {
+        "success": True,
+        "changes": changes,
+        "name": final_name,
+        "category": final_category,
+    }

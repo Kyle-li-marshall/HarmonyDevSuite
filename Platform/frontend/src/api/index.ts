@@ -99,6 +99,11 @@ export const writeSkillFile = (category: string, skillName: string, filePath: st
     `/skills/${encodeURIComponent(category)}/${encodeURIComponent(skillName)}/files/${filePath.split('/').map(encodeURIComponent).join('/')}`,
     { content },
   )
+export const updateSkillMeta = (category: string, skillName: string, data: { new_name?: string; new_category?: string; description?: string }) =>
+  api.put<{ success: boolean; changes: string[]; name: string; category: string }>(
+    `/skills/${encodeURIComponent(category)}/${encodeURIComponent(skillName)}/meta`,
+    data,
+  )
 
 export const getSubAgentFiles = (subagentName: string) =>
   api.get<{ files: { path: string; name: string; size: number; is_editable: boolean }[] }>(`/subagents/${subagentName}/files`)

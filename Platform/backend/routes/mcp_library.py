@@ -16,6 +16,17 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from services.homegraph_service import homegraph_command
+from utils.which import which as _which
+
+_IS_WIN = os.name == "nt"
+_SUBPROCESS_KW = {
+    "creationflags": subprocess.CREATE_NO_WINDOW,
+    "encoding": "utf-8",
+    "errors": "replace",
+} if _IS_WIN else {
+    "encoding": "utf-8",
+    "errors": "replace",
+}
 
 router = APIRouter(prefix="/api/mcp-library", tags=["mcp-library"])
 
@@ -210,7 +221,7 @@ def _clean_process_output(value: str) -> str:
 
 
 def _probe_deveco_compatibility(project_path: str = "") -> tuple[bool, str]:
-    executable = shutil.which("devecocli")
+    executable = _which("devecocli")
     if not executable:
         return False, "devecocli is not installed"
     try:
@@ -219,7 +230,8 @@ def _probe_deveco_compatibility(project_path: str = "") -> tuple[bool, str]:
             cwd=project_path or None,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=30,
+            **_SUBPROCESS_KW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"DevEco CLI compatibility check failed: {exc}"
@@ -237,7 +249,7 @@ def _probe_instance(instance: dict[str, Any]) -> tuple[str, str]:
     if not agent_type:
         return "ready", detail
     spec = _agent_specs().get(agent_type)
-    executable = shutil.which(spec["command"]) if spec else None
+    executable = _which(spec["command"]) if spec else None
     if not executable:
         return "unavailable", f"{spec['name'] if spec else agent_type} is not installed"
     try:
@@ -246,7 +258,8 @@ def _probe_instance(instance: dict[str, Any]) -> tuple[str, str]:
             cwd=instance.get("projectPath") or None,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=40,
+            **_SUBPROCESS_KW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "unavailable", f"Agent MCP startup check failed: {exc}"
@@ -328,7 +341,7 @@ def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
         return "unavailable", detail
     agent_type = instance.get("agentType")
     spec = _agent_specs().get(agent_type)
-    executable = shutil.which(spec["command"]) if spec else None
+    executable = _which(spec["command"]) if spec else None
     if not executable:
         return "unavailable", f"{spec['name'] if spec else agent_type} is not installed"
     try:
@@ -337,7 +350,8 @@ def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
             cwd=instance.get("projectPath") or None,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=40,
+            **_SUBPROCESS_KW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "unavailable", f"Agent MCP connection check failed: {exc}"
@@ -354,16 +368,17 @@ def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
 
 
 def _probe_homegraph_instance(instance: dict[str, Any]) -> tuple[str, str]:
-    if not shutil.which("homegraph"):
+    if not _which("homegraph"):
         return "unavailable", "HomeGraph CLI is not installed"
     agent_type = instance.get("agentType")
     spec = _agent_specs().get(agent_type)
-    executable = shutil.which(spec["command"]) if spec else None
+    executable = _which(spec["command"]) if spec else None
     if not executable:
         return "unavailable", f"{spec['name'] if spec else agent_type} is not installed"
     try:
         probe = subprocess.run(
-            [executable, "mcp", "list"], capture_output=True, text=True, timeout=20,
+            [executable, "mcp", "list"], capture_output=True, text=True, timeout=40,
+            **_SUBPROCESS_KW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "unavailable", f"Agent MCP startup check failed: {exc}"
@@ -492,11 +507,11 @@ async def list_library():
 
 @router.get("/agents")
 async def list_supported_agents():
-    cli_executable = shutil.which("devecocli")
+    cli_executable = _which("devecocli")
     compatible, compatibility_detail = _probe_deveco_compatibility()
     result = []
     for agent_id, spec in _agent_specs().items():
-        executable = shutil.which(spec["command"])
+        executable = _which(spec["command"])
         result.append({
             "id": agent_id,
             "name": spec["name"],
@@ -514,11 +529,11 @@ async def list_supported_agents():
 
 @router.post("/deveco-cli/install")
 async def install_deveco_cli():
-    existing = shutil.which("devecocli")
+    existing = _which("devecocli")
     if existing:
         compatible, detail = _probe_deveco_compatibility()
         return {"installed": True, "executable": existing, "compatible": compatible, "detail": detail}
-    npm = shutil.which("npm") or shutil.which("npm.cmd")
+    npm = _which("npm") or _which("npm.cmd")
     if not npm:
         raise HTTPException(status_code=400, detail="Node.js/npm is required to install DevEco CLI")
     try:
@@ -533,7 +548,7 @@ async def install_deveco_cli():
     if result.returncode != 0:
         detail = _clean_process_output(result.stderr or result.stdout)
         raise HTTPException(status_code=500, detail=detail or "DevEco CLI installation failed")
-    executable = shutil.which("devecocli")
+    executable = _which("devecocli")
     if not executable:
         raise HTTPException(status_code=500, detail="Installation completed but devecocli is not available on PATH")
     compatible, detail = _probe_deveco_compatibility()
@@ -542,10 +557,10 @@ async def install_deveco_cli():
 
 @router.post("/templates/deveco-cli/install")
 async def install_deveco_mcp(payload: DevecoInstallPayload):
-    if not shutil.which("devecocli"):
+    if not _which("devecocli"):
         raise HTTPException(status_code=400, detail="devecocli is not installed")
     spec = _agent_specs()[payload.agent]
-    if not shutil.which(spec["command"]):
+    if not _which(spec["command"]):
         raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
 
     project_path = ""
@@ -683,7 +698,7 @@ async def install_developer_knowledge_mcp(payload: DeveloperKnowledgeInstallPayl
 @router.post("/templates/android-studio/install")
 async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
     spec = _agent_specs()[payload.agent]
-    if not shutil.which(spec["command"]):
+    if not _which(spec["command"]):
         raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
     if not payload.endpoint or not re.match(r"^https?://", payload.endpoint):
         raise HTTPException(status_code=400, detail="Detect an active Android Studio MCP endpoint before configuring the Agent")
@@ -739,10 +754,10 @@ async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
 
 @router.post("/templates/homegraph/install")
 async def install_homegraph_mcp(payload: HomeGraphInstallPayload):
-    if not shutil.which("homegraph"):
+    if not _which("homegraph"):
         raise HTTPException(status_code=400, detail="HomeGraph CLI is not installed")
     spec = _agent_specs()[payload.agent]
-    if not shutil.which(spec["command"]):
+    if not _which(spec["command"]):
         raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
     config_path = spec["globalPath"]
 
@@ -920,7 +935,7 @@ async def check_instance_health(instance_id: str):
         elif instance.get("templateId") == "homegraph":
             status, detail = _probe_homegraph_instance(instance)
         elif instance["transport"] == "stdio":
-            executable = shutil.which(instance.get("command", ""))
+            executable = _which(instance.get("command", ""))
             status = "ready" if executable else "unavailable"
             detail = executable or f"Command not found: {instance.get('command') or '(empty)'}"
             # DevEco CLI performs its DevEco Studio compatibility gate before

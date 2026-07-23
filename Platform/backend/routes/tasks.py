@@ -1500,6 +1500,7 @@ async def get_case_asset(
 import subprocess
 import shutil
 from pathlib import Path as _Path
+from utils.which import which as _which
 
 _vibe_processes: dict[str, subprocess.Popen] = {}
 _vibe_ports: dict[str, int] = {}
