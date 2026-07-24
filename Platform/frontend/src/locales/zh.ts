@@ -458,7 +458,7 @@ export default {
     'dfx-crash': { name: 'Crash问题定位&修复', description: '输入快照+fault log+源码，输出修复建议和代码修改建议', category: 'DFX智能定位&修复' },
     'dfx-freeze': { name: 'Freeze问题定位&修复', description: '输入快照+fault log+源码，输出修复建议和代码修改建议', category: 'DFX智能定位&修复' },
     'dfx-oom': { name: 'OOM问题定位&修复', description: '输入快照+fault log+源码，输出修复建议和代码修改建议', category: 'DFX智能定位&修复' },
-    'dfx-arkts-oom': { name: 'ArkTS OOM问题定位&修复', description: '输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告', category: 'DFX智能定位&修复' },
+    'dfx-arkts-oom': { name: 'ArkTS OOM问题分析', description: '输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告', category: 'DFX智能定位&修复' },
     'dfx-native-oom': { name: 'Native OOM问题分析', description: '输入Native内存泄漏采样数据目录(sample/smaps/profiler/kernel)，自动定位PSS/DMA/GPU泄漏根因并输出报告', category: 'DFX智能定位&修复' },
     'android-to-kmp-e2e': { name: '安卓逻辑 → KMP(包含功能E2E测试)', description: 'Android到KMP迁移 + 功能E2E集成测试', category: 'E2E测试' },
     'mixed': { name: '混合场景(自主编排)', description: '自主编排多场景组合，灵活配置转换节点', category: '自主编排' },
