@@ -311,7 +311,7 @@ HarmonyAINativeSUITE
 | SUITE基础能力基座 | • 模型配置：支持SUITE依赖模型参数配置 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 工程管理：优化首页展示，呈现核心功能入口与推荐内容 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 氛围编程：Web页面直连opencode、deveco code，打通云端编程能力 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 技能库管理：支持SKILL增删改查、一键下载安装全流程管理 | v1.0.2 | 待发布|
+| SUITE基础能力基座 | • 技能库管理：支持SKILL增删改查、一键下载安装全流程管理 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span>|
 | SUITE基础能力基座 | • 节点自定义编排：支持基于节点维度进行自定义业务编排 | v1.1.0 | 待发布 |
 | 开发Loop能力 | • 全量ATKmp转换：支持全量安卓工程转KMP工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 全量ATArkTs转换：支持全量安卓工程转ArkTs工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
@@ -319,14 +319,14 @@ HarmonyAINativeSUITE
 | 开发Loop能力 | • 工程增量转换：支持安卓工程增量转KMP工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 工程增量转换：支持安卓工程增量转ArkTs工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • ATCangJie全量/增量转换：支持安卓工程转仓颉工程 | v1.0.2 | 待发布 |
-| 开发Loop能力 | • Figma转ComposeUI：设计稿一键生成ComposeUI代码 | v1.0.2 |待发布 |
+| 开发Loop能力 | • Figma转ComposeUI：设计稿一键生成ComposeUI代码 | v1.0.4 |待发布 |
 | 开发Loop能力 | • Figma转Ark-UI：设计稿一键生成鸿蒙Ark-UI代码 | v1.0.2 | 待发布 |
 | 开发Loop能力 | • ATRN全量/增量转换：支持安卓工程转RN工程（含三方库转换） | v1.0.3 | 待发布 |
 | 开发Loop能力 | • Figma转RN代码：设计稿一键生成RN前端代码 | v1.0.3 | 待发布 |
 | 开发Loop能力 | • Figma转CangJie-UI代码：设计稿一键生成仓颉UI代码 | v1.0.3 | 待发布 |
 | 开发Loop能力 | • 鸿蒙原生设备操控：提供鸿蒙原生设备操控MCP能力 | v1.0.3 | 待发布 |
-| 评测能力 | • 像素级页面还原度评测 | v1.0.2 | 待发布 |
-| 评测能力 | • 像素+布局级双维度页面还原度评测 | v1.0.2 | 待发布 |
+| 评测能力 | • 像素级页面还原度评测 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 评测能力 | • 像素+布局级双维度页面还原度评测 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 评测能力 | • 功能正确性评测：基于GUI用例实现自动化功能校验 | v1.0.3 | 待发布 |
 | 评测能力 | • 综合质量评测-稳定性：提供Testing稳定性测试能力 | v1.0.4 | 待发布 |
 | 评测能力 | • 综合质量评测-性能：提供Testing性能测试能力 | v1.0.4 | 待发布 |
