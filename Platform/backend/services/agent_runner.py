@@ -1595,7 +1595,7 @@ class AgentRunner:
         if not custom_prompt:
             return []
         paths: List[str] = []
-        path_keys = ["HEAP_SNAPSHOT_PATH"]
+        path_keys = ["HEAP_SNAPSHOT_PATH", "NATIVE_DATA_PATH"]
         for line in custom_prompt.splitlines():
             stripped = line.strip()
             for key in path_keys:
@@ -2167,6 +2167,11 @@ class AgentRunner:
             prompt_parts.append("")
             prompt_parts.append("Execute the skill above. The skill manages its own internal stages and stage transitions.")
             prompt_parts.append(f"All output MUST be written to: {effective_output}")
+            prompt_parts.append("")
+            prompt_parts.append("FINAL REPORT REQUIREMENT:")
+            prompt_parts.append("-" * 40)
+            prompt_parts.append(f"After completing the skill analysis, you MUST write the final analysis report as a Markdown file named \"report.md\" in: {effective_output}")
+            prompt_parts.append("This file is the primary deliverable artifact and must contain the full report following the skill's output template.")
             prompt_parts.append("")
             return "\n".join(prompt_parts)
 

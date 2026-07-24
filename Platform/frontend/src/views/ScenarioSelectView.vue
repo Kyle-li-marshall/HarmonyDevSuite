@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElOptionGroup, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
-import { Refresh, QuestionFilled } from '@element-plus/icons-vue'
+import { Refresh, QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
 import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
@@ -51,7 +51,13 @@ const figmaLayoutTreeFileInput = ref<HTMLInputElement | null>(null)
 const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
-const heapSnapshotDirInput = ref<HTMLInputElement | null>(null)
+const nativeOomFileInput = ref<HTMLInputElement | null>(null)
+const folderPickerVisible = ref(false)
+const browsePath = ref('')
+const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
+const browseParent = ref('')
+const browseLoading = ref(false)
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom'>('heap_snapshot')
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -134,6 +140,7 @@ const form = ref({
   harmony_inspector_tree: '',
   workspace_path: '',
   heap_snapshot_path: '',
+  native_oom_data_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -155,6 +162,7 @@ const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e
 const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
 const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
 const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
+const isNativeOomScenario = computed(() => selectedScenario.value?.id === 'dfx-native-oom')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -465,16 +473,24 @@ function buildPreviewRequest() {
   const arktsOomTargetPath = isArktsOomScenario.value
     ? deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
     : ''
+  // Native OOM 场景：用 native_oom_data_path 作为 android_project_path（source data），
+  // 从数据路径派生工作目录作为 target_project_path
+  const nativeOomDataPath = isNativeOomScenario.value
+    ? (form.value.native_oom_data_path?.trim() || '')
+    : ''
+  const nativeOomTargetPath = isNativeOomScenario.value
+    ? deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
+    : ''
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : form.value.android_project_path)),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : form.value.android_project_path))),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : form.value.target_project_path)),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : form.value.target_project_path))),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
-      : (isArktsOomScenario.value ? undefined : (form.value.assets_output_path || undefined)),
+      : (isArktsOomScenario.value || isNativeOomScenario.value ? undefined : (form.value.assets_output_path || undefined)),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -745,29 +761,67 @@ async function onHeapSnapshotFileChange(event: Event) {
   }
 }
 
-function onHeapSnapshotDirChange(event: Event) {
+async function openFolderPicker(target: 'heap_snapshot' | 'native_oom') {
+  folderPickerTarget.value = target
+  await browseTo('')
+  folderPickerVisible.value = true
+}
+
+async function browseTo(path: string) {
+  browseLoading.value = true
+  try {
+    const res = await axios.get('/api/projects/browse', { params: { path } })
+    browsePath.value = res.data.current || ''
+    browseItems.value = res.data.items || []
+    browseParent.value = res.data.parent || ''
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || t('scenarios.browseFailed') || '无法访问路径')
+  } finally {
+    browseLoading.value = false
+  }
+}
+
+function goUp() {
+  if (!browseParent.value) return
+  if (browseParent.value === '__root__') {
+    browseTo('')
+  } else {
+    browseTo(browseParent.value)
+  }
+}
+
+function selectAndCloseFolder() {
+  const path = browsePath.value
+  if (!path) return
+  if (folderPickerTarget.value === 'heap_snapshot') {
+    form.value.heap_snapshot_path = path
+  } else {
+    form.value.native_oom_data_path = path
+  }
+  ElMessage.success(t('scenarios.imported', { name: path.split('/').pop() || path }))
+  folderPickerVisible.value = false
+}
+
+async function onNativeOomFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  const fullPath: string = (file as any).path || ''
-  const relPath: string = (file as any).webkitRelativePath || ''
-  if (fullPath && relPath) {
-    // webkitRelativePath is "dirname/subpath/file.ext"; strip first component to get path within the selected dir
-    const parts = relPath.split('/')
-    const withinDir = parts.slice(1).join('/')
-    const dirPath = withinDir
-      ? fullPath.substring(0, fullPath.length - withinDir.length - 1)
-      : fullPath
-    form.value.heap_snapshot_path = dirPath
-    ElMessage.success(t('scenarios.imported', { name: parts[0] || file.name }))
+  if ((file as any).path) {
+    form.value.native_oom_data_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
     return
   }
-  // Fallback: browser without .path — can't get absolute directory path
-  if (relPath) {
-    const dirName = relPath.split('/')[0]
-    ElMessage.warning(t('scenarios.heapSnapshotDirFallback', { name: dirName }) || `已选择目录 "${dirName}"，但无法获取完整路径，请手动输入`)
-    return
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.native_oom_data_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
   }
 }
 
@@ -897,7 +951,14 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const nativeOomPrompt = isNativeOomScenario.value
+    ? [
+        'NATIVE_OOM_DIAGNOSIS_INPUT:',
+        `NATIVE_DATA_PATH: ${form.value.native_oom_data_path}`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1079,11 +1140,19 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (isNativeOomScenario.value) {
+    form.value.android_project_path = form.value.native_oom_data_path?.trim() || ''
+    form.value.target_project_path = deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
+    form.value.assets_output_path = ''
+  }
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomScenario.value && !form.value.heap_snapshot_path) {
     ElMessage.warning(t('scenarios.heapSnapshotRequired')); return
+  }
+  if (isNativeOomScenario.value && !form.value.native_oom_data_path) {
+    ElMessage.warning(t('scenarios.nativeOomDataRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1431,14 +1500,24 @@ async function submitTask() {
         </template>
         <template v-else-if="isArktsOomScenario">
           <input ref="heapSnapshotFileInput" type="file" accept=".rawheap,.heapsnapshot,.log,.json" class="hidden" @change="onHeapSnapshotFileChange" />
-          <input ref="heapSnapshotDirInput" type="file" webkitdirectory class="hidden" @change="onHeapSnapshotDirChange" />
           <el-form-item :label="t('scenarios.heapSnapshotPath')" required>
             <div class="w-full flex gap-2 items-center">
               <el-input v-model="form.heap_snapshot_path" class="flex-1" :placeholder="t('scenarios.heapSnapshotPlaceholder')" />
               <el-button size="small" @click="heapSnapshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
-              <el-button size="small" @click="heapSnapshotDirInput?.click()">{{ t('scenarios.selectDirectory') }}</el-button>
+              <el-button size="small" @click="openFolderPicker('heap_snapshot')">{{ t('scenarios.selectDirectory') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.oomDiagnosisHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isNativeOomScenario">
+          <input ref="nativeOomFileInput" type="file" accept=".txt,.json,.log" class="hidden" @change="onNativeOomFileChange" />
+          <el-form-item :label="t('scenarios.nativeOomDataPath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.native_oom_data_path" class="flex-1" :placeholder="t('scenarios.nativeOomDataPlaceholder')" />
+              <el-button size="small" @click="nativeOomFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFolderPicker('native_oom')">{{ t('scenarios.selectDirectory') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.nativeOomDiagnosisHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>
@@ -1764,6 +1843,52 @@ async function submitTask() {
       :agent-statuses="agentStatuses"
       @update:selectedAgent="onAgentSelect"
     />
+
+    <!-- Folder Picker Dialog -->
+    <el-dialog
+      v-model="folderPickerVisible"
+      :title="t('scenarios.selectDirectory')"
+      width="600px"
+      class="!rounded-xl"
+    >
+      <div v-loading="browseLoading" class="folder-picker">
+        <div class="flex items-center gap-2 mb-3 px-1">
+          <el-button size="small" :icon="ArrowUp" @click="goUp" :disabled="!browseParent" text />
+          <span class="font-mono text-[12px] text-[var(--text-muted)] truncate flex-1">{{ browsePath || '/' }}</span>
+        </div>
+        <div class="border border-[var(--border-light)] rounded-lg overflow-hidden max-h-[400px] overflow-y-auto">
+          <div
+            v-if="browseParent"
+            class="flex items-center gap-2 px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-950 cursor-pointer transition-colors border-b border-[var(--border-light)]"
+            @click="goUp"
+          >
+            <el-icon class="text-[var(--text-muted)]"><FolderOpened /></el-icon>
+            <span class="text-[13px] text-[var(--text-muted)] italic">..</span>
+          </div>
+          <div
+            v-for="item in browseItems"
+            :key="item.path"
+            class="flex items-center gap-2 px-3 py-2 cursor-pointer transition-colors border-b border-[var(--border-light)] last:border-0"
+            :class="browsePath === item.path ? 'bg-blue-50 dark:bg-blue-950' : 'hover:bg-[var(--bg-hover)]'"
+            @click="browseTo(item.path)"
+          >
+            <el-icon class="text-blue-400"><FolderOpened /></el-icon>
+            <span class="text-[13px] text-[var(--text-primary)] flex-1">{{ item.name }}</span>
+            <span
+              v-if="browsePath === item.path"
+              class="text-[11px] text-blue-500 font-medium"
+            >{{ t('scenarios.selected') }}</span>
+          </div>
+          <div v-if="browseItems.length === 0 && !browseLoading" class="py-8 text-center text-[12px] text-[var(--text-muted)]">
+            {{ t('scenarios.noSubdirectories') }}
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="folderPickerVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="!browsePath" @click="selectAndCloseFolder">{{ t('scenarios.selectDirectory') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
