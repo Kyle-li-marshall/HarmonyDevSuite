@@ -653,54 +653,6 @@ scenarios:
           skill: null
           description: "生成修复建议和代码修改"
 
-  - id: dfx-arkts-oom
-    name: "ArkTS OOM问题定位&修复"
-    icon: "🔍"
-    color: "#7C3AED"
-    description: "输入内存快照(.rawheap/.heapsnapshot)+源码工程+可选sourceMap，七阶段自动诊断内存泄漏并输出修复建议"
-    category: "DFX智能定位&修复"
-    group: "dfx"
-    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
-    inputs: ["heap_snapshot", "source_project", "sourcemap"]
-    outputs: ["diagnostic_report", "fix_suggestion", "code_patch"]
-    pipeline:
-      nodes:
-        - id: arkts-oom-stage1
-          name: "输入解析与标准化"
-          skill: harmonyos-arkts-memory-leak-diagnosis
-          depends_on: []
-          description: "检测输入文件类型(.rawheap/.heapsnapshot)，转换为标准化processedChains，执行sourceMap反解"
-        - id: arkts-oom-stage2
-          name: "根因匹配"
-          skill: null
-          depends_on: [arkts-oom-stage1]
-          description: "将引用链与泄漏模式经验库匹配，识别最可疑根因假设"
-        - id: arkts-oom-stage3
-          name: "代码预处理"
-          skill: null
-          depends_on: [arkts-oom-stage2]
-          description: "调用预处理脚本完成幽灵路径过滤、AST解析、分配站点推断"
-        - id: arkts-oom-stage4
-          name: "并行分析"
-          skill: null
-          depends_on: [arkts-oom-stage3]
-          description: "并行启动Structure/Diff/Pattern/Explorer四个SubAgent，回收归因后执行根因充分性校验"
-        - id: arkts-oom-stage5
-          name: "置信度评分"
-          skill: null
-          depends_on: [arkts-oom-stage4]
-          description: "对多路径打分，完成置信度+根因充分性融合排序与采纳路径裁定"
-        - id: arkts-oom-stage6
-          name: "修复生成"
-          skill: null
-          depends_on: [arkts-oom-stage5]
-          description: "基于采纳路径由Fix Generator SubAgent生成代码级修复建议"
-        - id: arkts-oom-stage7
-          name: "报告输出"
-          skill: null
-          depends_on: [arkts-oom-stage6]
-          description: "编排器填充报告模板，写入diagnostic_report.md诊断报告文件"
-
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
   # ================================================================

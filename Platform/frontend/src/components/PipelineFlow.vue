@@ -28,7 +28,6 @@ const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
-  nodeStartTimes: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
   migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
@@ -55,17 +54,7 @@ function getStatus(node: PipelineNode): NodeStatus {
 
 function getDuration(node: PipelineNode): number | null {
   if (props.nodeDurations[node.id] != null) return props.nodeDurations[node.id]
-  if (node.duration_seconds != null) return node.duration_seconds
-  // For in_progress nodes, compute live elapsed time from started_at
-  const status = getStatus(node)
-  if (status === 'in_progress') {
-    // Prefer the WebSocket-provided start time (real-time), fall back to REST data
-    const startTime = props.nodeStartTimes[node.id] ?? (node.started_at ? new Date(node.started_at).getTime() : null)
-    if (startTime != null && !isNaN(startTime)) {
-      return (Date.now() - startTime) / 1000
-    }
-  }
-  return null
+  return node.duration_seconds
 }
 
 function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
@@ -331,19 +320,6 @@ const d2cFigmaOrder = ['figma-fetch', 'react-preview', 'ui-generate', 'build', '
 // Unique node IDs that only appear in the D2C Figma scenario (used for detection)
 const d2cFigmaOnlyNodes = ['figma-fetch', 'react-preview', 'fidelity-score']
 
-// ArkTS OOM diagnosis scenario node order (7 stages)
-const arktsOomOrder = [
-  'arkts-oom-stage1',
-  'arkts-oom-stage2',
-  'arkts-oom-stage3',
-  'arkts-oom-stage4',
-  'arkts-oom-stage5',
-  'arkts-oom-stage6',
-  'arkts-oom-stage7',
-]
-// Unique node IDs that only appear in the ArkTS OOM scenario (used for detection)
-const arktsOomOnlyNodes = ['arkts-oom-stage1', 'arkts-oom-stage4', 'arkts-oom-stage7']
-
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220   // horizontal gap between nodes
   const mainY = 0    // main row Y
@@ -356,8 +332,6 @@ function applyManualLayout(nodes: Node[]): Node[] {
   const isFullMigration = fullMigrationOrder.every(id => nodes.some(node => node.id === id))
   // Check if this is a D2C Figma-to-ArkUI scenario (use unique nodes only)
   const isD2cFigma = nodes.some(n => d2cFigmaOnlyNodes.includes(n.id))
-  // Check if this is an ArkTS OOM diagnosis scenario (use unique nodes only)
-  const isArktsOom = nodes.some(n => arktsOomOnlyNodes.includes(n.id))
   const orderList = isTestExec
     ? testExecOrder
     : isFidelity
@@ -366,8 +340,6 @@ function applyManualLayout(nodes: Node[]): Node[] {
         ? fullMigrationOrder
       : isD2cFigma
         ? d2cFigmaOrder
-      : isArktsOom
-        ? arktsOomOrder
         : mainRowOrder
 
   // Check if all nodes are on a single row (no branch nodes)
@@ -543,18 +515,8 @@ function refreshGraph() {
   }
 }
 
-/* ── Live timer for in_progress nodes ── */
-const tick = ref(0)
-let liveTimer: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
-  liveTimer = setInterval(() => { tick.value++ }, 1000)
-})
-onUnmounted(() => {
-  if (liveTimer) clearInterval(liveTimer)
-})
-
 watch(
-  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.nodeStartTimes, props.loopRounds, props.migrateValidateRounds, props.activeNodeId, tick.value],
+  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.loopRounds, props.migrateValidateRounds, props.activeNodeId],
   refreshGraph,
   { deep: true, immediate: true },
 )

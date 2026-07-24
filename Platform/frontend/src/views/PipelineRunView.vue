@@ -45,7 +45,7 @@ function nodeName(node: any): string {
   return node?.name || node.id
 }
 
-const { stdoutLines, nodeStatuses, nodeDurations, nodeStartTimes, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 
 const processExpanded = ref(false)
 const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
@@ -146,7 +146,6 @@ const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'inte
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
 const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-figma-to-arkui')
-const isArktsOomScenario = computed(() => task.value?.scenario_id === 'dfx-arkts-oom')
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
@@ -155,9 +154,6 @@ const executionFlowHeight = computed(() => {
   return 'clamp(190px, 22vh, 250px)'
 })
 const artifactFileTitle = computed(() => {
-  if (isArktsOomScenario.value) {
-    return t('pipelineRun.artifactTitleArktsOom')
-  }
   if (isFigmaToArkUIScenario.value) {
     const nodeId = activeNodeId.value
     if (nodeId === 'figma-fetch') return t('pipelineRun.artifactTitleFigmaFetch')
@@ -178,7 +174,6 @@ const artifactFileTitle = computed(() => {
   return t('pipelineRun.artifactTitleDefault')
 })
 const artifactEmptyText = computed(() => {
-  if (isArktsOomScenario.value) return t('pipelineRun.artifactEmptyArktsOom')
   if (isFigmaToArkUIScenario.value) return t('pipelineRun.artifactEmptyFigma')
   if (isFidelityScenario.value) return t('pipelineRun.artifactEmptyFidelity')
   return isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp')
@@ -1021,7 +1016,6 @@ watch(stdoutLines, () => {
           :nodes="task.pipeline.nodes"
           :node-statuses="nodeStatuses"
           :node-durations="nodeDurations"
-          :node-start-times="nodeStartTimes"
           :loop-rounds="loopRounds"
           :migrate-validate-rounds="migrateValidateRounds"
           :active-node-id="activeNodeId"

@@ -86,7 +86,6 @@ from routes.config import router as config_router
 from routes.projects import router as projects_router
 from routes.upload import router as upload_router
 from routes.mcp_library import router as mcp_library_router
-from routes.filesystem import router as filesystem_router
 
 app.include_router(scenarios_router)
 app.include_router(tasks_router)
@@ -101,7 +100,6 @@ app.include_router(config_router)
 app.include_router(projects_router)
 app.include_router(upload_router)
 app.include_router(mcp_library_router)
-app.include_router(filesystem_router)
 
 
 @app.get("/api/health")

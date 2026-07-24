@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PipelineNode, NodeStatus } from '../types'
 
@@ -9,7 +8,6 @@ const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
-  nodeStartTimes: Record<string, number | null>
   loopRounds: Record<string, { round: number; max_rounds: number }>
   migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
   activeNodeId: string | null
@@ -51,27 +49,8 @@ function hasStdout(nodeId: string): boolean {
 
 function getDuration(node: PipelineNode): number | null {
   if (props.nodeDurations[node.id] != null) return props.nodeDurations[node.id]
-  if (node.duration_seconds != null) return node.duration_seconds
-  // For in_progress nodes, compute live elapsed time from started_at
-  const status = props.nodeStatuses[node.id] || node.status
-  if (status === 'in_progress') {
-    const startTime = props.nodeStartTimes[node.id] ?? (node.started_at ? new Date(node.started_at).getTime() : null)
-    if (startTime != null && !isNaN(startTime)) {
-      return (Date.now() - startTime) / 1000
-    }
-  }
-  return null
+  return node.duration_seconds
 }
-
-/* ── Live timer for in_progress nodes ── */
-const tick = ref(0)
-let liveTimer: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
-  liveTimer = setInterval(() => { tick.value++ }, 1000)
-})
-onUnmounted(() => {
-  if (liveTimer) clearInterval(liveTimer)
-})
 
 function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
   const lr = props.loopRounds[parentId]
@@ -92,7 +71,7 @@ function getNodeRound(nodeId: string): { round: number; max_rounds: number } | u
 </script>
 
 <template>
-  <div class="overflow-auto h-full" :data-tick="tick">
+  <div class="overflow-auto h-full">
     <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">{{ t('pipeline.nodeList') }}</div>
     <div v-for="node in nodes" :key="node.id" class="px-3">
       <div v-if="!node.is_loop"

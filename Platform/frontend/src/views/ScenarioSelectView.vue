@@ -50,16 +50,6 @@ const figmaScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const figmaLayoutTreeFileInput = ref<HTMLInputElement | null>(null)
 const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
-const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
-
-// Directory browser state
-const dirBrowserVisible = ref(false)
-const dirBrowserPath = ref('')
-const dirBrowserParent = ref<string | null>(null)
-const dirBrowserEntries = ref<{ name: string; path: string; is_dir: boolean }[]>([])
-const dirBrowserTarget = ref<'project' | 'sourcemap'>('project')
-const dirBrowserSelectedPath = ref('')
-const dirBrowserLoading = ref(false)
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -141,9 +131,6 @@ const form = ref({
   harmony_screenshot: '',
   harmony_inspector_tree: '',
   workspace_path: '',
-  heap_snapshot_path: '',
-  oom_project_path: '',
-  sourcemap_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -164,7 +151,6 @@ const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'k
 const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
 const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
 const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
-const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -453,19 +439,17 @@ const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length >
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
   const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
+  // D2C Figma-to-ArkUI 场景：没有 Android/Target 路径，用 workspace_path 占位
   const d2cWorkspace = isD2cFigmaToArkuiScenario.value
     ? (form.value.workspace_path?.trim() || '')
-    : ''
-  const arktsOomPath = isArktsOomScenario.value
-    ? (form.value.oom_project_path?.trim() || '')
     : ''
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomPath : form.value.android_project_path)),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.android_project_path),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomPath : form.value.target_project_path)),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.target_project_path),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
       : (form.value.assets_output_path || undefined),
@@ -717,71 +701,6 @@ async function onFidelityFileChange(event: Event, target: 'figma_screenshot' | '
 }
 
 
-async function onHeapSnapshotFileChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  if ((file as any).path) {
-    form.value.heap_snapshot_path = (file as any).path
-    ElMessage.success(t('scenarios.imported', { name: file.name }))
-    return
-  }
-  try {
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })
-    form.value.heap_snapshot_path = res.data.path
-    ElMessage.success(t('scenarios.imported', { name: file.name }))
-  } catch (e: any) {
-    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
-  }
-}
-
-// --- Directory browser ---
-async function browseTo(path: string) {
-  dirBrowserLoading.value = true
-  try {
-    const res = await axios.get('/api/filesystem/browse', {
-      params: { path, show_files: dirBrowserTarget.value === 'sourcemap' },
-    })
-    dirBrowserPath.value = res.data.path
-    dirBrowserParent.value = res.data.parent
-    dirBrowserEntries.value = res.data.entries || []
-    dirBrowserSelectedPath.value = ''
-  } catch {
-    ElMessage.error('无法浏览目录')
-  } finally {
-    dirBrowserLoading.value = false
-  }
-}
-
-function openDirBrowser(target: 'project' | 'sourcemap') {
-  dirBrowserTarget.value = target
-  dirBrowserVisible.value = true
-  const current = target === 'project' ? form.value.oom_project_path : form.value.sourcemap_path
-  browseTo(current || '')
-}
-
-function onEntryClick(entry: { name: string; path: string; is_dir: boolean }) {
-  if (entry.is_dir) {
-    browseTo(entry.path)
-  } else {
-    dirBrowserSelectedPath.value = entry.path
-  }
-}
-
-function confirmDirBrowser() {
-  if (dirBrowserTarget.value === 'project') {
-    form.value.oom_project_path = dirBrowserPath.value
-  } else {
-    form.value.sourcemap_path = dirBrowserSelectedPath.value || dirBrowserPath.value
-  }
-  dirBrowserVisible.value = false
-}
-
 function formatModifiedTime(ts: string | null): string {
   if (!ts) return ''
   try {
@@ -888,15 +807,6 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  const arktsOomPrompt = isArktsOomScenario.value
-    ? [
-        'ARKTS_OOM_DIAGNOSIS_INPUT:',
-        `HEAP_SNAPSHOT_PATH: ${form.value.heap_snapshot_path}`,
-        form.value.oom_project_path ? `PROJECT_PATH: ${form.value.oom_project_path}` : '',
-        form.value.sourcemap_path ? `SOURCEMAP_PATH: ${form.value.sourcemap_path}` : '',
-        '',
-      ].filter(Boolean).join('\n') + '\n'
-    : ''
   const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
     ? `report_output_path: ${form.value.report_output_path}\n`
     : ''
@@ -910,7 +820,7 @@ function buildSubmitPrompt() {
       ].filter(Boolean).join('\n')
     : ''
   const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1087,13 +997,8 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
-  }
-  if (isArktsOomScenario.value) {
-    if (!form.value.heap_snapshot_path) {
-      ElMessage.warning(t('scenarios.heapSnapshotRequired')); return
-    }
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1121,8 +1026,8 @@ async function submitTask() {
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
     const res = await createTask({
       scenario_id: selectedScenario.value.id,
-      android_project_path: isArktsOomScenario.value ? form.value.oom_project_path : form.value.android_project_path,
-      target_project_path: isArktsOomScenario.value ? form.value.oom_project_path : form.value.target_project_path,
+      android_project_path: form.value.android_project_path,
+      target_project_path: form.value.target_project_path,
       assets_output_path: form.value.assets_output_path || undefined,
       report_output_path: form.value.report_output_path || undefined,
       single_test_case: form.value.single_test_case || undefined,
@@ -1438,30 +1343,6 @@ async function submitTask() {
             <p v-if="!realDeviceList.length && !emulatorList.length && emulatorDetail" class="text-[12px] text-[var(--text-muted)] mt-1">{{ emulatorDetail }}</p>
             <p v-else-if="emulatorList.length" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.emulatorHint') }}</p>
           </el-form-item>
-        </template>
-        <template v-else-if="isArktsOomScenario">
-          <el-form-item :label="t('scenarios.heapSnapshotPath')" required>
-            <div class="w-full flex gap-2 items-center">
-              <el-input v-model="form.heap_snapshot_path" class="flex-1" :placeholder="t('scenarios.heapSnapshotPlaceholder')" />
-              <el-button size="small" @click="heapSnapshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item :label="t('scenarios.oomSourceProjectPath')">
-            <div class="w-full flex gap-2 items-center">
-              <el-input v-model="form.oom_project_path" class="flex-1" :placeholder="t('scenarios.oomSourceProjectPlaceholder')" />
-              <el-button size="small" @click="openDirBrowser('project')">{{ t('scenarios.selectFile') }}</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item :label="t('scenarios.sourcemapPath')">
-            <div class="w-full flex gap-2 items-center">
-              <el-input v-model="form.sourcemap_path" class="flex-1" :placeholder="t('scenarios.sourcemapPlaceholder')" />
-              <el-button size="small" @click="openDirBrowser('sourcemap')">{{ t('scenarios.selectFile') }}</el-button>
-            </div>
-          </el-form-item>
-          <div class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
-            <div class="text-[11px] text-[var(--text-muted)] leading-relaxed">{{ t('scenarios.oomDiagnosisHint') }}</div>
-          </div>
-          <input ref="heapSnapshotFileInput" type="file" accept=".rawheap,.heapsnapshot,.json" class="hidden" @change="onHeapSnapshotFileChange" />
         </template>
         <template v-else>
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
@@ -1786,32 +1667,6 @@ async function submitTask() {
       :agent-statuses="agentStatuses"
       @update:selectedAgent="onAgentSelect"
     />
-
-    <el-dialog v-model="dirBrowserVisible" :title="dirBrowserTarget === 'project' ? '选择目录' : '选择文件'" width="600px" append-to-body>
-      <div class="flex items-center gap-2 mb-3">
-        <el-button size="small" :disabled="!dirBrowserParent" @click="dirBrowserParent && browseTo(dirBrowserParent)">上级</el-button>
-        <el-input v-model="dirBrowserPath" size="small" class="flex-1" @keyup.enter="browseTo(dirBrowserPath)" />
-      </div>
-      <div class="border rounded max-h-80 overflow-y-auto" v-loading="dirBrowserLoading">
-        <div v-if="dirBrowserEntries.length === 0 && !dirBrowserLoading" class="px-3 py-4 text-center text-gray-400 text-sm">
-          空目录
-        </div>
-        <div
-          v-for="entry in dirBrowserEntries"
-          :key="entry.path"
-          class="px-3 py-1.5 hover:bg-gray-100 cursor-pointer flex items-center gap-2 text-sm"
-          :class="{ 'bg-blue-50': dirBrowserSelectedPath === entry.path }"
-          @click="onEntryClick(entry)"
-        >
-          <span>{{ entry.is_dir ? '📁' : '📄' }}</span>
-          <span>{{ entry.name }}</span>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="dirBrowserVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmDirBrowser">选择</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
