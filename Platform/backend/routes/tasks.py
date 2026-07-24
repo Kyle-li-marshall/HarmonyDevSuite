@@ -496,6 +496,13 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         if arkts_dir.is_dir():
             arkts_oom_dirs["arkts-oom"] = [(arkts_dir, "ArkTS OOM诊断产物")]
 
+    # Native OOM single-node output directory
+    native_oom_dirs: Dict[str, List[tuple[Path, str]]] = {}
+    if task_output_root:
+        native_dir = task_output_root / "native-oom"
+        if native_dir.is_dir():
+            native_oom_dirs["native-oom"] = [(native_dir, "Native OOM诊断产物")]
+
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
@@ -506,6 +513,7 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         **analysis_dirs,
         **fidelity_dirs,
         **arkts_oom_dirs,
+        **native_oom_dirs,
     }
 
 

@@ -654,7 +654,7 @@ scenarios:
           description: "生成修复建议和代码修改"
 
   - id: dfx-arkts-oom
-    name: "ArkTS OOM问题定位&修复"
+    name: "ArkTS OOM问题分析"
     icon: "🔍"
     color: "#7C3AED"
     description: "输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告"
@@ -670,6 +670,24 @@ scenarios:
           skill: jsleak-analysis
           depends_on: []
           description: "内存泄漏诊断：rawheap转换→heap cluster聚类→故障模式匹配→根因分析→报告输出"
+
+  - id: dfx-native-oom
+    name: "Native OOM问题分析"
+    icon: "🔬"
+    color: "#059669"
+    description: "输入Native内存泄漏采样数据目录(sample/smaps/profiler/kernel)，自动定位PSS/DMA/GPU泄漏根因并输出报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["native_memory_data"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: native-oom
+          name: "Native OOM诊断分析"
+          skill: nativeleak-analysis
+          depends_on: []
+          description: "泄漏类型判定→PSS/DMA/GPU细分→profiler调用栈定位→故障模式匹配→根因分析→报告输出"
 
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
