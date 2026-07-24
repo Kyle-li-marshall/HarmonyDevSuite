@@ -489,14 +489,12 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         fidelity_dirs["compare"] = [(task_output_root / "comparison", "Fidelity comparison results")]
         fidelity_dirs["report"] = [(task_output_root / "report", "Fidelity analysis report")]
 
-    # ArkTS OOM stage nodes: each stage has its own output directory
+    # ArkTS OOM single-node output directory
     arkts_oom_dirs: Dict[str, List[tuple[Path, str]]] = {}
     if task_output_root:
-        for i in range(1, 8):
-            node_id = f"arkts-oom-stage{i}"
-            stage_dir = task_output_root / node_id
-            if stage_dir.is_dir():
-                arkts_oom_dirs[node_id] = [(stage_dir, f"ArkTS OOM Stage {i} artifact")]
+        arkts_dir = task_output_root / "arkts-oom"
+        if arkts_dir.is_dir():
+            arkts_oom_dirs["arkts-oom"] = [(arkts_dir, "ArkTS OOM诊断产物")]
 
     return {
         "ui-visual-align": visual_alignment_dirs,

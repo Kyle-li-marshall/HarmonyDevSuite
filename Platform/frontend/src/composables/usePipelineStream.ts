@@ -9,7 +9,6 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const stdoutLines = ref<Record<string, string[]>>({})
   const nodeStatuses = ref<Record<string, string>>({})
   const nodeDurations = ref<Record<string, number | null>>({})
-  const nodeStartTimes = ref<Record<string, number | null>>({})
   const loopRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
   const migrateValidateRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
   const taskStatus = ref<string | null>(null)
@@ -44,12 +43,6 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         if (msg.nodes) {
           for (const n of msg.nodes) {
             nodeStatuses.value[n.id] = n.status
-            if (n.started_at) {
-              nodeStartTimes.value[n.id] = new Date(n.started_at).getTime()
-            }
-            if (n.duration_seconds != null) {
-              nodeDurations.value[n.id] = n.duration_seconds
-            }
             const reportedDisplayRound = n.display_round ?? n.current_round ?? 0
             if (
               (n.id === 'incremental-migrate' || n.id === 'validate')
@@ -109,9 +102,6 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
         nodeStatuses.value[msg.node_id] = msg.status
         if (msg.duration_seconds != null) {
           nodeDurations.value[msg.node_id] = msg.duration_seconds
-        }
-        if (msg.started_at) {
-          nodeStartTimes.value[msg.node_id] = new Date(msg.started_at).getTime()
         }
       }
       if (msg.type === 'stdout_line' && msg.node_id && msg.line) {
@@ -204,5 +194,5 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, nodeStartTimes, loopRounds, migrateValidateRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
 }

@@ -36,7 +36,7 @@ If you were dispatched as a subagent to execute a specific task (e.g. Stage 2 Pa
 | **阶段四** | 并行分析    | 并行启动 Structure/Diff/Pattern/Explorer 四个 SubAgent，回收归因后执行根因充分性校验            |
 | **阶段五** | 置信度评分   | 对多路径打分，并在本阶段完成"置信度 + 根因充分性"融合排序与采纳路径裁定，输出最终 `ranked`/`discarded`/`adopt_path_id` |
 | **阶段六** | 修复生成    | 基于阶段五最终采纳路径，由 Fix Generator SubAgent 生成修复建议                                |
-| **阶段七** | 报告输出    | 编排器将填充完毕的报告写入 `diagnostic_report.md` 文件，作为最终诊断产物                                          |
+| **阶段七** | 报告输出    | 编排器将填充完毕的报告作为对话文本直接输出给用户，严禁写入文件                                            |
 
 若环境支持待办列表，**必须**将 **7 个顶层阶段（阶段一~七）** 加入待办以确保不会遗漏，不要为子步骤（如阶段二的根因匹配、阶段三的 3.1~3.4）单列。
 
@@ -50,7 +50,7 @@ If you were dispatched as a subagent to execute a specific task (e.g. Stage 2 Pa
 
 ### 落盘规则
 
-**落盘范围**：仅以下产物写入 `RUN_DIR_ABS`——阶段一的 `stage1_output.json`（最终产物，中间文件见 §1.6 清理）、阶段三的 `stage3_input.json`（`stage2Output` 快照，供脚本读入）、`stage3_output.json`（脚本写出的 `analysisItem` + `qualityCheck`）、`parsed.json`（由 `arkts-parser.mjs` 生成）。阶段四的 path JSON 由 SubAgent 在返回消息中直接输出，编排器解析后在内存中组装为 `paths`；git diff 数据由 Diff Analyzer SubAgent 通过 Bash 自行获取，不落盘、不注入编排器。其余阶段在 SubAgent/编排器间**仅内存传递**（阶段三编排器在 Bash 后 **Read** `stage3_output.json` 将结果载入对话）；阶段五通过 `confidence` CLI 的 stdin/stdout 完成 I/O，均不落盘。**阶段七**将最终诊断报告写入 `RUN_DIR_ABS/diagnostic_report.md`。
+**落盘范围**：仅以下产物写入 `RUN_DIR_ABS`——阶段一 **MCP 调用** 的 `event-info-output.json` 与 `issue-info-output.json`、阶段三的 `stage3_input.json`（`stage2Output` 快照，供脚本读入）、`stage3_output.json`（脚本写出的 `analysisItem` + `qualityCheck`）、`parsed.json`（由 `arkts-parser.mjs` 生成）。阶段四的 path JSON 由 SubAgent 在返回消息中直接输出，编排器解析后在内存中组装为 `paths`；git diff 数据由 Diff Analyzer SubAgent 通过 Bash 自行获取，不落盘、不注入编排器。其余阶段在 SubAgent/编排器间**仅内存传递**（阶段三编排器在 Bash 后 **Read** `stage3_output.json` 将结果载入对话）；阶段五通过 `confidence` CLI 的 stdin/stdout 完成 I/O，均不落盘。
 
 ## 术语：`distance` 字段说明
 
@@ -81,7 +81,7 @@ If you were dispatched as a subagent to execute a specific task (e.g. Stage 2 Pa
 | 四 | 4x SubAgents（本批次，始终调度全部 4 个）                 | 阶段三输出 | `paths`（仅含归因，不含修复） |
 | 五 | 编排器直接执行                                                 | 阶段一 + 阶段四输出（`paths` 已内嵌根因充分性字段） | 最终 `ranked`/`discarded` + `adopt_path_id` |
 | 六 | 1x SubAgent（Fix Generator）                               | 阶段五输出（`adopt_path_id` 对应路径）+ 阶段一/三上下文 | `fixOutput`（含 `fix_suggestion`） |
-| 七 | 编排器直接执行                                                 | 阶段五输出（`ranked` + `adopt_path_id`）+ 阶段六 `fixOutput` + 各阶段全量数据 | `diagnostic_report.md`（写入 `RUN_DIR_ABS`） |
+| 七 | 编排器直接执行                                                 | 阶段五输出（`ranked` + `adopt_path_id`）+ 阶段六 `fixOutput` + 各阶段全量数据 | 对话输出报告（严禁写入文件） |
 
 **编排器约束**：
 1. 启动下一阶段前，编排器必须已持有上一阶段的完整输出。（本条仅适用于阶段二、四、六的 SubAgent 调度；阶段一为起点，阶段三、五、七无 SubAgent，均不适用。）**阶段三例外**：其入口为 **§3.0 projectRoot 确定** 与 **§3.1 `stage3-preprocessor.mjs`**；执行 §3.1 脚本前必须已持有阶段一 JSON、`stage2Output` 与 `projectRoot`，不得缺任一项。
@@ -191,21 +191,6 @@ node "<SKILL_DIR_ABS>/scripts/stage1-parser.mjs" --step=2 \
 - 缺失必填字段 → 用占位值填充（`""`、`0` 等），不得编造。
 
 输出须符合 `types/step-types-stage1.md`，`stage1Output` 内存持有并进入阶段二。
-
-#### 1.6 清理中间产物
-
-阶段一完成后，**必须**清理以下中间文件，只保留 `stage1_output.json` 作为最终产物：
-
-- 删除 `output/` 目录（ark-x 工具生成的 HTML 报告，无需保留）
-- 删除 `ark-x-output.txt`、`ark-x-output-pathprefix.txt`（ark-x 原始输出，数据已提取）
-- 删除 `ark-x-pathprefix-config.json`（临时配置文件）
-- 删除 `intermediate.json`（中间解析结果，数据已合并到 `stage1_output.json`）
-
-```bash
-rm -rf "<RUN_DIR_ABS>/output" "<RUN_DIR_ABS>/ark-x-output.txt" "<RUN_DIR_ABS>/ark-x-output-pathprefix.txt" "<RUN_DIR_ABS>/ark-x-pathprefix-config.json" "<RUN_DIR_ABS>/intermediate.json"
-```
-
-> **产物精简原则**：每个阶段完成后，落盘目录中只保留**一个核心输出文件**（如 `stage1_output.json`），中间产物一律清理。`stage_summary.md` 由编排平台自动生成，无需手动编写。
 
 ### 约束
 
@@ -562,32 +547,34 @@ Agent({
 ## 阶段七：报告输出（编排器直接执行）
 
 > **执行方式**：编排器直接执行，不通过 SubAgent dispatch。
-> **核心目标**：将阶段五裁定后的最终分析报告写入 `RUN_DIR_ABS/diagnostic_report.md` 文件，作为本次诊断的最终产物。
+> **核心目标**：将阶段五裁定后的最终分析报告直接作为对话文本输出给用户，**严禁写入任何文件**。
 
 ### 7.1 输出原则
 
-1. 按 `references/report-filling-rules.md` 的分支选择逻辑读取对应模板（`report-template-normal.md` 或 `report-template-degraded.md`），填充后将完整报告写入文件。
-2. 使用 `Write` 工具将报告写入 `"<RUN_DIR_ABS>/diagnostic_report.md"`。
-3. 报告文件内容只能包含**完整报告正文**。除模板渲染后的报告内容外，不得添加任何前言、说明、总结、复盘、提示、致谢或结束语。
+1. 按 `references/report-filling-rules.md` 的分支选择逻辑读取对应模板（`report-template-normal.md` 或 `report-template-degraded.md`），填充后直接作为**当前对话回复**输出。
+2. 最终回复只能包含**完整报告正文**。除模板渲染后的报告内容外，不得添加任何前言、说明、总结、复盘、提示、致谢或结束语。
+3. 报告最后一行就是本次回复最后一行。报告前后都不得追加额外文字。
 
 4. **确定性输出硬约束（防止模型自由发挥）**：
-   - 报告正文的第一行**必须**严格等于：`# HarmonyOS ArkTS 内存泄漏诊断报告`。
-   - 报告正文必须来自模板（`report-template-normal.md` 或 `report-template-degraded.md`）的**逐字填充结果**（仅做占位符替换与条件渲染），**不得**自行改写章节标题、增加/删除章节、调整章节顺序。
+   - 最终回复的第一行**必须**严格等于：`# HarmonyOS ArkTS 内存泄漏诊断报告`。
+   - 最终回复正文必须来自模板（`report-template-normal.md` 或 `report-template-degraded.md`）的**逐字填充结果**（仅做占位符替换与条件渲染），**不得**自行改写章节标题、增加/删除章节、调整章节顺序。
 
 ### 7.2 绝对禁止
 
-- **MUST DO NOT**在报告中包含"我已经按要求完成""已完成报告""报告已生成""执行完毕""技能执行结束"等空话或流程收尾语。
-- **MUST DO NOT**在报告中包含"下面是报告""以下是分析报告""详见下文""见文件"等与报告正文无关的引导语。
-- **MUST DO NOT**在报告中输出任何自检、过程描述、规则说明、占位符说明、复盘或附加解释。
-- **MUST DO NOT**将报告写入 `diagnostic_report.md` 以外的任何文件。
-- **MUST DO NOT**在对话回复中重复输出报告全文（报告已写入文件，无需在对话中重复）。
+- **MUST DO NOT**输出“我已经按要求完成”“已完成报告”“报告已生成”“执行完毕”“技能执行结束”等空话或流程收尾语。
+- **MUST DO NOT**输出“下面是报告”“以下是分析报告”“详见下文”“见文件”等与报告正文无关的引导语。
+- **MUST DO NOT**输出任何自检、过程描述、规则说明、占位符说明、复盘或附加解释。
+- **MUST DO NOT**使用 `Write`、`ApplyPatch` 或其他编辑工具将报告写入文件。
+- **MUST DO NOT**使用 `Bash` 重定向（如 `>`、`>>`）将报告写入磁盘。
+- **MUST DO NOT**要求用户到某个文件中查看报告。
+- **MUST DO NOT**将最终报告写入 `runs/` 或任何其他目录。
 
 ### 7.3 报告填充与渲染
 
 1. **MUST**按 `references/report-filling-rules.md` 的"占位符填充规则表"逐项替换模板占位符。
-2. **MUST**按 `references/report-filling-rules.md` 的"渲染约束"与"输出格式强制约束"填充模板。
+2. **MUST**按 `references/report-filling-rules.md` 的"渲染约束"与"输出格式强制约束"直接输出。
 3. 关键约束：
    - `fix_suggestion` 须直接复制原始全文，**绝对禁止概括、筛选或改写**
    - 若 `fix_suggestion` 无效（空 / null / 含"落盘""json"等元话语句），优先从同路径 `model_text` 中截取 `## 修复建议` 或 `### 修复` 章节替代
-   - 报告作为纯 Markdown 文本写入文件，**严禁外层 Markdown 代码块标记包裹**
+   - 报告作为纯 Markdown 文本直接输出，**严禁外层 Markdown 代码块标记包裹**
 
