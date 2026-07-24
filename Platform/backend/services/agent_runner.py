@@ -1521,11 +1521,12 @@ class AgentRunner:
         return skills
 
     @staticmethod
-    def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None):
+    def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None, extra_paths: Optional[List[str]] = None):
         """Create or update .opencode/opencode.json with external_directory permission.
 
-        Pre-authorizes the Android source path and the target project path (if provided)
-        so the agent never pauses for interactive approval during pipeline runs.
+        Pre-authorizes the Android source path, the target project path (if provided),
+        and any extra user-input paths (e.g. heap snapshot files) so the agent never
+        pauses for interactive approval during pipeline runs.
         """
         opencode_dir = root / ".opencode"
         opencode_dir.mkdir(parents=True, exist_ok=True)
@@ -1555,6 +1556,13 @@ class AgentRunner:
         if target_path:
             target_root = Path(target_path).expanduser().resolve()
             paths_to_allow.append(str(target_root).replace("\\", "/") + "/**")
+        if extra_paths:
+            for ep in extra_paths:
+                ep_root = Path(ep).expanduser().resolve()
+                if ep_root.is_file():
+                    paths_to_allow.append(str(ep_root).replace("\\", "/"))
+                else:
+                    paths_to_allow.append(str(ep_root).replace("\\", "/") + "/**")
 
         # If all patterns already configured, skip
         all_configured = all(ext_dir.get(p) == "allow" for p in paths_to_allow) if paths_to_allow else True
@@ -1575,6 +1583,28 @@ class AgentRunner:
             )
         except Exception:
             pass
+
+    @staticmethod
+    def _parse_custom_prompt_paths(custom_prompt: Optional[str]) -> List[str]:
+        """Extract user-input file/directory paths from custom_prompt.
+
+        Scans for known path keys (e.g. HEAP_SNAPSHOT_PATH) in the custom
+        prompt and returns their values. Only local paths (starting with
+        /, ~, or .) are included.
+        """
+        if not custom_prompt:
+            return []
+        paths: List[str] = []
+        path_keys = ["HEAP_SNAPSHOT_PATH"]
+        for line in custom_prompt.splitlines():
+            stripped = line.strip()
+            for key in path_keys:
+                prefix = f"{key}:"
+                if stripped.upper().startswith(prefix):
+                    value = stripped[len(prefix):].strip()
+                    if value and (value.startswith("/") or value.startswith("~") or value.startswith(".")):
+                        paths.append(value)
+        return paths
 
     def _setup_kmp_shared_assets(self, roots: List[Path]) -> None:
         """Materialize tool-neutral KMP contracts and foundation knowledge."""
@@ -2090,6 +2120,53 @@ class AgentRunner:
             prompt_parts.append("- Do NOT run any migration, analysis, or code generation skills.")
             prompt_parts.append("- Focus only on test result analysis, attribution, and report generation.")
             prompt_parts.append("- Read test execution artifacts produced by the AutoTestAgent from the test_execution directory.")
+            prompt_parts.append("")
+            return "\n".join(prompt_parts)
+
+        # ── Single-skill scenario (e.g. ArkTS OOM with jsleak-analysis) ──
+        # When a scenario has only one skill, the skill's own SKILL.md handles
+        # all internal stages. Skip the full orchestration text and let the
+        # skill manage its own flow.
+        is_single_skill_scenario = (
+            len(skill_names) == 1
+            and not is_kmp_migration
+            and not is_ui_visual_align
+            and not is_test_execution
+            and not has_feature_scope
+            and not needs_feature_tree_output
+            and not needs_test_intents_output
+        )
+        if is_single_skill_scenario:
+            skill_name = skill_names[0]
+            node_id = flat_nodes[0].id if flat_nodes else skill_name
+            # Always specify output directory (use node-id subdirectory when no explicit output_path)
+            effective_output = output_path or f"{target_path}/{node_id}"
+            prompt_parts = []
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("SKILL EXECUTION TASK")
+            prompt_parts.append("=" * 60)
+            prompt_parts.append("")
+            prompt_parts.append("REPORT LANGUAGE CONTRACT:")
+            prompt_parts.append("-" * 40)
+            if self.report_language == "en":
+                prompt_parts.append("- Write all natural-language prose in user-facing Markdown reports in English.")
+            else:
+                prompt_parts.append("- 所有面向用户的 Markdown 报告必须使用中文书写自然语言内容。")
+            prompt_parts.append("- Do not translate filenames, paths, commands, source code, JSON keys, schema fields, identifiers, or status enum values.")
+            prompt_parts.append("")
+            prompt_parts.append(f"Project path: {target_path}")
+            if android_path != target_path:
+                prompt_parts.append(f"Source data: {android_path}")
+            prompt_parts.append(f"Output directory: {effective_output}")
+            prompt_parts.append("")
+            prompt_parts.append("PROJECT-LOCAL SKILL RESOLUTION:")
+            prompt_parts.append("-" * 40)
+            if execution_dir:
+                prompt_parts.append(f"- {skill_name}: {execution_dir}/.opencode/skills/{skill_name}/SKILL.md")
+            prompt_parts.append(f"- {skill_name} target mirror: {target_path}/.opencode/skills/{skill_name}/SKILL.md")
+            prompt_parts.append("")
+            prompt_parts.append("Execute the skill above. The skill manages its own internal stages and stage transitions.")
+            prompt_parts.append(f"All output MUST be written to: {effective_output}")
             prompt_parts.append("")
             return "\n".join(prompt_parts)
 
@@ -3108,6 +3185,12 @@ class AgentRunner:
             # with the real output_path and append only the user's selected scope.
             return f"{generated_prompt}\n\n{selection_block}"
 
+        # ArkTS OOM / single-skill scenarios: append user-input paths to the
+        # generated prompt instead of replacing it (the generated prompt
+        # contains skill resolution paths and report language contract).
+        if "ARKTS_OOM_DIAGNOSIS_INPUT:" in custom_prompt:
+            return f"{generated_prompt}\n\n{custom_prompt}"
+
         return self._fix_output_paths(custom_prompt, output_path)
 
     @staticmethod
@@ -3394,6 +3477,9 @@ class AgentRunner:
         # rmtree/symlink WinError 145 races.
         # Only link the skills required by the current nodes (not all skills).
         node_skill_names = [n.skill for n in flat_nodes if n.skill]
+        # Parse user-input paths from custom_prompt (e.g. HEAP_SNAPSHOT_PATH)
+        # to pre-authorize them in external_directory permission.
+        extra_paths = self._parse_custom_prompt_paths(custom_prompt)
         # Cache key includes skill names so different nodes in the same
         # target/execution_dir each get their skills linked (append, not skip).
         skills_key = f"{target_path}::{execution_dir}::{'::'.join(sorted(node_skill_names))}"
@@ -3401,6 +3487,11 @@ class AgentRunner:
             if skills_key not in self._skills_setup_done:
                 yield f"[{ts()}] Setting up skills in target and execution directories..."
                 skill_count = await asyncio.to_thread(self._setup_target_skills, target_path, [execution_dir], effective_android_path, node_skill_names)
+                # Pre-authorize user-input paths (e.g. heap snapshot file/directory)
+                if extra_paths:
+                    for ep in extra_paths:
+                        self._ensure_opencode_permission_config(Path(execution_dir), "", "", [ep])
+                    yield f"[{ts()}] ✓ external_directory permission configured for {len(extra_paths)} user-input path(s): {', '.join(extra_paths)}"
                 self._skills_setup_done.add(skills_key)
                 yield f"[{ts()}] ✓ {skill_count} skills set up (target .opencode + execution-dir .opencode skills)"
                 yield f"[{ts()}] ✓ external_directory permission configured for Android source: {effective_android_path} and target: {target_path}"

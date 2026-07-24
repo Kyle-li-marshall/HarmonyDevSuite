@@ -653,6 +653,24 @@ scenarios:
           skill: null
           description: "生成修复建议和代码修改"
 
+  - id: dfx-arkts-oom
+    name: "ArkTS OOM问题定位&修复"
+    icon: "🔍"
+    color: "#7C3AED"
+    description: "输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["heap_snapshot"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: arkts-oom
+          name: "ArkTS OOM诊断与修复"
+          skill: jsleak-analysis
+          depends_on: []
+          description: "内存泄漏诊断：rawheap转换→heap cluster聚类→故障模式匹配→根因分析→报告输出"
+
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
   # ================================================================

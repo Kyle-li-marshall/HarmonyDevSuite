@@ -50,6 +50,8 @@ const figmaScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const figmaLayoutTreeFileInput = ref<HTMLInputElement | null>(null)
 const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
+const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
+const heapSnapshotDirInput = ref<HTMLInputElement | null>(null)
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -131,6 +133,7 @@ const form = ref({
   harmony_screenshot: '',
   harmony_inspector_tree: '',
   workspace_path: '',
+  heap_snapshot_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -151,6 +154,7 @@ const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'k
 const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
 const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
 const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
+const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -436,6 +440,16 @@ const selectedSourceFiles = computed(() => {
 
 const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length > 30)
 
+/** Derive a working directory from a snapshot path (parent dir for files, itself for directories). */
+function deriveSnapshotWorkDir(path: string): string {
+  if (!path) return ''
+  if (/\.(rawheap|heapsnapshot)$/i.test(path)) {
+    const idx = path.lastIndexOf('/')
+    return idx > 0 ? path.substring(0, idx) : '/'
+  }
+  return path.replace(/\/+$/, '')
+}
+
 function buildPreviewRequest() {
   if (!selectedScenario.value) return null
   const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
@@ -443,16 +457,24 @@ function buildPreviewRequest() {
   const d2cWorkspace = isD2cFigmaToArkuiScenario.value
     ? (form.value.workspace_path?.trim() || '')
     : ''
+  // ArkTS OOM 场景：用 heap_snapshot_path 作为 android_project_path（source data），
+  // 从快照路径派生工作目录作为 target_project_path
+  const arktsOomSnapshotPath = isArktsOomScenario.value
+    ? (form.value.heap_snapshot_path?.trim() || '')
+    : ''
+  const arktsOomTargetPath = isArktsOomScenario.value
+    ? deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
+    : ''
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.android_project_path),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : form.value.android_project_path)),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : form.value.target_project_path),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : form.value.target_project_path)),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
-      : (form.value.assets_output_path || undefined),
+      : (isArktsOomScenario.value ? undefined : (form.value.assets_output_path || undefined)),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -700,6 +722,54 @@ async function onFidelityFileChange(event: Event, target: 'figma_screenshot' | '
   }
 }
 
+async function onHeapSnapshotFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.heap_snapshot_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.heap_snapshot_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
+function onHeapSnapshotDirChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const fullPath: string = (file as any).path || ''
+  const relPath: string = (file as any).webkitRelativePath || ''
+  if (fullPath && relPath) {
+    // webkitRelativePath is "dirname/subpath/file.ext"; strip first component to get path within the selected dir
+    const parts = relPath.split('/')
+    const withinDir = parts.slice(1).join('/')
+    const dirPath = withinDir
+      ? fullPath.substring(0, fullPath.length - withinDir.length - 1)
+      : fullPath
+    form.value.heap_snapshot_path = dirPath
+    ElMessage.success(t('scenarios.imported', { name: parts[0] || file.name }))
+    return
+  }
+  // Fallback: browser without .path — can't get absolute directory path
+  if (relPath) {
+    const dirName = relPath.split('/')[0]
+    ElMessage.warning(t('scenarios.heapSnapshotDirFallback', { name: dirName }) || `已选择目录 "${dirName}"，但无法获取完整路径，请手动输入`)
+    return
+  }
+}
 
 function formatModifiedTime(ts: string | null): string {
   if (!ts) return ''
@@ -820,7 +890,14 @@ function buildSubmitPrompt() {
       ].filter(Boolean).join('\n')
     : ''
   const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const arktsOomPrompt = isArktsOomScenario.value
+    ? [
+        'ARKTS_OOM_DIAGNOSIS_INPUT:',
+        `HEAP_SNAPSHOT_PATH: ${form.value.heap_snapshot_path}`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -997,8 +1074,16 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (isArktsOomScenario.value) {
+    form.value.android_project_path = form.value.heap_snapshot_path?.trim() || ''
+    form.value.target_project_path = deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
+    form.value.assets_output_path = ''
+  }
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
+  }
+  if (isArktsOomScenario.value && !form.value.heap_snapshot_path) {
+    ElMessage.warning(t('scenarios.heapSnapshotRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1342,6 +1427,18 @@ async function submitTask() {
             </div>
             <p v-if="!realDeviceList.length && !emulatorList.length && emulatorDetail" class="text-[12px] text-[var(--text-muted)] mt-1">{{ emulatorDetail }}</p>
             <p v-else-if="emulatorList.length" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.emulatorHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isArktsOomScenario">
+          <input ref="heapSnapshotFileInput" type="file" accept=".rawheap,.heapsnapshot,.log,.json" class="hidden" @change="onHeapSnapshotFileChange" />
+          <input ref="heapSnapshotDirInput" type="file" webkitdirectory class="hidden" @change="onHeapSnapshotDirChange" />
+          <el-form-item :label="t('scenarios.heapSnapshotPath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.heap_snapshot_path" class="flex-1" :placeholder="t('scenarios.heapSnapshotPlaceholder')" />
+              <el-button size="small" @click="heapSnapshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="heapSnapshotDirInput?.click()">{{ t('scenarios.selectDirectory') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.oomDiagnosisHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>
