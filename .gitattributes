@@ -1,2 +1,5 @@
 Skills/harmonyos-arkts-memory-leak-diagnosis/scripts/ByteFun-MemInsight/meminsight filter=lfs diff=lfs merge=lfs -text
 Skills/harmonyos-arkts-memory-leak-diagnosis/scripts/ByteFun-MemInsight/meminsight.exe filter=lfs diff=lfs merge=lfs -text
+Skills/nativeleak-analysis/scripts/trace_streamer_linux filter=lfs diff=lfs merge=lfs -text
+Skills/nativeleak-analysis/scripts/trace_streamer_mac filter=lfs diff=lfs merge=lfs -text
+Skills/nativeleak-analysis/scripts/trace_streamer_windows.exe filter=lfs diff=lfs merge=lfs -text
