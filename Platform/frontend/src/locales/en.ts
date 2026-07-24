@@ -458,7 +458,7 @@ export default {
     'dfx-crash': { name: 'Crash Localization & Fix', description: 'Input snapshot + fault log + source, output fix suggestion and code patch', category: 'DFX Localization & Fix' },
     'dfx-freeze': { name: 'Freeze Localization & Fix', description: 'Input snapshot + fault log + source, output fix suggestion and code patch', category: 'DFX Localization & Fix' },
     'dfx-oom': { name: 'OOM Localization & Fix', description: 'Input snapshot + fault log + source, output fix suggestion and code patch', category: 'DFX Localization & Fix' },
-    'dfx-arkts-oom': { name: 'ArkTS OOM Localization & Fix', description: 'Input heap snapshot (.rawheap/.heapsnapshot) or snapshot directory, auto-diagnose JS memory leaks and output report', category: 'DFX Localization & Fix' },
+    'dfx-arkts-oom': { name: 'ArkTS OOM Localization', description: 'Input heap snapshot (.rawheap/.heapsnapshot) or snapshot directory, auto-diagnose JS memory leaks and output report', category: 'DFX Localization & Fix' },
     'dfx-native-oom': { name: 'Native OOM Analysis', description: 'Input native memory leak data directory (sample/smaps/profiler/kernel), auto-localize PSS/DMA/GPU leak root cause and output report', category: 'DFX Localization & Fix' },
     'android-to-kmp-e2e': { name: 'Android Logic → KMP (with Feature E2E Test)', description: 'Android to KMP migration + feature E2E integration test', category: 'E2E Test' },
     'mixed': { name: 'Mixed Scenario (Auto Orchestration)', description: 'Auto-orchestrated multi-scenario combination with flexible node configuration', category: 'Auto Orchestration' },
