@@ -86,34 +86,42 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 
 ### 环境要求
 
-- Python 3.11+
-- Node.js 18+
+- Python 3.13+（推荐 3.13 或 3.14；要求 `>=3.13,<3.15`）
+- Node.js 18+（推荐 22.5+）
 - npm 或 pnpm
+- [uv](https://docs.astral.sh/uv/)（统一 Python 依赖与虚拟环境）
 - opencode CLI（`npm install -g opencode-ai`）或 jiuwenswarm CLI
 
 ### 安装与启动
 
 ```bash
-# 1. 创建虚环境并安装后端依赖
-conda create -n myenv python=3.11
-conda activate myenv
+# 1. 创建虚环境并安装后端依赖（uv 是唯一依赖源）
+uv sync --all-groups
 
-cd Platform/backend
-pip install -r requestments.txt
+# 1.1 安装测试执行环境依赖（Hypium/xdevice 须从华为云镜像安装）
+uv pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
+uv pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
 
-# 1.1安装测试执行环境依赖
-pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
-pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
-
-# 2. 启动后端（端口 21002）
-python -m uvicorn main:app --host 127.0.0.1 --port 21002
+# 2. 启动后端（端口 21002，默认监听 127.0.0.1）
+uv run --directory Platform/backend python -m uvicorn main:app --host 127.0.0.1 --port 21002
 
 # 3. 安装前端依赖
-cd Platform/frontend
-npm install
+npm --prefix Platform/frontend install
 
-# 4. 启动前端（端口 21001）
-npm run dev
+# 4. 启动前端（端口 21001，默认监听 127.0.0.1）
+npm --prefix Platform/frontend run dev
+```
+
+### 验证
+
+```bash
+# 后端离线测试
+uv run --directory Platform/backend python -m unittest discover -s tests -p 'test_*.py'
+
+# 前端测试、类型检查、生产构建
+npm --prefix Platform/frontend test
+npm --prefix Platform/frontend run typecheck
+npm --prefix Platform/frontend run build
 ```
 
 ### 其他依赖准备

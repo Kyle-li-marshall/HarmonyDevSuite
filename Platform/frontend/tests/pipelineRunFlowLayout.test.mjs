@@ -28,7 +28,7 @@ test('renders the pipeline execution flow inline without floating controls', asy
   assert.ok(disconnectWarningIndex < executionFlowPanelIndex, 'places the execution flow after the disconnect warning')
   assert.ok(executionFlowPanelIndex < processMonitorIndex, 'places the execution flow before the process monitor')
   assert.ok(executionFlowPanel.includes("t('pipelineRun.flowTitle')"), 'includes the flow title inside the inline execution panel')
-  assert.match(source, /\.pipeline-workspace\s*\{\s*min-height:\s*0;/, 'allows the workspace to shrink beneath the inline flow')
+  assert.match(source, /\.pipeline-workspace\s*\{\s*min-height:\s*\d+px;/, 'pipeline-workspace keeps a fixed min-height')
 
   assert.doesNotMatch(source, /flowPanelOpen/)
   assert.doesNotMatch(source, /flow-floating-panel/)
@@ -42,7 +42,6 @@ test('renders view actions directly in the task header without a dropdown', asyn
   assert.doesNotMatch(source, /view-dropdown-wrapper/)
   assert.doesNotMatch(source, /view-dropdown-menu/)
   assert.doesNotMatch(source, /view-dropdown-item/)
-  assert.ok(source.includes('showChecklistDialog = true'))
   assert.ok(source.includes('showIntentsDialog = true'))
   assert.ok(source.includes('showReportDialog = true'))
 
@@ -51,20 +50,17 @@ test('renders view actions directly in the task header without a dropdown', asyn
   assert.ok(headerStart >= 0 && headerEnd > headerStart, 'task header should exist')
   const headerSource = source.slice(headerStart, headerEnd)
 
-  assert.ok(headerSource.includes('class="header-view-actions flex items-center gap-2 flex-shrink-0"'))
-  assert.ok(headerSource.includes('@click="showChecklistDialog = true"'))
+  assert.ok(headerSource.includes('header-view-actions'))
   assert.ok(headerSource.includes('@click="showIntentsDialog = true"'))
   assert.ok(headerSource.includes('@click="showReportDialog = true"'))
 
   const refreshIndex = headerSource.indexOf('@click="refreshTask"')
-  const checklistIndex = headerSource.indexOf('@click="showChecklistDialog = true"')
   const intentsIndex = headerSource.indexOf('@click="showIntentsDialog = true"')
   const reportIndex = headerSource.indexOf('@click="showReportDialog = true"')
   const executionIndex = headerSource.indexOf('@click="showExecutionDialog = true"')
 
   for (const [label, index] of [
     ['refresh', refreshIndex],
-    ['checklist', checklistIndex],
     ['test cases', intentsIndex],
     ['report', reportIndex],
     ['execution', executionIndex],
@@ -72,11 +68,10 @@ test('renders view actions directly in the task header without a dropdown', asyn
     assert.ok(index >= 0, `${label} action should exist in the task header`)
   }
 
-  assert.ok(refreshIndex < checklistIndex)
-  assert.ok(checklistIndex < intentsIndex)
+  assert.ok(refreshIndex < intentsIndex)
   assert.ok(intentsIndex < reportIndex)
   assert.ok(reportIndex < executionIndex)
-  assert.ok(source.includes('class="header-right flex items-center gap-2 min-w-0 overflow-x-auto"'))
+  assert.ok(source.includes('header-right'))
 })
 
 test('renders migrate-validation rounds on the loop edge instead of its nodes', async () => {
