@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import HTTPConnection
 
 
 class SPAStaticFiles(StaticFiles):
@@ -35,8 +37,18 @@ class SPAStaticFiles(StaticFiles):
 
 from models.models import TaskStatus
 from services.pipeline_service import PipelineService
+from services.agent_adapters import AgentAdapterRegistry
+from services.agent_executor import AgentExecutor
+from services.agent_status_service import AgentStatusService
+from services.command_runner import CommandRunner
+from services.file_task_repository import FileTaskRepository
+from services.scenario_catalog import ScenarioCatalog
 from services.scenario_service import ScenarioService
+from services.skill_manager import SkillManager
+from services.task_runtime_registry import TaskRuntimeRegistry
 from services.test_execution_service import TestExecutionService
+from services.workflow_compiler import WorkflowCompiler
+from services.workflow_engine import WorkflowEngine
 from utils.local_security import (
     DEFAULT_ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGINS,
@@ -45,6 +57,7 @@ from utils.local_security import (
 )
 from utils.local_security_middleware import LocalSecurityMiddleware
 from utils.task_supervisor import TaskSupervisor
+from utils.secret_resolver import SecretResolver
 from datetime import datetime
 
 import os
@@ -57,28 +70,72 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 SESSION_TOKEN_PATH = DATA_DIR / ".session_token"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class ApplicationSettings:
+    data_dir: Path
+    frontend_dist: Path
+    config_dir: Path
+    session_token_path: Path
+    env_path: Path
+    skills_dir: Path
+
+    @classmethod
+    def defaults(cls, data_dir: Path = DATA_DIR) -> "ApplicationSettings":
+        resolved_data_dir = Path(data_dir)
+        return cls(
+            data_dir=resolved_data_dir,
+            frontend_dist=FRONTEND_DIST,
+            config_dir=CONFIG_DIR,
+            session_token_path=resolved_data_dir / ".session_token",
+            env_path=PROJECT_ROOT / ".env",
+            skills_dir=PROJECT_ROOT / "Skills",
+        )
 
 
 class ApplicationContainer:
     """Holds all service instances. Created once per process."""
 
-    def __init__(self, data_dir: Path = DATA_DIR):
-        self.data_dir = data_dir
-        self.scenario_service = ScenarioService()
+    def __init__(
+        self,
+        settings: ApplicationSettings | Path = DATA_DIR,
+    ):
+        if isinstance(settings, Path):
+            settings = ApplicationSettings.defaults(settings)
+        self.settings = settings
+        self.data_dir = settings.data_dir
+        self.scenario_catalog = ScenarioCatalog(settings.config_dir)
+        self.scenario_service = ScenarioService(settings.config_dir)
+        self.workflow_compiler = WorkflowCompiler()
+        self.workflow_engine = WorkflowEngine()
         self.task_supervisor = TaskSupervisor()
-        self.pipeline_service = PipelineService(
-            data_dir,
-            task_supervisor=self.task_supervisor,
+        self.runtime_registry = TaskRuntimeRegistry()
+        self.skill_manager = SkillManager(settings.skills_dir)
+        self.secret_resolver = SecretResolver(settings.env_path)
+        self.agent_adapter_registry = AgentAdapterRegistry.with_defaults(
+            secret_resolver=self.secret_resolver,
+        )
+        self.command_runner = CommandRunner(self.task_supervisor)
+        self.agent_status_service = AgentStatusService()
+        self.agent_executor = AgentExecutor(
+            self.agent_adapter_registry,
+            self.skill_manager,
+            self.task_supervisor,
         )
         self.test_execution_service = TestExecutionService(
             task_supervisor=self.task_supervisor,
         )
-        self.session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
-        # Step 8: Repository/Registry as facades over PipelineService.
-        from services.file_task_repository import FileTaskRepository
-        from services.task_runtime_registry import TaskRuntimeRegistry
+        self.pipeline_service = PipelineService(
+            settings.data_dir,
+            task_supervisor=self.task_supervisor,
+            test_execution_service=self.test_execution_service,
+            agent_executor=self.agent_executor,
+            command_runner=self.command_runner,
+        )
+        self.session_token_store = SessionTokenStore(settings.session_token_path)
         self.task_repository = FileTaskRepository(self.pipeline_service)
-        self.runtime_registry = TaskRuntimeRegistry()
 
 
 async def graceful_shutdown(
@@ -142,17 +199,29 @@ def _load_ports():
     return defaults
 
 
-def create_app(container: Optional[ApplicationContainer] = None) -> FastAPI:
+def create_app(
+    settings: Optional[ApplicationSettings | ApplicationContainer] = None,
+    container: Optional[ApplicationContainer] = None,
+) -> FastAPI:
     """Assemble a FastAPI app with all middleware, routes, and lifespan.
 
-    If container is None, a default ApplicationContainer is created.
+    Passing an ApplicationContainer as the first argument remains supported.
     """
+    if isinstance(settings, ApplicationContainer):
+        if container is not None:
+            raise TypeError("container was provided twice")
+        container = settings
+        settings = container.settings
+    if settings is None:
+        settings = container.settings if container else ApplicationSettings.defaults()
     if container is None:
-        container = ApplicationContainer()
+        container = ApplicationContainer(settings)
 
     @asynccontextmanager
     async def lifespan(app_instance):
         container.session_token_store.load_or_create()
+        container.scenario_catalog.load()
+        container.skill_manager.load()
         container.scenario_service.load()
         container.pipeline_service.load_all_tasks()
         yield
@@ -215,22 +284,38 @@ def create_app(container: Optional[ApplicationContainer] = None) -> FastAPI:
     async def session_token():
         return {"token": container.session_token_store.token}
 
-    if FRONTEND_DIST.exists():
-        app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="spa")
+    if settings.frontend_dist.exists():
+        app.mount(
+            "/",
+            SPAStaticFiles(directory=str(settings.frontend_dist), html=True),
+            name="spa",
+        )
 
     return app
 
 
 # ── FastAPI dependency functions ────────────────────────────────────
 
-def get_pipeline_service(request: Request) -> PipelineService:
-    return request.app.state.container.pipeline_service
+def get_pipeline_service(connection: HTTPConnection) -> PipelineService:
+    return connection.app.state.container.pipeline_service
 
-def get_test_execution_service(request: Request) -> TestExecutionService:
-    return request.app.state.container.test_execution_service
+def get_test_execution_service(connection: HTTPConnection) -> TestExecutionService:
+    return connection.app.state.container.test_execution_service
 
-def get_scenario_service(request: Request) -> ScenarioService:
-    return request.app.state.container.scenario_service
+def get_scenario_service(connection: HTTPConnection) -> ScenarioService:
+    return connection.app.state.container.scenario_service
 
-def get_task_supervisor(request: Request) -> TaskSupervisor:
-    return request.app.state.container.task_supervisor
+def get_task_supervisor(connection: HTTPConnection) -> TaskSupervisor:
+    return connection.app.state.container.task_supervisor
+
+def get_task_repository(connection: HTTPConnection) -> FileTaskRepository:
+    return connection.app.state.container.task_repository
+
+def get_agent_executor(connection: HTTPConnection) -> AgentExecutor:
+    return connection.app.state.container.agent_executor
+
+def get_command_runner(connection: HTTPConnection) -> CommandRunner:
+    return connection.app.state.container.command_runner
+
+def get_agent_status_service(connection: HTTPConnection) -> AgentStatusService:
+    return connection.app.state.container.agent_status_service

@@ -2,13 +2,9 @@ import asyncio
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from services.pipeline_service import PipelineService
+from application import get_pipeline_service
 
 router = APIRouter(tags=["sse"])
-
-
-def get_pipeline_service():
-    from main import pipeline_service
-    return pipeline_service
 
 
 @router.get("/api/tasks/{task_id}/stream/{node_id}")

@@ -8,11 +8,14 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 
 class ScenarioService:
-    _scenarios: Dict[str, Scenario] = {}
-    _loaded: bool = False
+    def __init__(self, config_dir: Path = CONFIG_DIR) -> None:
+        self._config_dir = config_dir
+        self._scenarios: Dict[str, Scenario] = {}
+        self._loaded = False
 
     def load(self):
-        path = CONFIG_DIR / "scenarios.yaml"
+        self._scenarios.clear()
+        path = self._config_dir / "scenarios.yaml"
         with open(path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
         for s in data.get("scenarios", []):

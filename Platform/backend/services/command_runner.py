@@ -1,42 +1,190 @@
-"""CommandRunner: executes YAML-declared local commands.
-
-Step 7 stub. Full implementation in step 9 will:
-- Execute commands declared in workflow YAML nodes
-- Collect stdout/stderr/exit_code
-- Support timeout and cancellation via TaskSupervisor
-
-Commands are NOT whitelist-restricted — trust model is "trusted local YAML
-+ repo review + local user permissions" per ADR-0001.
-"""
+"""Execution boundary for trusted local workflow commands."""
 from __future__ import annotations
 
 import asyncio
+import inspect
+import os
 import subprocess
-from dataclasses import dataclass
+import sys
 from datetime import datetime
-from typing import Optional
+from pathlib import Path
+from typing import Awaitable, Callable, Mapping, Optional
+
+from services.execution_types import NodeRunResult, NodeRunStatus
+from utils.task_supervisor import TaskSupervisor
+
+LineCallback = Callable[[str], Optional[Awaitable[None]]]
 
 
-@dataclass(frozen=True)
-class CommandResult:
-    exit_code: int
-    stdout: str
-    stderr: str
-    started_at: datetime
-    finished_at: datetime
+async def _emit(callback: Optional[LineCallback], text: str) -> None:
+    if callback is None:
+        return
+    for line in text.splitlines():
+        result = callback(line)
+        if inspect.isawaitable(result):
+            await result
 
 
 class CommandRunner:
-    """Executes a shell command declared in workflow YAML."""
+    def __init__(self, task_supervisor: TaskSupervisor) -> None:
+        self._supervisor = task_supervisor
 
     async def execute(
         self,
         command: str,
         *,
+        task_id: str,
+        node_id: str,
         cwd: Optional[str] = None,
         timeout: Optional[float] = None,
-        env: Optional[dict] = None,
-    ) -> CommandResult:
-        raise NotImplementedError(
-            "CommandRunner.execute will be implemented in step 9."
+        env: Optional[Mapping[str, str]] = None,
+        output_paths: Optional[Mapping[str, str]] = None,
+        on_stdout: Optional[LineCallback] = None,
+        on_stderr: Optional[LineCallback] = None,
+    ) -> NodeRunResult:
+        started_at = datetime.now()
+        process = None
+        stdout = b""
+        stderr = b""
+        exit_code = None
+        status = NodeRunStatus.FAILED
+        error = None
+        working_dir = Path(cwd or ".").resolve()
+        if not working_dir.is_dir():
+            return NodeRunResult(
+                status,
+                started_at,
+                datetime.now(),
+                None,
+                dict(output_paths or {}),
+                f"Command working directory not found: {working_dir}",
+            )
+        merged_env = os.environ.copy()
+        if env:
+            merged_env.update({str(key): str(value) for key, value in env.items()})
+        process_group = (
+            {
+                "creationflags": getattr(
+                    subprocess,
+                    "CREATE_NEW_PROCESS_GROUP",
+                    0,
+                )
+            }
+            if sys.platform == "win32"
+            else {"start_new_session": True}
         )
+        try:
+            process = await self._spawn(
+                command,
+                task_id,
+                node_id,
+                cwd=str(working_dir),
+                env=merged_env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                **process_group,
+            )
+            communicate = process.communicate()
+            if timeout is None:
+                stdout, stderr = await communicate
+            else:
+                stdout, stderr = await asyncio.wait_for(
+                    communicate,
+                    timeout=max(timeout, 0),
+                )
+            exit_code = process.returncode
+            status = (
+                NodeRunStatus.SUCCEEDED
+                if exit_code == 0
+                else NodeRunStatus.FAILED
+            )
+            if status == NodeRunStatus.FAILED:
+                error = f"Command exited with code {exit_code}"
+        except asyncio.TimeoutError:
+            status = NodeRunStatus.TIMED_OUT
+            error = f"Command timed out after {timeout}s"
+            if process is not None:
+                await self._terminate(task_id, process)
+                exit_code = process.returncode
+        except asyncio.CancelledError:
+            status = NodeRunStatus.CANCELLED
+            error = "Command execution cancelled"
+            if process is not None:
+                await self._terminate(task_id, process)
+                exit_code = process.returncode
+            raise
+        except OSError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        finally:
+            if process is not None:
+                self._supervisor.unregister_process(
+                    task_id,
+                    process.pid,
+                    status.value,
+                )
+        stdout_text = stdout.decode("utf-8", errors="replace")
+        stderr_text = stderr.decode("utf-8", errors="replace")
+        await _emit(on_stdout, stdout_text)
+        await _emit(on_stderr, stderr_text)
+        return NodeRunResult(
+            status,
+            started_at,
+            datetime.now(),
+            exit_code,
+            dict(output_paths or {}),
+            error,
+        )
+
+    async def _spawn(
+        self,
+        command: str,
+        task_id: str,
+        node_id: str,
+        **kwargs,
+    ) -> asyncio.subprocess.Process:
+        spawn_task = asyncio.create_task(
+            asyncio.create_subprocess_shell(command, **kwargs)
+        )
+        try:
+            process = await asyncio.shield(spawn_task)
+        except asyncio.CancelledError:
+            process = await spawn_task
+            self._supervisor.register_pid(
+                task_id,
+                process.pid,
+                node_id=node_id,
+                name="workflow-command",
+                owner="command",
+            )
+            await self._terminate(task_id, process)
+            self._supervisor.unregister_process(
+                task_id,
+                process.pid,
+                NodeRunStatus.CANCELLED.value,
+            )
+            raise
+        self._supervisor.register_pid(
+            task_id,
+            process.pid,
+            node_id=node_id,
+            name="workflow-command",
+            owner="command",
+        )
+        return process
+
+    async def _terminate(
+        self,
+        task_id: str,
+        process: asyncio.subprocess.Process,
+    ) -> None:
+        terminated = await self._supervisor.terminate_process(
+            task_id,
+            process.pid,
+        )
+        if not terminated and process.returncode is None:
+            process.kill()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=3)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()

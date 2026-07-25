@@ -12,6 +12,12 @@ from services.test_execution_service import TestExecutionService
 from utils.task_supervisor import TaskSupervisor
 from services.environment_config_service import get_platform_config
 from services.homegraph_service import update_index
+from application import (
+    get_pipeline_service,
+    get_scenario_service,
+    get_task_supervisor,
+    get_test_execution_service,
+)
 import asyncio
 import json
 from pathlib import Path
@@ -200,26 +206,6 @@ ARKUI_BUILD_KEY_ARTIFACTS = (
     "harmony_output/inspector_tree_content.json",
     "build_errors.json",
 )
-
-
-def get_pipeline_service():
-    from main import pipeline_service
-    return pipeline_service
-
-
-def get_scenario_service():
-    from main import scenario_service
-    return scenario_service
-
-
-def get_test_execution_service():
-    from main import test_execution_service
-    return test_execution_service
-
-
-def get_task_supervisor():
-    from main import task_supervisor
-    return task_supervisor
 
 
 class PromptPreviewRequest(ReportLanguageModel):

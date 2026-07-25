@@ -1,33 +1,19 @@
-import os
-from pathlib import Path
-from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
+"""Process entrypoint: read settings, assemble one container, export ASGI app."""
+from __future__ import annotations
 
-from application import ApplicationContainer, create_app
+from application import (
+    ApplicationContainer,
+    ApplicationSettings,
+    _load_ports,
+    create_app,
+)
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
-FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+settings = ApplicationSettings.defaults()
+container = ApplicationContainer(settings)
+app = create_app(settings, container)
 
-
-class SPAStaticFiles(StaticFiles):
-    async def get_response(self, path, scope):
-        try:
-            return await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            if exc.status_code != 404:
-                raise
-            if path.startswith(("api/", "ws/")):
-                raise
-            if "." in Path(path).name:
-                raise
-            return await super().get_response("index.html", scope)
-
-
-container = ApplicationContainer(DATA_DIR)
-app = create_app(container)
-
-# Backward-compat module-level singletons (for existing `from main import` calls
-# in routes/services that haven't been migrated to FastAPI Depends() yet).
+# External compatibility exports. Production routes/services use dependencies
+# and constructor injection; these names are not an internal service locator.
 scenario_service = container.scenario_service
 pipeline_service = container.pipeline_service
 test_execution_service = container.test_execution_service
@@ -37,6 +23,10 @@ task_supervisor = container.task_supervisor
 
 if __name__ == "__main__":
     import uvicorn
-    from application import _load_ports
-    PORTS = _load_ports()
-    uvicorn.run(app, host=PORTS["backend"]["host"], port=PORTS["backend"]["port"])
+
+    ports = _load_ports()
+    uvicorn.run(
+        app,
+        host=ports["backend"]["host"],
+        port=ports["backend"]["port"],
+    )

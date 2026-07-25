@@ -2,13 +2,9 @@ from fastapi import APIRouter, Depends
 from typing import Optional, List, Dict, Any
 from models.models import Scenario
 from services.scenario_service import ScenarioService
+from application import get_scenario_service
 
 router = APIRouter(prefix="/api/scenarios", tags=["scenarios"])
-
-
-def get_scenario_service():
-    from main import scenario_service
-    return scenario_service
 
 
 @router.get("", response_model=List[Scenario])

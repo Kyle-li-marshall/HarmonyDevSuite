@@ -19,6 +19,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from models.models import Pipeline, PipelineNode, TaskExecution, TaskRequest, TaskStatus
 from services.pipeline_service import PipelineService
+from services.command_runner import CommandRunner
 from utils.task_supervisor import (
     CANCELLED,
     COMPLETED,
@@ -34,7 +35,11 @@ from utils.task_supervisor import (
 def _service(tmp: str) -> tuple[PipelineService, TaskSupervisor]:
     supervisor = TaskSupervisor()
     return (
-        PipelineService(Path(tmp) / "data", task_supervisor=supervisor),
+        PipelineService(
+            Path(tmp) / "data",
+            task_supervisor=supervisor,
+            command_runner=CommandRunner(supervisor),
+        ),
         supervisor,
     )
 

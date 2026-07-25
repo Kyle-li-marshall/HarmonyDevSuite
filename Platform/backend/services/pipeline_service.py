@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import stat
 import signal
@@ -107,6 +108,9 @@ class PipelineService:
         self,
         data_dir: Path,
         task_supervisor: Optional[TaskSupervisor] = None,
+        test_execution_service=None,
+        agent_executor=None,
+        command_runner=None,
     ):
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -120,6 +124,9 @@ class PipelineService:
         self._task_write_locks: Dict[str, threading.Lock] = {}
         self._task_write_locks_guard = threading.Lock()
         self._task_supervisor = task_supervisor or TaskSupervisor()
+        self._test_execution_service = test_execution_service
+        self._agent_executor = agent_executor
+        self._command_runner = command_runner
 
     def set_task_supervisor(self, supervisor) -> None:
         """Inject the process-wide TaskSupervisor for background task tracking."""
@@ -128,6 +135,19 @@ class PipelineService:
     @property
     def task_supervisor(self) -> TaskSupervisor:
         return self._task_supervisor
+
+    def set_test_execution_service(self, service) -> None:
+        self._test_execution_service = service
+
+    @property
+    def test_execution_service(self):
+        if self._test_execution_service is None:
+            raise RuntimeError("TestExecutionService is not configured")
+        return self._test_execution_service
+
+    def save_task(self, task: TaskExecution) -> None:
+        """Compatibility facade for callers; Repository becomes owner in step 8."""
+        self._persist_task(task)
 
     async def _spawn_managed_subprocess(
         self,
@@ -2483,7 +2503,7 @@ class PipelineService:
                 test_exec_node = next((n for n in direct_nodes if n.id == "test-execution"), None)
                 case_exec_node = next((n for n in direct_nodes if n.id == "case-exec"), None)
                 if test_exec_node:
-                    from main import test_execution_service
+                    test_execution_service = self.test_execution_service
                     try:
                         await test_execution_service.start_execution(
                             task_id=task_id,
@@ -2503,7 +2523,7 @@ class PipelineService:
                         await self.write_node_stdout(task_id, "test-execution", f"[ERROR] 自动启动测试执行失败: {type(e).__name__}: {e}")
                         await self._complete_node(task_id, task, test_exec_node, NodeStatus.FAILED, str(e))
                 elif case_exec_node:
-                    from main import test_execution_service
+                    test_execution_service = self.test_execution_service
                     try:
                         await test_execution_service.start_execution_from_testcases(
                             task_id=task_id,
@@ -2774,7 +2794,7 @@ class PipelineService:
             other_direct_nodes = [n for n in direct_nodes if n.id not in auto_exec_ids]
 
             if test_exec_node:
-                from main import test_execution_service
+                test_execution_service = self.test_execution_service
                 try:
                     functional_migrate = next(
                         (node for node in flat_nodes if node.id == "incremental-migrate"), None
@@ -2815,7 +2835,7 @@ class PipelineService:
                     await self._persist_task_async(task)
                     return
             elif case_exec_node:
-                from main import test_execution_service
+                test_execution_service = self.test_execution_service
                 try:
                     await test_execution_service.start_execution_from_testcases(
                         task_id=task_id,
@@ -6626,6 +6646,37 @@ class PipelineService:
     ) -> tuple[int, str]:
         with log_path.open("a", encoding="utf-8") as log_file:
             log_file.write(f"\n$ {' '.join(command)}\n")
+        if self._command_runner is not None:
+            stdout_lines: list[str] = []
+            stderr_lines: list[str] = []
+            shell_command = (
+                subprocess.list2cmdline(command)
+                if sys.platform == "win32"
+                else shlex.join(command)
+            )
+            result = await self._command_runner.execute(
+                shell_command,
+                task_id=task_id,
+                node_id=f"hap-packaging-{label}",
+                cwd=str(cwd),
+                timeout=timeout_seconds,
+                env=env,
+                on_stdout=stdout_lines.append,
+                on_stderr=stderr_lines.append,
+            )
+            output = "\n".join([*stdout_lines, *stderr_lines])
+            if output:
+                output += "\n"
+            with log_path.open("a", encoding="utf-8") as log_file:
+                log_file.write(output)
+            output_tail = "\n".join(output.splitlines()[-20:])
+            if result.status.value == "timed_out":
+                return 124, f"{label} timed out after {timeout_seconds}s"
+            return (
+                result.exit_code if result.exit_code is not None else 1,
+                output_tail,
+            )
+
         process = None
         stdout = b""
         try:

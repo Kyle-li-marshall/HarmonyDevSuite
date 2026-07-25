@@ -7,6 +7,8 @@ ApplicationContainer, and two app instances must not share state.
 from __future__ import annotations
 
 import sys
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +54,12 @@ class TestApplicationFactory(unittest.TestCase):
             self.assertIsNotNone(c.scenario_service)
             self.assertIsNotNone(c.session_token_store)
             self.assertIsNotNone(c.task_supervisor)
+            self.assertIsNotNone(c.scenario_catalog)
+            self.assertIsNotNone(c.workflow_engine)
+            self.assertIsNotNone(c.task_repository)
+            self.assertIsNotNone(c.agent_executor)
+            self.assertIsNotNone(c.command_runner)
+            self.assertIsNotNone(c.agent_adapter_registry)
 
     def test_health_endpoint_exists(self):
         from application import create_app, ApplicationContainer
@@ -70,6 +78,57 @@ class TestApplicationFactory(unittest.TestCase):
         self.assertTrue(hasattr(main, "scenario_service"))
         self.assertTrue(hasattr(main, "session_token_store"))
         self.assertTrue(hasattr(main, "task_supervisor"))
+
+    def test_app_containers_do_not_share_configuration_or_adapters(self):
+        from application import ApplicationContainer, ApplicationSettings
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings1 = ApplicationSettings.defaults(root / "one")
+            settings2 = ApplicationSettings.defaults(root / "two")
+            first = ApplicationContainer(settings1)
+            second = ApplicationContainer(settings2)
+            self.assertNotEqual(
+                first.settings.session_token_path,
+                second.settings.session_token_path,
+            )
+            self.assertIsNot(
+                first.agent_adapter_registry,
+                second.agent_adapter_registry,
+            )
+            self.assertIsNot(
+                first.agent_adapter_registry.get("opencode"),
+                second.agent_adapter_registry.get("opencode"),
+            )
+
+    def test_importing_routes_has_no_filesystem_or_process_side_effects(self):
+        route_modules = sorted(
+            path.stem
+            for path in (BACKEND_ROOT / "routes").glob("*.py")
+            if path.stem != "__init__"
+        )
+        script = "\n".join(
+            [
+                "import asyncio, importlib, pathlib, subprocess",
+                "def forbidden(*args, **kwargs):",
+                "    raise AssertionError('route import caused a side effect')",
+                "pathlib.Path.mkdir = forbidden",
+                "subprocess.Popen = forbidden",
+                "asyncio.create_task = forbidden",
+                f"modules = {route_modules!r}",
+                "for name in modules:",
+                "    importlib.import_module('routes.' + name)",
+            ]
+        )
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(BACKEND_ROOT)
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

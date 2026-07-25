@@ -8,25 +8,31 @@ from pathlib import Path
 from typing import Optional
 import sqlite3
 import json
+import threading
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from application import get_pipeline_service
 from services.homegraph_service import get_index_status, update_index
+from services.pipeline_service import PipelineService
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "projects.db"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+_DB_INITIALIZED = False
+_DB_INIT_LOCK = threading.Lock()
 
 
-def _get_db() -> sqlite3.Connection:
+def _connect_db() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def _init_db():
-    conn = _get_db()
+    global _DB_INITIALIZED
+    conn = _connect_db()
     conn.execute("""
         CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY,
@@ -66,9 +72,15 @@ def _init_db():
         pass
     conn.commit()
     conn.close()
+    _DB_INITIALIZED = True
 
 
-_init_db()
+def _get_db() -> sqlite3.Connection:
+    if not _DB_INITIALIZED:
+        with _DB_INIT_LOCK:
+            if not _DB_INITIALIZED:
+                _init_db()
+    return _connect_db()
 
 
 def _gen_id() -> str:
@@ -272,7 +284,9 @@ class ProjectUpdate(BaseModel):
 
 
 @router.get("")
-async def list_projects():
+async def list_projects(
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     conn = _get_db()
     rows = conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
     conn.close()
@@ -291,7 +305,6 @@ async def list_projects():
             task_status_val = None
             if task_id:
                 try:
-                    from main import pipeline_service as ps
                     task = ps.get_task(task_id)
                     if task:
                         task_valid = True
@@ -330,8 +343,7 @@ async def list_projects():
     if needs_reanalyze:
         for d in result:
             if d.get("composition") and "total_lines" not in d["composition"]:
-                from main import pipeline_service as _ps
-                _ps.task_supervisor.submit(
+                ps.task_supervisor.submit(
                     d["id"], lambda pid=d["id"], p=d["path"]: _bg_reanalyze(pid, p),
                     name="_bg_reanalyze", owner="project-analysis",
                 )
@@ -355,7 +367,10 @@ async def list_projects():
 
 
 @router.post("")
-async def create_project(req: ProjectCreate):
+async def create_project(
+    req: ProjectCreate,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     if not Path(req.path).exists():
         raise HTTPException(status_code=400, detail=f"路径不存在: {req.path}")
 
@@ -376,8 +391,7 @@ async def create_project(req: ProjectCreate):
     conn.close()
 
     # 后台异步分析成分，不阻塞响应
-    from main import pipeline_service as _ps
-    _ps.task_supervisor.submit(
+    ps.task_supervisor.submit(
         pid, lambda: _bg_reanalyze(pid, req.path),
         name="_bg_reanalyze", owner="project-analysis",
     )
@@ -812,7 +826,10 @@ def _generate_function_tree(project_path: str, composition: dict | None = None) 
 
 
 @router.post("/{project_id}/generate-tree")
-async def generate_function_tree(project_id: str):
+async def generate_function_tree(
+    project_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     """Create a custom task with a single '功能清单树生成' node, set status to generating."""
     conn = _get_db()
     row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
@@ -835,9 +852,6 @@ async def generate_function_tree(project_id: str):
         description="扫描工程目录，生成功能清单树（模块、页面、组件、服务）",
     )
 
-    # Create the custom task via the global PipelineService instance
-    from main import pipeline_service as ps
-
     custom_req = CustomTaskRequest(
         android_project_path=project["path"],
         target_project_path=project["path"],
@@ -845,7 +859,7 @@ async def generate_function_tree(project_id: str):
     )
     task = ps.create_custom_task(custom_req)
     task.scenario_name = "功能清单树生成"
-    ps._persist_task(task)
+    ps.save_task(task)
 
     # Use the REAL task id returned by PipelineService
     task_id = task.id
