@@ -1,36 +1,39 @@
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException
+
+from utils.safe_path import (
+    PathEscapeError,
+    ResolvedAsset,
+    UnsafeAssetNameError,
+    find_asset_with_suffix,
+    safe_join,
+)
 
 router = APIRouter(prefix="/api/subagents", tags=["subagents"])
 
 SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
 
 
-def _resolve_subagent_dir(subagent_name: str) -> Optional[Path]:
-    direct = SUBAGENTS_DIR / subagent_name
-    if direct.is_dir():
-        return direct
+def _resolve_subagent_asset(subagent_name: str) -> Optional[ResolvedAsset]:
+    """Resolve a subagent directory, returning None if not found.
 
-    suffixed = SUBAGENTS_DIR / f"{subagent_name}-master"
-    if suffixed.is_dir():
-        return suffixed
-
-    lowered = subagent_name.lower()
-    for candidate in SUBAGENTS_DIR.iterdir() if SUBAGENTS_DIR.exists() else []:
-        if candidate.is_dir() and candidate.name.lower() in {lowered, f"{lowered}-master"}:
-            return candidate
-    return None
+    Delegates to `safe_path.find_asset_with_suffix` so `..`, separators,
+    absolute paths, and sibling-prefix attacks are rejected by the safe path
+    resolver before any directory is read.
+    """
+    return find_asset_with_suffix(SUBAGENTS_DIR, subagent_name, suffix="-master")
 
 
 @router.get("/{subagent_name}/files")
 async def list_subagent_files(subagent_name: str):
     """List files in a subagent directory."""
-    subagent_dir = _resolve_subagent_dir(subagent_name)
-    if not subagent_dir:
+    asset = _resolve_subagent_asset(subagent_name)
+    if not asset:
         raise HTTPException(404, f"SubAgent {subagent_name} not found")
 
+    subagent_dir = asset.directory
     files = []
     for file_path in sorted(subagent_dir.rglob("*")):
         if file_path.is_file() and not any(part.startswith(".") for part in file_path.relative_to(subagent_dir).parts):
@@ -50,13 +53,17 @@ async def list_subagent_files(subagent_name: str):
 @router.get("/{subagent_name}/files/{file_path:path}")
 async def read_subagent_file(subagent_name: str, file_path: str):
     """Read a subagent file."""
-    subagent_dir = _resolve_subagent_dir(subagent_name)
-    if not subagent_dir:
+    asset = _resolve_subagent_asset(subagent_name)
+    if not asset:
         raise HTTPException(404, f"SubAgent {subagent_name} not found")
 
-    target = (subagent_dir / file_path).resolve()
-    if not str(target).startswith(str(subagent_dir.resolve())):
-        raise HTTPException(403, "Access denied")
+    try:
+        target = safe_join(asset, file_path)
+    except UnsafeAssetNameError as exc:
+        raise HTTPException(400, f"Invalid file path: {exc}") from exc
+    except PathEscapeError as exc:
+        raise HTTPException(403, f"Path escape blocked: {exc}") from exc
+
     if not target.exists() or not target.is_file():
         raise HTTPException(404, f"File {file_path} not found")
 

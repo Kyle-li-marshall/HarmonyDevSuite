@@ -6,16 +6,42 @@ import io
 import zipfile
 import shutil
 
+from utils.safe_path import (
+    PathEscapeError,
+    ResolvedAsset,
+    UnsafeAssetNameError,
+    _validate_asset_name,
+    resolve_asset,
+    safe_join,
+)
+
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
 ROOT_CATEGORY = "__root__"
 
 
-def _resolve_skill_dir(category: str, skill_name: str) -> Path:
+def _resolve_skill_asset(category: str, skill_name: str) -> ResolvedAsset:
+    """Resolve a skill directory using the safe path resolver.
+
+    Raises UnsafeAssetNameError (400) or PathEscapeError (403) on bad input;
+    never returns a path outside SKILLS_DIR.
+    """
     if category == ROOT_CATEGORY:
-        return SKILLS_DIR / skill_name
-    return SKILLS_DIR / category / skill_name
+        return resolve_asset(SKILLS_DIR, skill_name)
+    return resolve_asset(SKILLS_DIR, category, skill_name)
+
+
+def _resolve_skill_dir_or_404(category: str, skill_name: str) -> Path:
+    """Resolve a skill directory Path, mapping missing-dir errors to 404."""
+    try:
+        return _resolve_skill_asset(category, skill_name).directory
+    except UnsafeAssetNameError as exc:
+        if "does not exist" in str(exc):
+            raise HTTPException(404, f"Skill {category}/{skill_name} not found") from exc
+        raise HTTPException(400, f"Invalid skill identifier: {exc}") from exc
+    except PathEscapeError as exc:
+        raise HTTPException(403, f"Path escape blocked: {exc}") from exc
 
 
 @router.get("")
@@ -86,9 +112,7 @@ async def list_skills():
 @router.get("/{category}/{skill_name}/files")
 async def list_skill_files(category: str, skill_name: str):
     """List all files in a skill directory."""
-    skill_dir = _resolve_skill_dir(category, skill_name)
-    if not skill_dir.exists() or not skill_dir.is_dir():
-        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+    skill_dir = _resolve_skill_dir_or_404(category, skill_name)
 
     files = []
     for file_path in sorted(skill_dir.rglob("*")):
@@ -110,12 +134,14 @@ async def list_skill_files(category: str, skill_name: str):
 @router.get("/{category}/{skill_name}/files/{file_path:path}")
 async def read_skill_file(category: str, skill_name: str, file_path: str):
     """Read a skill file content."""
-    skill_dir = _resolve_skill_dir(category, skill_name)
-    target = (skill_dir / file_path).resolve()
+    asset = _resolve_skill_asset(category, skill_name)
+    try:
+        target = safe_join(asset, file_path)
+    except UnsafeAssetNameError as exc:
+        raise HTTPException(400, f"Invalid file path: {exc}") from exc
+    except PathEscapeError as exc:
+        raise HTTPException(403, f"Path escape blocked: {exc}") from exc
 
-    # Security: ensure the file is within the skill directory
-    if not str(target).startswith(str(skill_dir.resolve())):
-        raise HTTPException(403, "Access denied")
     if not target.exists() or not target.is_file():
         raise HTTPException(404, f"File {file_path} not found")
 
@@ -130,12 +156,14 @@ class FileUpdateRequest(BaseModel):
 @router.put("/{category}/{skill_name}/files/{file_path:path}")
 async def write_skill_file(category: str, skill_name: str, file_path: str, req: FileUpdateRequest):
     """Write/update a skill file content."""
-    skill_dir = _resolve_skill_dir(category, skill_name)
-    target = (skill_dir / file_path).resolve()
+    asset = _resolve_skill_asset(category, skill_name)
+    try:
+        target = safe_join(asset, file_path)
+    except UnsafeAssetNameError as exc:
+        raise HTTPException(400, f"Invalid file path: {exc}") from exc
+    except PathEscapeError as exc:
+        raise HTTPException(403, f"Path escape blocked: {exc}") from exc
 
-    # Security: ensure the file is within the skill directory
-    if not str(target).startswith(str(skill_dir.resolve())):
-        raise HTTPException(403, "Access denied")
     if not target.parent.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -146,9 +174,7 @@ async def write_skill_file(category: str, skill_name: str, file_path: str, req: 
 @router.get("/{category}/{skill_name}/download")
 async def download_skill(category: str, skill_name: str):
     """Download a skill as a zip file."""
-    skill_dir = _resolve_skill_dir(category, skill_name)
-    if not skill_dir.exists() or not skill_dir.is_dir():
-        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+    skill_dir = _resolve_skill_dir_or_404(category, skill_name)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -173,9 +199,8 @@ class SkillMetaUpdate(BaseModel):
 @router.put("/{category}/{skill_name}/meta")
 async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate):
     """Update skill metadata: rename directory, move category, update SKILL.md description."""
-    skill_dir = _resolve_skill_dir(category, skill_name)
-    if not skill_dir.exists() or not skill_dir.is_dir():
-        raise HTTPException(404, f"Skill {category}/{skill_name} not found")
+    asset = _resolve_skill_asset(category, skill_name)
+    skill_dir = asset.directory
 
     changes = []
 
@@ -203,6 +228,10 @@ async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate
     final_category = req.new_category if req.new_category else category
 
     if req.new_name and req.new_name != skill_name:
+        try:
+            _validate_asset_name(req.new_name)
+        except UnsafeAssetNameError as exc:
+            raise HTTPException(400, f"Invalid new_name: {exc}") from exc
         new_dir = skill_dir.parent / req.new_name
         if new_dir.exists():
             raise HTTPException(409, f"Target skill {req.new_name} already exists")
@@ -212,6 +241,10 @@ async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate
 
     # 3. Move category
     if req.new_category and req.new_category != category:
+        try:
+            _validate_asset_name(req.new_category)
+        except UnsafeAssetNameError as exc:
+            raise HTTPException(400, f"Invalid new_category: {exc}") from exc
         target_cat_dir = SKILLS_DIR / req.new_category
         if not target_cat_dir.exists():
             target_cat_dir.mkdir(parents=True, exist_ok=True)
