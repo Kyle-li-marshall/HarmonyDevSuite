@@ -707,6 +707,24 @@ scenarios:
           depends_on: []
           description: "关键信息提取→故障类型分类→错误模式匹配→堆栈分析→根因定位→修复建议报告"
 
+  - id: dfx-cppcrash
+    name: "CPP Crash问题分析"
+    icon: "💥"
+    color: "#DC2626"
+    description: "输入CppCrash故障日志文件，自动分析信号/寄存器/调用栈，定位Native层崩溃根因并输出修复建议报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["cppcrash_log"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: cppcrash
+          name: "CPP Crash诊断分析"
+          skill: cppcrash-analysis
+          depends_on: []
+          description: "关键日志提取→信号分类→寄存器分析→调用栈解析→反汇编→根因定位→修复建议报告"
+
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
   # ================================================================

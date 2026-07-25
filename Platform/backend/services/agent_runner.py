@@ -1595,7 +1595,7 @@ class AgentRunner:
         if not custom_prompt:
             return []
         paths: List[str] = []
-        path_keys = ["HEAP_SNAPSHOT_PATH", "NATIVE_DATA_PATH", "JSCRASH_DATA_PATH"]
+        path_keys = ["HEAP_SNAPSHOT_PATH", "NATIVE_DATA_PATH", "JSCRASH_DATA_PATH", "CPPCRASH_DATA_PATH"]
         for line in custom_prompt.splitlines():
             stripped = line.strip()
             for key in path_keys:

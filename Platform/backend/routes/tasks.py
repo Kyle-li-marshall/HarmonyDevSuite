@@ -510,6 +510,13 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         if jscrash_dir.is_dir():
             jscrash_dirs["jscrash"] = [(jscrash_dir, "JS Crash诊断产物")]
 
+    # CPP Crash single-node output directory
+    cppcrash_dirs: Dict[str, List[tuple[Path, str]]] = {}
+    if task_output_root:
+        cppcrash_dir = task_output_root / "cppcrash"
+        if cppcrash_dir.is_dir():
+            cppcrash_dirs["cppcrash"] = [(cppcrash_dir, "CPP Crash诊断产物")]
+
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
@@ -522,6 +529,7 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         **arkts_oom_dirs,
         **native_oom_dirs,
         **jscrash_dirs,
+        **cppcrash_dirs,
     }
 
 
