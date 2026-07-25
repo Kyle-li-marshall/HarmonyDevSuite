@@ -82,30 +82,34 @@ class ResolvedAsset:
         return resolved_target
 
 
-def _validate_asset_name(name: str) -> None:
-    """Validate that `name` is a plain asset name, not a traversal vector.
+def validate_path_segment(name: str) -> None:
+    """Validate that `name` is a single safe path segment.
 
-    Rejects empty names, names with `.`, `..`, path separators (POSIX or
-    Windows), NULL bytes, or names that are absolute paths.
+    Rejects empty names, names with `..`, path separators (POSIX or
+    Windows), NULL bytes, or names that are absolute paths. Used by both
+    asset resolution and task/node directory creation so that task_id and
+    node.id cannot escape their allowed roots.
     """
     if not name:
-        raise UnsafeAssetNameError("asset name must not be empty")
+        raise UnsafeAssetNameError("path segment must not be empty")
 
-    # Reject absolute paths on either platform.
     if os.path.isabs(name):
-        raise UnsafeAssetNameError(f"asset name must not be absolute: {name!r}")
+        raise UnsafeAssetNameError(f"path segment must not be absolute: {name!r}")
 
     for fragment in _FORBIDDEN_NAME_FRAGMENTS:
         if not fragment:
             continue
         if fragment in name:
             raise UnsafeAssetNameError(
-                f"asset name {name!r} contains forbidden fragment {fragment!r}"
+                f"path segment {name!r} contains forbidden fragment {fragment!r}"
             )
 
-    # A single "." is also forbidden — it would resolve to root itself.
     if name == ".":
-        raise UnsafeAssetNameError("asset name must not be '.'")
+        raise UnsafeAssetNameError("path segment must not be '.'")
+
+
+# Backward-compatible alias for existing callers.
+_validate_asset_name = validate_path_segment
 
 
 def _existing_child(root: Path, name: str) -> Path:

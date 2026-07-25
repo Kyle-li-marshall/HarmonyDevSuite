@@ -1366,7 +1366,7 @@ async def get_execution_intents(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     try:
-        summary = tes.get_intents(task_id, task.target_project_path, lang)
+        summary = tes.get_intents(task_id, task.target_project_path, lang, task_output_path=task.assets_output_path)
         return summary
     except FileNotFoundError:
         # Fallback: build a synthetic summary from user-provided test cases
@@ -1430,6 +1430,7 @@ async def start_test_execution(
             broadcast_ws=broadcast_ws,
             pipeline_service=ps,
             lang=lang,
+            task_output_path=task.assets_output_path,
         )
         return result
     except FileNotFoundError:
@@ -1444,6 +1445,7 @@ async def start_test_execution(
                 model_override=request.model_override,
                 broadcast_ws=broadcast_ws,
                 pipeline_service=ps,
+                task_output_path=task.assets_output_path,
             )
             return result
         raise HTTPException(status_code=404, detail="test_intents.json not found")
@@ -1460,7 +1462,7 @@ async def get_test_execution_status(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task)
+    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task, task_output_path=task.assets_output_path)
     if not status:
         raise HTTPException(status_code=404, detail="No test execution found")
     return status
@@ -1486,7 +1488,7 @@ async def list_test_reports(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    return tes.list_reports(task_id, task.target_project_path or task.assets_output_path or "")
+    return tes.list_reports(task_id, task.target_project_path or task.assets_output_path or "", task_output_path=task.assets_output_path)
 
 
 @router.get("/{task_id}/test-execution/reports/{exec_id}")
@@ -1499,7 +1501,7 @@ async def get_test_report_detail(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    detail = tes.get_report_detail(task_id, task.target_project_path or task.assets_output_path or "", exec_id)
+    detail = tes.get_report_detail(task_id, task.target_project_path or task.assets_output_path or "", exec_id, task_output_path=task.assets_output_path)
     if not detail:
         raise HTTPException(status_code=404, detail="Report not found")
     return detail
@@ -1516,7 +1518,7 @@ async def get_case_html_report(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    html = tes.get_case_html(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir)
+    html = tes.get_case_html(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, task_output_path=task.assets_output_path)
     if html is None:
         raise HTTPException(status_code=404, detail="Case HTML report not found")
     from fastapi.responses import HTMLResponse
@@ -1535,7 +1537,7 @@ async def get_case_asset(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    asset = tes.get_case_asset(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, p)
+    asset = tes.get_case_asset(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, p, task_output_path=task.assets_output_path)
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     data, mime = asset

@@ -50,6 +50,26 @@ class TestExecutionService:
     def __init__(self):
         self._functional_loop = FunctionalTestLoopService()
 
+    def _resolve_task_output_dir(
+        self, task_id: str, android_path: str,
+        task_output_path: Optional[str] = None,
+    ) -> Path:
+        """Canonical output root for a task's test execution files.
+
+        With task_output_path (step 5): returns that path directly — all
+        test_execution writes go under it.
+        Without (legacy): falls back to android_path/test_pipeline_outputs/<id>
+        or data/test_execution_runs/<id> when android_path is empty.
+        """
+        if task_output_path:
+            return Path(task_output_path)
+        if android_path:
+            p = Path(android_path)
+            if p.name == task_id:
+                return p.resolve()
+            return (p / "test_pipeline_outputs" / task_id).resolve()
+        return Path("data", "test_execution_runs", task_id).resolve()
+
     def _evaluate_completed_execution(
         self, reports_dir: Path, return_code: int
     ) -> FunctionalExecutionResult:
@@ -158,8 +178,8 @@ class TestExecutionService:
             except (ProcessLookupError, PermissionError, OSError):
                 pass
 
-    def get_intents(self, task_id: str, android_path: str, lang: str = "zh") -> dict:
-        intents_path = self._find_intents_file(task_id, android_path, lang)
+    def get_intents(self, task_id: str, android_path: str, lang: str = "zh", *, task_output_path: Optional[str] = None) -> dict:
+        intents_path = self._find_intents_file(task_id, android_path, lang, task_output_path=task_output_path)
         if not intents_path:
             raise FileNotFoundError("test_intents.json not found")
         return get_intents_summary(intents_path)
@@ -198,15 +218,18 @@ class TestExecutionService:
         broadcast_ws=None,
         pipeline_service=None,
         lang: str = "zh",
+        *,
+        task_output_path: Optional[str] = None,
+        **kwargs,
     ) -> dict:
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
             raise RuntimeError(f"Task {task_id} already has a running execution")
 
-        intents_path = self._find_intents_file(task_id, android_path, lang)
+        intents_path = self._find_intents_file(task_id, android_path, lang, task_output_path=task_output_path)
         if not intents_path:
             raise FileNotFoundError("test_intents.json not found")
 
-        task_output_dir = Path(android_path) / "test_pipeline_outputs" / task_id
+        task_output_dir = self._resolve_task_output_dir(task_id, android_path, task_output_path)
         testcases_dir = task_output_dir / "test_execution"
         testcases_dir.mkdir(parents=True, exist_ok=True)
         testcases_file = testcases_dir / "testcases.jsonl"
@@ -331,22 +354,16 @@ class TestExecutionService:
         model_override: Optional[dict] = None,
         broadcast_ws=None,
         pipeline_service=None,
+        *,
+        task_output_path: Optional[str] = None,
+        **kwargs,
     ) -> dict:
         """Execute test cases directly from user input (no intents file needed)."""
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
             raise RuntimeError(f"Task {task_id} already has a running execution")
 
-        # Use task assets_output_path if android_path is empty
         effective_path = android_path if android_path and android_path.strip() else ""
-        if effective_path:
-            # If the path already ends with task_id, it's already a task output dir
-            if Path(effective_path).name == task_id:
-                task_output_dir = Path(effective_path).resolve()
-            else:
-                task_output_dir = (Path(effective_path) / "test_pipeline_outputs" / task_id).resolve()
-        else:
-            # Fallback to a data directory relative to backend
-            task_output_dir = Path("data", "test_execution_runs", task_id).resolve()
+        task_output_dir = self._resolve_task_output_dir(task_id, effective_path, task_output_path)
         testcases_dir = task_output_dir / "test_execution"
         testcases_dir.mkdir(parents=True, exist_ok=True)
         testcases_file = testcases_dir / "testcases.jsonl"
@@ -660,7 +677,7 @@ class TestExecutionService:
             "reports_dir": exec_record.get("reports_dir"),
         }
 
-    def get_execution_status_from_task(self, task_id: str, android_path: str, task=None) -> Optional[dict]:
+    def get_execution_status_from_task(self, task_id: str, android_path: str, task=None, *, task_output_path: Optional[str] = None) -> Optional[dict]:
         status = self.get_execution_status(task_id)
         if status:
             return status
@@ -669,7 +686,7 @@ class TestExecutionService:
         if task:
             node = next((n for n in task.pipeline.nodes if n.id == "test-execution"), None)
 
-        reports = self.list_reports(task_id, android_path)
+        reports = self.list_reports(task_id, android_path, task_output_path=task_output_path)
         latest_report = reports[0] if reports else None
         progress = {
             "executed": 0,
@@ -688,7 +705,7 @@ class TestExecutionService:
                 "fail": int(latest_report.get("fail_count") or 0),
                 "unknown": int(latest_report.get("unknown_count") or 0),
             }
-            reports_dir = str(self._get_reports_base_dir(task_id, android_path) / latest_report["exec_id"])
+            reports_dir = str(self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path) / latest_report["exec_id"])
             summary = self._load_summary(Path(reports_dir))
         elif node and node.stdout_lines:
             total_cases = 0
@@ -697,7 +714,7 @@ class TestExecutionService:
             progress["executed"] = progress["pass"] + progress["fail"] + progress["unknown"]
             total_cases = progress["executed"]
         else:
-            intents_path = self._find_intents_file(task_id, android_path)
+            intents_path = self._find_intents_file(task_id, android_path, task_output_path=task_output_path)
             if intents_path:
                 try:
                     total_cases = int(get_intents_summary(intents_path).get("statistics", {}).get("total") or 0)
@@ -725,27 +742,39 @@ class TestExecutionService:
             "reports_dir": reports_dir,
         }
 
-    def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh") -> Optional[Path]:
-        android = Path(android_path)
-        task_base = android / "test_pipeline_outputs" / task_id
+    def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh", *, task_output_path: Optional[str] = None) -> Optional[Path]:
         archive_base = (
             Path(__file__).resolve().parents[1]
             / "data" / "task_history" / task_id / "outputs"
         )
-        # When lang='en', prefer test_intents_en.json; fall back to test_intents.json
-        filenames = ["test_intents_en.json", "test_intents.json"] if lang == "en" else ["test_intents.json"]
+        if lang == "en":
+            filenames = ["test_intents_en.json", "test_intents.json"]
+        else:
+            filenames = ["test_intents.json"]
+        # Build candidate directories in priority order:
+        # 1. canonical task_output_path (step 5)
+        # 2. legacy android_path/test_pipeline_outputs/<id>
+        # 3. task_history archive
+        canonical_base = Path(task_output_path) if task_output_path else None
+        legacy_base = Path(android_path) / "test_pipeline_outputs" / task_id if android_path else None
+        search_dirs = []
+        if canonical_base:
+            search_dirs.append(canonical_base)
+        if legacy_base:
+            search_dirs.append(legacy_base)
+        search_dirs.append(archive_base)
+        # Sub-paths where intents files have been written across versions
+        sub_paths = [
+            Path(".a2c") / "kmp-migration" / "testcase-gen",
+            Path("testcase-gen"),
+            Path("testcase_design"),
+            Path("source_analysis"),
+        ]
         candidates = []
         for fname in filenames:
-            candidates.extend([
-                task_base / ".a2c" / "kmp-migration" / "testcase-gen" / fname,
-                archive_base / ".a2c" / "kmp-migration" / "testcase-gen" / fname,
-                task_base / "testcase-gen" / fname,
-                archive_base / "testcase-gen" / fname,
-                # Current-task compatibility only. Never fall back to a
-                # different task because test intents are scope-specific.
-                task_base / "testcase_design" / fname,
-                task_base / "source_analysis" / fname,
-            ])
+            for d in search_dirs:
+                for sp in sub_paths:
+                    candidates.append(d / sp / fname)
         for p in candidates:
             if p.exists():
                 return p
@@ -859,29 +888,24 @@ class TestExecutionService:
             yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
         return override_file
 
-    def _get_reports_base_dir(self, task_id: str, android_path: str) -> Path:
+    def _get_reports_base_dir(self, task_id: str, android_path: str, *, task_output_path: Optional[str] = None) -> Path:
         archived_reports = (
             Path(__file__).resolve().parents[1]
             / "data" / "task_history" / task_id / "outputs" / "test_execution" / "reports"
         )
         if archived_reports.is_dir():
             return archived_reports
-
+        if task_output_path:
+            return Path(task_output_path) / "test_execution" / "reports"
         if android_path:
             p = Path(android_path)
-            # If the path already ends with task_id, it's the task output dir
-            # (e.g. data/test_execution_runs/task-xxx) — reports are directly
-            # under test_execution/reports, not test_pipeline_outputs/task_id/...
             if p.name == task_id:
                 return p / "test_execution" / "reports"
-            project_reports = p / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
-            return project_reports
-
-        # Fallback to default data directory
+            return p / "test_pipeline_outputs" / task_id / "test_execution" / "reports"
         return Path("data", "test_execution_runs", task_id, "test_execution", "reports")
 
-    def list_reports(self, task_id: str, android_path: str) -> List[dict]:
-        base_dir = self._get_reports_base_dir(task_id, android_path)
+    def list_reports(self, task_id: str, android_path: str, *, task_output_path: Optional[str] = None) -> List[dict]:
+        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
         if not base_dir.exists():
             return []
 
@@ -943,8 +967,8 @@ class TestExecutionService:
                     pass
         return cases
 
-    def get_report_detail(self, task_id: str, android_path: str, exec_id: str) -> Optional[dict]:
-        base_dir = self._get_reports_base_dir(task_id, android_path)
+    def get_report_detail(self, task_id: str, android_path: str, exec_id: str, *, task_output_path: Optional[str] = None) -> Optional[dict]:
+        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
             return None
@@ -956,9 +980,9 @@ class TestExecutionService:
             "cases": cases,
         }
 
-    def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str) -> Optional[str]:
+    def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str, *, task_output_path: Optional[str] = None) -> Optional[str]:
         import re
-        base_dir = self._get_reports_base_dir(task_id, android_path)
+        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
             return None
@@ -989,8 +1013,8 @@ class TestExecutionService:
                     return content
         return None
 
-    def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str) -> tuple[bytes, str] | None:
-        base_dir = self._get_reports_base_dir(task_id, android_path)
+    def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str, *, task_output_path: Optional[str] = None) -> tuple[bytes, str] | None:
+        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
             return None

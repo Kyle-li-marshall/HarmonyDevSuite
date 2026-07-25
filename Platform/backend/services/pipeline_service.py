@@ -11,8 +11,12 @@ import stat
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import uuid
+
+from utils.safe_path import UnsafeAssetNameError, validate_path_segment
 import yaml
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +49,41 @@ KMP_SHARED_ASSET_PATH = AgentRunner.KMP_SHARED_ASSET_PATH
 FIDELITY_THRESHOLD = 90
 
 
+class StaleSnapshotError(RuntimeError):
+    """A persist was attempted with a revision older than the canonical disk file.
+
+    Raised inside _persist_task's optimistic version check: the incoming
+    task.revision must equal the disk revision (or the disk must have no
+    canonical file yet). A stale in-memory snapshot must never overwrite a
+    newer canonical state.
+    """
+
+    def __init__(self, task_id: str, incoming: int, disk: int):
+        self.task_id = task_id
+        self.incoming_revision = incoming
+        self.disk_revision = disk
+        super().__init__(
+            f"Stale snapshot for {task_id}: incoming revision {incoming} "
+            f"!= disk revision {disk}; refusing to overwrite canonical state"
+        )
+
+
+class CorruptCanonicalError(RuntimeError):
+    """Canonical task.json exists but is unparseable.
+
+    Raised by _read_disk_revision when the canonical file cannot be parsed.
+    _persist_task must refuse to write — silently overwriting a corrupt
+    canonical would lose data without diagnostic. The corrupt file is left
+    in place for load_all_tasks/get_task to quarantine on the next read.
+    """
+
+    def __init__(self, task_id: str):
+        self.task_id = task_id
+        super().__init__(
+            f"Canonical task.json for {task_id} is corrupt; refusing to overwrite"
+        )
+
+
 class PipelineService:
     FULL_KMP_SCENARIO_IDS = frozenset({
         "full-migration-android-to-kmp",
@@ -63,18 +102,19 @@ class PipelineService:
         "blocker",
     })
 
-    _tasks: Dict[str, TaskExecution] = {}
-    _running_async_tasks: Dict[str, asyncio.Task] = {}
-    _running_processes: Dict[str, ProcessInfo] = {}  # key: "{task_id}:{pid}"
-    _stdout_buffers: Dict[str, Dict[str, List[str]]] = {}
-    _ws_subscribers: Dict[str, list] = {}
-    _sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
-
     def __init__(self, data_dir: Path):
         self._data_dir = data_dir
         self._data_dir.mkdir(parents=True, exist_ok=True)
+        self._tasks: Dict[str, TaskExecution] = {}
+        self._running_async_tasks: Dict[str, asyncio.Task] = {}
+        self._running_processes: Dict[str, ProcessInfo] = {}
+        self._stdout_buffers: Dict[str, Dict[str, List[str]]] = {}
+        self._ws_subscribers: Dict[str, list] = {}
+        self._sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
         self._migrate_validate_round_contexts: Dict[str, Dict[str, Any]] = {}
         self._migrate_validate_resume_round_offsets: Dict[str, int] = {}
+        self._task_write_locks: Dict[str, threading.Lock] = {}
+        self._task_write_locks_guard = threading.Lock()
 
     @staticmethod
     def _task_kmp_artifact_root(task: TaskExecution) -> Path:
@@ -363,12 +403,32 @@ class PipelineService:
     def _finish_migrate_validate_round_context(self, task_id: str) -> None:
         self._migrate_validate_round_contexts.pop(task_id, None)
 
+    def _cleanup_failed_task(self, task_id: str) -> None:
+        """Remove all traces of a brand-new task whose creation failed.
+
+        Safe only for task IDs that have never been committed to runtime
+        dictionaries — it does not check running state or try to stop
+        processes. Called from create_task/create_custom_task exception
+        paths to prevent ghost entries.
+        """
+        task_dir = self._task_dir(task_id)
+        if task_dir.exists():
+            shutil.rmtree(task_dir, ignore_errors=True)
+        self._legacy_task_json_path(task_id).unlink(missing_ok=True)
+        self._tasks.pop(task_id, None)
+        self._stdout_buffers.pop(task_id, None)
+        self._sse_queues.pop(task_id, None)
+        self._ws_subscribers.pop(task_id, None)
+        self._migrate_validate_round_contexts.pop(task_id, None)
+        self._migrate_validate_resume_round_offsets.pop(task_id, None)
+        with self._task_write_locks_guard:
+            self._task_write_locks.pop(task_id, None)
+
     def create_task(self, request: TaskRequest, scenario_service) -> TaskExecution:
         scenario = scenario_service.get_scenario(request.scenario_id)
         if not scenario:
             raise ValueError(f"Scenario {request.scenario_id} not found")
         task_id = f"task-{uuid.uuid4().hex[:8]}"
-        # Filter nodes if selected_nodes is provided
         if request.selected_nodes is not None and len(request.selected_nodes) > 0:
             selected_set = set(request.selected_nodes)
             filtered_nodes = [self._deep_copy_node(n) for n in scenario.pipeline.nodes if n.id in selected_set]
@@ -380,8 +440,6 @@ class PipelineService:
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
         )
-        # 使用任务输出目录作为产物路径
-        # For eval-ui-fidelity / d2c-figma-to-arkui with workspace_path, create task directory under workspace
         workspace_path = None
         if request.scenario_id in ("eval-ui-fidelity", "d2c-figma-to-arkui") and request.custom_prompt:
             for line in request.custom_prompt.splitlines():
@@ -390,46 +448,7 @@ class PipelineService:
                     workspace_path = line.split(":", 1)[1].strip()
                     break
 
-        if workspace_path:
-            # Space-station mode: {workspace_path}/{task_id}
-            task_output_path = os.path.join(workspace_path, task_id)
-        elif request.target_project_path and request.target_project_path.strip():
-            task_output_path = os.path.join(
-                request.target_project_path, "test_pipeline_outputs", task_id
-            )
-        else:
-            # Fallback for scenarios without a target project (e.g. e2e-test-execution)
-            task_output_path = os.path.join("data", "test_execution_runs", task_id)
-        try:
-            os.makedirs(task_output_path, exist_ok=True)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
-            )
-            # Try using subprocess to bypass potential sandbox restrictions
-            import subprocess
-            try:
-                subprocess.run(
-                    ["cmd", "/c", "mkdir", task_output_path],
-                    capture_output=True, timeout=5
-                )
-                if os.path.isdir(task_output_path):
-                    logging.getLogger(__name__).info(
-                        f"Created task output dir via subprocess: {task_output_path}"
-                    )
-                else:
-                    raise RuntimeError("subprocess mkdir also failed")
-            except Exception:
-                # Last resort: fallback to temp directory
-                import tempfile
-                task_output_path = os.path.join(
-                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
-                )
-                os.makedirs(task_output_path, exist_ok=True)
-                logging.getLogger(__name__).warning(
-                    f"Falling back to temp directory: {task_output_path}"
-                )
+        task_output_path = str(self._task_dir(task_id) / "workspace")
 
         task = TaskExecution(
             id=task_id,
@@ -450,15 +469,17 @@ class PipelineService:
             custom_prompt=request.custom_prompt,
             report_language=request.report_language,
         )
+        self._validate_task_paths(task)
+        try:
+            self._persist_task(task)
+            if workspace_path:
+                self._init_fidelity_workspace(task, workspace_path)
+        except BaseException:
+            self._cleanup_failed_task(task_id)
+            raise
         self._tasks[task_id] = task
         self._stdout_buffers[task_id] = {}
         self._sse_queues[task_id] = {}
-
-        # Initialize agent workspace (permissions + skills) for fidelity space-station mode
-        if workspace_path:
-            self._init_fidelity_workspace(task, workspace_path)
-
-        self._persist_task(task)
         return task
 
     def create_custom_task(self, request: CustomTaskRequest) -> TaskExecution:
@@ -467,30 +488,7 @@ class PipelineService:
             nodes=[self._deep_copy_node(n) for n in request.nodes],
             custom=True,
         )
-        task_output_path = os.path.join(
-            request.target_project_path, "test_pipeline_outputs", task_id
-        )
-        try:
-            os.makedirs(task_output_path, exist_ok=True)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to create task output dir {task_output_path}: {type(e).__name__}: {e}"
-            )
-            import subprocess
-            try:
-                subprocess.run(
-                    ["cmd", "/c", "mkdir", task_output_path],
-                    capture_output=True, timeout=5
-                )
-                if not os.path.isdir(task_output_path):
-                    raise RuntimeError("subprocess mkdir also failed")
-            except Exception:
-                import tempfile
-                task_output_path = os.path.join(
-                    tempfile.gettempdir(), "opencode_test_pipeline", task_id
-                )
-                os.makedirs(task_output_path, exist_ok=True)
+        task_output_path = str(self._task_dir(task_id) / "workspace")
 
         task = TaskExecution(
             id=task_id,
@@ -504,10 +502,15 @@ class PipelineService:
             custom_prompt=request.custom_prompt,
             report_language=request.report_language,
         )
+        self._validate_task_paths(task)
+        try:
+            self._persist_task(task)
+        except BaseException:
+            self._cleanup_failed_task(task_id)
+            raise
         self._tasks[task_id] = task
         self._stdout_buffers[task_id] = {}
         self._sse_queues[task_id] = {}
-        self._persist_task(task)
         return task
 
     def _deep_copy_node(self, node: PipelineNode) -> PipelineNode:
@@ -929,7 +932,8 @@ class PipelineService:
         if not task:
             raise ValueError(f"Task {task_id} not found")
         reports_dir = reports_dir.resolve()
-        task_root = (Path(task.target_project_path) / "test_pipeline_outputs" / task_id).resolve()
+        task_root = (Path(task.assets_output_path).expanduser() if task.assets_output_path
+                     else Path(task.target_project_path) / "test_pipeline_outputs" / task_id).resolve()
         if task_root not in reports_dir.parents:
             raise ValueError("Historical report must belong to this task")
         result = FunctionalTestLoopService().evaluate_execution(reports_dir, 0)
@@ -2194,6 +2198,7 @@ class PipelineService:
                     model_override=None,
                     broadcast_ws=self._broadcast_ws,
                     pipeline_service=self,
+                    task_output_path=task.assets_output_path,
                 )
                 completion_event = test_execution_service.get_completion_event(task_id)
                 if completion_event:
@@ -2422,6 +2427,7 @@ class PipelineService:
                             model_override=None,
                             broadcast_ws=self._broadcast_ws,
                             pipeline_service=self,
+                            task_output_path=task.assets_output_path,
                         )
                         # Wait for test-execution to finish before running deferred
                         # nodes (e.g. report) that depend on it.
@@ -2443,6 +2449,7 @@ class PipelineService:
                             model_override=None,
                             broadcast_ws=self._broadcast_ws,
                             pipeline_service=self,
+                            task_output_path=task.assets_output_path,
                         )
                         completion_event = test_execution_service.get_completion_event(task_id)
                         if completion_event:
@@ -2724,6 +2731,7 @@ class PipelineService:
                             model_override=None,
                             broadcast_ws=self._broadcast_ws,
                             pipeline_service=self,
+                            task_output_path=task.assets_output_path,
                         )
                         completion_event = test_execution_service.get_completion_event(task_id)
                         if completion_event:
@@ -2747,6 +2755,7 @@ class PipelineService:
                         model_override=None,
                         broadcast_ws=self._broadcast_ws,
                         pipeline_service=self,
+                        task_output_path=task.assets_output_path,
                     )
                     completion_event = test_execution_service.get_completion_event(task_id)
                     if completion_event:
@@ -4333,13 +4342,17 @@ class PipelineService:
         task.custom_prompt = prompt
 
     def _init_fidelity_workspace(self, task: TaskExecution, workspace_path: str) -> None:
-        """Initialize agent workspace for fidelity space-station mode.
+        """Initialize agent workspace for fidelity mode inside canonical task dir.
 
-        Creates {workspace_path}/{task_id} with:
-        - .opencode/opencode.json (permission config)
-        - .opencode/skills/fidelity-analysis -> symlink to skill
+        Creates data/tasks/<task_id>/workspace/.opencode/ with:
+        - opencode.json (permission config, grants access to the external
+          workspace_path as an input reference)
+        - skills/fidelity-analysis -> copy of the skill
+
+        The external workspace_path is an input project reference only;
+        task outputs live inside the canonical task directory.
         """
-        task_dir = Path(workspace_path).expanduser() / task.id
+        task_dir = self._task_dir(task.id) / "workspace"
         task_dir.mkdir(parents=True, exist_ok=True)
 
         # Initialize .opencode permission config
@@ -6626,19 +6639,28 @@ class PipelineService:
         })
 
     def get_task(self, task_id: str) -> Optional[TaskExecution]:
+        try:
+            validate_path_segment(task_id)
+        except UnsafeAssetNameError:
+            return None
         task = self._tasks.get(task_id)
         if task:
             return task
-        # Try loading from disk (in case server restarted)
-        path = self._data_dir / f"{task_id}.json"
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                task = TaskExecution(**data)
+        # Canonical task directory exists = authority placeholder. Even if
+        # task.json is missing or corrupt, we do NOT fall back to legacy.
+        task_dir = self._task_dir(task_id)
+        if task_dir.exists():
+            task = self._load_task_json(self._task_json_path(task_id), task_id)
+            if task:
                 self._tasks[task_id] = task
-                return task
-            except Exception:
-                pass
+            return task
+        # Only check legacy when the canonical task directory does not exist.
+        legacy_path = self._legacy_task_json_path(task_id)
+        if legacy_path.exists():
+            task = self._load_task_json(legacy_path, task_id)
+            if task:
+                self._tasks[task_id] = task
+            return task
         return None
 
     def list_tasks(self) -> List[TaskSummary]:
@@ -6669,41 +6691,56 @@ class PipelineService:
         # (do this early so it still runs even if output_path validation fails)
         self._cleanup_uploaded_files(task)
 
+        def _on_rmtree_error(func, path, exc_info):  # py3.12: (func, path, exc_info); py3.13: (func, path, exc)
+            # Windows: git object files (and some others) are read-only; clear and retry.
+            try:
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+                func(path)
+            except Exception:
+                pass
+
         output_path = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else None
+        task_dir = self._task_dir(task_id)
         if output_path and output_path.exists():
+            # New canonical layout: assets live inside data/tasks/<id>/;
+            # the whole task_dir is removed below, so skip separate deletion.
+            is_inside_task_dir = (
+                output_path == task_dir.resolve()
+                or task_dir.resolve() in output_path.parents
+            )
             is_managed_output = (
                 output_path.name == task_id
                 and output_path.parent.name in {"test_pipeline_outputs", "opencode_test_pipeline", "test_execution_runs"}
             )
-            # Space-station mode: {workspace_path}/{task_id} or legacy {workspace_path}/{task_id}/output
             is_fidelity_workspace = (
                 output_path.name == task_id
                 or (output_path.name == "output" and output_path.parent.name == task_id)
             )
-            if not is_managed_output and not is_fidelity_workspace:
-                raise ValueError(f"Refusing to delete unmanaged task output path: {output_path}")
-            def _on_rmtree_error(func, path, exc_info):  # py3.12: (func, path, exc_info); py3.13: (func, path, exc)
-                # Windows: git object files (and some others) are read-only; clear and retry.
-                try:
-                    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-                    func(path)
-                except Exception:
-                    pass
-
-            # For fidelity workspace, delete the task_id directory
-            if is_fidelity_workspace and output_path.name == "output":
-                shutil.rmtree(output_path.parent, onexc=_on_rmtree_error)
+            if is_inside_task_dir:
+                pass  # cleaned by task_dir removal
+            elif is_managed_output or is_fidelity_workspace:
+                if is_fidelity_workspace and output_path.name == "output":
+                    shutil.rmtree(output_path.parent, onexc=_on_rmtree_error)
+                else:
+                    shutil.rmtree(output_path, onexc=_on_rmtree_error)
             else:
-                shutil.rmtree(output_path, onexc=_on_rmtree_error)
+                raise ValueError(f"Refusing to delete unmanaged task output path: {output_path}")
 
-        task_file = self._data_dir / f"{task_id}.json"
-        task_file.unlink(missing_ok=True)
+        # Remove the canonical task directory (new layout) and any legacy
+        # flat JSON, so deletion works whether the task was created before
+        # or after step 5.
+        if task_dir.exists():
+            shutil.rmtree(task_dir, onexc=_on_rmtree_error)
+        legacy_json = self._legacy_task_json_path(task_id)
+        legacy_json.unlink(missing_ok=True)
         self._tasks.pop(task_id, None)
         self._stdout_buffers.pop(task_id, None)
         self._sse_queues.pop(task_id, None)
         self._ws_subscribers.pop(task_id, None)
         self._migrate_validate_round_contexts.pop(task_id, None)
         self._migrate_validate_resume_round_offsets.pop(task_id, None)
+        with self._task_write_locks_guard:
+            self._task_write_locks.pop(task_id, None)
 
     def _cleanup_uploaded_files(self, task: TaskExecution) -> None:
         """Delete uploaded files (from data/uploads/) referenced in the task prompt."""
@@ -6808,15 +6845,231 @@ class PipelineService:
             for ws in dead:
                 self._ws_subscribers[task_id].remove(ws)
 
+    # ── Task directory layout (step 5) ───────────────────────────────
+    # New layout:  data/tasks/<task-id>/task.json
+    #              data/tasks/<task-id>/{workspace,nodes,reports,tmp,task.log}
+    # Legacy layout: data/<task-id>.json  (flat, single file)
+    # _persist_task always writes the new layout. load_all_tasks and
+    # get_task read both; a legacy task is transparently migrated on its
+    # next persist. No SQLite, no Artifact abstraction — just one JSON
+    # per task, atomically replaced, with a monotonic revision.
+
+    TASKS_SUBDIR = "tasks"
+    QUARANTINE_SUBDIR = "quarantine"
+    TASK_SUBDIRS = ("workspace", "nodes", "reports", "tmp")
+
+    def _tasks_root(self) -> Path:
+        return self._data_dir / self.TASKS_SUBDIR
+
+    def _quarantine_root(self) -> Path:
+        return self._data_dir / self.QUARANTINE_SUBDIR
+
+    def _task_dir(self, task_id: str) -> Path:
+        validate_path_segment(task_id)
+        return self._tasks_root() / task_id
+
+    def _task_json_path(self, task_id: str) -> Path:
+        return self._task_dir(task_id) / "task.json"
+
+    def _legacy_task_json_path(self, task_id: str) -> Path:
+        return self._data_dir / f"{task_id}.json"
+
+    def _iter_all_nodes(self, task: TaskExecution):
+        """Recursively yield every node in the pipeline tree to any depth."""
+        def _walk(node):
+            yield node
+            for sub in node.sub_nodes:
+                yield from _walk(sub)
+        for node in task.pipeline.nodes:
+            yield from _walk(node)
+
+    def _validate_task_paths(self, task: TaskExecution) -> None:
+        """Validate task.id and every node.id (recursive) before any mkdir
+        or memory registration. A single bad segment aborts the whole task."""
+        validate_path_segment(task.id)
+        for node in self._iter_all_nodes(task):
+            validate_path_segment(node.id)
+
+    def _ensure_task_dir(self, task: TaskExecution) -> Path:
+        """Create the canonical task directory with standard subdirs and
+        per-node output/gate directories.
+
+        All path segments (task.id, every node.id at any depth) are
+        validated BEFORE any directory is created, so a single bad segment
+        leaves the filesystem untouched.
+        """
+        validate_path_segment(task.id)
+        for node in self._iter_all_nodes(task):
+            validate_path_segment(node.id)
+        task_dir = self._task_dir(task.id)
+        task_dir.mkdir(parents=True, exist_ok=True)
+        for sub in self.TASK_SUBDIRS:
+            (task_dir / sub).mkdir(exist_ok=True)
+        nodes_root = task_dir / "nodes"
+        nodes_root.mkdir(exist_ok=True)
+        for node in self._iter_all_nodes(task):
+            node_dir = nodes_root / node.id
+            node_dir.mkdir(exist_ok=True)
+            (node_dir / "outputs").mkdir(exist_ok=True)
+            (node_dir / "gates").mkdir(exist_ok=True)
+        task_log = task_dir / "task.log"
+        if not task_log.exists():
+            task_log.touch()
+        return task_dir
+
+    def _task_write_lock(self, task_id: str) -> threading.Lock:
+        with self._task_write_locks_guard:
+            lock = self._task_write_locks.get(task_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._task_write_locks[task_id] = lock
+            return lock
+
+    def _quarantine_corrupt_file(self, path: Path, exc: Exception) -> None:
+        """Move a corrupt task JSON to data/quarantine/ with diagnostics.
+
+        The quarantine file name always includes the task_id (derived from
+        the canonical directory name or the legacy file stem) so multiple
+        corrupt task.json files in the same second remain distinguishable.
+        Never overwrites an existing quarantine file: appends a counter.
+        """
+        quarantine = self._quarantine_root()
+        quarantine.mkdir(parents=True, exist_ok=True)
+        # Derive task_id: canonical layout uses the parent dir name;
+        # legacy flat files use the file stem.
+        if path.parent.name.startswith("task-"):
+            task_id = path.parent.name
+        else:
+            task_id = path.stem
+        stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        dest = quarantine / f"{task_id}.{path.name}.{stamp}.bad"
+        counter = 0
+        while dest.exists():
+            counter += 1
+            dest = quarantine / f"{task_id}.{path.name}.{stamp}.{counter}.bad"
+        try:
+            shutil.move(str(path), str(dest))
+            logger.error(
+                "Quarantined corrupt task file for task %s (%s): %s; moved to %s",
+                task_id, path.name, exc, dest.name,
+            )
+        except OSError as move_exc:
+            logger.error(
+                "Failed to quarantine corrupt task file for task %s (%s): "
+                "orig error: %s; move error: %s",
+                task_id, path.name, exc, move_exc,
+            )
+
+    def _load_task_json(self, path: Path, expected_id: str) -> Optional[TaskExecution]:
+        """Unified loader: read, validate model, verify id, quarantine on any failure.
+
+        Steps (any failure → quarantine + return None):
+        1. Parse JSON.
+        2. Validate revision is a non-negative int, schema_version a positive int.
+        3. Construct TaskExecution(**data) — full model validation catches
+           missing required fields (pipeline, android_project_path, etc.).
+        4. Verify parsed.id == expected_id.
+        """
+        if not path.exists():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("task.json root must be a JSON object")
+            revision = data.get("revision", 0)
+            if not isinstance(revision, int) or revision < 0:
+                raise ValueError(f"revision must be non-negative int, got {revision!r}")
+            sv = data.get("schema_version", 1)
+            if not isinstance(sv, int) or sv < 1:
+                raise ValueError(f"schema_version must be positive int, got {sv!r}")
+            task = TaskExecution(**data)
+            if task.id != expected_id:
+                raise ValueError(f"payload id {task.id!r} != expected {expected_id!r}")
+            return task
+        except Exception as exc:
+            self._quarantine_corrupt_file(path, exc)
+            return None
+
+    def _read_disk_revision(self, task_id: str) -> Optional[int]:
+        """Read the revision from canonical task.json via full model validation.
+
+        Returns None only if the file does not exist. Raises
+        CorruptCanonicalError for any validation failure — _persist_task
+        must refuse to overwrite a corrupt/invalid canonical silently.
+        """
+        path = self._task_json_path(task_id)
+        if not path.exists():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise CorruptCanonicalError(task_id)
+            revision = data.get("revision", 0)
+            if not isinstance(revision, int) or revision < 0:
+                raise CorruptCanonicalError(task_id)
+            sv = data.get("schema_version", 1)
+            if not isinstance(sv, int) or sv < 1:
+                raise CorruptCanonicalError(task_id)
+            task = TaskExecution(**data)
+            if task.id != task_id:
+                raise CorruptCanonicalError(task_id)
+            return task.revision
+        except CorruptCanonicalError:
+            raise
+        except Exception as exc:
+            raise CorruptCanonicalError(task_id) from exc
+
     async def _persist_task_async(self, task: TaskExecution):
-        """Non-blocking version of _persist_task for use in async context."""
         await asyncio.to_thread(self._persist_task, task)
 
     def _persist_task(self, task: TaskExecution):
+        """Atomically persist task.json with strict CAS revision.
+
+        revision is assigned to the live object ONLY after os.replace
+        succeeds. A deep-copy snapshot carries new_revision through
+        serialisation so any pre-write failure (_ensure_task_dir, dump,
+        mkstemp, flush, fsync) leaves task.revision and the disk file
+        untouched.
+        """
         self._ensure_kmp_failure_migration_report(task)
-        path = self._data_dir / f"{task.id}.json"
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(task.model_dump_json(indent=2))
+        with self._task_write_lock(task.id):
+            incoming_revision = task.revision or 0
+            disk_revision = self._read_disk_revision(task.id)
+            if disk_revision is not None and incoming_revision != disk_revision:
+                raise StaleSnapshotError(task.id, incoming_revision, disk_revision)
+            new_revision = (disk_revision if disk_revision is not None else incoming_revision) + 1
+            # Build payload from a snapshot so the live object is untouched
+            # until os.replace succeeds.
+            snapshot = task.model_copy(deep=True)
+            snapshot.revision = new_revision
+            payload = snapshot.model_dump_json(indent=2)
+            task_dir = self._ensure_task_dir(task)
+            path = self._task_json_path(task.id)
+            tmp_fd, tmp_path = tempfile.mkstemp(
+                prefix=f".{task.id}.", suffix=".json.tmp", dir=str(task_dir)
+            )
+            try:
+                with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, str(path))
+            except BaseException:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
+            task.revision = new_revision
+            legacy_path = self._legacy_task_json_path(task.id)
+            if legacy_path.exists():
+                try:
+                    legacy_path.unlink()
+                except OSError:
+                    logger.warning(
+                        "Failed to remove legacy flat JSON %s after canonical persist",
+                        legacy_path,
+                    )
 
     def _ensure_kmp_failure_migration_report(self, task: TaskExecution) -> None:
         def walk(nodes: List[PipelineNode]):
@@ -6896,48 +7149,62 @@ class PipelineService:
 
     def load_all_tasks(self):
         scenario_node_defaults = self._load_scenario_node_defaults()
-        for path in self._data_dir.glob("task-*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                task = TaskExecution(**data)
+        loaded_ids: set[str] = set()
+        # Collect canonical directory names first — a directory existing
+        # (even without task.json or with corrupt content) blocks legacy
+        # fallback for that same directory name. This is stable across
+        # restarts because it's based on directory presence, not in-memory
+        # sets or quarantine scans.
+        canonical_dir_ids: set[str] = set()
+        tasks_root = self._tasks_root()
+        if tasks_root.exists():
+            canonical_dir_ids = {
+                d.name for d in tasks_root.iterdir() if d.is_dir()
+            }
+            for task_dir_name in sorted(canonical_dir_ids):
+                task_dir = tasks_root / task_dir_name
+                json_path = task_dir / "task.json"
+                if not json_path.exists():
+                    continue
+                # Unified loader: validates model + id match + revision.
+                # expected_id = directory name so mismatch is caught here.
+                task = self._load_task_json(json_path, task_dir_name)
+                if task is None:
+                    continue
+                self._apply_restart_recovery(task, scenario_node_defaults)
                 self._tasks[task.id] = task
-                dirty = False
-                if self._restore_node_execution_defaults(task, scenario_node_defaults):
-                    dirty = True
-                if task.status == TaskStatus.RUNNING:
-                    # Server crashed/restarted while task was running.
-                    # Check if this is a function-tree-gen task — if so, complete it synchronously
-                    is_func_tree_task = task.scenario_name == "功能清单树生成"
-                    if is_func_tree_task:
-                        task.status = TaskStatus.COMPLETED
-                        task.ended_at = datetime.now()
-                        for node in task.pipeline.nodes:
-                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                                node.status = NodeStatus.COMPLETED
-                                node.ended_at = datetime.now()
-                    else:
-                        task.status = TaskStatus.FAILED
-                        task.ended_at = datetime.now()
-                    dirty = True
-                # For any non-running task, fix stale in_progress nodes
-                if task.status != TaskStatus.RUNNING:
-                    for node in task.pipeline.nodes:
-                        if node.is_loop and node.sub_nodes:
-                            for sn in node.sub_nodes:
-                                if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                                    sn.status = NodeStatus.FAILED
-                                    sn.ended_at = datetime.now()
-                                    dirty = True
-                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                                node.status = NodeStatus.FAILED
-                                node.ended_at = datetime.now()
-                                dirty = True
-                        else:
-                            if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                                node.status = NodeStatus.FAILED
-                                node.ended_at = datetime.now()
-                                dirty = True
-                if dirty:
-                    self._persist_task(task)
-            except Exception:
-                pass
+                loaded_ids.add(task.id)
+        for path in sorted(self._data_dir.glob("task-*.json")):
+            file_id = path.stem
+            if file_id in loaded_ids or file_id in canonical_dir_ids:
+                continue
+            task = self._load_task_json(path, file_id)
+            if task is None:
+                continue
+            self._apply_restart_recovery(task, scenario_node_defaults)
+            self._tasks[task.id] = task
+            loaded_ids.add(task.id)
+
+    def _apply_restart_recovery(
+        self,
+        task: TaskExecution,
+        scenario_node_defaults: Dict[tuple[str, str], PipelineNode],
+    ) -> None:
+        """Restore node defaults and mark running tasks as interrupted.
+
+        REL-03: a task that was RUNNING when the server crashed is uniformly
+        marked INTERRUPTED. We do NOT complete it by scenario name (the old
+        "功能清单树生成" special-case) and do NOT fake pending/in_progress
+        nodes as FAILED — they stay as-is so the caller can resume or inspect
+        them. Faking terminal node states destroys evidence of where
+        execution actually stopped.
+        """
+        dirty = False
+        if self._restore_node_execution_defaults(task, scenario_node_defaults):
+            dirty = True
+        if task.status == TaskStatus.RUNNING:
+            task.status = TaskStatus.INTERRUPTED
+            task.ended_at = datetime.now()
+            dirty = True
+        if dirty:
+            self._persist_task(task)

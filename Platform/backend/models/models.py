@@ -27,6 +27,7 @@ class TaskStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
 
 
 # ── 空间站四层架构：Root → 项目 → 场景 → 任务 ──────────────────────────
@@ -190,6 +191,26 @@ class TaskExecution(ReportLanguageModel):
     created_at: datetime = Field(default_factory=datetime.now)
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
+    # Schema versioning for forward-compatible task.json reads. Legacy JSON
+    # written before step 5 has neither field; pydantic defaults cover that.
+    schema_version: int = 1
+    revision: int = 0
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _validate_schema_version(cls, v):
+        val = int(v) if v is not None else 1
+        if val < 1:
+            raise ValueError(f"schema_version must be >= 1, got {val}")
+        return val
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def _validate_revision(cls, v):
+        val = int(v) if v is not None else 0
+        if val < 0:
+            raise ValueError(f"revision must be >= 0, got {val}")
+        return val
 
 
 class StdoutLine(BaseModel):
