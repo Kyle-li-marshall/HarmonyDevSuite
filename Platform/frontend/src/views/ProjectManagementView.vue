@@ -2,7 +2,8 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Delete, Edit, Search, FolderOpened, Refresh, DataLine, ArrowUp, Share, Loading, MoreFilled, View, Upload, Document, CaretRight } from '@element-plus/icons-vue'
 
 interface Project {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled, Upload } from '@element-plus/icons-vue'
 import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDeveloperKnowledgeMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
 import type { McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'

@@ -2,7 +2,7 @@
 import { ref, onMounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill, updateSkillMeta } from '../api'
-import { ElMessage, ElInput } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'

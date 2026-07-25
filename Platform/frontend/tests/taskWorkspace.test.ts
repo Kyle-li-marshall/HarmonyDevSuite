@@ -1,0 +1,69 @@
+import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { describe, expect, it } from 'vitest'
+
+import TaskWorkspace from '../src/components/TaskWorkspace.vue'
+
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'en',
+  messages: {
+    en: {
+      pipelineRun: {
+        logOutput: 'Logs',
+        events: 'Events',
+        gates: 'Gates',
+        skills: 'Skills',
+        artifacts: 'Outputs',
+        sidebarCollapse: 'Collapse',
+        sidebarExpand: 'Expand',
+      },
+      pipeline: {
+        selectNode: 'Select node',
+        autoScroll: 'Auto scroll',
+      },
+    },
+  },
+})
+
+describe('TaskWorkspace', () => {
+  it('switches generic node views and preserves their stable order', async () => {
+    const wrapper = mount(TaskWorkspace, {
+      props: {
+        activeTab: 'log',
+        unreadLogs: 2,
+        activeNodeId: 'analyze',
+        autoScroll: true,
+        showSidebar: false,
+        sidebarCollapsed: false,
+      },
+      slots: { default: '<div>workspace content</div>' },
+      global: { plugins: [i18n] },
+    })
+
+    expect(
+      wrapper.findAll('[data-tab]').map(tab => tab.attributes('data-tab')),
+    ).toEqual(['log', 'event', 'gate', 'skill', 'artifact'])
+    await wrapper.get('[data-tab="gate"]').trigger('click')
+    expect(wrapper.emitted('update:activeTab')?.at(-1)).toEqual(['gate'])
+    expect(wrapper.text()).toContain('workspace content')
+  })
+
+  it('exposes a stable sidebar extension slot', () => {
+    const wrapper = mount(TaskWorkspace, {
+      props: {
+        activeTab: 'log',
+        unreadLogs: 0,
+        activeNodeId: null,
+        autoScroll: false,
+        showSidebar: true,
+        sidebarCollapsed: false,
+      },
+      slots: { sidebar: '<div data-testid="special-sidebar">Device</div>' },
+      global: { plugins: [i18n] },
+    })
+
+    expect(wrapper.get('[data-testid="special-sidebar"]').text()).toBe('Device')
+  })
+})

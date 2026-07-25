@@ -7,7 +7,7 @@ export const getScenarios = () => api.get<Scenario[]>('/scenarios')
 export const getProjects = () => api.get<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>('/projects')
 export const getScenarioGroups = () => api.get<ScenarioGroup[]>('/scenarios/groups')
 export const getScenario = (id: string) => api.get<Scenario>(`/scenarios/${id}`)
-export const createTask = (data: {
+export interface CreateTaskPayload {
   scenario_id: string
   android_project_path: string
   target_project_path: string
@@ -24,7 +24,11 @@ export const createTask = (data: {
   selected_nodes?: string[]
   project_id?: string
   report_language?: 'zh' | 'en'
-}) => api.post<TaskExecution>('/tasks', data)
+  workflow_inputs?: Record<string, unknown>
+}
+
+export const createTask = (data: CreateTaskPayload) =>
+  api.post<TaskExecution>('/tasks', data)
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const deleteTask = (id: string) => api.delete<{ status: string; task_id: string }>(`/tasks/${id}`)

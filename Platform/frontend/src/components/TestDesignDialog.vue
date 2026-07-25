@@ -2,9 +2,13 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElDrawer, ElForm, ElFormItem, ElInput, ElButton, ElTag, ElDialog, ElTable, ElTableColumn, ElMessage, ElSelect, ElOption } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import type { TableInstance } from 'element-plus'
 import { createTask, startTask } from '../api'
+import {
+  buildStaticPromptPreview,
+  withReportLanguage,
+} from '../features/tasks/taskRequest'
 import axios from 'axios'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
@@ -117,22 +121,14 @@ function schedulePromptPreview() {
 }
 
 function doFetchPromptPreview() {
-  if (!props.scenario) {
-    promptPreviewItems.value = []
-    return
-  }
-  promptPreviewItems.value = props.scenario.pipeline.nodes.map(node => ({
-    node_id: node.id,
-    node_name: node.name,
-    skill: (node as any).agent?.skill || node.skill || null,
-    subagent_type: null,
-    prompt: (node as any).prompt || '',
-  }))
-  const status = props.agentStatuses.find(
-    item => item.agent_type === props.selectedAgent,
+  const preview = buildStaticPromptPreview(
+    props.scenario,
+    props.selectedAgent,
+    props.agentStatuses,
   )
-  agentAvailable.value = status?.ready ?? false
-  agentPath.value = status?.path ?? null
+  promptPreviewItems.value = preview.items
+  agentAvailable.value = preview.agentAvailable
+  agentPath.value = preview.agentPath
   promptPreviewLoading.value = false
 }
 
@@ -249,7 +245,7 @@ async function submit() {
     const allIds = props.scenario.pipeline.nodes.map(n => n.id)
     const isAllSelected = allIds.every(id => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
-    const res = await createTask({
+    const res = await createTask(withReportLanguage({
       scenario_id: props.scenario.id,
       android_project_path: androidPath.value,
       target_project_path: androidPath.value, // 后端必填，复用同一路径
@@ -257,8 +253,7 @@ async function submit() {
       custom_prompt: e2ePrompt.value || undefined,
       selected_nodes,
       project_id: selectedProjectId.value,
-      report_language: locale.value === 'en' ? 'en' : 'zh',
-    })
+    }, locale.value))
     visible.value = false
     ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })

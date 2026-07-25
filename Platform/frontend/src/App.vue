@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElIcon } from 'element-plus'
 import {
   HomeFilled, FolderOpened, Grid, Document, Collection, Setting, Cpu, Connection,
 } from '@element-plus/icons-vue'

@@ -125,6 +125,21 @@ export interface WorkflowValueSpec {
   path?: string
   type?: 'any' | 'path' | 'file' | 'directory' | 'json' | 'text' | 'glob'
   required?: boolean
+  default?: unknown
+  ui?: WorkflowInputUiSpec
+}
+
+export interface WorkflowInputUiSpec {
+  label?: string
+  description?: string
+  placeholder?: string
+  component?: string
+  options?: Array<
+    string
+    | number
+    | boolean
+    | { label: string; value: unknown }
+  >
 }
 
 export interface WorkflowOutputSpec {
@@ -200,6 +215,7 @@ export interface WsMessage {
   total_cases?: number
   summary?: any
   direct_nodes?: { id: string; name: string }[]
+  event?: Record<string, unknown>
 }
 
 export interface WsNodeInit {

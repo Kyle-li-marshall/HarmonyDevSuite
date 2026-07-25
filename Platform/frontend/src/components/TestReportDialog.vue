@@ -14,7 +14,7 @@ import type {
   TestReportDetail,
   TestCaseResult,
 } from '../types'
-import { ElDialog, ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
