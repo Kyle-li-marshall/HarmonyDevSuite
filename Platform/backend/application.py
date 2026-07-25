@@ -68,6 +68,12 @@ class ApplicationContainer:
         self.test_execution_service = TestExecutionService()
         self.session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
         self.task_supervisor = TaskSupervisor()
+        # Step 8: Repository/Registry as facades over PipelineService.
+        # Full migration happens gradually; these provide the stable interface.
+        from services.file_task_repository import FileTaskRepository
+        from services.task_runtime_registry import TaskRuntimeRegistry
+        self.task_repository = FileTaskRepository(self.pipeline_service)
+        self.runtime_registry = TaskRuntimeRegistry()
 
 
 def _load_ports():
