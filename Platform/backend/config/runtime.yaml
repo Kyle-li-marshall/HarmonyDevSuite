@@ -15,9 +15,9 @@ ui_visual_alignment:
     enabled: true
     name: qwen3.7-plus
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key: sk-81ee2d123d534369851dfb8f3db8d708
+    api_key_env: UI_VISUAL_MODEL_API_KEY
     provider: Bailian
     temperature: 0.1
     max_tokens: 4096
 figma:
-  token: figd_BJ45LT2tEQfMF3m49DEIYvGCZQ-m0874i-3zsGMq
+  token_env: FIGMA_ACCESS_TOKEN
