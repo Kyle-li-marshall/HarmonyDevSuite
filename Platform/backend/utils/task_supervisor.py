@@ -48,11 +48,24 @@ class ManagedTask:
 
 
 class TaskSupervisor:
-    """Single owner of current-process background handles."""
+    """Lifecycle controller over handles owned by TaskRuntimeRegistry."""
 
-    def __init__(self) -> None:
-        self._managed: dict[str, list[ManagedTask]] = {}
+    def __init__(self, runtime_registry=None) -> None:
+        if runtime_registry is None:
+            from services.task_runtime_registry import TaskRuntimeRegistry
+
+            runtime_registry = TaskRuntimeRegistry()
+        self._runtime_registry = runtime_registry
         self._accepting = True
+
+    @property
+    def runtime_registry(self):
+        return self._runtime_registry
+
+    @property
+    def _managed(self) -> dict[str, list[ManagedTask]]:
+        """Compatibility view; TaskRuntimeRegistry owns the live mapping."""
+        return self._runtime_registry.managed_tasks
 
     @property
     def is_accepting(self) -> bool:
@@ -451,4 +464,4 @@ class TaskSupervisor:
             return
 
     def cleanup_task(self, task_id: str) -> None:
-        self._managed.pop(task_id, None)
+        self._runtime_registry.cleanup_task(task_id)

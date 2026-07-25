@@ -57,9 +57,14 @@ class TestApplicationFactory(unittest.TestCase):
             self.assertIsNotNone(c.scenario_catalog)
             self.assertIsNotNone(c.workflow_engine)
             self.assertIsNotNone(c.task_repository)
+            self.assertIsNotNone(c.task_directory)
+            self.assertIsNotNone(c.runtime_registry)
             self.assertIsNotNone(c.agent_executor)
             self.assertIsNotNone(c.command_runner)
             self.assertIsNotNone(c.agent_adapter_registry)
+            self.assertIs(c.pipeline_service.task_repository, c.task_repository)
+            self.assertIs(c.pipeline_service.runtime_registry, c.runtime_registry)
+            self.assertIs(c.task_supervisor.runtime_registry, c.runtime_registry)
 
     def test_health_endpoint_exists(self):
         from application import create_app, ApplicationContainer

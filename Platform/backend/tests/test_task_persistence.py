@@ -76,13 +76,17 @@ class TestStep5Persistence(unittest.TestCase):
             svc._persist_task(t)
             self.assertEqual(t.revision, 1)
             # Pre-write failure: _ensure_task_dir raises, revision unchanged
-            with patch.object(svc, "_ensure_task_dir", side_effect=OSError("disk full")):
+            with patch.object(
+                svc.task_repository,
+                "ensure_task_dir",
+                side_effect=OSError("disk full"),
+            ):
                 with self.assertRaises(OSError):
                     svc._persist_task(t)
             self.assertEqual(t.revision, 1, "pre-write failure must not change revision")
             self.assertEqual(json.loads(svc._task_json_path("task-rev").read_text())["revision"], 1)
             # Post-write failure: os.replace raises, revision unchanged
-            with patch("services.pipeline_service.os.replace", side_effect=OSError):
+            with patch("services.file_task_repository.os.replace", side_effect=OSError):
                 with self.assertRaises(OSError):
                     svc._persist_task(t)
             self.assertEqual(t.revision, 1, "post-write failure must not change revision")

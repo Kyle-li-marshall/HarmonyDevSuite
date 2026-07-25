@@ -46,6 +46,7 @@ from services.scenario_catalog import ScenarioCatalog
 from services.scenario_service import ScenarioService
 from services.skill_manager import SkillManager
 from services.task_runtime_registry import TaskRuntimeRegistry
+from services.task_directory_service import TaskDirectoryService
 from services.test_execution_service import TestExecutionService
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_engine import WorkflowEngine
@@ -110,8 +111,13 @@ class ApplicationContainer:
         self.scenario_service = ScenarioService(settings.config_dir)
         self.workflow_compiler = WorkflowCompiler()
         self.workflow_engine = WorkflowEngine()
-        self.task_supervisor = TaskSupervisor()
+        self.task_directory = TaskDirectoryService(settings.data_dir)
+        self.task_repository = FileTaskRepository(
+            settings.data_dir,
+            self.task_directory,
+        )
         self.runtime_registry = TaskRuntimeRegistry()
+        self.task_supervisor = TaskSupervisor(self.runtime_registry)
         self.skill_manager = SkillManager(settings.skills_dir)
         self.secret_resolver = SecretResolver(settings.env_path)
         self.agent_adapter_registry = AgentAdapterRegistry.with_defaults(
@@ -133,9 +139,10 @@ class ApplicationContainer:
             test_execution_service=self.test_execution_service,
             agent_executor=self.agent_executor,
             command_runner=self.command_runner,
+            task_repository=self.task_repository,
+            runtime_registry=self.runtime_registry,
         )
         self.session_token_store = SessionTokenStore(settings.session_token_path)
-        self.task_repository = FileTaskRepository(self.pipeline_service)
 
 
 async def graceful_shutdown(
@@ -144,15 +151,17 @@ async def graceful_shutdown(
 ) -> None:
     """Stop admission, cancel runtime handles, then persist interruption."""
     supervisor = container.task_supervisor
-    pipeline_service = container.pipeline_service
+    repository = container.task_repository
     supervisor.stop_accepting()
     interrupted_ids = [
-        task_id
-        for task_id, task in list(pipeline_service._tasks.items())
+        task.id
+        for task in repository.list_all()
         if task.status == TaskStatus.RUNNING
     ]
     for task_id in interrupted_ids:
-        task = pipeline_service._tasks[task_id]
+        task = repository.get(task_id)
+        if task is None:
+            continue
         task.status = TaskStatus.INTERRUPTED
         task.ended_at = datetime.now()
 
@@ -166,13 +175,13 @@ async def graceful_shutdown(
         logger.exception("TaskSupervisor shutdown failed; persisting interruptions")
 
     for task_id in interrupted_ids:
-        task = pipeline_service._tasks.get(task_id)
+        task = repository.get(task_id)
         if task is None:
             continue
         task.status = TaskStatus.INTERRUPTED
         task.ended_at = datetime.now()
         try:
-            pipeline_service._persist_task(task)
+            repository.save(task)
         except Exception:
             logger.exception(
                 "Failed to persist interrupted task %s on shutdown",

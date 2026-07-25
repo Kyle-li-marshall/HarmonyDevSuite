@@ -494,7 +494,7 @@ class TestGracefulShutdown(unittest.TestCase):
                 events = []
                 original_stop = container.task_supervisor.stop_accepting
                 original_shutdown = container.task_supervisor.shutdown
-                original_persist = container.pipeline_service._persist_task
+                original_persist = container.task_repository.save
 
                 def stop():
                     events.append("stop")
@@ -528,7 +528,7 @@ class TestGracefulShutdown(unittest.TestCase):
                     patch.object(container.task_supervisor, "stop_accepting", stop),
                     patch.object(container.task_supervisor, "shutdown", shutdown),
                     patch.object(container.task_supervisor, "_terminate_process"),
-                    patch.object(container.pipeline_service, "_persist_task", persist),
+                    patch.object(container.task_repository, "save", persist),
                 ):
                     await graceful_shutdown(container, timeout=0.1)
 
@@ -537,7 +537,7 @@ class TestGracefulShutdown(unittest.TestCase):
                 self.assertIsNotNone(process.poll())
                 self.assertEqual(process_record.outcome, KILLED)
                 persisted = json.loads(
-                    container.pipeline_service._task_json_path(task.id).read_text()
+                    container.task_repository.task_json_path(task.id).read_text()
                 )
                 self.assertEqual(persisted["status"], "interrupted")
                 self.assertEqual(container.task_supervisor.list_managed(), [])

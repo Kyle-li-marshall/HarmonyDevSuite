@@ -1,40 +1,42 @@
-"""TaskRuntimeRegistry: 当前进程的运行时句柄（不持久化）。
-
-步骤 8 渐进迁移：当前委托 PipelineService 的运行时状态字典，
-后续逐步将 _running_async_tasks、_running_processes、_stdout_buffers、
-_ws_subscribers、_sse_queues 迁移到此类。
-
-数据归属：
-- asyncio Task、Popen、stdout ring buffer、WS/SSE 订阅者 → 本类 (内存)
-- 这些数据绝不写入 task.json
-"""
+"""Current-process handles, buffers and subscribers; never persisted."""
 from __future__ import annotations
 
 import asyncio
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from models.models import ProcessInfo
 
 
 class TaskRuntimeRegistry:
-    """当前进程的运行时句柄注册表 (步骤 8 facade)。
-
-    持有：
-    - asyncio Task（按 task_id）
-    - Popen 进程（按 "{task_id}:{pid}"）
-    - stdout ring buffer（按 task_id → {node_id: [lines]}）
-    - WebSocket 订阅者（按 task_id）
-    - SSE 队列（按 task_id → {subscriber_id: Queue}）
-
-    不持久化：重启后全部清空。持久化事实由 FileTaskRepository 管理。
-    """
+    """Single owner of all non-recoverable state for one application."""
 
     def __init__(self) -> None:
         self._async_tasks: Dict[str, asyncio.Task] = {}
+        self._managed_tasks: Dict[str, list[Any]] = {}
         self._processes: Dict[str, ProcessInfo] = {}
         self._stdout_buffers: Dict[str, Dict[str, List[str]]] = {}
         self._ws_subscribers: Dict[str, list] = {}
         self._sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
+
+    @property
+    def managed_tasks(self) -> Dict[str, list[Any]]:
+        return self._managed_tasks
+
+    @property
+    def processes(self) -> Dict[str, ProcessInfo]:
+        return self._processes
+
+    @property
+    def stdout_buffers(self) -> Dict[str, Dict[str, List[str]]]:
+        return self._stdout_buffers
+
+    @property
+    def ws_subscribers(self) -> Dict[str, list]:
+        return self._ws_subscribers
+
+    @property
+    def sse_queues(self) -> Dict[str, Dict[str, asyncio.Queue]]:
+        return self._sse_queues
 
     def register_async_task(self, task_id: str, task: asyncio.Task) -> None:
         self._async_tasks[task_id] = task
@@ -65,6 +67,7 @@ class TaskRuntimeRegistry:
 
     def cleanup_task(self, task_id: str) -> None:
         self._async_tasks.pop(task_id, None)
+        self._managed_tasks.pop(task_id, None)
         keys_to_remove = [k for k in self._processes if k.startswith(f"{task_id}:")]
         for k in keys_to_remove:
             self._processes.pop(k, None)
