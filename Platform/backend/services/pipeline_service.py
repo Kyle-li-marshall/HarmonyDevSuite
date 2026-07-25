@@ -3491,6 +3491,11 @@ class PipelineService:
             if not gate_ok:
                 return
 
+        # Single-skill DFX fallback: if the agent didn't write report.md,
+        # extract model text output from stdout and write it as report.md.
+        if node.id in self._SINGLE_SKILL_NODE_IDS:
+            self._ensure_single_skill_report(task, node)
+
         # Complete remaining active nodes for this stage
         for node_to_complete in list(active_nodes):
             if node_to_complete.status == NodeStatus.IN_PROGRESS:
@@ -3502,6 +3507,85 @@ class PipelineService:
                     all_active_nodes.remove(node_to_complete)
                 except ValueError:
                     pass
+
+    _SINGLE_SKILL_NODE_IDS = {"jscrash", "arkts-oom", "native-oom"}
+
+    def _ensure_single_skill_report(self, task: TaskExecution, node: PipelineNode) -> None:
+        """Fallback: ensure report.md exists in the artifacts directory.
+
+        The agent may write the report to various locations (target_path/,
+        target_path/{node_id}/, or effective_output/). This method:
+        1. Checks if report.md already exists in the expected artifacts dir
+        2. If not, searches common locations where the agent might have written it
+        3. If found, copies it to the expected artifacts dir
+        4. If not found anywhere, extracts model text from stdout_lines as last resort
+        """
+        import os
+        import shutil
+        base = task.assets_output_path or task.target_project_path or ""
+        if not base:
+            return
+        report_dir = os.path.join(base, node.id)
+        report_file = os.path.join(report_dir, "report.md")
+        # 1. Already exists in artifacts dir
+        if os.path.isfile(report_file) and os.path.getsize(report_file) > 0:
+            return
+        # 2. Search common locations where the agent might have written the report
+        target_path = task.target_project_path or ""
+        candidate_files = []
+        if target_path:
+            candidate_files.append(os.path.join(target_path, "report.md"))
+            candidate_files.append(os.path.join(target_path, node.id, "report.md"))
+        for candidate in candidate_files:
+            if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+                try:
+                    os.makedirs(report_dir, exist_ok=True)
+                    shutil.copy2(candidate, report_file)
+                    logger.info(f"Report copied from {candidate} to {report_file}")
+                    return
+                except OSError as e:
+                    logger.warning(f"Failed to copy report from {candidate}: {e}")
+        # 3. Last resort: extract model text from stdout_lines
+        report_lines: List[str] = []
+        in_model_output = False
+        for raw in node.stdout_lines:
+            line = raw.rstrip()
+            if not line:
+                continue
+            # Strip leading "[timestamp] " prefix
+            content = line
+            if line.startswith("[") and "]" in line:
+                idx = line.find("]")
+                if idx != -1:
+                    content = line[idx + 1:].strip()
+            # Check for model output marker
+            if "🤖" in content and "Model output" in content:
+                in_model_output = True
+                continue
+            # Other event markers (tool calls, tool results, etc.) end model output
+            if in_model_output:
+                if any(marker in content for marker in ("🔧", "📥", "📝", "📋", "═══", "===")):
+                    in_model_output = False
+                    continue
+                # Strip "│ " prefix (vertical bar + space)
+                if content.startswith("│"):
+                    text = content[1:].strip()
+                    if text:
+                        report_lines.append(text)
+                else:
+                    report_lines.append(content)
+        if not report_lines:
+            return
+        try:
+            os.makedirs(report_dir, exist_ok=True)
+            header = f"# {node.name} - 分析报告\n\n"
+            with open(report_file, "w", encoding="utf-8") as f:
+                f.write(header)
+                f.write("\n".join(report_lines))
+                f.write("\n")
+            logger.info(f"Fallback report written to {report_file} ({len(report_lines)} lines)")
+        except OSError as e:
+            logger.warning(f"Failed to write fallback report to {report_file}: {e}")
 
     @staticmethod
     def _node_artifact_requirements(

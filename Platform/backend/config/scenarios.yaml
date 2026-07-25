@@ -689,6 +689,24 @@ scenarios:
           depends_on: []
           description: "泄漏类型判定→PSS/DMA/GPU细分→profiler调用栈定位→故障模式匹配→根因分析→报告输出"
 
+  - id: dfx-jscrash
+    name: "JS Crash问题分析"
+    icon: "💥"
+    color: "#DC2626"
+    description: "输入JS Crash faultlogger日志文件，自动定位Reason/Error根因、分析调用栈并输出修复建议报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["js_crash_log"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: jscrash
+          name: "JS Crash诊断分析"
+          skill: jscrash-analysis
+          depends_on: []
+          description: "关键信息提取→故障类型分类→错误模式匹配→堆栈分析→根因定位→修复建议报告"
+
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
   # ================================================================
