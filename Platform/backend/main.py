@@ -21,6 +21,7 @@ from utils.local_security import (
     SessionTokenStore,
 )
 from utils.local_security_middleware import LocalSecurityMiddleware
+from utils.task_supervisor import TaskSupervisor
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -31,6 +32,7 @@ scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
 test_execution_service = TestExecutionService()
 session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
+task_supervisor = TaskSupervisor()
 
 
 class SPAStaticFiles(StaticFiles):
@@ -71,6 +73,20 @@ async def lifespan(app_instance):
     scenario_service.load()
     pipeline_service.load_all_tasks()
     yield
+    # Graceful shutdown (REL-04): stop accepting → cancel tasks →
+    # terminate processes → mark running tasks as interrupted → persist.
+    await task_supervisor.shutdown(timeout=10.0)
+    from models.models import TaskStatus
+    from datetime import datetime
+    for tid, task in list(pipeline_service._tasks.items()):
+        if task.status == TaskStatus.RUNNING:
+            task.status = TaskStatus.INTERRUPTED
+            task.ended_at = datetime.now()
+            try:
+                pipeline_service._persist_task(task)
+            except Exception:
+                pass
+            task_supervisor.cleanup_task(tid)
 
 
 app = FastAPI(title="FLOW - Full-Link-Optimal-Workflow", version="1.0.0", lifespan=lifespan)
