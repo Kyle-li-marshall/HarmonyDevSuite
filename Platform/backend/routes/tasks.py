@@ -496,6 +496,13 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         if arkts_dir.is_dir():
             arkts_oom_dirs["arkts-oom"] = [(arkts_dir, "ArkTS OOM诊断产物")]
 
+    # ArkTS OOM (source analysis) single-node output directory
+    arkts_oom_source_dirs: Dict[str, List[tuple[Path, str]]] = {}
+    if task_output_root:
+        arkts_src_dir = task_output_root / "arkts-oom-source"
+        if arkts_src_dir.is_dir():
+            arkts_oom_source_dirs["arkts-oom-source"] = [(arkts_src_dir, "ArkTS OOM诊断产物（源码分析）")]
+
     # Native OOM single-node output directory
     native_oom_dirs: Dict[str, List[tuple[Path, str]]] = {}
     if task_output_root:
@@ -534,6 +541,7 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         **analysis_dirs,
         **fidelity_dirs,
         **arkts_oom_dirs,
+        **arkts_oom_source_dirs,
         **native_oom_dirs,
         **jscrash_dirs,
         **cppcrash_dirs,

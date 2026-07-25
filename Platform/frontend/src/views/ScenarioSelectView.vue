@@ -55,12 +55,14 @@ const nativeOomFileInput = ref<HTMLInputElement | null>(null)
 const jsCrashFileInput = ref<HTMLInputElement | null>(null)
 const cppCrashFileInput = ref<HTMLInputElement | null>(null)
 const appFreezeFileInput = ref<HTMLInputElement | null>(null)
+const sourceCodeFileInput = ref<HTMLInputElement | null>(null)
+const sourcemapFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
 const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap'>('heap_snapshot')
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -143,6 +145,8 @@ const form = ref({
   harmony_inspector_tree: '',
   workspace_path: '',
   heap_snapshot_path: '',
+  source_code_path: '',
+  sourcemap_path: '',
   native_oom_data_path: '',
   js_crash_log_path: '',
   cppcrash_log_path: '',
@@ -168,6 +172,8 @@ const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e
 const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
 const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
 const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
+const isArktsOomSourceScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom-source')
+const isArktsOomLikeScenario = computed(() => isArktsOomScenario.value || isArktsOomSourceScenario.value)
 const isNativeOomScenario = computed(() => selectedScenario.value?.id === 'dfx-native-oom')
 const isJsCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-jscrash')
 const isCppCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-cppcrash')
@@ -480,10 +486,10 @@ function buildPreviewRequest() {
     : ''
   // ArkTS OOM 场景：用 heap_snapshot_path 作为 android_project_path（source data），
   // 从快照路径派生工作目录作为 target_project_path
-  const arktsOomSnapshotPath = isArktsOomScenario.value
+  const arktsOomSnapshotPath = isArktsOomLikeScenario.value
     ? (form.value.heap_snapshot_path?.trim() || '')
     : ''
-  const arktsOomTargetPath = isArktsOomScenario.value
+  const arktsOomTargetPath = isArktsOomLikeScenario.value
     ? deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
     : ''
   // Native OOM 场景：用 native_oom_data_path 作为 android_project_path（source data），
@@ -519,13 +525,13 @@ function buildPreviewRequest() {
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : (isAppFreezeScenario.value ? appFreezeLogPath : form.value.android_project_path)))))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : (isAppFreezeScenario.value ? appFreezeLogPath : form.value.android_project_path)))))),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : (isAppFreezeScenario.value ? appFreezeTargetPath : form.value.target_project_path)))))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : (isAppFreezeScenario.value ? appFreezeTargetPath : form.value.target_project_path)))))),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
-      : (isArktsOomScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value || isAppFreezeScenario.value ? undefined : (form.value.assets_output_path || undefined)),
+      : (isArktsOomLikeScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value || isAppFreezeScenario.value ? undefined : (form.value.assets_output_path || undefined)),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -796,7 +802,7 @@ async function onHeapSnapshotFileChange(event: Event) {
   }
 }
 
-async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze') {
+async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap') {
   folderPickerTarget.value = target
   await browseTo('')
   folderPickerVisible.value = true
@@ -836,6 +842,10 @@ function selectAndCloseFolder() {
     form.value.cppcrash_log_path = path
   } else if (folderPickerTarget.value === 'appfreeze') {
     form.value.appfreeze_log_path = path
+  } else if (folderPickerTarget.value === 'source_code') {
+    form.value.source_code_path = path
+  } else if (folderPickerTarget.value === 'sourcemap') {
+    form.value.sourcemap_path = path
   } else {
     form.value.js_crash_log_path = path
   }
@@ -932,6 +942,28 @@ async function onAppFreezeFileChange(event: Event) {
     ElMessage.success(t('scenarios.imported', { name: file.name }))
   } catch (e: any) {
     ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
+async function onSourceCodeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.source_code_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  }
+}
+
+async function onSourceMapFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.sourcemap_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
   }
 }
 
@@ -1054,10 +1086,14 @@ function buildSubmitPrompt() {
       ].filter(Boolean).join('\n')
     : ''
   const testCasePromptWithNewline = testCasePrompt ? testCasePrompt + '\n' : ''
-  const arktsOomPrompt = isArktsOomScenario.value
+  const arktsOomPrompt = isArktsOomLikeScenario.value
     ? [
         'ARKTS_OOM_DIAGNOSIS_INPUT:',
         `HEAP_SNAPSHOT_PATH: ${form.value.heap_snapshot_path}`,
+        isArktsOomSourceScenario.value && form.value.source_code_path?.trim()
+          ? `SOURCE_CODE_PATH: ${form.value.source_code_path.trim()}` : '',
+        isArktsOomSourceScenario.value && form.value.sourcemap_path?.trim()
+          ? `SOURCEMAP_PATH: ${form.value.sourcemap_path.trim()}` : '',
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
@@ -1263,7 +1299,7 @@ async function submitTask() {
     form.value.target_project_path = `${base}/target`
     form.value.assets_output_path = ''
   }
-  if (isArktsOomScenario.value) {
+  if (isArktsOomLikeScenario.value) {
     form.value.android_project_path = form.value.heap_snapshot_path?.trim() || ''
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
     form.value.assets_output_path = ''
@@ -1288,10 +1324,10 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
-  if (isArktsOomScenario.value && !form.value.heap_snapshot_path) {
+  if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
     ElMessage.warning(t('scenarios.heapSnapshotRequired')); return
   }
   if (isNativeOomScenario.value && !form.value.native_oom_data_path) {
@@ -1650,7 +1686,7 @@ async function submitTask() {
             <p v-else-if="emulatorList.length" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.emulatorHint') }}</p>
           </el-form-item>
         </template>
-        <template v-else-if="isArktsOomScenario">
+        <template v-else-if="isArktsOomLikeScenario">
           <input ref="heapSnapshotFileInput" type="file" accept=".rawheap,.heapsnapshot,.log,.json" class="hidden" @change="onHeapSnapshotFileChange" />
           <el-form-item :label="t('scenarios.heapSnapshotPath')" required>
             <div class="w-full flex gap-2 items-center">
@@ -1660,6 +1696,24 @@ async function submitTask() {
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.oomDiagnosisHint') }}</p>
           </el-form-item>
+          <template v-if="isArktsOomSourceScenario">
+            <input ref="sourceCodeFileInput" type="file" webkitdirectory class="hidden" @change="onSourceCodeFileChange" />
+            <input ref="sourcemapFileInput" type="file" accept=".js,.map,.json" class="hidden" @change="onSourceMapFileChange" />
+            <el-form-item :label="t('scenarios.sourceCodePath')">
+              <div class="w-full flex gap-2 items-center">
+                <el-input v-model="form.source_code_path" class="flex-1" :placeholder="t('scenarios.sourceCodePlaceholder')" />
+                <el-button size="small" @click="openFolderPicker('source_code')">{{ t('scenarios.selectDirectory') }}</el-button>
+              </div>
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.sourceCodeHint') }}</p>
+            </el-form-item>
+            <el-form-item :label="t('scenarios.sourcemapPath')">
+              <div class="w-full flex gap-2 items-center">
+                <el-input v-model="form.sourcemap_path" class="flex-1" :placeholder="t('scenarios.sourcemapPlaceholder')" />
+                <el-button size="small" @click="sourcemapFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              </div>
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.sourcemapHint') }}</p>
+            </el-form-item>
+          </template>
         </template>
         <template v-else-if="isNativeOomScenario">
           <input ref="nativeOomFileInput" type="file" accept=".txt,.json,.log" class="hidden" @change="onNativeOomFileChange" />
