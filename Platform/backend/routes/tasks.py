@@ -9,6 +9,7 @@ from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
 from services.test_execution_service import TestExecutionService
+from utils.task_supervisor import TaskSupervisor
 from services.environment_config_service import get_platform_config
 from services.homegraph_service import update_index
 import asyncio
@@ -214,6 +215,11 @@ def get_scenario_service():
 def get_test_execution_service():
     from main import test_execution_service
     return test_execution_service
+
+
+def get_task_supervisor():
+    from main import task_supervisor
+    return task_supervisor
 
 
 class PromptPreviewRequest(ReportLanguageModel):
@@ -1552,7 +1558,7 @@ import shutil
 from pathlib import Path as _Path
 from utils.which import which as _which
 
-_vibe_processes: dict[str, subprocess.Popen] = {}
+_vibe_pids: dict[str, int] = {}
 _vibe_ports: dict[str, int] = {}
 _vibe_agents: dict[str, str] = {}
 _vibe_agent_types: dict[str, str] = {}
@@ -1560,6 +1566,23 @@ _vibe_agent_types: dict[str, str] = {}
 class VibeStartRequest(BaseModel):
     port: int = 21300
     target_path: str = ""
+
+
+def _vibe_process_group_kwargs() -> dict:
+    if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _vibe_process(
+    supervisor: TaskSupervisor,
+    key: str,
+) -> Optional[subprocess.Popen]:
+    pid = _vibe_pids.get(key)
+    if pid is None:
+        return None
+    managed = supervisor.get_process(key, pid)
+    return managed.process if managed else None
 
 
 def _build_vibe_agent_command(agent_type: CodingAgentType, port: int) -> tuple[list[str], str]:
@@ -1593,16 +1616,10 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
     # Stop existing if any
-    if task_id in _vibe_processes:
-        proc = _vibe_processes.pop(task_id)
-        try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    existing_pid = _vibe_pids.pop(task_id, None)
+    if existing_pid is not None:
+        await ps.task_supervisor.terminate_process(task_id, existing_pid)
+        ps.task_supervisor.unregister_process(task_id, existing_pid, "cancelled")
 
     target = req.target_path or task.target_project_path or task.android_project_path
     if not target or not _Path(target).exists():
@@ -1629,6 +1646,7 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
 
     command, agent_label = _build_vibe_agent_command(task.coding_agent_type, actual_port)
 
+    proc = None
     try:
         runtime_runner = AgentRunner(coding_agent_type=task.coding_agent_type)
         if task.coding_agent_type == CodingAgentType.DEVECO_CODER:
@@ -1641,21 +1659,27 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
         proc = subprocess.Popen(
             command,
             cwd=target,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env=env,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+            **_vibe_process_group_kwargs(),
         )
-        _vibe_processes[task_id] = proc
+        ps.task_supervisor.register_process(
+            task_id,
+            proc,
+            name="vibe-server",
+            owner="vibe",
+        )
+        _vibe_pids[task_id] = proc.pid
         # Wait briefly to check if process stays alive
-        import time
-        time.sleep(5)
+        await asyncio.sleep(5)
         if proc.poll() is not None:
-            stderr_out = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
-            # Check if it's a Bun crash (known issue on Windows)
-            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
-                raise HTTPException(status_code=500, detail="opencode web 不支持当前 Windows 环境（Bun 运行时崩溃），请使用 opencode TUI 或桌面版")
-            raise HTTPException(status_code=500, detail=f"{agent_label} web exited immediately: {stderr_out[:500]}")
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "failed")
+            _vibe_pids.pop(task_id, None)
+            raise HTTPException(
+                status_code=500,
+                detail=f"{agent_label} web exited immediately",
+            )
 
         _vibe_ports[task_id] = actual_port
         return {
@@ -1666,35 +1690,47 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
             "agent_type": task.coding_agent_type.value,
             "agent_label": agent_label,
         }
+    except asyncio.CancelledError:
+        if proc is not None:
+            await ps.task_supervisor.terminate_process(task_id, proc.pid)
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "cancelled")
+            _vibe_pids.pop(task_id, None)
+        raise
     except HTTPException:
         raise
     except Exception as e:
+        if proc is not None:
+            await ps.task_supervisor.terminate_process(task_id, proc.pid)
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "failed")
+            _vibe_pids.pop(task_id, None)
         raise HTTPException(status_code=500, detail=f"Failed to start opencode web: {e}")
 
 
 @router.post("/{task_id}/vibe-coding/stop")
-async def stop_vibe_coding(task_id: str):
+async def stop_vibe_coding(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     _vibe_ports.pop(task_id, None)
-    if task_id in _vibe_processes:
-        proc = _vibe_processes.pop(task_id)
-        try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    pid = _vibe_pids.pop(task_id, None)
+    if pid is not None:
+        await ps.task_supervisor.terminate_process(task_id, pid)
+        ps.task_supervisor.unregister_process(task_id, pid, "cancelled")
     return {"status": "ok"}
 
 
 @router.get("/{task_id}/vibe-coding/status")
-async def vibe_coding_status(task_id: str):
-    if task_id not in _vibe_processes:
+async def vibe_coding_status(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    pid = _vibe_pids.get(task_id)
+    if pid is None:
         return {"status": "stopped"}
-    proc = _vibe_processes[task_id]
-    if proc.poll() is not None:
-        _vibe_processes.pop(task_id, None)
+    proc = _vibe_process(ps.task_supervisor, task_id)
+    if proc is None or not ps.task_supervisor.is_process_running(task_id, pid):
+        ps.task_supervisor.unregister_process(task_id, pid)
+        _vibe_pids.pop(task_id, None)
         return {"status": "stopped"}
     return {"status": "running", "pid": proc.pid}
 
@@ -1786,20 +1822,6 @@ def _is_vibe_port_listening(port: Optional[int]) -> bool:
             return True
         except OSError:
             return False
-
-
-def _terminate_vibe_process(process: Optional[subprocess.Popen]) -> None:
-    if not process or process.poll() is not None:
-        return
-    try:
-        process.terminate()
-        process.wait(timeout=0.5)
-    except Exception:
-        try:
-            process.kill()
-            process.wait(timeout=0.5)
-        except Exception:
-            pass
 
 
 def _terminate_vibe_port(port: Optional[int]) -> None:
@@ -2017,7 +2039,10 @@ def _wait_for_vibe_server(
 
 
 @vibe_router.post("/start")
-async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
+async def start_standalone_vibe_coding(
+    req: StandaloneVibeStartRequest,
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     """Start or switch the standalone Vibe Coding Agent server."""
     key = "_standalone"
     target = req.target_path.strip() or str(_STANDALONE_VIBE_DEFAULT_PATH)
@@ -2027,11 +2052,17 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
     executable, agent_label, selected_agent_type = _resolve_standalone_vibe_agent(req.agent_type)
 
     existing_port = _vibe_ports.get(key)
-    existing_proc = _vibe_processes.get(key)
+    existing_pid = _vibe_pids.get(key)
+    existing_proc = _vibe_process(supervisor, key)
     existing_server_running = _is_vibe_port_listening(existing_port)
     if existing_server_running and _vibe_agent_types.get(key) == selected_agent_type:
-        if existing_proc and existing_proc.poll() is not None:
-            _vibe_processes.pop(key, None)
+        if (
+            existing_proc
+            and existing_pid is not None
+            and not supervisor.is_process_running(key, existing_pid)
+        ):
+            supervisor.unregister_process(key, existing_proc.pid)
+            _vibe_pids.pop(key, None)
             existing_proc = None
         return {
             "status": "ok",
@@ -2045,10 +2076,12 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
 
     # Stop the wrapper and its actual listener before switching Agent. Some CLI
     # versions spawn the HTTP server as a child and let the wrapper exit.
-    _terminate_vibe_process(existing_proc)
+    if existing_pid is not None:
+        await supervisor.terminate_process(key, existing_pid)
+        supervisor.unregister_process(key, existing_pid, "cancelled")
     if existing_server_running:
         _terminate_vibe_port(existing_port)
-    _vibe_processes.pop(key, None)
+    _vibe_pids.pop(key, None)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
     _vibe_agent_types.pop(key, None)
@@ -2103,6 +2136,7 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
 
     command = [executable, "serve", "--port", str(actual_port), "--hostname", "127.0.0.1", "--cors", "http://127.0.0.1:5173", "--cors", "http://localhost:5173"]
 
+    proc = None
     try:
         import time
 
@@ -2117,34 +2151,28 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
         proc = subprocess.Popen(
             command,
             cwd=target,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env=env,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+            **_vibe_process_group_kwargs(),
         )
-        _vibe_processes[key] = proc
+        supervisor.register_process(
+            key,
+            proc,
+            name="standalone-vibe-server",
+            owner="vibe",
+        )
+        _vibe_pids[key] = proc.pid
         server_ready = await asyncio.to_thread(_wait_for_vibe_server, proc, actual_port)
         if not server_ready:
-            stderr_out = (
-                proc.stderr.read().decode(errors="replace")
-                if proc.stderr and proc.poll() is not None
-                else ""
-            )
-            if proc.poll() is None:
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=2)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "failed")
             _terminate_vibe_port(actual_port)
-            _vibe_processes.pop(key, None)
-            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
-                raise HTTPException(status_code=500, detail=f"{agent_label} web 不支持当前 Windows 环境（Bun 运行时崩溃）")
-            detail = stderr_out[:500] or "服务在 15 秒内未就绪"
-            raise HTTPException(status_code=500, detail=f"{agent_label} web 启动失败: {detail}")
+            _vibe_pids.pop(key, None)
+            raise HTTPException(
+                status_code=500,
+                detail=f"{agent_label} web 启动失败: 服务在 15 秒内未就绪",
+            )
 
         _vibe_ports[key] = actual_port
         _vibe_agents[key] = agent_label
@@ -2159,17 +2187,31 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
             "startup_ms": round((time.monotonic() - startup_started_at) * 1000),
             "available_agents": _standalone_vibe_agent_options(),
         }
+    except asyncio.CancelledError:
+        if proc is not None:
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "cancelled")
+            _vibe_pids.pop(key, None)
+        raise
     except HTTPException:
         raise
     except Exception as e:
+        if proc is not None:
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "failed")
+            _vibe_pids.pop(key, None)
         raise HTTPException(status_code=500, detail=f"Failed to start: {e}")
 
 @vibe_router.post("/stop")
-async def stop_standalone_vibe_coding():
+async def stop_standalone_vibe_coding(
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     key = "_standalone"
     port = _vibe_ports.get(key)
-    proc = _vibe_processes.pop(key, None)
-    _terminate_vibe_process(proc)
+    pid = _vibe_pids.pop(key, None)
+    if pid is not None:
+        await supervisor.terminate_process(key, pid)
+        supervisor.unregister_process(key, pid, "cancelled")
     _terminate_vibe_port(port)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
@@ -2236,13 +2278,21 @@ async def standalone_vibe_coding_history(ps: PipelineService = Depends(get_pipel
 
 
 @vibe_router.get("/status")
-async def standalone_vibe_coding_status():
+async def standalone_vibe_coding_status(
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     key = "_standalone"
     port = _vibe_ports.get(key)
-    proc = _vibe_processes.get(key)
+    pid = _vibe_pids.get(key)
+    proc = _vibe_process(supervisor, key)
     if _is_vibe_port_listening(port):
-        if proc and proc.poll() is not None:
-            _vibe_processes.pop(key, None)
+        if (
+            proc
+            and pid is not None
+            and not supervisor.is_process_running(key, pid)
+        ):
+            supervisor.unregister_process(key, proc.pid)
+            _vibe_pids.pop(key, None)
             proc = None
         return {
             "status": "running",
@@ -2254,13 +2304,10 @@ async def standalone_vibe_coding_status():
             "default_target_path": str(_STANDALONE_VIBE_DEFAULT_PATH),
         }
 
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
-    if proc:
-        _vibe_processes.pop(key, None)
+    if pid is not None:
+        await supervisor.terminate_process(key, pid)
+        supervisor.unregister_process(key, pid, "cancelled")
+        _vibe_pids.pop(key, None)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
     _vibe_agent_types.pop(key, None)

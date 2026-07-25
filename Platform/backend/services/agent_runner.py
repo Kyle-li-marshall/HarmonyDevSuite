@@ -85,8 +85,29 @@ class AgentRunner:
         cancelling a task can terminate the Suite backend itself.
         """
         if sys.platform == "win32":
-            return {}
+            return {
+                "creationflags": getattr(
+                    subprocess,
+                    "CREATE_NEW_PROCESS_GROUP",
+                    0,
+                )
+            }
         return {"start_new_session": True}
+
+    async def _spawn_agent_process(self, *command, **kwargs):
+        spawn_task = asyncio.create_task(
+            asyncio.create_subprocess_exec(*command, **kwargs)
+        )
+        try:
+            return await asyncio.shield(spawn_task)
+        except asyncio.CancelledError:
+            process = await spawn_task
+            await asyncio.to_thread(self._kill_process_tree, process)
+            try:
+                await process.wait()
+            except Exception:
+                pass
+            raise
 
     @staticmethod
     def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
@@ -620,8 +641,9 @@ class AgentRunner:
                     "--dir", target_path,
                     "--dangerously-skip-permissions",
                 ])
+                proc = None
                 try:
-                    proc = await asyncio.create_subprocess_exec(
+                    proc = await self._spawn_agent_process(
                         *cmd_args,
                         stdin=asyncio.subprocess.PIPE,
                         stdout=asyncio.subprocess.PIPE,
@@ -649,24 +671,33 @@ class AgentRunner:
                     await queue.put(f"[{self._ts()}] [ERROR] Domain '{domain_name}' exception: {e}")
                     failures.append(domain_name)
                 finally:
+                    if proc is not None and proc.returncode is None:
+                        await asyncio.to_thread(self._kill_process_tree, proc)
+                        try:
+                            await proc.wait()
+                        except Exception:
+                            pass
                     active[0] -= 1
                     await queue.put(None)  # signal: one domain finished
 
-        # Start all domain tasks
-        tasks = [asyncio.ensure_future(_run_one_domain(d)) for d in domain_names]
+        # These tasks are structured children of the Supervisor-owned pipeline
+        # task: they are always cancelled and joined when the generator closes.
+        tasks = [asyncio.create_task(_run_one_domain(d)) for d in domain_names]
         total_done = 0
         total = len(domain_names)
-
-        # Drain queue until all domains complete
-        while total_done < total:
-            item = await queue.get()
-            if item is None:
-                total_done += 1
-            else:
-                yield item
-
-        # Await all tasks to ensure cleanup
-        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            while total_done < total:
+                item = await queue.get()
+                if item is None:
+                    total_done += 1
+                else:
+                    yield item
+            await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         if failures:
             yield f"[{ts()}] [WARN] Parallel task '{task_id}' had {len(failures)} failed domains: {', '.join(failures)}"
@@ -746,7 +777,7 @@ class AgentRunner:
                     "run", "--format", "json", "--dir", target_path,
                     "--dangerously-skip-permissions",
                 ])
-                proc = await asyncio.create_subprocess_exec(
+                proc = await self._spawn_agent_process(
                     *cmd_args,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
@@ -891,7 +922,7 @@ class AgentRunner:
             "--dir", target_path,
             "--dangerously-skip-permissions",
         ])
-        proc = await asyncio.create_subprocess_exec(
+        proc = await self._spawn_agent_process(
             *cmd_args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -952,7 +983,7 @@ class AgentRunner:
             "--dir", target_path,
             "--dangerously-skip-permissions",
         ])
-        proc = await asyncio.create_subprocess_exec(
+        proc = await self._spawn_agent_process(
             *cmd_args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -1155,7 +1186,6 @@ class AgentRunner:
         stdout lines are parsed as JSON events (via _format_opencode_event).
         stderr lines are shown as [LOG] entries for subagent progress visibility.
         """
-        import collections
         queue: asyncio.Queue = asyncio.Queue()
         STDOUT_DONE = object()
         STDERR_DONE = object()
@@ -1210,67 +1240,66 @@ class AgentRunner:
 
         stdout_done = False
         stderr_done = False
-        last_activity = asyncio.get_event_loop().time()
         last_real_output = asyncio.get_event_loop().time()  # Only real stdout events reset this
         MAX_INACTIVITY_SECONDS = 1800
 
-        while not (stdout_done and stderr_done):
-            item = await queue.get()
-            if item is STDOUT_DONE:
-                stdout_done = True
-                continue
-            if item is STDERR_DONE:
-                stderr_done = True
-                continue
-
-            source, data = item
-
-            if source == "heartbeat":
-                elapsed = int(asyncio.get_event_loop().time() - last_real_output)
-                if elapsed > MAX_INACTIVITY_SECONDS:
-                    yield f"[{self._ts()}] [ERROR] No real output for {elapsed}s (>{MAX_INACTIVITY_SECONDS}s). Killing process — model may be unresponsive."
-                    proc.kill()
-                    break
-                yield f"[{self._ts()}] 💓 Agent is working... (no output for {elapsed}s)"
-                continue
-
-            if source == "error":
-                yield f"[{self._ts()}] [STREAM ERROR] {data.decode('utf-8', errors='replace')}"
-                continue
-
-            raw = data.decode("utf-8", errors="replace").rstrip()
-            if not raw:
-                continue
-
-            last_activity = asyncio.get_event_loop().time()
-
-            if source == "stderr":
-                # --print-logs output: show as [LOG] for subagent progress
-                # stderr logs indicate the process is alive (LLM thinking, permissions, etc.)
-                last_real_output = asyncio.get_event_loop().time()
-                normalized = self._normalize_opencode_stderr(raw)
-                if not normalized:
+        try:
+            while not (stdout_done and stderr_done):
+                item = await queue.get()
+                if item is STDOUT_DONE:
+                    stdout_done = True
                     continue
-                lower = normalized.lower()
-                if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch", "tool", "message"]):
-                    yield f"[{self._ts()}] 📋 {normalized[:300]}"
-            else:
-                # stdout: real output from the agent — reset inactivity timer
-                last_real_output = asyncio.get_event_loop().time()
-                # parse as JSON event
-                try:
-                    event = json.loads(raw)
-                    for line in self._format_opencode_event(event, raw):
-                        yield line
-                except json.JSONDecodeError:
-                    # Non-JSON stdout line (rare)
-                    lower = raw.lower()
-                    if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch"]):
-                        yield f"[{self._ts()}] {raw.strip()[:300]}"
+                if item is STDERR_DONE:
+                    stderr_done = True
+                    continue
 
-        # Cleanup
-        stdout_task.cancel()
-        stderr_task.cancel()
+                source, data = item
+
+                if source == "heartbeat":
+                    elapsed = int(asyncio.get_event_loop().time() - last_real_output)
+                    if elapsed > MAX_INACTIVITY_SECONDS:
+                        yield f"[{self._ts()}] [ERROR] No real output for {elapsed}s (>{MAX_INACTIVITY_SECONDS}s). Killing process — model may be unresponsive."
+                        proc.kill()
+                        break
+                    yield f"[{self._ts()}] 💓 Agent is working... (no output for {elapsed}s)"
+                    continue
+
+                if source == "error":
+                    yield f"[{self._ts()}] [STREAM ERROR] {data.decode('utf-8', errors='replace')}"
+                    continue
+
+                raw = data.decode("utf-8", errors="replace").rstrip()
+                if not raw:
+                    continue
+
+                if source == "stderr":
+                    # --print-logs output: show as [LOG] for subagent progress
+                    # stderr logs indicate the process is alive (LLM thinking, permissions, etc.)
+                    last_real_output = asyncio.get_event_loop().time()
+                    normalized = self._normalize_opencode_stderr(raw)
+                    if not normalized:
+                        continue
+                    lower = normalized.lower()
+                    if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch", "tool", "message"]):
+                        yield f"[{self._ts()}] 📋 {normalized[:300]}"
+                else:
+                    # stdout: real output from the agent — reset inactivity timer
+                    last_real_output = asyncio.get_event_loop().time()
+                    # parse as JSON event
+                    try:
+                        event = json.loads(raw)
+                        for line in self._format_opencode_event(event, raw):
+                            yield line
+                    except json.JSONDecodeError:
+                        # Non-JSON stdout line (rare)
+                        lower = raw.lower()
+                        if any(lvl in lower for lvl in ["info", "warn", "error", "subagent", "session", "dispatch"]):
+                            yield f"[{self._ts()}] {raw.strip()[:300]}"
+        finally:
+            for reader_task in (stdout_task, stderr_task):
+                if not reader_task.done():
+                    reader_task.cancel()
+            await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
 
     _SENSITIVE_TOOL_INPUT_KEYS = re.compile(
         r"(?:authorization|cookie|password|passwd|secret|token|api[_-]?key)",
@@ -3618,7 +3647,7 @@ class AgentRunner:
             yield f"[{ts()}] Prompt: {len(prompt)} chars"
             yield ""
 
-            proc = await asyncio.create_subprocess_exec(
+            proc = await self._spawn_agent_process(
                 *cmd_args,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,

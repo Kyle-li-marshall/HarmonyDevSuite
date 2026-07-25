@@ -330,7 +330,11 @@ async def list_projects():
     if needs_reanalyze:
         for d in result:
             if d.get("composition") and "total_lines" not in d["composition"]:
-                asyncio.create_task(_bg_reanalyze(d["id"], d["path"]))
+                from main import pipeline_service as _ps
+                _ps.task_supervisor.submit(
+                    d["id"], lambda pid=d["id"], p=d["path"]: _bg_reanalyze(pid, p),
+                    name="_bg_reanalyze", owner="project-analysis",
+                )
     # Apply tree status updates
     if tree_status_updates:
         conn = _get_db()
@@ -372,7 +376,11 @@ async def create_project(req: ProjectCreate):
     conn.close()
 
     # 后台异步分析成分，不阻塞响应
-    asyncio.create_task(_bg_reanalyze(pid, req.path))
+    from main import pipeline_service as _ps
+    _ps.task_supervisor.submit(
+        pid, lambda: _bg_reanalyze(pid, req.path),
+        name="_bg_reanalyze", owner="project-analysis",
+    )
 
     return {
         "id": pid,
@@ -851,8 +859,10 @@ async def generate_function_tree(project_id: str):
     conn.close()
 
     # Auto-start the task
-    import asyncio
-    asyncio.create_task(ps.start_task(task_id))
+    ps.task_supervisor.submit(
+        task_id, lambda: ps.start_task(task_id),
+        name="start_task", owner="project-analysis",
+    )
 
     project["function_tree_status"] = "generating"
     project["function_tree_task_id"] = task_id

@@ -16,6 +16,7 @@ from services.environment_config_service import get_autotest_config
 from services.hdc_service import resolve_hdc
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
+from utils.task_supervisor import TaskSupervisor
 
 
 SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
@@ -44,11 +45,18 @@ def resolve_autotest_python(autotest_dir: Path = AUTOTEST_DIR) -> Path:
 
 
 class TestExecutionService:
-    _executions: Dict[str, dict] = {}
-    _completion_events: Dict[str, asyncio.Event] = {}
-
-    def __init__(self):
+    def __init__(self, task_supervisor: Optional[TaskSupervisor] = None):
         self._functional_loop = FunctionalTestLoopService()
+        self._task_supervisor = task_supervisor or TaskSupervisor()
+        self._executions: Dict[str, dict] = {}
+        self._completion_events: Dict[str, asyncio.Event] = {}
+
+    def set_task_supervisor(self, supervisor) -> None:
+        self._task_supervisor = supervisor
+
+    @property
+    def task_supervisor(self) -> TaskSupervisor:
+        return self._task_supervisor
 
     def _resolve_task_output_dir(
         self, task_id: str, android_path: str,
@@ -86,8 +94,52 @@ class TestExecutionService:
     @staticmethod
     def _subprocess_session_kwargs() -> dict:
         if sys.platform == "win32":
-            return {}
+            return {
+                "creationflags": getattr(
+                    subprocess,
+                    "CREATE_NEW_PROCESS_GROUP",
+                    0,
+                )
+            }
         return {"start_new_session": True}
+
+    async def _spawn_managed_process(
+        self,
+        task_id: str,
+        node_id: str,
+        command: List[str],
+        **kwargs,
+    ) -> subprocess.Popen:
+        spawn_task = asyncio.create_task(
+            asyncio.to_thread(subprocess.Popen, command, **kwargs)
+        )
+        try:
+            process = await asyncio.shield(spawn_task)
+        except asyncio.CancelledError:
+            process = await spawn_task
+            self.task_supervisor.register_process(
+                task_id,
+                process,
+                node_id=node_id,
+                name="autotest-main",
+                owner="test-execution",
+            )
+            terminated = await self.task_supervisor.terminate_process(
+                task_id,
+                process.pid,
+            )
+            if not terminated and process.poll() is None:
+                await self._terminate_process_tree(process)
+            await asyncio.to_thread(process.wait)
+            raise
+        self.task_supervisor.register_process(
+            task_id,
+            process,
+            node_id=node_id,
+            name="autotest-main",
+            owner="test-execution",
+        )
+        return process
 
     @staticmethod
     def _descendant_pids(pid: int) -> List[int]:
@@ -278,8 +330,8 @@ class TestExecutionService:
                 self._completion_events.pop(task_id, None)
                 raise
 
-        asyncio.create_task(
-            self._run_batch(
+        self.task_supervisor.submit(
+            task_id, lambda: self._run_batch(
                 task_id,
                 testcases_file,
                 reports_dir,
@@ -287,7 +339,8 @@ class TestExecutionService:
                 pipeline_service,
                 override_config_file,
                 node_id="test-execution",
-            )
+            ),
+            node_id="test-execution", name="_run_batch", owner="test-execution",
         )
 
         return {"status": "started", "total_cases": stats["total"], "stats": stats}
@@ -415,8 +468,8 @@ class TestExecutionService:
                 self._completion_events.pop(task_id, None)
                 raise
 
-        asyncio.create_task(
-            self._run_batch(
+        self.task_supervisor.submit(
+            task_id, lambda: self._run_batch(
                 task_id,
                 testcases_file,
                 reports_dir,
@@ -424,7 +477,8 @@ class TestExecutionService:
                 pipeline_service,
                 override_config_file,
                 node_id=node_id,
-            )
+            ),
+            node_id=node_id, name="_run_batch_from_testcases", owner="test-execution",
         )
 
         return {"status": "started", "total_cases": stats["total"], "stats": stats}
@@ -440,6 +494,8 @@ class TestExecutionService:
         node_id: str = "test-execution",
     ):
         exec_record = self._executions[task_id]
+        proc = None
+        stdout_task = None
 
         try:
             if not AUTOTEST_WORK_DIR.exists():
@@ -500,21 +556,21 @@ class TestExecutionService:
                 if pipeline_service:
                     await pipeline_service.write_node_stdout(task_id, node_id, override_msg)
 
-            proc = None
             try:
                 # Use subprocess.Popen instead of asyncio.create_subprocess_exec
                 # to avoid NotImplementedError on Windows SelectorEventLoop
-                proc = await asyncio.to_thread(
-                    subprocess.Popen,
+                proc = await self._spawn_managed_process(
+                    task_id,
+                    node_id,
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     cwd=str(AUTOTEST_DIR),
                     env=env,
+                    **self._subprocess_session_kwargs(),
                 )
                 exec_record["process"] = proc
                 exec_record["pid"] = proc.pid
-
                 if broadcast_ws:
                     await broadcast_ws(task_id, {
                         "type": "test_execution_started",
@@ -523,6 +579,7 @@ class TestExecutionService:
                         "total_cases": exec_record["total_cases"],
                     })
 
+                # Local reader is always joined or cancelled in this method.
                 stdout_task = asyncio.create_task(
                     self._read_stdout(proc, exec_record, task_id, broadcast_ws, pipeline_service, node_id)
                 )
@@ -615,6 +672,26 @@ class TestExecutionService:
                 if broadcast_ws:
                     await broadcast_ws(task_id, {"type": "test_execution_error", "task_id": task_id, "error": error_detail})
         finally:
+            if stdout_task is not None and not stdout_task.done():
+                stdout_task.cancel()
+                await asyncio.gather(stdout_task, return_exceptions=True)
+            if proc is not None:
+                try:
+                    terminated = await self.task_supervisor.terminate_process(
+                        task_id,
+                        proc.pid,
+                    )
+                    if not terminated and proc.poll() is None:
+                        await self._terminate_process_tree(proc)
+                except Exception:
+                    pass
+                try:
+                    await asyncio.to_thread(proc.wait, timeout=2)
+                except Exception:
+                    pass
+                self.task_supervisor.unregister_process(task_id, proc.pid)
+                if proc.stdout is not None and not proc.stdout.closed:
+                    proc.stdout.close()
             event = self._completion_events.pop(task_id, None)
             if event:
                 event.set()
@@ -645,6 +722,10 @@ class TestExecutionService:
         proc = exec_record.get("process")
         if proc and proc.returncode is None:
             exec_record["cancel_requested"] = True
+        await self.task_supervisor.cancel(task_id)
+        # Compatibility isolation for executions created before Supervisor
+        # registration (or reconstructed by tests/legacy in-memory state).
+        if proc and proc.returncode is None:
             await self._terminate_process_tree(proc)
         exec_record["status"] = "cancelled"
         exec_record["ended_at"] = datetime.now().isoformat()

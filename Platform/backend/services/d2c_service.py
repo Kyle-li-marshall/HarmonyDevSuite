@@ -50,6 +50,8 @@ def _spawn(command: List[str], **kwargs):
         base_flags = creationflags or 0
         creationflags = base_flags | subprocess.CREATE_NEW_PROCESS_GROUP
         kwargs.setdefault("creationflags", creationflags)
+    else:
+        kwargs.setdefault("start_new_session", True)
     if use_shell:
         return asyncio.create_subprocess_shell(
             " ".join(resolved_cmd), **kwargs,
@@ -205,6 +207,80 @@ def _parse_hvigor_text_errors(text: str) -> Dict[str, Any]:
 class D2cFigmaService:
     """Platform-side service for Figma-to-ArkUI D2C scenario."""
 
+    def __init__(
+        self,
+        task_supervisor=None,
+        task_id: Optional[str] = None,
+        node_id: Optional[str] = None,
+    ) -> None:
+        self._task_supervisor = task_supervisor
+        self._task_id = task_id
+        self._node_id = node_id
+
+    def _mcp_client(self):
+        from services.mcp_client import McpStdioClient
+
+        if self._task_supervisor is None or not self._task_id:
+            return McpStdioClient()
+        return McpStdioClient(
+            task_supervisor=self._task_supervisor,
+            task_id=self._task_id,
+            node_id=self._node_id,
+        )
+
+    async def _spawn_command(self, command: List[str], name: str, **kwargs):
+        spawn_task = asyncio.create_task(_spawn(command, **kwargs))
+        try:
+            proc = await asyncio.shield(spawn_task)
+        except asyncio.CancelledError:
+            proc = await spawn_task
+            if self._task_supervisor is not None and self._task_id:
+                self._task_supervisor.register_pid(
+                    self._task_id,
+                    proc.pid,
+                    node_id=self._node_id,
+                    name=name,
+                    owner="command",
+                )
+            await self.stop_process(proc, "cancelled")
+            raise
+        if self._task_supervisor is not None and self._task_id:
+            self._task_supervisor.register_pid(
+                self._task_id,
+                proc.pid,
+                node_id=self._node_id,
+                name=name,
+                owner="command",
+            )
+        return proc
+
+    async def stop_process(self, proc, outcome: str = "completed") -> None:
+        if self._task_supervisor is not None and self._task_id:
+            terminated = await self._task_supervisor.terminate_process(
+                self._task_id,
+                proc.pid,
+            )
+            self._task_supervisor.unregister_process(
+                self._task_id,
+                proc.pid,
+                outcome,
+            )
+            if terminated:
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2)
+                except (asyncio.TimeoutError, ProcessLookupError):
+                    pass
+                return
+        await kill_process_tree(proc)
+
+    def _release_process(self, proc, outcome: str = "completed") -> None:
+        if self._task_supervisor is not None and self._task_id:
+            self._task_supervisor.unregister_process(
+                self._task_id,
+                proc.pid,
+                outcome,
+            )
+
     # ─── Figma Fetch ───────────────────────────────────────────────
 
     async def fetch_figma_design(
@@ -221,10 +297,8 @@ class D2cFigmaService:
         Returns (logs, result_dict) where result_dict has keys:
             preview_png, figma_jsx, figma_layout, figma_meta
         """
-        from services.mcp_client import McpStdioClient
-
         logs: List[str] = []
-        client = McpStdioClient()
+        client = self._mcp_client()
 
         figma_fetch_dir = task_dir / "figma_fetch"
         figma_fetch_dir.mkdir(parents=True, exist_ok=True)
@@ -780,9 +854,11 @@ class D2cFigmaService:
         """Run npm install with real-time log output. Returns (success, error_message)."""
         if on_log:
             await on_log("Running npm install for React preview...")
+        proc = None
         try:
-            proc = await _spawn(
+            proc = await self._spawn_command(
                 ["npm", "install"],
+                "d2c-npm-install",
                 cwd=str(output_dir),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,  # merge stderr into stdout
@@ -803,17 +879,33 @@ class D2cFigmaService:
                 return False, f"npm install failed: {err}"
             return True, ""
         except asyncio.TimeoutError:
+            if proc is not None:
+                await self.stop_process(proc, "timed_out")
+                proc = None
             return False, "npm install timed out (120s)"
+        except asyncio.CancelledError:
+            if proc is not None:
+                await self.stop_process(proc, "cancelled")
+                proc = None
+            raise
         except Exception as e:
+            if proc is not None and proc.returncode is None:
+                await self.stop_process(proc, "failed")
+                proc = None
             return False, f"npm install error: {e}"
+        finally:
+            if proc is not None:
+                self._release_process(proc)
 
     async def _npm_build_validate(self, output_dir: Path, on_log=None) -> Tuple[bool, List[str]]:
         """Run npm run build with real-time log output. Returns (success, errors)."""
         if on_log:
             await on_log("Running npm run build to validate React compilation...")
+        proc = None
         try:
-            proc = await _spawn(
+            proc = await self._spawn_command(
                 ["npm", "run", "build"],
+                "d2c-npm-build",
                 cwd=str(output_dir),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,  # merge stderr into stdout
@@ -838,9 +930,23 @@ class D2cFigmaService:
                 errors = [output[:500]]
             return False, errors[:20]
         except asyncio.TimeoutError:
+            if proc is not None:
+                await self.stop_process(proc, "timed_out")
+                proc = None
             return False, ["npm run build timed out (120s)"]
+        except asyncio.CancelledError:
+            if proc is not None:
+                await self.stop_process(proc, "cancelled")
+                proc = None
+            raise
         except Exception as e:
+            if proc is not None and proc.returncode is None:
+                await self.stop_process(proc, "failed")
+                proc = None
             return False, [f"npm run build error: {e}"]
+        finally:
+            if proc is not None:
+                self._release_process(proc)
 
     async def _start_dev_server(self, output_dir: Path, on_log=None) -> Tuple[Optional[str], Optional[asyncio.subprocess.Process]]:
         """Start Vite dev server in background. Returns (url, process).
@@ -850,9 +956,11 @@ class D2cFigmaService:
         """
         if on_log:
             await on_log("Starting Vite dev server for runtime verification...")
+        proc = None
         try:
-            proc = await _spawn(
+            proc = await self._spawn_command(
                 ["npm", "run", "dev"],
+                "d2c-vite",
                 cwd=str(output_dir),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -860,6 +968,7 @@ class D2cFigmaService:
             # Give Vite ~4s to bind. If it exits in this window, it failed.
             await asyncio.sleep(4)
             if proc.returncode is not None:
+                self._release_process(proc, "failed")
                 if on_log:
                     await on_log("Vite dev server failed to start")
                 return None, None
@@ -867,7 +976,13 @@ class D2cFigmaService:
             if on_log:
                 await on_log(f"React preview running at {url}")
             return url, proc
+        except asyncio.CancelledError:
+            if proc is not None:
+                await self.stop_process(proc, "cancelled")
+            raise
         except Exception as e:
+            if proc is not None and proc.returncode is None:
+                await self.stop_process(proc, "failed")
             if on_log:
                 await on_log(f"Vite dev server error: {e}")
             return None, None
@@ -904,18 +1019,37 @@ class D2cFigmaService:
         # Default: git clone from gitcode
         if on_log:
             await on_log("Cloning ArkUI shell from gitcode...")
-        proc = await _spawn(
-            ["git", "clone",
-             "https://gitcode.com/OpenHarmonyToolkitsPlaza/Myapplication.git",
-             str(target)],
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"Failed to clone ArkUI shell: {stderr.decode(errors='replace')[:500]}"
+        proc = None
+        try:
+            proc = await self._spawn_command(
+                [
+                    "git",
+                    "clone",
+                    "https://gitcode.com/OpenHarmonyToolkitsPlaza/Myapplication.git",
+                    str(target),
+                ],
+                "d2c-git-clone",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"Failed to clone ArkUI shell: {stderr.decode(errors='replace')[:500]}"
+                )
+        except asyncio.TimeoutError:
+            if proc is not None:
+                await self.stop_process(proc, "timed_out")
+                proc = None
+            raise
+        except asyncio.CancelledError:
+            if proc is not None:
+                await self.stop_process(proc, "cancelled")
+                proc = None
+            raise
+        finally:
+            if proc is not None:
+                self._release_process(proc)
         return target
 
     # ─── Build (via DevEco MCP) ────────────────────────────────────
@@ -976,8 +1110,6 @@ class D2cFigmaService:
         Returns (logs, result_dict) with keys:
             success, errors (list of structured dicts), hap_path
         """
-        from services.mcp_client import McpStdioClient
-
         logs: List[str] = []
         project_path = task_dir / "Myapplication"
         if not project_path.exists():
@@ -1006,7 +1138,7 @@ class D2cFigmaService:
             await on_log(f"PROJECT_PATH injected: {project_path}")
             await on_log(f"Build log will be written to: {build_log_path}")
 
-        client = McpStdioClient()
+        client = self._mcp_client()
         try:
             results = await client.call_tools(
                 deveco_cfg["command"],
@@ -1316,8 +1448,6 @@ class D2cFigmaService:
             success, errors, launch_log_path, screenshot_path,
             inspector_tree_path
         """
-        from services.mcp_client import McpStdioClient
-
         logs: List[str] = []
 
         # Inject PROJECT_PATH so the deveco-mcp server roots/list reply
@@ -1357,7 +1487,7 @@ class D2cFigmaService:
         # finish booting. The emulator keeps booting in the background
         # while the server gave up; a retry a few seconds later catches
         # it ready, all without killing the session.
-        client = McpStdioClient()
+        client = self._mcp_client()
         try:
             results = await client.call_tools(
                 deveco_cfg["command"],

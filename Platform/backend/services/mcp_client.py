@@ -76,6 +76,16 @@ class McpStdioClient:
       one server process and LSP/build state across calls
     """
 
+    def __init__(
+        self,
+        task_supervisor=None,
+        task_id: Optional[str] = None,
+        node_id: Optional[str] = None,
+    ) -> None:
+        self._task_supervisor = task_supervisor
+        self._task_id = task_id
+        self._node_id = node_id
+
     async def call_tools(
         self,
         command: List[str],
@@ -118,6 +128,11 @@ class McpStdioClient:
             _creationflags |= subprocess.CREATE_NEW_PROCESS_GROUP
 
         try:
+            session_kwargs = (
+                {"start_new_session": True}
+                if sys.platform != "win32"
+                else {}
+            )
             proc = subprocess.Popen(
                 resolved_cmd if not use_shell else subprocess.list2cmdline(resolved_cmd),
                 shell=use_shell,
@@ -126,9 +141,19 @@ class McpStdioClient:
                 stderr=subprocess.PIPE,
                 env=merged_env,
                 creationflags=_creationflags,
+                **session_kwargs,
             )
         except Exception as e:
             raise RuntimeError(f"Failed to start MCP server: {e}")
+
+        if self._task_supervisor is not None and self._task_id:
+            self._task_supervisor.register_process(
+                self._task_id,
+                proc,
+                node_id=self._node_id,
+                name=f"mcp-{resolved_cmd[0]}",
+                owner="command",
+            )
 
         if on_log:
             await on_log(f"MCP process started (pid={proc.pid})")
@@ -612,7 +637,17 @@ class McpStdioClient:
             # (ArkTSCheck LSP server). Use taskkill /T /F to kill the entire
             # process tree so no orphan node.exe processes remain holding
             # stdin/stdout pipes.
-            if sys.platform == "win32":
+            supervised = False
+            if self._task_supervisor is not None and self._task_id:
+                supervised = await self._task_supervisor.terminate_process(
+                    self._task_id,
+                    proc.pid,
+                )
+                self._task_supervisor.unregister_process(
+                    self._task_id,
+                    proc.pid,
+                )
+            if not supervised and sys.platform == "win32":
                 try:
                     subprocess.run(
                         ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
@@ -620,10 +655,14 @@ class McpStdioClient:
                     )
                 except Exception:
                     pass
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            if not supervised:
+                try:
+                    if sys.platform != "win32":
+                        os.killpg(os.getpgid(proc.pid), 9)
+                    else:
+                        proc.kill()
+                except Exception:
+                    pass
             try:
                 proc.wait(timeout=5)
             except Exception:
@@ -640,6 +679,8 @@ class McpStdioClient:
                 proc.stdin.close()
             except Exception:
                 pass
+            reader_thread.join(timeout=0.5)
+            stderr_thread.join(timeout=0.5)
             if stderr_lines and on_log:
                 try:
                     await on_log(f"[mcp-stderr] tail:\n{_tail_stderr(stderr_lines)}")

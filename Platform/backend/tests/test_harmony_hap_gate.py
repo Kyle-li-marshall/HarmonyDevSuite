@@ -45,7 +45,16 @@ class HarmonyHapGateTests(unittest.TestCase):
     @patch("services.pipeline_service.HarmonySigningService")
     def test_hap_generation_prepares_signing_and_verifies_signed_output(self, signing_service):
         class PackagingPipelineService(PipelineService):
-            async def _run_hap_packaging_command(self, label, command, cwd, env, log_path, timeout_seconds=900):
+            async def _run_hap_packaging_command(
+                self,
+                task_id,
+                label,
+                command,
+                cwd,
+                env,
+                log_path,
+                timeout_seconds=900,
+            ):
                 if label == "hvigor assembleHap":
                     output = cwd / "entry/build/default/outputs/default/entry-default-signed.hap"
                     output.parent.mkdir(parents=True, exist_ok=True)

@@ -1,27 +1,4 @@
-"""TaskSupervisor: unified lifecycle management for asyncio Tasks and subprocesses.
-
-Closes REL-04: the service had no shutdown handler, no central tracking of
-background asyncio tasks or spawned processes, and background exceptions
-were never collected ("Task exception was never retrieved").
-
-This module provides:
-- submit(): register a coroutine with metadata (task_id, node_id, owner)
-- register_process(): track a Popen for group termination
-- cancel(): cancel all tasks + terminate processes for one task_id
-- wait(): await all tasks for one task_id
-- shutdown(): graceful stop — stop accepting → cancel → terminate → force kill
-
-Stable status mapping:
-  completed → COMPLETED
-  failed → FAILED
-  cancelled → CANCELLED
-  timed_out → FAILED
-  killed → CANCELLED
-  shutdown_interrupted → INTERRUPTED
-
-Does NOT implement: cross-restart attach, device/port ResourceManager,
-remote Agent Job attach (all explicitly out of scope per the plan §3.2).
-"""
+"""Unified lifecycle ownership for background tasks and subprocesses."""
 from __future__ import annotations
 
 import asyncio
@@ -30,16 +7,31 @@ import os
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Coroutine, Optional
+from typing import Any, Callable, Coroutine, Optional, Union
 
 logger = logging.getLogger(__name__)
+
+COMPLETED = "completed"
+FAILED = "failed"
+CANCELLED = "cancelled"
+TIMED_OUT = "timed_out"
+KILLED = "killed"
+SHUTDOWN_INTERRUPTED = "shutdown_interrupted"
+
+TASK_STATUS_BY_OUTCOME = {
+    COMPLETED: "completed",
+    FAILED: "failed",
+    CANCELLED: "cancelled",
+    TIMED_OUT: "failed",
+    KILLED: "cancelled",
+    SHUTDOWN_INTERRUPTED: "interrupted",
+}
 
 
 @dataclass
 class ManagedTask:
-    """A single tracked background unit (asyncio Task or Popen)."""
     task_id: str
     node_id: Optional[str]
     name: str
@@ -47,20 +39,16 @@ class ManagedTask:
     owner: str
     asyncio_task: Optional[asyncio.Task] = None
     process: Optional[subprocess.Popen] = None
+    pid: Optional[int] = None
+    process_group_id: Optional[int] = None
     cancel_requested: bool = False
+    outcome: Optional[str] = None
+    finished_at: Optional[datetime] = None
+    error: Optional[str] = None
 
 
 class TaskSupervisor:
-    """Central registry + controller for all background asyncio tasks and
-    subprocesses spawned by PipelineService, TestExecutionService, etc.
-
-    Lifecycle:
-    - submit(): create asyncio.Task, register ManagedTask
-    - register_process(): track a Popen for later group termination
-    - cancel(task_id): cancel asyncio tasks + terminate processes for one task
-    - wait(task_id): await all tasks for one task_id
-    - shutdown(): graceful stop of everything, with timeout escalation
-    """
+    """Single owner of current-process background handles."""
 
     def __init__(self) -> None:
         self._managed: dict[str, list[ManagedTask]] = {}
@@ -70,41 +58,88 @@ class TaskSupervisor:
     def is_accepting(self) -> bool:
         return self._accepting
 
+    def stop_accepting(self) -> None:
+        self._accepting = False
+
     def submit(
         self,
         task_id: str,
-        coro: Coroutine[Any, Any, Any],
+        coro_factory: Union[
+            Coroutine[Any, Any, Any],
+            Callable[[], Coroutine[Any, Any, Any]],
+        ],
         *,
         node_id: Optional[str] = None,
         name: str = "",
         owner: str = "pipeline",
     ) -> asyncio.Task:
-        """Create and register an asyncio.Task. Returns the Task handle.
-
-        Raises RuntimeError if shutdown has been initiated.
-        """
         if not self._accepting:
-            raise RuntimeError(f"TaskSupervisor is shutting down; refusing new task for {task_id}")
-        managed = ManagedTask(
-            task_id=task_id, node_id=node_id, name=name or coro.__name__ if hasattr(coro, "__name__") else "",
-            created_at=datetime.now(), owner=owner,
-        )
-        async_task = asyncio.create_task(self._wrap_coro(managed, coro))
-        managed.asyncio_task = async_task
-        self._managed.setdefault(task_id, []).append(managed)
-        return async_task
+            if asyncio.iscoroutine(coro_factory):
+                coro_factory.close()
+            raise RuntimeError(
+                f"TaskSupervisor is shutting down; refusing new task for {task_id}"
+            )
 
-    async def _wrap_coro(self, managed: ManagedTask, coro: Coroutine[Any, Any, Any]) -> Any:
         try:
-            return await coro
-        except asyncio.CancelledError:
-            managed.cancel_requested = True
-            raise
+            coro = (
+                coro_factory()
+                if callable(coro_factory) and not asyncio.iscoroutine(coro_factory)
+                else coro_factory
+            )
         except Exception:
-            logger.exception("Background task %s (task_id=%s) raised", managed.name, managed.task_id)
+            logger.exception("Failed to create coroutine for task %s", task_id)
             raise
-        finally:
-            pass
+        if not asyncio.iscoroutine(coro):
+            raise TypeError("coro_factory must return a coroutine")
+
+        managed = ManagedTask(
+            task_id=task_id,
+            node_id=node_id,
+            name=name or getattr(coro_factory, "__name__", "") or "anonymous",
+            created_at=datetime.now(),
+            owner=owner,
+        )
+        try:
+            task = asyncio.create_task(coro, name=f"{task_id}:{managed.name}")
+        except Exception:
+            coro.close()
+            raise
+        managed.asyncio_task = task
+        self._managed.setdefault(task_id, []).append(managed)
+        task.add_done_callback(
+            lambda finished, record=managed: self._collect_task_result(record, finished)
+        )
+        return task
+
+    def _collect_task_result(
+        self,
+        managed: ManagedTask,
+        task: asyncio.Task,
+    ) -> None:
+        managed.finished_at = datetime.now()
+        if task.cancelled():
+            managed.outcome = (
+                SHUTDOWN_INTERRUPTED if not self._accepting else CANCELLED
+            )
+        else:
+            try:
+                exc = task.exception()
+            except asyncio.CancelledError:
+                managed.outcome = CANCELLED
+            else:
+                if exc is None:
+                    managed.outcome = COMPLETED
+                else:
+                    managed.outcome = FAILED
+                    managed.error = f"{type(exc).__name__}: {exc}"
+                    logger.error(
+                        "Background task %s (task_id=%s, owner=%s) failed: %s",
+                        managed.name,
+                        managed.task_id,
+                        managed.owner,
+                        managed.error,
+                    )
+        self._remove_record(managed)
 
     def register_process(
         self,
@@ -114,92 +149,306 @@ class TaskSupervisor:
         node_id: Optional[str] = None,
         name: str = "",
         owner: str = "pipeline",
-    ) -> None:
+    ) -> ManagedTask:
         managed = ManagedTask(
-            task_id=task_id, node_id=node_id, name=name,
-            created_at=datetime.now(), owner=owner, process=process,
+            task_id=task_id,
+            node_id=node_id,
+            name=name or f"process-{process.pid}",
+            created_at=datetime.now(),
+            owner=owner,
+            process=process,
+            pid=process.pid,
+            process_group_id=self._resolve_process_group(process.pid),
         )
+        if not self._accepting:
+            managed.outcome = SHUTDOWN_INTERRUPTED
+            managed.finished_at = datetime.now()
+            self._kill_process(managed)
+            return managed
         self._managed.setdefault(task_id, []).append(managed)
+        return managed
+
+    def register_pid(
+        self,
+        task_id: str,
+        pid: int,
+        *,
+        node_id: Optional[str] = None,
+        name: str = "",
+        owner: str = "agent",
+    ) -> ManagedTask:
+        existing = self.get_process(task_id, pid)
+        if existing:
+            return existing
+        managed = ManagedTask(
+            task_id=task_id,
+            node_id=node_id,
+            name=name or f"process-{pid}",
+            created_at=datetime.now(),
+            owner=owner,
+            pid=pid,
+            process_group_id=self._resolve_process_group(pid),
+        )
+        if not self._accepting:
+            managed.outcome = SHUTDOWN_INTERRUPTED
+            managed.finished_at = datetime.now()
+            self._kill_process(managed)
+            return managed
+        self._managed.setdefault(task_id, []).append(managed)
+        return managed
+
+    def get_process(self, task_id: str, pid: int) -> Optional[ManagedTask]:
+        return next(
+            (
+                item
+                for item in self._managed.get(task_id, [])
+                if item.pid == pid
+            ),
+            None,
+        )
+
+    def is_process_running(self, task_id: str, pid: int) -> bool:
+        managed = self.get_process(task_id, pid)
+        return bool(managed and self._process_alive(managed))
+
+    def unregister_process(
+        self,
+        task_id: str,
+        pid: int,
+        outcome: str = COMPLETED,
+    ) -> None:
+        managed = self.get_process(task_id, pid)
+        if not managed:
+            return
+        managed.outcome = outcome
+        managed.finished_at = datetime.now()
+        self._remove_record(managed)
+
+    def _remove_record(self, managed: ManagedTask) -> None:
+        records = self._managed.get(managed.task_id)
+        if not records:
+            return
+        try:
+            records.remove(managed)
+        except ValueError:
+            return
+        if not records:
+            self._managed.pop(managed.task_id, None)
 
     def list_managed(self, task_id: Optional[str] = None) -> list[ManagedTask]:
-        if task_id:
+        if task_id is not None:
             return list(self._managed.get(task_id, []))
-        return [m for lst in self._managed.values() for m in lst]
+        return [item for records in self._managed.values() for item in records]
 
-    async def cancel(self, task_id: str) -> None:
-        """Cancel all asyncio tasks and terminate processes for one task_id."""
-        for managed in self._managed.get(task_id, []):
+    def get_async_task(self, task_id: str) -> Optional[asyncio.Task]:
+        for managed in reversed(self._managed.get(task_id, [])):
             if managed.asyncio_task and not managed.asyncio_task.done():
-                managed.cancel_requested = True
-                managed.asyncio_task.cancel()
-            if managed.process and managed.process.poll() is None:
-                self._terminate_process(managed.process)
+                return managed.asyncio_task
+        return None
 
     async def wait(self, task_id: str, timeout: Optional[float] = None) -> None:
-        """Await all asyncio tasks for one task_id."""
         tasks = [
-            m.asyncio_task for m in self._managed.get(task_id, [])
-            if m.asyncio_task and not m.asyncio_task.done()
+            item.asyncio_task
+            for item in self._managed.get(task_id, [])
+            if item.asyncio_task and not item.asyncio_task.done()
         ]
-        if tasks:
-            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
+        if not tasks:
+            return
+        done, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in done:
+            if not task.cancelled():
+                task.exception()
+        if pending:
+            raise asyncio.TimeoutError
 
-    def _terminate_process(self, proc: subprocess.Popen) -> None:
-        try:
-            if sys.platform == "win32":
-                proc.terminate()
-            else:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
+    async def cancel(self, task_id: str, timeout: float = 3.0) -> None:
+        records = list(self._managed.get(task_id, []))
+        await self._cancel_records(records, timeout=timeout, shutdown=False)
 
-    def _kill_process(self, proc: subprocess.Popen) -> None:
-        try:
-            if sys.platform == "win32":
-                proc.kill()
-            else:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+    async def cancel_processes(self, task_id: str, timeout: float = 3.0) -> None:
+        records = [
+            item for item in self._managed.get(task_id, []) if item.pid is not None
+        ]
+        await self._cancel_records(records, timeout=timeout, shutdown=False)
+
+    async def terminate_process(
+        self,
+        task_id: str,
+        pid: int,
+        timeout: float = 3.0,
+    ) -> bool:
+        managed = self.get_process(task_id, pid)
+        if not managed:
+            return False
+        await self._cancel_records([managed], timeout=timeout, shutdown=False)
+        return True
 
     async def shutdown(self, timeout: float = 10.0) -> None:
-        """Graceful shutdown: stop accepting → cancel → terminate → force kill.
+        self.stop_accepting()
+        records = self.list_managed()
+        await self._cancel_records(records, timeout=timeout, shutdown=True)
 
-        Steps:
-        1. Stop accepting new tasks.
-        2. Cancel all asyncio tasks (asyncio.Task.cancel).
-        3. Terminate all process groups (SIGTERM).
-        4. Wait up to `timeout` seconds for tasks to finish.
-        5. Force-kill (SIGKILL) any processes still alive.
-        """
-        self._accepting = False
-        all_tasks = []
-        all_procs = []
-        for managed_list in self._managed.values():
-            for m in managed_list:
-                if m.asyncio_task:
-                    if not m.asyncio_task.done():
-                        m.cancel_requested = True
-                        m.asyncio_task.cancel()
-                    all_tasks.append(m.asyncio_task)
-                if m.process and m.process.poll() is None:
-                    self._terminate_process(m.process)
-                    all_procs.append(m.process)
+    async def _cancel_records(
+        self,
+        records: list[ManagedTask],
+        *,
+        timeout: float,
+        shutdown: bool,
+    ) -> None:
+        tasks: list[asyncio.Task] = []
+        process_records: list[ManagedTask] = []
+        for managed in records:
+            task = managed.asyncio_task
+            if task and not task.done():
+                managed.cancel_requested = True
+                task.cancel()
+                tasks.append(task)
+            if managed.pid and self._process_alive(managed):
+                self._terminate_process(managed)
+                process_records.append(managed)
 
-        if all_tasks:
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*all_tasks, return_exceptions=True),
-                    timeout=timeout,
+        deadline = asyncio.get_running_loop().time() + max(timeout, 0.0)
+        if tasks:
+            remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+            done, pending = await asyncio.wait(tasks, timeout=remaining)
+            for task in done:
+                if not task.cancelled():
+                    task.exception()
+            for task in pending:
+                matching = next(
+                    (item for item in records if item.asyncio_task is task),
+                    None,
                 )
-            except asyncio.TimeoutError:
-                logger.warning("TaskSupervisor: %d tasks did not finish within %.1fs", len(all_tasks), timeout)
+                if matching:
+                    matching.outcome = TIMED_OUT
+                    matching.finished_at = datetime.now()
+                logger.warning("Async task did not stop after cancellation: %s", task)
 
-        for proc in all_procs:
-            if proc.poll() is None:
-                logger.warning("TaskSupervisor: force-killing process %d", proc.pid)
-                self._kill_process(proc)
+        while process_records and asyncio.get_running_loop().time() < deadline:
+            process_records = [
+                item for item in process_records if self._process_alive(item)
+            ]
+            if process_records:
+                await asyncio.sleep(0.05)
+
+        for managed in process_records:
+            self._kill_process(managed)
+            managed.outcome = KILLED
+            managed.finished_at = datetime.now()
+
+        kill_deadline = asyncio.get_running_loop().time() + min(max(timeout, 0.0), 1.0)
+        while process_records and asyncio.get_running_loop().time() < kill_deadline:
+            process_records = [
+                item for item in process_records if self._process_alive(item)
+            ]
+            if process_records:
+                await asyncio.sleep(0.05)
+
+        for managed in records:
+            task = managed.asyncio_task
+            if task and task.done():
+                if not task.cancelled():
+                    task.exception()
+                self._remove_record(managed)
+            if managed.process is not None:
+                await self._reap_process(managed.process)
+            if managed.pid and not self._process_alive(managed):
+                if managed.outcome is None:
+                    managed.outcome = (
+                        SHUTDOWN_INTERRUPTED if shutdown else CANCELLED
+                    )
+                    managed.finished_at = datetime.now()
+                self._remove_record(managed)
+
+    @staticmethod
+    def _resolve_process_group(pid: int) -> Optional[int]:
+        if sys.platform == "win32":
+            return None
+        try:
+            return os.getpgid(pid)
+        except (ProcessLookupError, PermissionError, OSError):
+            return None
+
+    @staticmethod
+    def _process_alive(managed: ManagedTask) -> bool:
+        if managed.process is not None:
+            if managed.process.poll() is None:
+                return True
+            if (
+                managed.process_group_id is None
+                or managed.process_group_id == os.getpgrp()
+            ):
+                return False
+            try:
+                os.killpg(managed.process_group_id, 0)
+                return True
+            except PermissionError:
+                return True
+            except (ProcessLookupError, OSError):
+                return False
+        if not managed.pid:
+            return False
+        if (
+            managed.process_group_id is not None
+            and managed.process_group_id != os.getpgrp()
+        ):
+            try:
+                os.killpg(managed.process_group_id, 0)
+                return True
+            except PermissionError:
+                return True
+            except (ProcessLookupError, OSError):
+                return False
+        try:
+            os.kill(managed.pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except (ProcessLookupError, OSError):
+            return False
+
+    @staticmethod
+    async def _reap_process(process: subprocess.Popen) -> None:
+        try:
+            await asyncio.wait_for(asyncio.to_thread(process.wait), timeout=2.0)
+        except (asyncio.TimeoutError, subprocess.TimeoutExpired):
+            logger.warning("Process %s could not be reaped", process.pid)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+
+    @staticmethod
+    def _terminate_process(managed: ManagedTask) -> None:
+        TaskSupervisor._signal_process(managed, force=False)
+
+    @staticmethod
+    def _kill_process(managed: ManagedTask) -> None:
+        TaskSupervisor._signal_process(managed, force=True)
+
+    @staticmethod
+    def _signal_process(managed: ManagedTask, *, force: bool) -> None:
+        pid = managed.pid
+        if not pid:
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/T", "/PID", str(pid), *(["/F"] if force else [])],
+                    capture_output=True,
+                    timeout=3,
+                    check=False,
+                )
+                return
+            pgid = managed.process_group_id
+            if pgid is None:
+                pgid = os.getpgid(pid)
+            sig = signal.SIGKILL if force else signal.SIGTERM
+            if pgid == os.getpgrp():
+                os.kill(pid, sig)
+            else:
+                os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError, OSError, subprocess.SubprocessError):
+            return
 
     def cleanup_task(self, task_id: str) -> None:
-        """Remove all managed entries for a task_id (after deletion)."""
         self._managed.pop(task_id, None)

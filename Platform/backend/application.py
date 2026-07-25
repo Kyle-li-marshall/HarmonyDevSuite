@@ -10,6 +10,7 @@ singletons for backward compatibility. New code should use Depends().
 """
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -64,16 +65,66 @@ class ApplicationContainer:
     def __init__(self, data_dir: Path = DATA_DIR):
         self.data_dir = data_dir
         self.scenario_service = ScenarioService()
-        self.pipeline_service = PipelineService(data_dir)
-        self.test_execution_service = TestExecutionService()
-        self.session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
         self.task_supervisor = TaskSupervisor()
+        self.pipeline_service = PipelineService(
+            data_dir,
+            task_supervisor=self.task_supervisor,
+        )
+        self.test_execution_service = TestExecutionService(
+            task_supervisor=self.task_supervisor,
+        )
+        self.session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
         # Step 8: Repository/Registry as facades over PipelineService.
-        # Full migration happens gradually; these provide the stable interface.
         from services.file_task_repository import FileTaskRepository
         from services.task_runtime_registry import TaskRuntimeRegistry
         self.task_repository = FileTaskRepository(self.pipeline_service)
         self.runtime_registry = TaskRuntimeRegistry()
+
+
+async def graceful_shutdown(
+    container: ApplicationContainer,
+    timeout: float = 10.0,
+) -> None:
+    """Stop admission, cancel runtime handles, then persist interruption."""
+    supervisor = container.task_supervisor
+    pipeline_service = container.pipeline_service
+    supervisor.stop_accepting()
+    interrupted_ids = [
+        task_id
+        for task_id, task in list(pipeline_service._tasks.items())
+        if task.status == TaskStatus.RUNNING
+    ]
+    for task_id in interrupted_ids:
+        task = pipeline_service._tasks[task_id]
+        task.status = TaskStatus.INTERRUPTED
+        task.ended_at = datetime.now()
+
+    cancellation = None
+    try:
+        await supervisor.shutdown(timeout=timeout)
+    except asyncio.CancelledError as exc:
+        cancellation = exc
+        logger.warning("Application shutdown was cancelled; persisting interruptions")
+    except Exception:
+        logger.exception("TaskSupervisor shutdown failed; persisting interruptions")
+
+    for task_id in interrupted_ids:
+        task = pipeline_service._tasks.get(task_id)
+        if task is None:
+            continue
+        task.status = TaskStatus.INTERRUPTED
+        task.ended_at = datetime.now()
+        try:
+            pipeline_service._persist_task(task)
+        except Exception:
+            logger.exception(
+                "Failed to persist interrupted task %s on shutdown",
+                task_id,
+            )
+        finally:
+            supervisor.cleanup_task(task_id)
+    if cancellation is not None:
+        raise cancellation
 
 
 def _load_ports():
@@ -105,16 +156,7 @@ def create_app(container: Optional[ApplicationContainer] = None) -> FastAPI:
         container.scenario_service.load()
         container.pipeline_service.load_all_tasks()
         yield
-        await container.task_supervisor.shutdown(timeout=10.0)
-        for tid, task in list(container.pipeline_service._tasks.items()):
-            if task.status == TaskStatus.RUNNING:
-                task.status = TaskStatus.INTERRUPTED
-                task.ended_at = datetime.now()
-                try:
-                    container.pipeline_service._persist_task(task)
-                except Exception:
-                    pass
-                container.task_supervisor.cleanup_task(tid)
+        await graceful_shutdown(container, timeout=10.0)
 
     app = FastAPI(title="FLOW - Full-Link-Optimal-Workflow", version="1.0.0", lifespan=lifespan)
     app.state.container = container

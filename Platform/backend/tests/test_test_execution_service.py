@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -117,7 +118,16 @@ class TestExecutionServiceCancelTests(unittest.IsolatedAsyncioTestCase):
     def test_subprocess_session_kwargs_isolates_unix_process_group(self):
         kwargs = TestExecutionService._subprocess_session_kwargs()
         if sys.platform == "win32":
-            self.assertEqual({}, kwargs)
+            self.assertEqual(
+                {
+                    "creationflags": getattr(
+                        subprocess,
+                        "CREATE_NEW_PROCESS_GROUP",
+                        0,
+                    )
+                },
+                kwargs,
+            )
         else:
             self.assertEqual({"start_new_session": True}, kwargs)
 
