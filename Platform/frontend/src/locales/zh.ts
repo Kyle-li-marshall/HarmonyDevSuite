@@ -239,6 +239,10 @@ export default {
     jsCrashLogPlaceholder: '/path/to/js-crash-faultlogger.log，也可选择包含多个日志的目录',
     jsCrashLogRequired: '请选择或填写 JS Crash 日志文件/目录路径',
     jsCrashDiagnosisHint: '支持 faultlogger 格式的 JS Crash 日志文件（包含 Reason、Error name、Stacktrace 等字段），也可选择包含多个日志的目录',
+    cppCrashLogPath: 'CPP Crash日志文件',
+    cppCrashLogPlaceholder: '/path/to/cppcrash-faultlogger.log，也可选择包含多个日志的目录',
+    cppCrashLogRequired: '请选择或填写 CPP Crash 日志文件/目录路径',
+    cppCrashDiagnosisHint: '支持 faultlogger 格式的 CppCrash 日志文件（包含 Reason、Signal、Registers、调用栈等字段），也可选择包含多个日志的目录',
   },
   pipeline: {
     output: '输出',

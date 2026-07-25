@@ -239,6 +239,10 @@ export default {
     jsCrashLogPlaceholder: '/path/to/js-crash-faultlogger.log, or a directory with multiple logs',
     jsCrashLogRequired: 'Please select or enter the JS Crash log file/directory path',
     jsCrashDiagnosisHint: 'Supports faultlogger-format JS Crash log files (containing Reason, Error name, Stacktrace fields), or a directory with multiple logs',
+    cppCrashLogPath: 'CPP Crash Log File',
+    cppCrashLogPlaceholder: '/path/to/cppcrash-faultlogger.log, or a directory with multiple logs',
+    cppCrashLogRequired: 'Please select or enter the CPP Crash log file/directory path',
+    cppCrashDiagnosisHint: 'Supports faultlogger-format CppCrash log files (containing Reason, Signal, Registers, call stack fields), or a directory with multiple logs',
   },
   pipeline: {
     output: 'Output',
