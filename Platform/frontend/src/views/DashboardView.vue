@@ -46,9 +46,6 @@ const disabledScenarioIds = new Set([
   'd2c-figma-to-composeui',
   'd2c-figma-to-arkui',
   'android-to-kmp-e2e',
-  'dfx-crash',
-  'dfx-freeze',
-  'dfx-oom',
   'mixed',
 ])
 
