@@ -1595,7 +1595,7 @@ class AgentRunner:
         if not custom_prompt:
             return []
         paths: List[str] = []
-        path_keys = ["HEAP_SNAPSHOT_PATH", "NATIVE_DATA_PATH"]
+        path_keys = ["HEAP_SNAPSHOT_PATH", "NATIVE_DATA_PATH", "JSCRASH_DATA_PATH"]
         for line in custom_prompt.splitlines():
             stripped = line.strip()
             for key in path_keys:
@@ -2139,8 +2139,9 @@ class AgentRunner:
         if is_single_skill_scenario:
             skill_name = skill_names[0]
             node_id = flat_nodes[0].id if flat_nodes else skill_name
-            # Always specify output directory (use node-id subdirectory when no explicit output_path)
-            effective_output = output_path or f"{target_path}/{node_id}"
+            # Always include node-id subdirectory in the output path so that
+            # tasks.py can find artifacts under {output_path}/{node_id}/.
+            effective_output = os.path.join(output_path or target_path, node_id)
             prompt_parts = []
             prompt_parts.append("=" * 60)
             prompt_parts.append("SKILL EXECUTION TASK")
@@ -2172,6 +2173,7 @@ class AgentRunner:
             prompt_parts.append("-" * 40)
             prompt_parts.append(f"After completing the skill analysis, you MUST write the final analysis report as a Markdown file named \"report.md\" in: {effective_output}")
             prompt_parts.append("This file is the primary deliverable artifact and must contain the full report following the skill's output template.")
+            prompt_parts.append(f"Use shell commands to create the directory if needed (mkdir -p {effective_output}) and write the file (e.g., cat > {effective_output}/report.md << 'REPORT_EOF' ... REPORT_EOF).")
             prompt_parts.append("")
             return "\n".join(prompt_parts)
 
@@ -3402,6 +3404,19 @@ class AgentRunner:
                 node_output_dir = os.path.join(output_path, node.id)
                 os.makedirs(node_output_dir, exist_ok=True)
             yield f"[{ts()}] ✓ Per-node output dirs created at: {output_path}"
+        else:
+            # Single-skill scenarios (ArkTS OOM, Native OOM, JS Crash) have no
+            # assets_output_path.  Pre-create {target_path}/{node_id} so the
+            # agent has a ready directory for its report.md and other artifacts.
+            for node in flat_nodes:
+                if (node.execution_mode or "").startswith("d2c-"):
+                    continue
+                node_output_dir = os.path.join(target_path, node.id)
+                try:
+                    os.makedirs(node_output_dir, exist_ok=True)
+                except OSError:
+                    pass
+            yield f"[{ts()}] ✓ Per-node output dirs created at: {target_path}"
 
         has_feature_scope_node = any(node.id == "feature-scope" for node in nodes)
         if has_feature_scope_node:

@@ -52,12 +52,13 @@ const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
 const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
 const nativeOomFileInput = ref<HTMLInputElement | null>(null)
+const jsCrashFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
 const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash'>('heap_snapshot')
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -141,6 +142,7 @@ const form = ref({
   workspace_path: '',
   heap_snapshot_path: '',
   native_oom_data_path: '',
+  js_crash_log_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -163,6 +165,7 @@ const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval
 const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
 const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
 const isNativeOomScenario = computed(() => selectedScenario.value?.id === 'dfx-native-oom')
+const isJsCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-jscrash')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -451,11 +454,15 @@ const selectedScopeTooBroad = computed(() => selectedLeafFeatures.value.length >
 /** Derive a working directory from a snapshot path (parent dir for files, itself for directories). */
 function deriveSnapshotWorkDir(path: string): string {
   if (!path) return ''
-  if (/\.(rawheap|heapsnapshot)$/i.test(path)) {
-    const idx = path.lastIndexOf('/')
-    return idx > 0 ? path.substring(0, idx) : '/'
+  const cleaned = path.replace(/\/+$/, '')
+  // If the last path component has a file extension, treat as a file and
+  // return its parent directory.
+  const lastSlash = cleaned.lastIndexOf('/')
+  const lastComponent = lastSlash >= 0 ? cleaned.substring(lastSlash + 1) : cleaned
+  if (lastComponent.includes('.')) {
+    return lastSlash > 0 ? cleaned.substring(0, lastSlash) : '/'
   }
-  return path.replace(/\/+$/, '')
+  return cleaned
 }
 
 function buildPreviewRequest() {
@@ -481,16 +488,24 @@ function buildPreviewRequest() {
   const nativeOomTargetPath = isNativeOomScenario.value
     ? deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
     : ''
+  // JS Crash 场景：用 js_crash_log_path 作为 android_project_path（source data），
+  // 从日志路径派生工作目录作为 target_project_path
+  const jsCrashLogPath = isJsCrashScenario.value
+    ? (form.value.js_crash_log_path?.trim() || '')
+    : ''
+  const jsCrashTargetPath = isJsCrashScenario.value
+    ? deriveSnapshotWorkDir(form.value.js_crash_log_path?.trim() || '')
+    : ''
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : form.value.android_project_path))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : form.value.android_project_path)))),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : form.value.target_project_path))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : form.value.target_project_path)))),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
-      : (isArktsOomScenario.value || isNativeOomScenario.value ? undefined : (form.value.assets_output_path || undefined)),
+      : (isArktsOomScenario.value || isNativeOomScenario.value || isJsCrashScenario.value ? undefined : (form.value.assets_output_path || undefined)),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -761,7 +776,7 @@ async function onHeapSnapshotFileChange(event: Event) {
   }
 }
 
-async function openFolderPicker(target: 'heap_snapshot' | 'native_oom') {
+async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash') {
   folderPickerTarget.value = target
   await browseTo('')
   folderPickerVisible.value = true
@@ -795,8 +810,10 @@ function selectAndCloseFolder() {
   if (!path) return
   if (folderPickerTarget.value === 'heap_snapshot') {
     form.value.heap_snapshot_path = path
-  } else {
+  } else if (folderPickerTarget.value === 'native_oom') {
     form.value.native_oom_data_path = path
+  } else {
+    form.value.js_crash_log_path = path
   }
   ElMessage.success(t('scenarios.imported', { name: path.split('/').pop() || path }))
   folderPickerVisible.value = false
@@ -819,6 +836,29 @@ async function onNativeOomFileChange(event: Event) {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.native_oom_data_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
+async function onJsCrashFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.js_crash_log_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.js_crash_log_path = res.data.path
     ElMessage.success(t('scenarios.imported', { name: file.name }))
   } catch (e: any) {
     ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
@@ -958,7 +998,14 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const jsCrashPrompt = isJsCrashScenario.value
+    ? [
+        'JSCRASH_DIAGNOSIS_INPUT:',
+        `JSCRASH_DATA_PATH: ${form.value.js_crash_log_path}`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1145,7 +1192,12 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (isJsCrashScenario.value) {
+    form.value.android_project_path = form.value.js_crash_log_path?.trim() || ''
+    form.value.target_project_path = deriveSnapshotWorkDir(form.value.js_crash_log_path?.trim() || '')
+    form.value.assets_output_path = ''
+  }
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomScenario.value && !form.value.heap_snapshot_path) {
@@ -1153,6 +1205,9 @@ async function submitTask() {
   }
   if (isNativeOomScenario.value && !form.value.native_oom_data_path) {
     ElMessage.warning(t('scenarios.nativeOomDataRequired')); return
+  }
+  if (isJsCrashScenario.value && !form.value.js_crash_log_path) {
+    ElMessage.warning(t('scenarios.jsCrashLogRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1518,6 +1573,17 @@ async function submitTask() {
               <el-button size="small" @click="openFolderPicker('native_oom')">{{ t('scenarios.selectDirectory') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.nativeOomDiagnosisHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isJsCrashScenario">
+          <input ref="jsCrashFileInput" type="file" accept=".txt,.log,.json" class="hidden" @change="onJsCrashFileChange" />
+          <el-form-item :label="t('scenarios.jsCrashLogPath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.js_crash_log_path" class="flex-1" :placeholder="t('scenarios.jsCrashLogPlaceholder')" />
+              <el-button size="small" @click="jsCrashFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFolderPicker('js_crash')">{{ t('scenarios.selectDirectory') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.jsCrashDiagnosisHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>

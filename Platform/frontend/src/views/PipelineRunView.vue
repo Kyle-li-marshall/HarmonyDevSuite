@@ -146,6 +146,7 @@ const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'inte
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
 const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-figma-to-arkui')
+const isDfxScenario = computed(() => ['dfx-jscrash', 'dfx-arkts-oom', 'dfx-native-oom'].includes(task.value?.scenario_id || ''))
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
@@ -167,6 +168,7 @@ const artifactFileTitle = computed(() => {
     if (activeNodeId.value === 'report') return t('pipelineRun.artifactTitleFidelityReport')
     return t('pipelineRun.artifactTitleFidelity')
   }
+  if (isDfxScenario.value) return t('pipelineRun.artifactTitleDefault')
   if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')
   const nodeId = activeNodeId.value
   if (nodeId === 'feature-checklist-gen') return t('pipelineRun.artifactTitleChecklist')
@@ -176,6 +178,7 @@ const artifactFileTitle = computed(() => {
 const artifactEmptyText = computed(() => {
   if (isFigmaToArkUIScenario.value) return t('pipelineRun.artifactEmptyFigma')
   if (isFidelityScenario.value) return t('pipelineRun.artifactEmptyFidelity')
+  if (isDfxScenario.value) return t('pipelineRun.artifactEmptyDefault')
   return isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp')
 })
 
