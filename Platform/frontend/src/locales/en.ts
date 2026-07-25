@@ -243,6 +243,10 @@ export default {
     cppCrashLogPlaceholder: '/path/to/cppcrash-faultlogger.log, or a directory with multiple logs',
     cppCrashLogRequired: 'Please select or enter the CPP Crash log file/directory path',
     cppCrashDiagnosisHint: 'Supports faultlogger-format CppCrash log files (containing Reason, Signal, Registers, call stack fields), or a directory with multiple logs',
+    appFreezeLogPath: 'AppFreeze Log File',
+    appFreezeLogPlaceholder: '/path/to/appfreeze-faultlogger.log, or a directory with multiple logs',
+    appFreezeLogRequired: 'Please select or enter the AppFreeze log file/directory path',
+    appFreezeDiagnosisHint: 'Supports faultlogger-format AppFreeze log files (containing APPFREEZE, INPUT_BLOCK, LIFECYCLE_TIMEOUT keywords), or a directory with multiple logs',
   },
   pipeline: {
     output: 'Output',

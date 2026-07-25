@@ -146,7 +146,7 @@ const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'inte
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
 const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-figma-to-arkui')
-const isDfxScenario = computed(() => ['dfx-jscrash', 'dfx-arkts-oom', 'dfx-native-oom', 'dfx-cppcrash'].includes(task.value?.scenario_id || ''))
+const isDfxScenario = computed(() => ['dfx-jscrash', 'dfx-arkts-oom', 'dfx-native-oom', 'dfx-cppcrash', 'dfx-appfreeze'].includes(task.value?.scenario_id || ''))
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'

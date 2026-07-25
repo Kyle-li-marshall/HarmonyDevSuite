@@ -243,6 +243,10 @@ export default {
     cppCrashLogPlaceholder: '/path/to/cppcrash-faultlogger.log，也可选择包含多个日志的目录',
     cppCrashLogRequired: '请选择或填写 CPP Crash 日志文件/目录路径',
     cppCrashDiagnosisHint: '支持 faultlogger 格式的 CppCrash 日志文件（包含 Reason、Signal、Registers、调用栈等字段），也可选择包含多个日志的目录',
+    appFreezeLogPath: 'AppFreeze日志文件',
+    appFreezeLogPlaceholder: '/path/to/appfreeze-faultlogger.log，也可选择包含多个日志的目录',
+    appFreezeLogRequired: '请选择或填写 AppFreeze 日志文件/目录路径',
+    appFreezeDiagnosisHint: '支持 faultlogger 格式的 AppFreeze 日志文件（包含 APPFREEZE、INPUT_BLOCK、LIFECYCLE_TIMEOUT 等关键字），也可选择包含多个日志的目录',
   },
   pipeline: {
     output: '输出',
