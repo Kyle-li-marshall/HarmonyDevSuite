@@ -517,6 +517,13 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         if cppcrash_dir.is_dir():
             cppcrash_dirs["cppcrash"] = [(cppcrash_dir, "CPP Crash诊断产物")]
 
+    # AppFreeze single-node output directory
+    appfreeze_dirs: Dict[str, List[tuple[Path, str]]] = {}
+    if task_output_root:
+        appfreeze_dir = task_output_root / "appfreeze"
+        if appfreeze_dir.is_dir():
+            appfreeze_dirs["appfreeze"] = [(appfreeze_dir, "AppFreeze诊断产物")]
+
     return {
         "ui-visual-align": visual_alignment_dirs,
         "migrate": visual_alignment_dirs + migrate_validate_loop_dirs,
@@ -530,6 +537,7 @@ def _artifact_node_dirs(target_root: Path, task_output_root: Optional[Path] = No
         **native_oom_dirs,
         **jscrash_dirs,
         **cppcrash_dirs,
+        **appfreeze_dirs,
     }
 
 

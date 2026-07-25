@@ -54,12 +54,13 @@ const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
 const nativeOomFileInput = ref<HTMLInputElement | null>(null)
 const jsCrashFileInput = ref<HTMLInputElement | null>(null)
 const cppCrashFileInput = ref<HTMLInputElement | null>(null)
+const appFreezeFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
 const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze'>('heap_snapshot')
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -145,6 +146,7 @@ const form = ref({
   native_oom_data_path: '',
   js_crash_log_path: '',
   cppcrash_log_path: '',
+  appfreeze_log_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -169,6 +171,7 @@ const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-ar
 const isNativeOomScenario = computed(() => selectedScenario.value?.id === 'dfx-native-oom')
 const isJsCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-jscrash')
 const isCppCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-cppcrash')
+const isAppFreezeScenario = computed(() => selectedScenario.value?.id === 'dfx-appfreeze')
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -506,16 +509,23 @@ function buildPreviewRequest() {
   const cppCrashTargetPath = isCppCrashScenario.value
     ? deriveSnapshotWorkDir(form.value.cppcrash_log_path?.trim() || '')
     : ''
+  // AppFreeze 场景
+  const appFreezeLogPath = isAppFreezeScenario.value
+    ? (form.value.appfreeze_log_path?.trim() || '')
+    : ''
+  const appFreezeTargetPath = isAppFreezeScenario.value
+    ? deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
+    : ''
   return {
     android_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : form.value.android_project_path))))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : (isAppFreezeScenario.value ? appFreezeLogPath : form.value.android_project_path)))))),
     target_project_path: isBenchmarkScenario.value
       ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : form.value.target_project_path))))),
+      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : (isAppFreezeScenario.value ? appFreezeTargetPath : form.value.target_project_path)))))),
     assets_output_path: isD2cFigmaToArkuiScenario.value
       ? (d2cWorkspace || undefined)
-      : (isArktsOomScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value ? undefined : (form.value.assets_output_path || undefined)),
+      : (isArktsOomScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value || isAppFreezeScenario.value ? undefined : (form.value.assets_output_path || undefined)),
     coding_agent_type: selectedAgent.value,
     nodes: selectedScenario.value.pipeline.nodes,
   }
@@ -786,7 +796,7 @@ async function onHeapSnapshotFileChange(event: Event) {
   }
 }
 
-async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash') {
+async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze') {
   folderPickerTarget.value = target
   await browseTo('')
   folderPickerVisible.value = true
@@ -824,6 +834,8 @@ function selectAndCloseFolder() {
     form.value.native_oom_data_path = path
   } else if (folderPickerTarget.value === 'cppcrash') {
     form.value.cppcrash_log_path = path
+  } else if (folderPickerTarget.value === 'appfreeze') {
+    form.value.appfreeze_log_path = path
   } else {
     form.value.js_crash_log_path = path
   }
@@ -894,6 +906,29 @@ async function onCppCrashFileChange(event: Event) {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.cppcrash_log_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
+async function onAppFreezeFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.appfreeze_log_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await axios.post('/api/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.appfreeze_log_path = res.data.path
     ElMessage.success(t('scenarios.imported', { name: file.name }))
   } catch (e: any) {
     ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
@@ -1047,7 +1082,14 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  const appFreezePrompt = isAppFreezeScenario.value
+    ? [
+        'APPFREEZE_DIAGNOSIS_INPUT:',
+        `APPFREEZE_DATA_PATH: ${form.value.appfreeze_log_path}`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1244,7 +1286,12 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.cppcrash_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (isAppFreezeScenario.value) {
+    form.value.android_project_path = form.value.appfreeze_log_path?.trim() || ''
+    form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
+    form.value.assets_output_path = ''
+  }
+  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomScenario.value && !form.value.heap_snapshot_path) {
@@ -1258,6 +1305,9 @@ async function submitTask() {
   }
   if (isCppCrashScenario.value && !form.value.cppcrash_log_path) {
     ElMessage.warning(t('scenarios.cppCrashLogRequired')); return
+  }
+  if (isAppFreezeScenario.value && !form.value.appfreeze_log_path) {
+    ElMessage.warning(t('scenarios.appFreezeLogRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1645,6 +1695,17 @@ async function submitTask() {
               <el-button size="small" @click="openFolderPicker('cppcrash')">{{ t('scenarios.selectDirectory') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.cppCrashDiagnosisHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isAppFreezeScenario">
+          <input ref="appFreezeFileInput" type="file" accept=".txt,.log,.json" class="hidden" @change="onAppFreezeFileChange" />
+          <el-form-item :label="t('scenarios.appFreezeLogPath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.appfreeze_log_path" class="flex-1" :placeholder="t('scenarios.appFreezeLogPlaceholder')" />
+              <el-button size="small" @click="appFreezeFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFolderPicker('appfreeze')">{{ t('scenarios.selectDirectory') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.appFreezeDiagnosisHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>

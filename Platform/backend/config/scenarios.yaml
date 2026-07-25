@@ -725,6 +725,24 @@ scenarios:
           depends_on: []
           description: "关键日志提取→信号分类→寄存器分析→调用栈解析→反汇编→根因定位→修复建议报告"
 
+  - id: dfx-appfreeze
+    name: "AppFreeze问题分析"
+    icon: "🧊"
+    color: "#0891B2"
+    description: "输入AppFreeze冻屏/卡死故障日志文件，自动排除整机异常，分析线程堆栈/Binder/EventHandler，定位唯一根因并输出修复建议报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["appfreeze_log"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: appfreeze
+          name: "AppFreeze诊断分析"
+          skill: appfreeze-analysis
+          depends_on: []
+          description: "整机异常排除→线程堆栈分析→Binder通信链路→EventHandler队列→根因定位→修复建议报告"
+
   # ================================================================
   # 保留: E2E with KMP (完整含功能测试)
   # ================================================================
