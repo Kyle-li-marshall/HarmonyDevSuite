@@ -596,6 +596,24 @@ scenarios:
           depends_on: []
           description: "内存泄漏诊断：rawheap转换→heap cluster聚类→故障模式匹配→根因分析→报告输出"
 
+  - id: dfx-arkts-oom-source
+    name: "ArkTS OOM问题分析（可结合源码）"
+    icon: "🔍"
+    color: "#6D28D9"
+    description: "输入内存快照(.rawheap/.heapsnapshot)或快照目录，基于引用链分析进行七阶段诊断（含源码AST解析、并行SubAgent归因、修复建议），输出完整诊断报告"
+    category: "DFX智能定位&修复"
+    group: "dfx"
+    supported_agents: ["opencode", "jiuwenswarm", "deveco-coder"]
+    inputs: ["heap_snapshot"]
+    outputs: ["diagnostic_report"]
+    pipeline:
+      nodes:
+        - id: arkts-oom-source
+          name: "ArkTS OOM诊断分析（源码）"
+          skill: harmonyos-arkts-memory-leak-diagnosis
+          depends_on: []
+          description: "七阶段分析：输入解析→根因匹配→代码预处理→并行SubAgent归因→置信度评分→修复生成→报告输出"
+
   - id: dfx-native-oom
     name: "Native OOM问题分析"
     icon: "🔬"

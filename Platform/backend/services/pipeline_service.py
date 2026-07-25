@@ -3508,7 +3508,7 @@ class PipelineService:
                 except ValueError:
                     pass
 
-    _SINGLE_SKILL_NODE_IDS = {"jscrash", "arkts-oom", "native-oom", "cppcrash", "appfreeze"}
+    _SINGLE_SKILL_NODE_IDS = {"jscrash", "arkts-oom", "native-oom", "cppcrash", "appfreeze", "arkts-oom-source"}
 
     def _ensure_single_skill_report(self, task: TaskExecution, node: PipelineNode) -> None:
         """Fallback: ensure report.md exists in the artifacts directory.
