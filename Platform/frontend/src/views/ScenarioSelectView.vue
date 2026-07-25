@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElOptionGroup, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
 import { Refresh, QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
+import { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
 import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
@@ -475,66 +475,6 @@ function deriveSnapshotWorkDir(path: string): string {
     return lastSlash > 0 ? cleaned.substring(0, lastSlash) : '/'
   }
   return cleaned
-}
-
-function buildPreviewRequest() {
-  if (!selectedScenario.value) return null
-  const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
-  // D2C Figma-to-ArkUI 场景：没有 Android/Target 路径，用 workspace_path 占位
-  const d2cWorkspace = isD2cFigmaToArkuiScenario.value
-    ? (form.value.workspace_path?.trim() || '')
-    : ''
-  // ArkTS OOM 场景：用 heap_snapshot_path 作为 android_project_path（source data），
-  // 从快照路径派生工作目录作为 target_project_path
-  const arktsOomSnapshotPath = isArktsOomLikeScenario.value
-    ? (form.value.heap_snapshot_path?.trim() || '')
-    : ''
-  const arktsOomTargetPath = isArktsOomLikeScenario.value
-    ? deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
-    : ''
-  // Native OOM 场景：用 native_oom_data_path 作为 android_project_path（source data），
-  // 从数据路径派生工作目录作为 target_project_path
-  const nativeOomDataPath = isNativeOomScenario.value
-    ? (form.value.native_oom_data_path?.trim() || '')
-    : ''
-  const nativeOomTargetPath = isNativeOomScenario.value
-    ? deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
-    : ''
-  // JS Crash 场景：用 js_crash_log_path 作为 android_project_path（source data），
-  // 从日志路径派生工作目录作为 target_project_path
-  const jsCrashLogPath = isJsCrashScenario.value
-    ? (form.value.js_crash_log_path?.trim() || '')
-    : ''
-  const jsCrashTargetPath = isJsCrashScenario.value
-    ? deriveSnapshotWorkDir(form.value.js_crash_log_path?.trim() || '')
-    : ''
-  // CPP Crash 场景
-  const cppCrashLogPath = isCppCrashScenario.value
-    ? (form.value.cppcrash_log_path?.trim() || '')
-    : ''
-  const cppCrashTargetPath = isCppCrashScenario.value
-    ? deriveSnapshotWorkDir(form.value.cppcrash_log_path?.trim() || '')
-    : ''
-  // AppFreeze 场景
-  const appFreezeLogPath = isAppFreezeScenario.value
-    ? (form.value.appfreeze_log_path?.trim() || '')
-    : ''
-  const appFreezeTargetPath = isAppFreezeScenario.value
-    ? deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
-    : ''
-  return {
-    android_project_path: isBenchmarkScenario.value
-      ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : (isAppFreezeScenario.value ? appFreezeLogPath : form.value.android_project_path)))))),
-    target_project_path: isBenchmarkScenario.value
-      ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : (isAppFreezeScenario.value ? appFreezeTargetPath : form.value.target_project_path)))))),
-    assets_output_path: isD2cFigmaToArkuiScenario.value
-      ? (d2cWorkspace || undefined)
-      : (isArktsOomLikeScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value || isAppFreezeScenario.value ? undefined : (form.value.assets_output_path || undefined)),
-    coding_agent_type: selectedAgent.value,
-    nodes: selectedScenario.value.pipeline.nodes,
-  }
 }
 
 function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
@@ -1135,29 +1075,33 @@ function schedulePromptPreview() {
   previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
 }
 
-async function doFetchPromptPreview() {
-  const req = buildPreviewRequest()
-  if (!req) { promptPreviewItems.value = []; e2ePrompt.value = ''; return }
-  promptPreviewLoading.value = true
-  try {
-    const res = await previewPrompt({
-      android_project_path: req.android_project_path || '(not set)',
-      target_project_path: req.target_project_path || '(not set)',
-      assets_output_path: req.assets_output_path,
-      coding_agent_type: req.coding_agent_type,
-      nodes: req.nodes,
-      report_language: locale.value === 'en' ? 'en' : 'zh',
-    })
-    promptPreviewItems.value = res.data.prompts
-    agentAvailable.value = res.data.agent_available
-    agentPath.value = res.data.agent_path
-    if (!e2ePromptEdited.value) e2ePrompt.value = res.data.e2e_prompt || ''
-  } catch (e) { promptPreviewItems.value = []; e2ePrompt.value = '' }
-  finally { promptPreviewLoading.value = false }
+function doFetchPromptPreview() {
+  const scenario = selectedScenario.value
+  if (!scenario) {
+    promptPreviewItems.value = []
+    return
+  }
+  promptPreviewItems.value = scenario.pipeline.nodes.map((node: any) => ({
+    node_id: node.id,
+    node_name: node.name,
+    skill: node.agent?.skill || node.skill || null,
+    subagent_type: null,
+    prompt: node.prompt || '',
+  }))
+  const status = agentStatuses.value.find(
+    item => item.agent_type === selectedAgent.value,
+  )
+  agentAvailable.value = status?.ready ?? false
+  agentPath.value = status?.path ?? null
+  promptPreviewLoading.value = false
 }
 
 function onE2ePromptInput() { e2ePromptEdited.value = true }
-function resetE2ePrompt() { e2ePromptEdited.value = false; doFetchPromptPreview() }
+function resetE2ePrompt() {
+  e2ePrompt.value = ''
+  e2ePromptEdited.value = false
+  doFetchPromptPreview()
+}
 
 watch([form, selectedAgent, selectedNodeIds], () => {
   if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
@@ -1241,7 +1185,6 @@ function isScenarioDisabled(s: any): boolean {
 function selectScenario(s: any) {
   if (isScenarioDisabled(s)) return
   selectedScenario.value = s
-  if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
   if (s.id === 'e2e-test-design') {
     showTestDesignDialog.value = true
     return

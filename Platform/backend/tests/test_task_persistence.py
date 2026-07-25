@@ -235,7 +235,7 @@ class TestStep5Persistence(unittest.TestCase):
                     self.assertEqual(loaded.pipeline.nodes[0].status, NodeStatus.IN_PROGRESS,
                                      "node state must not be faked as failed/completed")
 
-    # ── create_task / custom / fidelity ──────────────────────────────
+    # ── static create_task / fidelity ────────────────────────────────
 
     def _scenario(self, sid="test-scenario"):
         from models.models import Scenario
@@ -259,19 +259,7 @@ class TestStep5Persistence(unittest.TestCase):
             self.assertFalse(Path(req.target_project_path, "test_pipeline_outputs", task.id).exists())
             self.assertTrue((td / "nodes" / "n1" / "outputs").is_dir())
 
-    def test_create_custom_task_assets_inside_task_dir(self):
-        from models.models import CustomTaskRequest
-        with tempfile.TemporaryDirectory() as tmp:
-            svc = _svc(tmp)
-            req = CustomTaskRequest(android_project_path="/tmp/src",
-                                    target_project_path=f"/tmp/tgt-{uuid4()}",
-                                    nodes=[PipelineNode(id="n1", name="n1")])
-            task = svc.create_custom_task(req)
-            td = svc._task_dir(task.id)
-            self.assertTrue(str(task.assets_output_path).startswith(str(td)))
-            self.assertFalse(Path(req.target_project_path, "test_pipeline_outputs", task.id).exists())
-
-    def test_fidelity_assets_inside_task_dir(self):
+    def test_static_scenarios_do_not_create_adapter_private_workspaces(self):
         with tempfile.TemporaryDirectory() as tmp:
             svc = _svc(tmp)
             for sid in ("eval-ui-fidelity", "d2c-figma-to-arkui"):
@@ -284,12 +272,14 @@ class TestStep5Persistence(unittest.TestCase):
                     td = svc._task_dir(task.id)
                     self.assertTrue(str(task.assets_output_path).startswith(str(td)))
                     self.assertFalse((ext / task.id).exists(), "must not create external workspace/task-id")
-                    self.assertTrue((td / "workspace" / ".opencode").is_dir(),
-                                    "fidelity opencode config inside canonical task dir")
+                    self.assertFalse(
+                        (td / "workspace" / ".opencode").exists(),
+                        "static workflow creation must not bootstrap an "
+                        "adapter- or scenario-specific workspace",
+                    )
 
     def test_create_failure_no_ghost_entries(self):
         """Persist failure must leave no runtime dict entries, no task dir."""
-        from models.models import CustomTaskRequest
         with tempfile.TemporaryDirectory() as tmp:
             svc = _svc(tmp)
             # Pre-existing task must not be touched by cleanup
@@ -306,25 +296,6 @@ class TestStep5Persistence(unittest.TestCase):
             self.assertEqual([k for k in svc._stdout_buffers if k != existing_id], [])
             self.assertEqual([k for k in svc._sse_queues if k != existing_id], [])
             self.assertEqual([k for k in svc._task_write_locks if k != existing_id], [])
-            # Custom task with _persist_task failure
-            with patch.object(svc, "_persist_task", side_effect=OSError("disk full")):
-                with self.assertRaises(OSError):
-                    svc.create_custom_task(CustomTaskRequest(
-                        android_project_path="/tmp/src",
-                        target_project_path=f"/tmp/tgt3-{uuid4()}",
-                        nodes=[PipelineNode(id="n1", name="n1")]))
-            self.assertEqual([k for k in svc._tasks if k != existing_id], [])
-            self.assertEqual([k for k in svc._task_write_locks if k != existing_id], [])
-            # Fidelity with _init_fidelity_workspace failure
-            ext = Path(tmp) / "ext-fail"
-            ext.mkdir()
-            req = self._req(sid="eval-ui-fidelity",
-                            custom_prompt=f"WORKSPACE_PATH:{ext}")
-            with patch.object(svc, "_init_fidelity_workspace", side_effect=OSError("init fail")):
-                with self.assertRaises(OSError):
-                    svc.create_task(req, _MockScenario(self._scenario("eval-ui-fidelity")))
-            self.assertEqual([k for k in svc._tasks if k != existing_id], [])
-            self.assertEqual([k for k in svc._stdout_buffers if k != existing_id], [])
             # No task dirs created for failed tasks
             for d in svc._tasks_root().iterdir():
                 self.assertEqual(d.name, existing_id)

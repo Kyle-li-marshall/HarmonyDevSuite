@@ -4,7 +4,6 @@ const routes = [
   { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
   { path: '/scenarios', name: 'scenarios', component: () => import('../views/ScenarioSelectView.vue') },
   { path: '/run/:taskId', name: 'pipeline', component: () => import('../views/PipelineRunView.vue'), props: true },
-  { path: '/orchestrate', name: 'orchestrate', component: () => import('../views/CustomOrchestrateView.vue') },
   { path: '/skills', name: 'skills', component: () => import('../views/SkillEditorView.vue') },
   { path: '/mcp-library', name: 'mcp-library', component: () => import('../views/McpLibraryView.vue') },
   { path: '/project-management', name: 'project-management', component: () => import('../views/ProjectManagementView.vue') },

@@ -1,0 +1,179 @@
+scenario:
+  id: eval-ui-fidelity
+  name: 页面还原度评测
+  icon: 📐
+  color: '#00BCD4'
+  description: 输入Figma&鸿蒙APP，输出还原度评测报告
+  category: 评测
+  group: evaluation
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - figma_design
+  - harmony_app
+  outputs:
+  - fidelity_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: figma-baseline
+      name: Figma基线提取
+      description: 提取Figma设计稿页面基线
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/figma-baseline/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        提取Figma设计稿页面基线
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: compare
+      name: 还原度对比
+      description: 对比设计稿与实际页面
+      depends_on:
+      - figma-baseline
+      inputs:
+        figma_baseline_result:
+          path: ${nodes.figma-baseline.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/compare/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        对比设计稿与实际页面
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - figma_baseline_result: ${inputs.figma_baseline_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: report
+      name: 报告生成
+      description: 生成还原度客观指标报告和LLM分析报告
+      depends_on:
+      - compare
+      inputs:
+        compare_result:
+          path: ${nodes.compare.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/report/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: fidelity-analysis
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: fidelity-analysis
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        生成还原度客观指标报告和LLM分析报告
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - compare_result: ${inputs.compare_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

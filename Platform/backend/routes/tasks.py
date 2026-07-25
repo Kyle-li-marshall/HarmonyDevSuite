@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType, ReportLanguageModel
+from models.models import TaskRequest, TaskExecution, TaskSummary, CodingAgentType
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
@@ -206,14 +206,6 @@ ARKUI_BUILD_KEY_ARTIFACTS = (
     "harmony_output/inspector_tree_content.json",
     "build_errors.json",
 )
-
-
-class PromptPreviewRequest(ReportLanguageModel):
-    android_project_path: str
-    target_project_path: str
-    assets_output_path: Optional[str] = None
-    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    nodes: List[PipelineNode]
 
 
 def _is_inside(path: Path, root: Path) -> bool:
@@ -553,7 +545,92 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
     return unique
 
 
+def _is_declarative_task(task: TaskExecution) -> bool:
+    return bool(task.pipeline.nodes) and all(
+        node.type in {"agent", "command"}
+        for node in task.pipeline.nodes
+    )
+
+
+def _declarative_task_root(task: TaskExecution) -> Path:
+    if not task.assets_output_path:
+        raise ValueError("Task output path not configured")
+    workspace = Path(task.assets_output_path).expanduser().resolve()
+    return workspace.parent if workspace.name == "workspace" else workspace
+
+
+def _declared_output_path(
+    task: TaskExecution,
+    output_name: str,
+) -> Optional[Path]:
+    if not _is_declarative_task(task):
+        return None
+    task_root = _declarative_task_root(task)
+    for node in task.pipeline.nodes:
+        spec = node.outputs.get(output_name)
+        if not isinstance(spec, dict) or not spec.get("path"):
+            continue
+        path = (task_root / str(spec["path"])).resolve()
+        if _is_inside(path, task_root):
+            return path
+    return None
+
+
+def _build_declared_task_artifacts(task: TaskExecution) -> dict:
+    task_root = _declarative_task_root(task)
+    artifacts: Dict[str, List[dict]] = {}
+    for node in task.pipeline.nodes:
+        items: List[dict] = []
+        for output_name, spec in node.outputs.items():
+            if not isinstance(spec, dict) or not spec.get("path"):
+                continue
+            path = (task_root / str(spec["path"])).resolve()
+            if path.is_file() and _is_inside(path, task_root):
+                items.append(
+                    _artifact_payload(
+                        path,
+                        task_root,
+                        node.id,
+                        str(spec.get("label") or output_name),
+                        task.started_at.timestamp() if task.started_at else None,
+                    )
+                )
+        node_dir = task_root / "nodes" / node.id
+        for name, label in (
+            ("prompt.md", "Prompt"),
+            ("command.sh", "Command"),
+            ("stdout.log", "stdout"),
+            ("stderr.log", "stderr"),
+            ("events.jsonl", "Events"),
+            ("gates/preconditions.json", "Input preconditions"),
+            ("gates/execution.json", "Execution gate"),
+            ("gates/quick.json", "Quick gates"),
+            ("gates/model.json", "Model gate"),
+            ("gates/model-verdict.json", "Model gate verdict"),
+        ):
+            path = node_dir / name
+            if path.is_file():
+                items.append(
+                    _artifact_payload(
+                        path,
+                        task_root,
+                        node.id,
+                        label,
+                        task.started_at.timestamp() if task.started_at else None,
+                    )
+                )
+        artifacts[node.id] = _dedupe_artifacts(items)
+    return {
+        "task_id": task.id,
+        "target_root": str(task_root),
+        "started_at": task.started_at.isoformat() if task.started_at else None,
+        "artifacts": artifacts,
+    }
+
+
 def _build_task_artifacts(task: TaskExecution, artifact_root: Optional[Path] = None) -> dict:
+    if _is_declarative_task(task):
+        return _build_declared_task_artifacts(task)
     if artifact_root is not None:
         target_root = artifact_root.expanduser().resolve()
     else:
@@ -891,56 +968,26 @@ async def create_task(
 
 @router.post("/custom", response_model=TaskExecution)
 async def create_custom_task(
-    request: CustomTaskRequest,
-    ps: PipelineService = Depends(get_pipeline_service),
+    _request: Dict[str, Any],
 ):
-    return ps.create_custom_task(request)
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Runtime workflow creation has been removed. "
+            "Submit a static scenario YAML and create a task by scenario_id."
+        ),
+    )
 
 
 @router.post("/preview-prompt")
-async def preview_prompt(request: PromptPreviewRequest):
-    runner = AgentRunner(
-        coding_agent_type=request.coding_agent_type,
-        report_language=request.report_language,
+async def preview_prompt(_request: Dict[str, Any]):
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Dynamic node prompt preview has been removed. "
+            "Prompts are rendered from the selected static scenario YAML."
+        ),
     )
-    prompts = []
-    # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
-    flat_nodes = []
-    for node in request.nodes:
-        if node.is_loop and node.sub_nodes:
-            for sn in node.sub_nodes:
-                flat_nodes.append(sn)
-        else:
-            flat_nodes.append(node)
-    for node in flat_nodes:
-        prompt_text = runner.build_prompt(
-            node=node,
-            android_path=request.android_project_path,
-            target_path=request.target_project_path,
-            output_path=request.assets_output_path or "",
-        )
-        prompts.append({
-            "node_id": node.id,
-            "node_name": node.name,
-            "skill": node.skill,
-            "subagent_type": node.subagent_type,
-            "prompt": prompt_text,
-        })
-    # Build the E2E prompt that will actually be sent during execution
-    e2e_prompt = runner.build_e2e_prompt(
-        nodes=request.nodes,
-        android_path=request.android_project_path,
-        target_path=request.target_project_path,
-        output_path=request.assets_output_path or "",
-    )
-    available, agent_path = runner._agent_available()
-    return {
-        "agent_type": request.coding_agent_type.value,
-        "agent_available": available,
-        "agent_path": agent_path,
-        "prompts": prompts,
-        "e2e_prompt": e2e_prompt,
-    }
 
 
 @router.get("", response_model=List[TaskSummary])
@@ -989,7 +1036,7 @@ async def delete_task(task_id: str, ps: PipelineService = Depends(get_pipeline_s
 async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:
         task = ps.get_task(task_id)
-        if task and _task_uses_homegraph(task):
+        if task and not _is_declarative_task(task) and _task_uses_homegraph(task):
             await asyncio.to_thread(update_index, task.android_project_path)
         await ps.start_task(task_id)
         return {"status": "started", "task_id": task_id}
@@ -1082,6 +1129,8 @@ async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pip
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    if _is_declarative_task(task):
+        return _build_declared_task_artifacts(task)
     fidelity_root = _get_fidelity_artifact_root(task)
     if fidelity_root and fidelity_root.is_dir():
         return _build_task_artifacts(task, fidelity_root)
@@ -1100,11 +1149,17 @@ async def get_task_artifact_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    fidelity_root = _get_fidelity_artifact_root(task)
-    if fidelity_root and fidelity_root.is_dir():
-        target_root = fidelity_root
+    if _is_declarative_task(task):
+        target_root = _declarative_task_root(task)
     else:
-        target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
+        fidelity_root = _get_fidelity_artifact_root(task)
+        target_root = (
+            fidelity_root
+            if fidelity_root and fidelity_root.is_dir()
+            else Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else Path(task.target_project_path).expanduser().resolve()
+        )
     file_path = (target_root / path).resolve()
     if not _is_inside(file_path, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -1136,11 +1191,17 @@ async def get_task_artifact_raw_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    fidelity_root = _get_fidelity_artifact_root(task)
-    if fidelity_root and fidelity_root.is_dir():
-        target_root = fidelity_root
+    if _is_declarative_task(task):
+        target_root = _declarative_task_root(task)
     else:
-        target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
+        fidelity_root = _get_fidelity_artifact_root(task)
+        target_root = (
+            fidelity_root
+            if fidelity_root and fidelity_root.is_dir()
+            else Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else Path(task.target_project_path).expanduser().resolve()
+        )
     resolved = (target_root / file_path).resolve()
     if not _is_inside(resolved, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -1197,6 +1258,22 @@ async def get_task_artifact(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if _is_declarative_task(task):
+        declared = _declared_output_path(task, artifact_type)
+        if not declared or not declared.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail=f"{artifact_type} not generated yet",
+            )
+        try:
+            data = await asyncio.to_thread(_read_json_file, str(declared))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to read {artifact_type}: {exc}",
+            ) from exc
+        return {"data": data, "file_path": str(declared)}
 
     task_output = task.assets_output_path or ""
     if not task_output:
@@ -1264,6 +1341,21 @@ def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Op
     filenames = [filename] if isinstance(filename, str) else filename
     if not task.assets_output_path:
         return None
+    if _is_declarative_task(task):
+        for node in task.pipeline.nodes:
+            for spec in node.outputs.values():
+                if not isinstance(spec, dict) or not spec.get("path"):
+                    continue
+                candidate = (
+                    _declarative_task_root(task) / str(spec["path"])
+                ).resolve()
+                if (
+                    candidate.name in filenames
+                    and candidate.exists()
+                    and _is_inside(candidate, _declarative_task_root(task))
+                ):
+                    return candidate
+        return None
     output_root = Path(task.assets_output_path)
     for name in filenames:
         for subdir in ("feature-checklist-gen", "testcase-gen"):
@@ -1289,7 +1381,7 @@ async def get_test_intents(
     intents_path = _find_task_output_file(task, filenames)
     if not intents_path:
         # Fallback for e2e-test-execution: return user-input test cases
-        if task.scenario_id == "e2e-test-execution" and (task.single_test_case or task.batch_test_cases):
+        if task.single_test_case or task.batch_test_cases:
             import json
             test_cases = []
             idx = 0

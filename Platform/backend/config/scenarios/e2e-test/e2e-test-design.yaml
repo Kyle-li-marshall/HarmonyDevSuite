@@ -1,0 +1,146 @@
+scenario:
+  id: e2e-test-design
+  name: 测试设计
+  icon: 🔍
+  color: '#1976D2'
+  description: 输入PRD&安卓代码/鸿蒙代码，输出测试用例
+  category: E2E测试
+  group: e2e-test
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - android_project
+  outputs:
+  - feature_checklist
+  - test_intents
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: feature-checklist-gen
+      name: 功能清单生成
+      description: 从Android源码逆向生成功能树，转换为功能清单feature_checklist.md和Excel
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/feature-checklist-gen/outputs/result.json
+          type: json
+          required: true
+        feature_tree:
+          path: nodes/feature-checklist-gen/outputs/feature_tree.json
+          type: json
+          required: true
+      type: agent
+      skill: feature-checklist-gen
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: feature-checklist-gen
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        从Android源码逆向生成功能树，转换为功能清单feature_checklist.md和Excel
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        Write the generated function tree JSON to: ${outputs.feature_tree}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.feature_tree}
+        model:
+          enabled: false
+    - id: testcase-gen
+      name: 测试用例生成
+      description: 基于功能清单生成测试意图test_intents.json，分流为independent/setup/dependent/blocked四组
+      depends_on:
+      - feature-checklist-gen
+      inputs:
+        feature_checklist_gen_result:
+          path: ${nodes.feature-checklist-gen.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/testcase-gen/outputs/result.json
+          type: json
+          required: true
+        test_intents:
+          path: nodes/testcase-gen/outputs/test_intents.json
+          type: json
+          required: true
+      type: agent
+      skill: testcase-gen
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: testcase-gen
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        基于功能清单生成测试意图test_intents.json，分流为independent/setup/dependent/blocked四组
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - feature_checklist_gen_result: ${inputs.feature_checklist_gen_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        Write executable test intents to: ${outputs.test_intents}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.test_intents}
+        model:
+          enabled: false

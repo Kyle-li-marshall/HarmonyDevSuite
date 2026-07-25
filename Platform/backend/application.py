@@ -107,10 +107,6 @@ class ApplicationContainer:
             settings = ApplicationSettings.defaults(settings)
         self.settings = settings
         self.data_dir = settings.data_dir
-        self.scenario_catalog = ScenarioCatalog(settings.config_dir)
-        self.scenario_service = ScenarioService(settings.config_dir)
-        self.workflow_compiler = WorkflowCompiler()
-        self.workflow_engine = WorkflowEngine()
         self.task_directory = TaskDirectoryService(settings.data_dir)
         self.task_repository = FileTaskRepository(
             settings.data_dir,
@@ -123,12 +119,26 @@ class ApplicationContainer:
         self.agent_adapter_registry = AgentAdapterRegistry.with_defaults(
             secret_resolver=self.secret_resolver,
         )
+        self.workflow_compiler = WorkflowCompiler(self.agent_adapter_registry)
+        self.scenario_catalog = ScenarioCatalog(
+            settings.config_dir,
+            self.workflow_compiler,
+        )
+        self.scenario_service = ScenarioService(
+            settings.config_dir,
+            self.scenario_catalog,
+        )
         self.command_runner = CommandRunner(self.task_supervisor)
         self.agent_status_service = AgentStatusService()
         self.agent_executor = AgentExecutor(
             self.agent_adapter_registry,
             self.skill_manager,
             self.task_supervisor,
+        )
+        self.workflow_engine = WorkflowEngine(
+            self.workflow_compiler,
+            self.agent_executor,
+            self.command_runner,
         )
         self.test_execution_service = TestExecutionService(
             task_supervisor=self.task_supervisor,
@@ -141,6 +151,9 @@ class ApplicationContainer:
             command_runner=self.command_runner,
             task_repository=self.task_repository,
             runtime_registry=self.runtime_registry,
+            scenario_catalog=self.scenario_catalog,
+            workflow_compiler=self.workflow_compiler,
+            workflow_engine=self.workflow_engine,
         )
         self.session_token_store = SessionTokenStore(settings.session_token_path)
 
@@ -229,7 +242,6 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_instance):
         container.session_token_store.load_or_create()
-        container.scenario_catalog.load()
         container.skill_manager.load()
         container.scenario_service.load()
         container.pipeline_service.load_all_tasks()

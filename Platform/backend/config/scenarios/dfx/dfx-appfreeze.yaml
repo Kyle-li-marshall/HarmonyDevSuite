@@ -1,0 +1,80 @@
+scenario:
+  id: dfx-appfreeze
+  name: AppFreeze问题分析
+  icon: 🧊
+  color: '#0891B2'
+  description: 输入AppFreeze冻屏/卡死故障日志文件，自动排除整机异常，分析线程堆栈/Binder/EventHandler，定位唯一根因并输出修复建议报告
+  category: DFX智能定位&修复
+  group: dfx
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - appfreeze_log
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: appfreeze
+      name: AppFreeze诊断分析
+      description: 整机异常排除→线程堆栈分析→Binder通信链路→EventHandler队列→根因定位→修复建议报告
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/appfreeze/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: appfreeze-analysis
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: appfreeze-analysis
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        整机异常排除→线程堆栈分析→Binder通信链路→EventHandler队列→根因定位→修复建议报告
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

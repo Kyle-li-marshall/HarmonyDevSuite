@@ -100,7 +100,7 @@ export default {
   },
   scenarios: {
     title: 'Select Scenario',
-    description: 'Choose a preset pipeline or create a custom orchestration',
+    description: 'Choose a declarative pipeline',
     startTask: 'Start Task',
     androidPath: 'Android Project Path',
     targetPath: 'Target Project Path',

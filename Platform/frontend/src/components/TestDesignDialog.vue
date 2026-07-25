@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElDrawer, ElForm, ElFormItem, ElInput, ElButton, ElTag, ElDialog, ElTable, ElTableColumn, ElMessage, ElSelect, ElOption } from 'element-plus'
 import type { TableInstance } from 'element-plus'
-import { createTask, startTask, previewPrompt } from '../api'
+import { createTask, startTask } from '../api'
 import axios from 'axios'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
@@ -116,37 +116,32 @@ function schedulePromptPreview() {
   previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
 }
 
-async function doFetchPromptPreview() {
+function doFetchPromptPreview() {
   if (!props.scenario) {
     promptPreviewItems.value = []
-    e2ePrompt.value = ''
     return
   }
-  // 路径为空时用占位符预览，让用户能立即看到提示词模板
-  const pathForPreview = androidPath.value || '/path/to/android'
-  promptPreviewLoading.value = true
-  try {
-    const res = await previewPrompt({
-      android_project_path: pathForPreview,
-      target_project_path: pathForPreview,
-      coding_agent_type: props.selectedAgent,
-      nodes: props.scenario.pipeline.nodes,
-      report_language: locale.value === 'en' ? 'en' : 'zh',
-    })
-    promptPreviewItems.value = res.data.prompts
-    agentAvailable.value = res.data.agent_available
-    agentPath.value = res.data.agent_path
-    if (!e2ePromptEdited.value) e2ePrompt.value = res.data.e2e_prompt || ''
-  } catch (e) {
-    promptPreviewItems.value = []
-    e2ePrompt.value = ''
-  } finally {
-    promptPreviewLoading.value = false
-  }
+  promptPreviewItems.value = props.scenario.pipeline.nodes.map(node => ({
+    node_id: node.id,
+    node_name: node.name,
+    skill: (node as any).agent?.skill || node.skill || null,
+    subagent_type: null,
+    prompt: (node as any).prompt || '',
+  }))
+  const status = props.agentStatuses.find(
+    item => item.agent_type === props.selectedAgent,
+  )
+  agentAvailable.value = status?.ready ?? false
+  agentPath.value = status?.path ?? null
+  promptPreviewLoading.value = false
 }
 
 function onE2ePromptInput() { e2ePromptEdited.value = true }
-function resetE2ePrompt() { e2ePromptEdited.value = false; doFetchPromptPreview() }
+function resetE2ePrompt() {
+  e2ePrompt.value = ''
+  e2ePromptEdited.value = false
+  doFetchPromptPreview()
+}
 
 // 打开时初始化
 watch(visible, (v) => {

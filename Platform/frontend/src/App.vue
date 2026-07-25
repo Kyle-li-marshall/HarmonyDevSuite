@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElIcon } from 'element-plus'
 import {
-  HomeFilled, FolderOpened, Grid, EditPen, Document, Collection, Setting, Cpu, Connection,
+  HomeFilled, FolderOpened, Grid, Document, Collection, Setting, Cpu, Connection,
 } from '@element-plus/icons-vue'
 import { toggleLocale } from './locales'
 
@@ -20,7 +20,6 @@ const navItems = computed(() => [
   { name: 'vibe-coding', icon: Cpu, label: t('nav.vibeCoding'), disabled: false },
   { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
   { name: 'mcp-library', icon: Connection, label: t('nav.mcpLibrary'), disabled: false },
-  { name: 'orchestrate', icon: EditPen, label: t('nav.orchestrate'), disabled: true },
   { name: 'history', icon: Document, label: t('nav.history'), disabled: false },
   { name: 'config', icon: Setting, label: t('nav.config'), disabled: false },
 ])

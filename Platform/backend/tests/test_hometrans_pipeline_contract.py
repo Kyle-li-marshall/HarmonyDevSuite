@@ -1,33 +1,43 @@
 from pathlib import Path
+import sys
 import unittest
-
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SCENARIOS = ROOT / "Platform/backend/config/scenarios.yaml"
+BACKEND_ROOT = ROOT / "Platform/backend"
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from services.scenario_catalog import ScenarioCatalog
+
+
 ALLOWED_SKILLS = {
     "hmos-spec-generate",
     "hmos-batch-ui-align",
     "hmos-convert-pipeline",
     "hmos-fix-build-errors",
+    "workflow-generalist",
 }
 
 
 def scenario_by_id(scenario_id: str) -> dict:
-    data = yaml.safe_load(SCENARIOS.read_text(encoding="utf-8"))
-    return next(item for item in data["scenarios"] if item["id"] == scenario_id)
+    scenario = ScenarioCatalog(BACKEND_ROOT / "config").get(scenario_id)
+    if scenario is None:
+        raise AssertionError(f"missing static scenario: {scenario_id}")
+    return scenario
 
 
 class HomeTransPipelineContractTests(unittest.TestCase):
     def assert_serial_hometrans_nodes(self, scenario: dict, expected_ids: list[str]) -> None:
         nodes = scenario["pipeline"]["nodes"]
         self.assertEqual(expected_ids, [node["id"] for node in nodes])
-        for node in nodes:
-            self.assertFalse(node.get("depends_on"))
+        for index, node in enumerate(nodes):
+            expected_dependencies = [] if index == 0 else [nodes[index - 1]["id"]]
+            self.assertEqual(expected_dependencies, node.get("depends_on", []))
             self.assertFalse(node.get("loop_back_to"))
             self.assertFalse(node.get("is_loop", False))
             self.assertIsNone(node.get("subagent_type"))
+            self.assertIn(node["type"], {"agent", "command"})
             if node.get("skill"):
                 self.assertIn(node["skill"], ALLOWED_SKILLS)
 
@@ -69,7 +79,7 @@ class HomeTransPipelineContractTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                None,
+                "workflow-generalist",
                 "hmos-spec-generate",
                 "hmos-batch-ui-align",
                 "hmos-convert-pipeline",

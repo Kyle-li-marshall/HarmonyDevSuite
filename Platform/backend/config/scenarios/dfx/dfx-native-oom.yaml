@@ -1,0 +1,80 @@
+scenario:
+  id: dfx-native-oom
+  name: Native OOM问题分析
+  icon: 🔬
+  color: '#059669'
+  description: 输入Native内存泄漏采样数据目录(sample/smaps/profiler/kernel)，自动定位PSS/DMA/GPU泄漏根因并输出报告
+  category: DFX智能定位&修复
+  group: dfx
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - native_memory_data
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: native-oom
+      name: Native OOM诊断分析
+      description: 泄漏类型判定→PSS/DMA/GPU细分→profiler调用栈定位→故障模式匹配→根因分析→报告输出
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/native-oom/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: nativeleak-analysis
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: nativeleak-analysis
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        泄漏类型判定→PSS/DMA/GPU细分→profiler调用栈定位→故障模式匹配→根因分析→报告输出
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

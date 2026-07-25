@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Mapping
 import asyncio
 import hashlib
 import json
@@ -21,7 +21,7 @@ import yaml
 from datetime import datetime
 from pathlib import Path
 from models.models import (
-    TaskExecution, TaskRequest, CustomTaskRequest, TaskStatus, NodeStatus,
+    TaskExecution, TaskRequest, TaskStatus, NodeStatus,
     Pipeline, PipelineNode, TaskSummary, StdoutLine, CodingAgentType, ProcessInfo,
 )
 from services.agent_runner import AgentRunner
@@ -45,6 +45,9 @@ from services.migrate_validate_loop import (
 from services.node_boundary_service import NodeBoundaryService
 from services.stdout_capture import StdoutCapture
 from services.task_runtime_registry import TaskRuntimeRegistry
+from services.scenario_catalog import ScenarioCatalog
+from services.workflow_compiler import WorkflowCompiler
+from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
 
 logger = logging.getLogger(__name__)
 KMP_SHARED_ASSET_PATH = AgentRunner.KMP_SHARED_ASSET_PATH
@@ -82,6 +85,9 @@ class PipelineService:
         command_runner=None,
         task_repository: Optional[FileTaskRepository] = None,
         runtime_registry: Optional[TaskRuntimeRegistry] = None,
+        scenario_catalog: Optional[ScenarioCatalog] = None,
+        workflow_compiler: Optional[WorkflowCompiler] = None,
+        workflow_engine: Optional[WorkflowEngine] = None,
     ):
         self._data_dir = Path(data_dir)
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -100,6 +106,12 @@ class PipelineService:
         self._task_repository = task_repository or FileTaskRepository(
             self._data_dir
         )
+        self._workflow_compiler = workflow_compiler or WorkflowCompiler()
+        self._scenario_catalog = scenario_catalog or ScenarioCatalog(
+            Path(__file__).resolve().parent.parent / "config",
+            self._workflow_compiler,
+        )
+        self._workflow_engine = workflow_engine
         self._test_execution_service = test_execution_service
         self._agent_executor = agent_executor
         self._command_runner = command_runner
@@ -492,8 +504,8 @@ class PipelineService:
 
         Safe only for task IDs that have never been committed to runtime
         dictionaries — it does not check running state or try to stop
-        processes. Called from create_task/create_custom_task exception
-        paths to prevent ghost entries.
+        processes. Called from create_task exception paths to prevent ghost
+        entries.
         """
         self._task_repository.forget(task_id, delete_files=True)
         self._runtime_registry.cleanup_task(task_id)
@@ -504,26 +516,37 @@ class PipelineService:
         scenario = scenario_service.get_scenario(request.scenario_id)
         if not scenario:
             raise ValueError(f"Scenario {request.scenario_id} not found")
+        if request.selected_nodes is not None and not request.selected_nodes:
+            raise ValueError("selected node set cannot be empty")
         task_id = f"task-{uuid.uuid4().hex[:8]}"
+        workflow = scenario.pipeline.model_dump(mode="python")
+        declarative = all(
+            node.get("type") in {"agent", "command"}
+            for node in workflow.get("nodes", [])
+        )
         if request.selected_nodes is not None and len(request.selected_nodes) > 0:
-            selected_set = set(request.selected_nodes)
-            filtered_nodes = [self._deep_copy_node(n) for n in scenario.pipeline.nodes if n.id in selected_set]
+            selected_set = (
+                self._workflow_compiler.dependency_closure(
+                    workflow,
+                    request.selected_nodes,
+                )
+                if declarative
+                else set(request.selected_nodes)
+            )
+            filtered_nodes = [
+                self._deep_copy_node(node)
+                for node in scenario.pipeline.nodes
+                if node.id in selected_set
+            ]
         else:
             filtered_nodes = [self._deep_copy_node(n) for n in scenario.pipeline.nodes]
         pipeline = Pipeline(
             nodes=filtered_nodes,
+            inputs=dict(scenario.pipeline.inputs),
             custom=scenario.pipeline.custom,
             available_skills=scenario.pipeline.available_skills,
             available_subagents=scenario.pipeline.available_subagents,
         )
-        workspace_path = None
-        if request.scenario_id in ("eval-ui-fidelity", "d2c-figma-to-arkui") and request.custom_prompt:
-            for line in request.custom_prompt.splitlines():
-                line = line.strip()
-                if line.startswith("WORKSPACE_PATH:"):
-                    workspace_path = line.split(":", 1)[1].strip()
-                    break
-
         task_output_path = str(self._task_dir(task_id) / "workspace")
 
         task = TaskExecution(
@@ -544,41 +567,22 @@ class PipelineService:
             coding_agent_type=request.coding_agent_type,
             custom_prompt=request.custom_prompt,
             report_language=request.report_language,
+            workflow_inputs=dict(request.workflow_inputs),
+            selected_node_ids=(
+                list(request.selected_nodes)
+                if request.selected_nodes is not None
+                else None
+            ),
         )
         self._validate_task_paths(task)
         try:
-            self._persist_task(task)
-            if workspace_path:
-                self._init_fidelity_workspace(task, workspace_path)
-        except BaseException:
-            self._cleanup_failed_task(task_id)
-            raise
-        self._stdout_buffers[task_id] = {}
-        self._sse_queues[task_id] = {}
-        return task
-
-    def create_custom_task(self, request: CustomTaskRequest) -> TaskExecution:
-        task_id = f"task-{uuid.uuid4().hex[:8]}"
-        pipeline = Pipeline(
-            nodes=[self._deep_copy_node(n) for n in request.nodes],
-            custom=True,
-        )
-        task_output_path = str(self._task_dir(task_id) / "workspace")
-
-        task = TaskExecution(
-            id=task_id,
-            scenario_id="custom-orchestrate",
-            scenario_name="自定义编排",
-            pipeline=pipeline,
-            android_project_path=request.android_project_path,
-            target_project_path=request.target_project_path,
-            assets_output_path=task_output_path,
-            coding_agent_type=request.coding_agent_type,
-            custom_prompt=request.custom_prompt,
-            report_language=request.report_language,
-        )
-        self._validate_task_paths(task)
-        try:
+            if declarative:
+                self._task_repository.ensure_task_dir(task)
+                self._workflow_compiler.compile_or_raise(
+                    self._declarative_workflow_definition(task),
+                    selected_node_ids=task.selected_node_ids,
+                    workflow_inputs=self._workflow_inputs_for_task(task),
+                )
             self._persist_task(task)
         except BaseException:
             self._cleanup_failed_task(task_id)
@@ -588,20 +592,50 @@ class PipelineService:
         return task
 
     def _deep_copy_node(self, node: PipelineNode) -> PipelineNode:
-        return PipelineNode(
-            id=node.id,
-            name=node.name,
-            skill=node.skill,
-            subagent_type=node.subagent_type,
-            description=node.description,
-            execution_mode=node.execution_mode,
-            is_loop=node.is_loop,
-            max_rounds=node.max_rounds,
-            sub_nodes=[self._deep_copy_node(sn) for sn in node.sub_nodes],
-            depends_on=list(node.depends_on) if node.depends_on else [],
-            loop_back_to=node.loop_back_to,
-            loop_label=node.loop_label,
-        )
+        return node.model_copy(deep=True)
+
+    @staticmethod
+    def _declarative_workflow_definition(task: TaskExecution) -> dict:
+        return {
+            "inputs": dict(task.pipeline.inputs),
+            "nodes": [
+                {
+                    key: value
+                    for key, value in node.model_dump(
+                        mode="python",
+                        exclude_none=True,
+                    ).items()
+                    if key
+                    in {
+                        "id",
+                        "name",
+                        "type",
+                        "description",
+                        "depends_on",
+                        "inputs",
+                        "outputs",
+                        "prompt",
+                        "agent",
+                        "command",
+                        "gates",
+                        "timeout",
+                    }
+                }
+                for node in task.pipeline.nodes
+            ],
+        }
+
+    def _workflow_inputs_for_task(self, task: TaskExecution) -> dict:
+        return {
+            **task.workflow_inputs,
+            "android_project_path": task.android_project_path,
+            "target_project_path": task.target_project_path,
+            "agent_adapter": task.coding_agent_type.value,
+            "custom_prompt": task.custom_prompt or "",
+            "python_executable": sys.executable,
+            "platform_root": str(Path(__file__).resolve().parents[3]),
+            "task_dir": str(self._task_repository.task_dir(task.id)),
+        }
 
     @staticmethod
     def _line_mentions_parallel_execution(line: str) -> bool:
@@ -760,10 +794,156 @@ class PipelineService:
         task.started_at = datetime.now()
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
-        self.task_supervisor.submit(
-            task_id, lambda: self._run_pipeline_e2e(task_id),
-            node_id="pipeline", name="_run_pipeline_e2e", owner="pipeline",
+        declarative = self._is_declarative_task(task)
+        if declarative:
+            if self._workflow_engine is None:
+                raise RuntimeError("Declarative WorkflowEngine is not configured")
+            self.task_supervisor.submit(
+                task_id,
+                lambda: self._run_declarative_workflow(task_id),
+                node_id="pipeline",
+                name="declarative-workflow",
+                owner="workflow-engine",
+            )
+        else:
+            self.task_supervisor.submit(
+                task_id, lambda: self._run_pipeline_e2e(task_id),
+                node_id="pipeline", name="_run_pipeline_e2e", owner="pipeline",
+            )
+
+    @staticmethod
+    def _is_declarative_task(task: TaskExecution) -> bool:
+        return bool(task.pipeline.nodes) and all(
+            node.type in {"agent", "command"}
+            for node in task.pipeline.nodes
         )
+
+    async def _run_declarative_workflow(
+        self,
+        task_id: str,
+        completed_node_ids: Optional[List[str]] = None,
+    ) -> None:
+        task = self._task_repository.require(task_id)
+        node_map = {node.id: node for node in task.pipeline.nodes}
+        task_dir = self._task_repository.task_dir(task_id)
+        workflow_inputs = self._workflow_inputs_for_task(task)
+        workflow = self._declarative_workflow_definition(task)
+
+        persistent_status = {
+            WorkflowNodeStatus.PENDING: NodeStatus.PENDING,
+            WorkflowNodeStatus.READY: NodeStatus.READY,
+            WorkflowNodeStatus.RUNNING: NodeStatus.IN_PROGRESS,
+            WorkflowNodeStatus.SUCCEEDED: NodeStatus.SUCCEEDED,
+            WorkflowNodeStatus.FAILED: NodeStatus.FAILED,
+            WorkflowNodeStatus.BLOCKED: NodeStatus.BLOCKED,
+            WorkflowNodeStatus.SKIPPED: NodeStatus.SKIPPED,
+            WorkflowNodeStatus.CANCELLED: NodeStatus.CANCELLED,
+        }
+
+        async def on_status(
+            node_id: str,
+            status: WorkflowNodeStatus,
+            error: Optional[str],
+        ) -> None:
+            node = node_map[node_id]
+            previous_status = node.status
+            node.status = persistent_status[status]
+            if status == WorkflowNodeStatus.RUNNING:
+                node.started_at = datetime.now()
+                node.error_message = None
+            if status in {
+                WorkflowNodeStatus.SUCCEEDED,
+                WorkflowNodeStatus.FAILED,
+                WorkflowNodeStatus.BLOCKED,
+                WorkflowNodeStatus.SKIPPED,
+                WorkflowNodeStatus.CANCELLED,
+            } and not (
+                status == WorkflowNodeStatus.SUCCEEDED
+                and previous_status
+                in {NodeStatus.SUCCEEDED, NodeStatus.COMPLETED}
+            ):
+                node.ended_at = datetime.now()
+                if node.started_at:
+                    node.duration_seconds = (
+                        node.ended_at - node.started_at
+                    ).total_seconds()
+            node.error_message = error
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "node_status_changed",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                    "status": node.status.value,
+                    "error": error,
+                },
+            )
+
+        async def on_stdout(node_id: str, line: str) -> None:
+            await self.write_node_stdout(task_id, node_id, line)
+
+        async def on_stderr(node_id: str, line: str) -> None:
+            await self.write_node_stdout(task_id, node_id, f"[stderr] {line}")
+
+        async def on_event(node_id: str, event: Mapping[str, Any]) -> None:
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "node_event",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                    "event": dict(event),
+                },
+            )
+
+        try:
+            result = await self._workflow_engine.execute(
+                workflow,
+                task_id=task_id,
+                task_dir=task_dir,
+                workflow_inputs=workflow_inputs,
+                selected_node_ids=task.selected_node_ids,
+                completed_node_ids=completed_node_ids,
+                on_status=on_status,
+                on_stdout=on_stdout,
+                on_stderr=on_stderr,
+                on_event=on_event,
+            )
+            if any(
+                status == WorkflowNodeStatus.CANCELLED
+                for status in result.statuses.values()
+            ):
+                task.status = TaskStatus.CANCELLED
+            elif result.succeeded:
+                task.status = TaskStatus.COMPLETED
+            else:
+                task.status = TaskStatus.FAILED
+        except asyncio.CancelledError:
+            task.status = TaskStatus.CANCELLED
+            raise
+        except Exception:
+            logger.exception("Declarative workflow failed for task %s", task_id)
+            task.status = TaskStatus.FAILED
+        finally:
+            task.ended_at = datetime.now()
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": (
+                        "task_completed"
+                        if task.status == TaskStatus.COMPLETED
+                        else (
+                            "task_cancelled"
+                            if task.status == TaskStatus.CANCELLED
+                            else "task_failed"
+                        )
+                    ),
+                    "task_id": task_id,
+                    "status": task.status.value,
+                },
+            )
 
     def _reset_node_for_resume(self, task_id: str, node: PipelineNode):
         node.status = NodeStatus.PENDING
@@ -962,6 +1142,44 @@ class PipelineService:
         if task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
             raise ValueError("Only failed or cancelled tasks can resume from an incomplete node")
 
+        if self._is_declarative_task(task):
+            completed_node_ids = [
+                node.id
+                for node in task.pipeline.nodes
+                if node.status in {NodeStatus.SUCCEEDED, NodeStatus.COMPLETED}
+            ]
+            pending_nodes = [
+                node
+                for node in task.pipeline.nodes
+                if node.id not in completed_node_ids
+            ]
+            if not pending_nodes:
+                raise ValueError("No failed node to resume from")
+            for node in pending_nodes:
+                self._reset_node_for_resume(task_id, node)
+            task.status = TaskStatus.RUNNING
+            task.ended_at = None
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "task_started",
+                    "task_id": task_id,
+                    "resume_from_node_id": pending_nodes[0].id,
+                },
+            )
+            self.task_supervisor.submit(
+                task_id,
+                lambda: self._run_declarative_workflow(
+                    task_id,
+                    completed_node_ids=completed_node_ids,
+                ),
+                node_id="pipeline",
+                name="declarative-workflow-resume",
+                owner="workflow-engine",
+            )
+            return
+
         self._recover_one_round_ahead_validation_report(task)
         resume_nodes = self._top_level_resume_nodes(task)
         if not resume_nodes:
@@ -1009,6 +1227,11 @@ class PipelineService:
         task = self._task_repository.get(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
+        if self._is_declarative_task(task):
+            raise ValueError(
+                "Declarative tasks are resumed by WorkflowEngine; "
+                "the legacy functional loop is unavailable"
+            )
         reports_dir = reports_dir.resolve()
         task_root = (Path(task.assets_output_path).expanduser() if task.assets_output_path
                      else Path(task.target_project_path) / "test_pipeline_outputs" / task_id).resolve()
@@ -1254,6 +1477,10 @@ class PipelineService:
         if not node:
             return
         task = self._task_repository.require(task_id)
+        if self._is_declarative_task(task):
+            raise ValueError(
+                "Declarative task nodes are controlled only by WorkflowEngine"
+            )
         if task.status != TaskStatus.RUNNING:
             task.status = TaskStatus.RUNNING
             task.ended_at = None
@@ -1314,6 +1541,10 @@ class PipelineService:
         if not node:
             return
         task = self._task_repository.require(task_id)
+        if self._is_declarative_task(task):
+            raise ValueError(
+                "Declarative task nodes are controlled only by WorkflowEngine"
+            )
         node_status = NodeStatus(status)
         await self._complete_node(task_id, task, node, node_status, error)
 
@@ -6748,19 +6979,37 @@ class PipelineService:
         task.ended_at = datetime.now()
         await self.task_supervisor.cancel(task_id)
         await self._persist_task_async(task)
-        # Mark any in_progress nodes as cancelled too
+        terminal_cancel_status = (
+            NodeStatus.CANCELLED
+            if self._is_declarative_task(task)
+            else NodeStatus.FAILED
+        )
+        # Historical snapshots used FAILED for interrupted nodes. Declarative
+        # tasks preserve the distinct cancelled state required by the engine.
         for node in task.pipeline.nodes:
             if node.is_loop and node.sub_nodes:
                 for sn in node.sub_nodes:
-                    if sn.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                        sn.status = NodeStatus.FAILED
+                    if sn.status in (
+                        NodeStatus.PENDING,
+                        NodeStatus.READY,
+                        NodeStatus.IN_PROGRESS,
+                    ):
+                        sn.status = terminal_cancel_status
                         sn.ended_at = datetime.now()
-                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                    node.status = NodeStatus.FAILED
+                if node.status in (
+                    NodeStatus.PENDING,
+                    NodeStatus.READY,
+                    NodeStatus.IN_PROGRESS,
+                ):
+                    node.status = terminal_cancel_status
                     node.ended_at = datetime.now()
             else:
-                if node.status in (NodeStatus.PENDING, NodeStatus.IN_PROGRESS):
-                    node.status = NodeStatus.FAILED
+                if node.status in (
+                    NodeStatus.PENDING,
+                    NodeStatus.READY,
+                    NodeStatus.IN_PROGRESS,
+                ):
+                    node.status = terminal_cancel_status
                     node.ended_at = datetime.now()
         self._persist_task(task)
         # Clean up uploaded fidelity files on cancel too
@@ -6890,7 +7139,11 @@ class PipelineService:
         result = []
         for t in self._task_repository.list_all():
             total = len(t.pipeline.nodes)
-            completed = sum(1 for n in t.pipeline.nodes if n.status == NodeStatus.COMPLETED)
+            completed = sum(
+                1
+                for n in t.pipeline.nodes
+                if n.status in {NodeStatus.COMPLETED, NodeStatus.SUCCEEDED}
+            )
             dur = None
             if t.started_at and t.ended_at:
                 dur = (t.ended_at - t.started_at).total_seconds()
@@ -7101,6 +7354,9 @@ class PipelineService:
         self._task_repository.save(task)
 
     def _ensure_kmp_failure_migration_report(self, task: TaskExecution) -> None:
+        if self._is_declarative_task(task):
+            return
+
         def walk(nodes: List[PipelineNode]):
             for node in nodes:
                 yield node
@@ -7129,12 +7385,9 @@ class PipelineService:
             logger.exception("Failed to write KMP migration failure report for task %s", task.id)
 
     def _load_scenario_node_defaults(self) -> Dict[tuple[str, str], PipelineNode]:
-        config_path = Path(__file__).resolve().parent.parent / "config" / "scenarios.yaml"
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-
         defaults: Dict[tuple[str, str], PipelineNode] = {}
-        for scenario_data in data.get("scenarios", []):
+        self._scenario_catalog.load()
+        for scenario_data in self._scenario_catalog.list_all():
             scenario_id = scenario_data.get("id")
             if not scenario_id:
                 continue
@@ -7161,7 +7414,7 @@ class PipelineService:
         def restore(node: PipelineNode):
             nonlocal dirty
             default = defaults.get((task.scenario_id, node.id))
-            if default:
+            if default and node.type is None and default.type is None:
                 for field in ("skill", "subagent_type", "execution_mode"):
                     if getattr(node, field) != getattr(default, field):
                         setattr(node, field, getattr(default, field))

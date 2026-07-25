@@ -1,0 +1,204 @@
+scenario:
+  id: eval-quality
+  name: 专项质量评测
+  icon: 🔍
+  color: '#607D8B'
+  description: 输入鸿蒙APP，输出质量评估报告
+  category: 评测
+  group: evaluation
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - harmony_app
+  outputs:
+  - quality_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: static-analysis
+      name: 静态分析
+      description: 代码静态质量分析
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/static-analysis/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        代码静态质量分析
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: performance-test
+      name: 性能测试
+      description: 运行性能测试
+      depends_on:
+      - static-analysis
+      inputs:
+        static_analysis_result:
+          path: ${nodes.static-analysis.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/performance-test/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: autotest-agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: autotest-agent
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        运行性能测试
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - static_analysis_result: ${inputs.static_analysis_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: security-scan
+      name: 安全扫描
+      description: 安全漏洞扫描
+      depends_on:
+      - performance-test
+      inputs:
+        performance_test_result:
+          path: ${nodes.performance-test.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/security-scan/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        安全漏洞扫描
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - performance_test_result: ${inputs.performance_test_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: report
+      name: 报告生成
+      description: 生成质量评估报告
+      depends_on:
+      - security-scan
+      inputs:
+        security_scan_result:
+          path: ${nodes.security-scan.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/report/outputs/result.json
+          type: json
+          required: true
+      type: command
+      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/write_workflow_report.py" --task-dir "${workflow.inputs.task_dir}" --node-id "report" --output "${outputs.result}"'
+      prompt: 生成质量评估报告
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

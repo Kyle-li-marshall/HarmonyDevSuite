@@ -51,22 +51,13 @@ def _req(sid="test-scenario", target=None, custom_prompt=None):
 class TestOutputOwnership(unittest.TestCase):
 
     def test_new_task_no_external_test_pipeline_outputs(self):
-        """create_task / create_custom_task must not create
-        target/test_pipeline_outputs/<id> for new tasks."""
-        from models.models import CustomTaskRequest
+        """Static create_task must not create target/test_pipeline_outputs."""
         with tempfile.TemporaryDirectory() as tmp:
             svc = _svc(tmp)
             req = _req(target=f"/tmp/tgt-{uuid4()}")
             task = svc.create_task(req, _mock_ss(_scenario()))
             self.assertFalse(
                 Path(req.target_project_path, "test_pipeline_outputs", task.id).exists()
-            )
-            req2 = CustomTaskRequest(android_project_path="/tmp/src",
-                                     target_project_path=f"/tmp/tgt2-{uuid4()}",
-                                     nodes=[PipelineNode(id="n1", name="n1")])
-            task2 = svc.create_custom_task(req2)
-            self.assertFalse(
-                Path(req2.target_project_path, "test_pipeline_outputs", task2.id).exists()
             )
             ext = Path(tmp) / "ext-fid"
             ext.mkdir()

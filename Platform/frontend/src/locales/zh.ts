@@ -100,7 +100,7 @@ export default {
   },
   scenarios: {
     title: '选择场景',
-    description: '选择预设流水线或创建自定义编排',
+    description: '选择声明式流水线',
     startTask: '启动任务',
     androidPath: 'Android 项目路径',
     targetPath: '目标项目路径',

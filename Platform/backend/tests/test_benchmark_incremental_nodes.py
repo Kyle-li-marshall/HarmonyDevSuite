@@ -8,22 +8,21 @@ from types import SimpleNamespace
 
 import yaml
 
-
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from services.benchmark_score_service import BenchmarkScoreService
+from services.scenario_catalog import ScenarioCatalog
 
 
 class BenchmarkIncrementalNodeTests(unittest.TestCase):
     def test_benchmark_reuses_incremental_nodes_without_loop_or_test_nodes(self):
-        data = yaml.safe_load(
-            (BACKEND_ROOT / "config" / "scenarios.yaml").read_text(encoding="utf-8")
-        )
-        scenario = next(
-            item for item in data["scenarios"]
-            if item["id"] == "full-migration-android-to-kmp-benchmark"
+        catalog = ScenarioCatalog(BACKEND_ROOT / "config")
+        scenario = catalog.get("full-migration-android-to-kmp-benchmark")
+        self.assertIsNotNone(
+            scenario,
+            "benchmark scenario must be present in the compiled static catalog",
         )
         nodes = scenario["pipeline"]["nodes"]
 
@@ -45,6 +44,9 @@ class BenchmarkIncrementalNodeTests(unittest.TestCase):
             "benchmark-artifact-normalize": ["validate"],
             "benchmark-score": ["benchmark-artifact-normalize"],
         }, {node["id"]: node.get("depends_on", []) for node in nodes})
+        self.assertTrue(
+            all(node["type"] in {"agent", "command"} for node in nodes)
+        )
         self.assertTrue(all("loop_back_to" not in node for node in nodes))
         self.assertFalse(
             {"test-design", "test-execution", "report"}.intersection(

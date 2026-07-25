@@ -1,0 +1,82 @@
+scenario:
+  id: kmp-ui-visual-align-debug
+  name: KMP UI视觉对齐调试
+  icon: 🖼️
+  color: '#1976D2'
+  description: 输入KMP工程、Android参考截图和可选Android源工程，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行源代码支撑的局部修复
+  category: 评测场景
+  group: evaluation
+  supported_agents:
+  - opencode
+  - deveco-coder
+  inputs:
+  - android_reference_screenshot
+  - android_project
+  - kmp_project
+  outputs:
+  - visual_alignment_report
+  - kmp_screenshots
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: ui-visual-align
+      name: UI视觉对齐节点
+      description: 单节点执行：Preview/截图入口补齐 → KMP截图生成 → 视觉评分/问题选择 → 最小UI修复 → 重跑对齐
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/ui-visual-align/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: kmp-ui-visual-aligner-node
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: kmp-ui-visual-aligner-node
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        单节点执行：Preview/截图入口补齐 → KMP截图生成 → 视觉评分/问题选择 → 最小UI修复 → 重跑对齐
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

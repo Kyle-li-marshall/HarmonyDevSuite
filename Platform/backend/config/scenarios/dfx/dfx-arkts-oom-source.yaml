@@ -1,0 +1,80 @@
+scenario:
+  id: dfx-arkts-oom-source
+  name: ArkTS OOM问题分析（可结合源码）
+  icon: 🔍
+  color: '#6D28D9'
+  description: 输入内存快照(.rawheap/.heapsnapshot)或快照目录，基于引用链分析进行七阶段诊断（含源码AST解析、并行SubAgent归因、修复建议），输出完整诊断报告
+  category: DFX智能定位&修复
+  group: dfx
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - heap_snapshot
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: arkts-oom-source
+      name: ArkTS OOM诊断分析（源码）
+      description: 七阶段分析：输入解析→根因匹配→代码预处理→并行SubAgent归因→置信度评分→修复生成→报告输出
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/arkts-oom-source/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: harmonyos-arkts-memory-leak-diagnosis
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: harmonyos-arkts-memory-leak-diagnosis
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        七阶段分析：输入解析→根因匹配→代码预处理→并行SubAgent归因→置信度评分→修复生成→报告输出
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

@@ -14,10 +14,14 @@ class CodingAgentType(str, Enum):
 
 class NodeStatus(str, Enum):
     PENDING = "pending"
+    READY = "ready"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
+    SUCCEEDED = "succeeded"
     FAILED = "failed"
+    BLOCKED = "blocked"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"
 
 
 class TaskStatus(str, Enum):
@@ -92,9 +96,17 @@ class CreateRootRequest(BaseModel):
 class PipelineNode(BaseModel):
     id: str
     name: str
+    type: Optional[str] = None
     skill: Optional[str] = None
     subagent_type: Optional[str] = None
     description: str = ""
+    inputs: Dict[str, Any] = Field(default_factory=dict)
+    outputs: Dict[str, Any] = Field(default_factory=dict)
+    prompt: str = ""
+    agent: Dict[str, Any] = Field(default_factory=dict)
+    command: Optional[str] = None
+    gates: Dict[str, Any] = Field(default_factory=dict)
+    timeout: Optional[float] = None
     execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
     is_loop: bool = False
     max_rounds: int = 1
@@ -114,6 +126,7 @@ class PipelineNode(BaseModel):
 
 class Pipeline(BaseModel):
     nodes: List[PipelineNode] = Field(default_factory=list)
+    inputs: Dict[str, Any] = Field(default_factory=dict)
     custom: bool = False
     available_skills: List[str] = Field(default_factory=list)
     available_subagents: List[str] = Field(default_factory=list)
@@ -159,15 +172,7 @@ class TaskRequest(ReportLanguageModel):
     custom_prompt: Optional[str] = None
     selected_nodes: Optional[List[str]] = None  # Node IDs to run; None = all
     project_id: Optional[str] = None  # 工程管理项目ID，用于查找绑定的空间站路径
-
-
-class CustomTaskRequest(ReportLanguageModel):
-    android_project_path: str
-    target_project_path: str
-    assets_output_path: Optional[str] = None
-    nodes: List[PipelineNode]
-    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    custom_prompt: Optional[str] = None
+    workflow_inputs: Dict[str, Any] = Field(default_factory=dict)
 
 
 class TaskExecution(ReportLanguageModel):
@@ -188,6 +193,8 @@ class TaskExecution(ReportLanguageModel):
     skip_test: bool = False
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
     custom_prompt: Optional[str] = None
+    workflow_inputs: Dict[str, Any] = Field(default_factory=dict)
+    selected_node_ids: Optional[List[str]] = None
     created_at: datetime = Field(default_factory=datetime.now)
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
