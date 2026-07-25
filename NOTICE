@@ -1,0 +1,32 @@
+# HarmonyAINativeSUITE NOTICE
+
+This project is licensed under the Apache License, Version 2.0.
+See LICENSE file for the full license text.
+
+## Third-Party Components
+
+### Platform (Backend + Frontend)
+- FastAPI: MIT License
+- Vue 3: MIT License
+- Element Plus: MIT License
+- Vite: MIT License
+- Pydantic: MIT License
+- PyYAML: MIT License
+- uvicorn: BSD-3-Clause License
+
+### Skills (third-party skill sets)
+- Skills/android-to-arkts-ks:快手 ArkTS Skills — see Skills/android-to-arkts-ks/LICENSE for details
+- Skills/android-to-arkts-official: 鸿蒙官方 ArkTS Skills — see respective LICENSE
+
+### SubAgents
+- SubAgents/AutoTestAgent-master: Contains its own LICENSE — see SubAgents/AutoTestAgent-master/LICENSE
+
+### Runtime Dependencies (downloaded at runtime, not bundled)
+- opencode CLI: MIT License (https://opencode.ai)
+- DevEco Studio: Huawei proprietary (https://developer.huawei.com/consumer/cn/download/deveco-studio)
+- JAR files in benchmarks/: See respective licenses in benchmark directories
+
+## Copyright
+
+Copyright 2026 HarmonyAINativeSUITE Contributors.
+All rights reserved unless explicitly stated otherwise.
