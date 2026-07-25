@@ -13,14 +13,24 @@ from models.models import TaskExecution
 from services.scenario_service import ScenarioService
 from services.pipeline_service import PipelineService
 from services.test_execution_service import TestExecutionService
+from utils.local_security import (
+    DEFAULT_ALLOWED_HOSTS,
+    DEFAULT_ALLOWED_ORIGINS,
+    TOKEN_HEADER,
+    LocalSecurityConfig,
+    SessionTokenStore,
+)
+from utils.local_security_middleware import LocalSecurityMiddleware
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
+SESSION_TOKEN_PATH = DATA_DIR / ".session_token"
 
 scenario_service = ScenarioService()
 pipeline_service = PipelineService(DATA_DIR)
 test_execution_service = TestExecutionService()
+session_token_store = SessionTokenStore(SESSION_TOKEN_PATH)
 
 
 class SPAStaticFiles(StaticFiles):
@@ -57,6 +67,7 @@ PORTS = _load_ports()
 
 @asynccontextmanager
 async def lifespan(app_instance):
+    session_token_store.load_or_create()
     scenario_service.load()
     pipeline_service.load_all_tasks()
     yield
@@ -64,13 +75,34 @@ async def lifespan(app_instance):
 
 app = FastAPI(title="FLOW - Full-Link-Optimal-Workflow", version="1.0.0", lifespan=lifespan)
 
-cors_origins = os.environ.get("CORS_ALLOWED_ORIGINS", "*").split(",")
+# CORS: default to the actual frontend Origin; the wildcard default from
+# SEC-01 is intentionally replaced. Operators who need a different Origin can
+# still override via CORS_ALLOWED_ORIGINS, but it must be an explicit list.
+_cors_env = os.environ.get("CORS_ALLOWED_ORIGINS")
+cors_origins = (
+    [o.strip() for o in _cors_env.split(",") if o.strip()]
+    if _cors_env
+    else list(DEFAULT_ALLOWED_ORIGINS)
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=cors_origins != ["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", TOKEN_HEADER, "X-Requested-With"],
+)
+# LocalSecurityMiddleware runs *before* CORS (last-added runs first in the
+# starlette stack): a malicious Origin must be rejected before CORS echoes
+# its allow-list.
+_env_hosts = [h for h in os.environ.get("SUITE_ALLOWED_HOSTS", "").split(",") if h]
+_local_security_config = LocalSecurityConfig(
+    allowed_hosts=_env_hosts or DEFAULT_ALLOWED_HOSTS,
+    allowed_origins=cors_origins,
+)
+app.add_middleware(
+    LocalSecurityMiddleware,
+    config=_local_security_config,
+    token_store=session_token_store,
 )
 
 from routes.scenarios import router as scenarios_router
@@ -105,6 +137,16 @@ app.include_router(mcp_library_router)
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/api/session")
+async def session_token():
+    """Return the local session token for same-origin frontend bootstrap.
+
+    Only reachable from loopback + allowed Origin (enforced by
+    LocalSecurityMiddleware). A remote attacker cannot retrieve this token.
+    """
+    return {"token": session_token_store.token}
 
 
 if FRONTEND_DIST.exists():

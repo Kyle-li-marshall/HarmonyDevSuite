@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   server: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 21001,
     proxy: {
       '/api': { target: 'http://127.0.0.1:21002', changeOrigin: true, ws: true },
