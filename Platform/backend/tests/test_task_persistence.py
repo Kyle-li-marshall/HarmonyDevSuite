@@ -240,7 +240,14 @@ class TestStep5Persistence(unittest.TestCase):
     def _scenario(self, sid="test-scenario"):
         from models.models import Scenario
         s = Scenario(id=sid, name=sid, icon="t", color="#000", description="t",
-                     category="t", pipeline=Pipeline(nodes=[PipelineNode(id="n1", name="n1")]))
+                     category="t", pipeline=Pipeline(nodes=[
+                         PipelineNode(
+                             id="n1",
+                             name="n1",
+                             type="command",
+                             command="true",
+                         )
+                     ]))
         return s
 
     def _req(self, sid="test-scenario", target=None, custom_prompt=None):

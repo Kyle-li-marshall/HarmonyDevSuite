@@ -734,6 +734,42 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                 await endpoint(object())
             self.assertEqual(410, raised.exception.status_code)
 
+    async def test_legacy_untyped_task_is_read_only(self):
+        from application import ApplicationContainer
+        from models.models import (
+            Pipeline,
+            PipelineNode,
+            TaskExecution,
+            TaskStatus,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            container = ApplicationContainer(Path(tmp) / "data")
+            task = TaskExecution(
+                id="task-legacy",
+                scenario_id="d2c-figma-to-arkui",
+                scenario_name="Legacy D2C",
+                status=TaskStatus.FAILED,
+                pipeline=Pipeline(
+                    nodes=[PipelineNode(id="figma-fetch", name="Figma fetch")]
+                ),
+                android_project_path="/tmp/source",
+                target_project_path="/tmp/target",
+            )
+            container.task_repository.save(task)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "read-only",
+            ):
+                await container.pipeline_service.start_task(task.id)
+            with self.assertRaisesRegex(
+                ValueError,
+                "read-only",
+            ):
+                await container.pipeline_service.resume_from_failed(task.id)
+            self.assertEqual([], container.task_supervisor.list_managed(task.id))
+
     async def test_static_catalog_task_uses_workflow_engine_not_legacy_runner(self):
         from application import ApplicationContainer
         from models.models import TaskRequest, TaskStatus
@@ -858,13 +894,8 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                     {},
                 )
 
-            async def legacy(*_args, **_kwargs):
-                raise AssertionError("declarative resume entered legacy runner")
-
             original_execute = container.workflow_engine.execute
-            original_legacy = container.pipeline_service._run_pipeline_e2e
             container.workflow_engine.execute = execute
-            container.pipeline_service._run_pipeline_e2e = legacy
             try:
                 await container.pipeline_service.resume_from_failed(task.id)
                 for _ in range(100):
@@ -873,9 +904,11 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                     await __import__("asyncio").sleep(0.01)
             finally:
                 container.workflow_engine.execute = original_execute
-                container.pipeline_service._run_pipeline_e2e = original_legacy
             self.assertEqual([["analyze"]], captured)
             self.assertEqual(TaskStatus.COMPLETED, task.status)
+            self.assertFalse(
+                hasattr(container.pipeline_service, "_run_pipeline_e2e")
+            )
 
 
 if __name__ == "__main__":

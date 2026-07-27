@@ -151,15 +151,10 @@ class ApplicationContainer:
         self.pipeline_service = PipelineService(
             settings.data_dir,
             task_supervisor=self.task_supervisor,
-            test_execution_service=self.test_execution_service,
-            agent_executor=self.agent_executor,
-            command_runner=self.command_runner,
             task_repository=self.task_repository,
             runtime_registry=self.runtime_registry,
-            scenario_catalog=self.scenario_catalog,
             workflow_compiler=self.workflow_compiler,
             workflow_engine=self.workflow_engine,
-            skill_manager=self.skill_manager,
         )
         self.session_token_store = SessionTokenStore(settings.session_token_path)
 

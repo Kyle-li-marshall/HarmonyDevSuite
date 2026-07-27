@@ -65,10 +65,12 @@ benchmark-score
 Core backend integration:
 
 ```text
-Platform/backend/config/scenarios.yaml
+Platform/backend/config/scenarios/evaluation/full-migration-android-to-kmp-benchmark.yaml
 Platform/backend/config/runtime.yaml
-Platform/backend/services/benchmark_score_service.py
-Platform/backend/services/environment_config_service.py
+Platform/backend/services/workflow_compiler.py
+Platform/backend/services/workflow_engine.py
+Platform/backend/services/agent_executor.py
+Platform/backend/services/agent_adapters.py
 Platform/backend/services/pipeline_service.py
 Platform/backend/routes/tasks.py
 ```
