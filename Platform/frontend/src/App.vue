@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -11,6 +11,8 @@ const router = useRouter()
 const route = useRoute()
 const { t, locale } = useI18n()
 const activeMenu = computed(() => route.name as string)
+const aboutVisible = ref(false)
+const appVersion = __APP_VERSION__
 
 const navItems = computed(() => [
   { name: 'dashboard', icon: HomeFilled, label: t('nav.dashboard'), disabled: false },
@@ -74,6 +76,12 @@ function switchLang() {
       <!-- Footer -->
       <div class="px-3 py-3 border-t border-[var(--border-subtle)]">
         <button
+          class="w-full mb-2 text-center text-[10px] text-[var(--text-muted)] hover:text-[var(--accent-blue)] cursor-pointer"
+          @click="aboutVisible = true"
+        >
+          {{ locale === 'zh' ? '关于' : 'About' }} · v{{ appVersion }}
+        </button>
+        <button
           class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-md text-[12px] cursor-pointer transition-all duration-150 bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--accent-blue)]"
           @click="switchLang"
         >
@@ -92,6 +100,19 @@ function switchLang() {
     <main class="flex-1 overflow-auto">
       <router-view />
     </main>
+
+    <el-dialog
+      v-model="aboutVisible"
+      :title="locale === 'zh' ? '关于 HarmonyAINativeSUITE' : 'About HarmonyAINativeSUITE'"
+      width="420px"
+      append-to-body
+    >
+      <div class="space-y-2 text-[13px] text-[var(--text-secondary)]">
+        <p class="text-[16px] font-semibold text-[var(--text-primary)]">Harmony AI Native SUITE</p>
+        <p>{{ locale === 'zh' ? '版本' : 'Version' }}：{{ appVersion }}</p>
+        <p>{{ locale === 'zh' ? '单机、单用户、可信本地开发工具' : 'Trusted single-machine, single-user local development tool' }}</p>
+      </div>
+    </el-dialog>
   </div>
 </template>
 

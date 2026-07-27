@@ -1,32 +1,28 @@
-# HarmonyAINativeSUITE NOTICE
+HarmonyAINativeSUITE
+Copyright 2026 HarmonyAINativeSUITE Contributors
 
-This project is licensed under the Apache License, Version 2.0.
-See LICENSE file for the full license text.
+This product is licensed under the Apache License, Version 2.0.
+The complete license text is in the root LICENSE file.
 
-## Third-Party Components
+Third-party components retain their own copyright and license terms:
 
-### Platform (Backend + Frontend)
-- FastAPI: MIT License
-- Vue 3: MIT License
-- Element Plus: MIT License
-- Vite: MIT License
-- Pydantic: MIT License
-- PyYAML: MIT License
-- uvicorn: BSD-3-Clause License
+- HomeTrans-derived Skills under `Skills/android-to-arkts-official/` are
+  licensed under the MIT License. The preserved license text is in
+  `third_party/licenses/HomeTrans-MIT.txt`.
+- HOScrcpy binaries under `Platform/backend/libs/` originate from
+  OpenHarmonyToolkitsPlaza/HOScrcpy and are licensed under the MIT License.
+  The upstream license text is preserved in
+  `third_party/licenses/HOScrcpy-MIT.txt`.
+- `SubAgents/AutoTestAgent-master/` is licensed under Apache-2.0; its complete
+  license is retained at `SubAgents/AutoTestAgent-master/LICENSE`.
+- Bundled third-party JAR files retain the LICENSE and NOTICE materials
+  supplied in their source packages and archives.
 
-### Skills (third-party skill sets)
-- Skills/android-to-arkts-ks:快手 ArkTS Skills — see Skills/android-to-arkts-ks/LICENSE for details
-- Skills/android-to-arkts-official: 鸿蒙官方 ArkTS Skills — see respective LICENSE
+Apache attribution retained from shaded dependencies in
+`SubAgents/AutoTestAgent-master/AutoTest/converter/record.jar`:
 
-### SubAgents
-- SubAgents/AutoTestAgent-master: Contains its own LICENSE — see SubAgents/AutoTestAgent-master/LICENSE
+  Apache HttpClient
+  Copyright 1999-2020 The Apache Software Foundation
 
-### Runtime Dependencies (downloaded at runtime, not bundled)
-- opencode CLI: MIT License (https://opencode.ai)
-- DevEco Studio: Huawei proprietary (https://developer.huawei.com/consumer/cn/download/deveco-studio)
-- JAR files in benchmarks/: See respective licenses in benchmark directories
-
-## Copyright
-
-Copyright 2026 HarmonyAINativeSUITE Contributors.
-All rights reserved unless explicitly stated otherwise.
+  This product includes software developed at
+  The Apache Software Foundation (http://www.apache.org/).

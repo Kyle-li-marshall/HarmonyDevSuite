@@ -12,9 +12,36 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from services import homegraph_service
+from utils.task_supervisor import TaskSupervisor
 
 
 class HomeGraphServiceTests(unittest.TestCase):
+    def test_command_process_is_registered_and_reaped_by_supervisor(self):
+        supervisor = TaskSupervisor()
+        with (
+            patch.object(
+                homegraph_service,
+                "homegraph_command",
+                return_value=[sys.executable, "-c", "print('ready')"],
+            ),
+            patch.object(
+                homegraph_service,
+                "_project_root",
+                return_value=Path("/tmp"),
+            ),
+        ):
+            result = homegraph_service._run(
+                [],
+                "/tmp",
+                5,
+                supervisor=supervisor,
+                task_id="homegraph-test",
+            )
+
+        self.assertEqual(0, result.returncode)
+        self.assertEqual("ready\n", result.stdout)
+        self.assertEqual([], supervisor.list_managed("homegraph-test"))
+
     def test_status_uses_initialized_field_when_command_succeeds(self):
         root = Path("/tmp/android-project")
         command_result = subprocess.CompletedProcess(

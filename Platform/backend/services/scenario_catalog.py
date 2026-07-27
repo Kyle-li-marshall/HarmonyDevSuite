@@ -131,6 +131,18 @@ class ScenarioCatalog:
                 f"{path}: scenario is missing fields: {', '.join(missing)}"
             )
         scenario_id = str(scenario["id"])
+        if "enabled" in scenario and not isinstance(scenario["enabled"], bool):
+            raise ScenarioCatalogError(
+                f"{path}: scenario {scenario_id} enabled must be a boolean"
+            )
+        if (
+            scenario.get("enabled") is False
+            and not str(scenario.get("availability_reason") or "").strip()
+        ):
+            raise ScenarioCatalogError(
+                f"{path}: disabled scenario {scenario_id} requires "
+                "availability_reason"
+            )
         pipeline = scenario.get("pipeline")
         if not isinstance(pipeline, dict):
             raise ScenarioCatalogError(

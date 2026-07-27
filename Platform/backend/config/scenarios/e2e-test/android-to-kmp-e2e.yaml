@@ -6,6 +6,8 @@ scenario:
   description: Android到KMP迁移 + 功能E2E集成测试
   category: E2E测试
   group: e2e-test
+  enabled: false
+  availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
   - jiuwenswarm
@@ -50,7 +52,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-project-analyst-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-project-analyst-team
@@ -90,7 +91,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-to-kmp-migrator-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-to-kmp-migrator-team
@@ -130,7 +130,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: kmp-test-validator-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: kmp-test-validator-team
@@ -170,7 +169,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-source-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-source-analysis
@@ -219,7 +217,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: testcase-gen
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: testcase-gen
@@ -267,7 +264,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: autotest-agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: autotest-agent

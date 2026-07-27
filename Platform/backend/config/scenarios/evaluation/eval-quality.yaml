@@ -6,6 +6,8 @@ scenario:
   description: 输入鸿蒙APP，输出质量评估报告
   category: 评测
   group: evaluation
+  enabled: false
+  availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
   - jiuwenswarm
@@ -49,7 +51,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -94,7 +95,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: autotest-agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: autotest-agent
@@ -143,7 +143,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist

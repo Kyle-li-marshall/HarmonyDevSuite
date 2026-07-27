@@ -54,7 +54,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: feature-checklist-gen
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: feature-checklist-gen
@@ -107,7 +106,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: testcase-gen
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: testcase-gen

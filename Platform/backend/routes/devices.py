@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,7 +25,9 @@ except ModuleNotFoundError:
 import io
 
 from services.environment_config_service import get_platform_config
-from services.hdc_service import resolve_hdc
+from tools.deveco import resolve_emulator
+from tools.hdc import resolve_hdc
+from utils.task_supervisor import COMPLETED, FAILED, TIMED_OUT, TaskSupervisor
 
 logger = logging.getLogger("devices")
 # 确保 logger 有 handler 输出到 stderr（uvicorn 默认 log_config 可能不包含自定义 logger）
@@ -58,58 +59,22 @@ def _get_hos_scrcpy_libs_dir() -> str:
 
 
 def _find_hdc_path() -> str:
-    resolution = resolve_hdc()
-    return str(resolution.path) if resolution.path else ""
-
-
-def _find_emulator_path() -> str:
-    """Locate the DevEco `Emulator` CLI. Searches configured deveco_path, PATH and EMULATOR_PATH env.
-
-    DevEco Studio layout differs by OS:
-      - macOS:  <deveco_path>/Contents/tools/emulator/Emulator  (deveco_path is the .app bundle)
-      - Windows: <deveco_path>/tools/emulator/Emulator.exe        (deveco_path is the install dir)
-    The binary is named `Emulator` (capital E) on both platforms; Windows adds `.exe`.
-    `os.path.isfile` does NOT auto-append `.exe`, so we probe both stem and `.exe`.
-    """
-    exe_names = ["Emulator.exe", "emulator.exe", "Emulator", "emulator"] if sys.platform == "win32" else ["Emulator", "emulator"]
-
-    def _probe_dir(base) -> str | None:
-        for name in exe_names:
-            full = os.path.join(str(base), name)
-            if os.path.isfile(full):
-                return full
-        return None
-
-    # 1) configured deveco_path
     try:
         tools = get_platform_config().get("tools", {}) or {}
     except Exception:
         tools = {}
-    deveco_path = tools.get("deveco_path") or ""
-    if deveco_path:
-        from pathlib import Path as _Path
-        root = _Path(deveco_path).expanduser()
-        # macOS .app bundle: deveco_path may point to the bundle or its Contents dir
-        contents = root if root.name == "Contents" else root / "Contents"
-        candidates = [
-            contents / "tools" / "emulator",
-            root / "tools" / "emulator",        # Windows install root
-            root / "Contents" / "tools" / "emulator",
-        ]
-        for c in candidates:
-            found = _probe_dir(c)
-            if found:
-                return found
-    # 2) EMULATOR_PATH env (explicit pointer to the binary)
-    env_path = os.environ.get("EMULATOR_PATH")
-    if env_path and os.path.isfile(env_path):
-        return env_path
-    # 3) PATH lookup (case-insensitive on Windows via shutil.which)
-    for name in exe_names:
-        found = shutil.which(name)
-        if found:
-            return found
-    return ""
+    resolution = resolve_hdc(tools)
+    return str(resolution.path) if resolution.path else ""
+
+
+def _find_emulator_path() -> str:
+    """Compatibility wrapper around the common DevEco resolver."""
+    try:
+        tools = get_platform_config().get("tools", {}) or {}
+    except Exception:
+        tools = {}
+    resolved = resolve_emulator(str(tools.get("deveco_path") or ""))
+    return str(resolved) if resolved else ""
 
 
 def _list_emulator_avds() -> tuple[list[dict], str]:
@@ -247,9 +212,6 @@ SCREENSHOT_METHODS = [
     ("screenshot", "screenshot", "-f"),
 ]
 
-_screencast_locks: dict[str, asyncio.Lock] = {}
-
-
 def _normalize_stream_mode(mode: str | None) -> str:
     return mode if mode in {"h264", "jpeg"} else "jpeg"
 
@@ -302,16 +264,31 @@ class ScreencastSessionRegistry:
             entry = self._entries.get(device_sn)
             return int(entry["subscribers"]) if entry else 0
 
+    def stop_all(self) -> None:
+        with self._lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            timer = entry.get("timer")
+            if timer is not None:
+                timer.cancel()
+            entry["session"].stop()
 
-_sdk_session_registry = ScreencastSessionRegistry()
+
+def _get_screencast_registry(websocket: WebSocket) -> ScreencastSessionRegistry:
+    runtime = websocket.app.state.container.runtime_registry
+    return runtime.get_or_create_resource(
+        "device:sdk-screencast-registry",
+        ScreencastSessionRegistry,
+    )
 
 
-def _get_screencast_lock(device_sn: str) -> asyncio.Lock:
-    lock = _screencast_locks.get(device_sn)
-    if lock is None:
-        lock = asyncio.Lock()
-        _screencast_locks[device_sn] = lock
-    return lock
+def _get_screencast_lock(websocket: WebSocket, device_sn: str) -> asyncio.Lock:
+    runtime = websocket.app.state.container.runtime_registry
+    return runtime.get_or_create_resource(
+        f"device:screencast-lock:{device_sn}",
+        asyncio.Lock,
+    )
 
 
 def _run_hdc(args: list, timeout: int = 15) -> subprocess.CompletedProcess:
@@ -442,9 +419,16 @@ async def _detect_screenshot_method(device_sn: str) -> str | None:
 
 
 class ScreencastSession:
-    def __init__(self, device_sn: str, method_name: str):
+    def __init__(
+        self,
+        device_sn: str,
+        method_name: str,
+        supervisor: TaskSupervisor,
+    ):
         self.device_sn = device_sn
         self.method_name = method_name
+        self._supervisor = supervisor
+        self._task_id = f"device-screencast-{device_sn}"
         self._latest_frame: bytes | None = None
         self._frame_seq: int = 0
         self._lock = threading.Lock()
@@ -467,10 +451,7 @@ class ScreencastSession:
     def stop(self):
         self._running = False
         if self._next_cap_proc:
-            try:
-                self._next_cap_proc.kill()
-            except Exception:
-                pass
+            self._stop_proc(self._next_cap_proc, FAILED)
             self._next_cap_proc = None
         if self._thread:
             self._thread.join(timeout=3)
@@ -484,20 +465,54 @@ class ScreencastSession:
         if not hdc_path:
             raise FileNotFoundError("hdc")
         command = [hdc_path if arg == "hdc" and idx == 0 else arg for idx, arg in enumerate(args)]
-        return subprocess.Popen(
+        process = subprocess.Popen(
             command,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            creationflags=WIN_FLAGS
+            **(
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if sys.platform == "win32"
+                else {"start_new_session": True}
+            ),
         )
+        self._supervisor.register_process(
+            self._task_id,
+            process,
+            name="device-screenshot",
+            owner="device",
+            metadata={"device_sn": self.device_sn},
+        )
+        return process
 
     def _wait_proc(self, proc: subprocess.Popen, timeout: float = 8.0) -> int:
+        outcome = FAILED
         try:
-            return proc.wait(timeout=timeout)
+            returncode = proc.wait(timeout=timeout)
+            outcome = COMPLETED if returncode == 0 else FAILED
+            return returncode
         except subprocess.TimeoutExpired:
+            outcome = TIMED_OUT
+            self._stop_proc(proc, outcome)
+            return -1
+        finally:
+            self._supervisor.unregister_process(
+                self._task_id,
+                proc.pid,
+                outcome,
+            )
+
+    def _stop_proc(self, proc: subprocess.Popen, outcome: str) -> None:
+        try:
             proc.kill()
             proc.wait(timeout=2)
-            return -1
+        except Exception:
+            pass
+        finally:
+            self._supervisor.unregister_process(
+                self._task_id,
+                proc.pid,
+                outcome,
+            )
 
     def _device_path(self, idx: int) -> str:
         return f"/data/local/tmp/ws_scr_{idx}.jpeg"
@@ -864,10 +879,12 @@ class SdkScreencastSession:
 @router.websocket("/{device_sn}/screencast")
 async def screencast_ws(websocket: WebSocket, device_sn: str):
     await websocket.accept()
+    supervisor = websocket.app.state.container.task_supervisor
+    session_registry = _get_screencast_registry(websocket)
 
     mode = _normalize_stream_mode(websocket.query_params.get("mode"))
     if mode == "h264" and os.path.isfile(_get_hos_scrcpy_jar()):
-        session = _sdk_session_registry.acquire(device_sn, SdkScreencastSession)
+        session = session_registry.acquire(device_sn, SdkScreencastSession)
         if session is not None:
             last_raw_seq = 0
             await websocket.send_json({"type": "stream_info", "mode": "h264", "codec": "avc1.42E01E"})
@@ -890,11 +907,11 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
             except (WebSocketDisconnect, Exception):
                 pass
             finally:
-                _sdk_session_registry.release(device_sn)
+                session_registry.release(device_sn)
             return
 
     if mode == "jpeg" and os.path.isfile(_get_hos_scrcpy_jar()):
-        session = _sdk_session_registry.acquire(device_sn, SdkScreencastSession)
+        session = session_registry.acquire(device_sn, SdkScreencastSession)
         if session is not None:
             last_sent_seq = -1
             await websocket.send_json({"type": "stream_info", "mode": "jpeg"})
@@ -916,10 +933,10 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
             except (WebSocketDisconnect, Exception):
                 pass
             finally:
-                _sdk_session_registry.release(device_sn)
+                session_registry.release(device_sn)
             return
 
-    lock = _get_screencast_lock(device_sn)
+    lock = _get_screencast_lock(websocket, device_sn)
     if lock.locked():
         await websocket.send_json({"type": "status", "message": "已有投屏连接，正在等待释放"})
     await lock.acquire()
@@ -940,7 +957,7 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
                 pass
             await websocket.close()
             return
-        session = ScreencastSession(device_sn, method_name)
+        session = ScreencastSession(device_sn, method_name, supervisor)
         session.start()
 
     await websocket.send_json({"type": "stream_info", "mode": "jpeg"})
@@ -962,7 +979,11 @@ async def screencast_ws(websocket: WebSocket, device_sn: str):
                     logger.info(f"SDK screencast failed for {device_sn}, falling back to hdc screenshots")
                     method_name = await _detect_screenshot_method(device_sn)
                     if method_name:
-                        session = ScreencastSession(device_sn, method_name)
+                        session = ScreencastSession(
+                            device_sn,
+                            method_name,
+                            supervisor,
+                        )
                         session.start()
                         last_sent_seq = -1
                         continue

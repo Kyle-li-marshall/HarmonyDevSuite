@@ -50,7 +50,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -95,7 +94,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-project-analyst-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-project-analyst-team
@@ -144,7 +142,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-to-kmp-migrator-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-to-kmp-migrator-team
@@ -193,7 +190,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: kmp-test-validator-team
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: kmp-test-validator-team
@@ -246,7 +242,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: testcase-gen
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: testcase-gen
@@ -304,7 +299,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: autotest-agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: autotest-agent

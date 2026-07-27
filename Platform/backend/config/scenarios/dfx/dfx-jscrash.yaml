@@ -49,7 +49,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: jscrash-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: jscrash-analysis

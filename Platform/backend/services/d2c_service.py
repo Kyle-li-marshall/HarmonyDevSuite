@@ -23,6 +23,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from tools.figma import AnchorFigmaTool, parse_figma_reference
+from tools.git import clone_repository
+from tools.deveco import resolve_mcp_config
+
 logger = logging.getLogger(__name__)
 
 # Constants
@@ -41,7 +45,7 @@ def _spawn(command: List[str], **kwargs):
     spawns the process in its own group so that the entire tree can be
     terminated later via `kill_process_tree`.
     """
-    from services.mcp_client import _resolve_command
+    from tools.mcp import _resolve_command
     resolved_cmd, use_shell, creationflags = _resolve_command(command)
     # On Windows, run the process in a new process group so that we can
     # later kill the whole tree (npm.cmd spawns a child node.exe that
@@ -218,7 +222,7 @@ class D2cFigmaService:
         self._node_id = node_id
 
     def _mcp_client(self):
-        from services.mcp_client import McpStdioClient
+        from tools.mcp import McpStdioClient
 
         if self._task_supervisor is None or not self._task_id:
             return McpStdioClient()
@@ -299,6 +303,8 @@ class D2cFigmaService:
         """
         logs: List[str] = []
         client = self._mcp_client()
+        figma_reference = parse_figma_reference(figma_url)
+        figma_tool = AnchorFigmaTool(client)
 
         figma_fetch_dir = task_dir / "figma_fetch"
         figma_fetch_dir.mkdir(parents=True, exist_ok=True)
@@ -350,14 +356,8 @@ class D2cFigmaService:
                         node_data = json.loads(
                             node_json_candidates[0].read_text(encoding="utf-8")
                         )
-                        # node_id 来自 URL，格式 "8-8274"；API 响应里 key
-                        # 是冒号格式 "8:8274"。
-                        target_node_id = (
-                            re.search(r"node-id=([0-9]+-[0-9]+)", figma_url)
-                        )
                         target_node_id_colon = (
-                            target_node_id.group(1).replace("-", ":")
-                            if target_node_id else ""
+                            figma_reference.api_node_id or ""
                         )
                         nodes_map = node_data.get("nodes") or {}
                         # 优先按冒号格式 node_id 取；否则取第一个 entry
@@ -422,12 +422,10 @@ class D2cFigmaService:
             logs.append(f"Saved Figma screenshot: {preview_path}")
 
             # Write figma meta
-            node_id_match = re.search(r"node-id=([0-9]+-[0-9]+)", figma_url)
-            file_key_match = re.search(r"/design/([a-zA-Z0-9]+)", figma_url)
             meta = {
                 "figma_url": figma_url,
-                "node_id": node_id_match.group(1) if node_id_match else "",
-                "file_key": file_key_match.group(1) if file_key_match else "",
+                "node_id": figma_reference.node_id or "",
+                "file_key": figma_reference.file_key,
             }
             meta_path = figma_fetch_dir / "figma_meta.json"
             meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -447,16 +445,10 @@ class D2cFigmaService:
 
         convert_result = {}
         try:
-            convert_result = await client.call_tool_by_key(
+            convert_result = await figma_tool.convert_to_jsx(
                 mcp_configs,
-                "anchor-d2c-mcp",
-                "figma_to_code_convert",
-                {
-                    "figmaUrl": figma_url,
-                    "framework": "Tailwind",
-                    "generationMode": "jsx",
-                    "workspaceRoot": str(figma_fetch_dir),
-                },
+                figma_reference,
+                figma_fetch_dir,
                 timeout=600,
                 on_log=on_log,
             )
@@ -531,11 +523,7 @@ class D2cFigmaService:
                         node_data = json.loads(
                             node_json_candidates[0].read_text(encoding="utf-8")
                         )
-                        target_node_id = re.search(r"node-id=([0-9]+-[0-9]+)", figma_url)
-                        target_node_id_colon = (
-                            target_node_id.group(1).replace("-", ":")
-                            if target_node_id else ""
-                        )
+                        target_node_id_colon = figma_reference.api_node_id or ""
                         nodes_map = node_data.get("nodes") or {}
                         node_entry = (
                             nodes_map.get(target_node_id_colon)
@@ -569,14 +557,10 @@ class D2cFigmaService:
 
         screenshot_result = {}
         try:
-            screenshot_result = await client.call_tool_by_key(
+            screenshot_result = await figma_tool.fetch_screenshot(
                 mcp_configs,
-                "anchor-d2c-mcp",
-                "figma_to_code_fetch_screenshot",
-                {
-                    "figmaUrl": figma_url,
-                    "workspaceRoot": str(figma_fetch_dir),
-                },
+                figma_reference,
+                figma_fetch_dir,
                 timeout=600,
                 on_log=on_log,
             )
@@ -688,12 +672,10 @@ class D2cFigmaService:
         logs.append(f"Saved Figma screenshot: {preview_path}")
 
         # 3. Write figma meta
-        node_id_match = re.search(r"node-id=([0-9]+-[0-9]+)", figma_url)
-        file_key_match = re.search(r"/design/([a-zA-Z0-9]+)", figma_url)
         meta = {
             "figma_url": figma_url,
-            "node_id": node_id_match.group(1) if node_id_match else "",
-            "file_key": file_key_match.group(1) if file_key_match else "",
+            "node_id": figma_reference.node_id or "",
+            "file_key": figma_reference.file_key,
         }
         meta_path = figma_fetch_dir / "figma_meta.json"
         meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1019,37 +1001,14 @@ class D2cFigmaService:
         # Default: git clone from gitcode
         if on_log:
             await on_log("Cloning ArkUI shell from gitcode...")
-        proc = None
-        try:
-            proc = await self._spawn_command(
-                [
-                    "git",
-                    "clone",
-                    "https://gitcode.com/OpenHarmonyToolkitsPlaza/Myapplication.git",
-                    str(target),
-                ],
-                "d2c-git-clone",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
-            if proc.returncode != 0:
-                raise RuntimeError(
-                    f"Failed to clone ArkUI shell: {stderr.decode(errors='replace')[:500]}"
-                )
-        except asyncio.TimeoutError:
-            if proc is not None:
-                await self.stop_process(proc, "timed_out")
-                proc = None
-            raise
-        except asyncio.CancelledError:
-            if proc is not None:
-                await self.stop_process(proc, "cancelled")
-                proc = None
-            raise
-        finally:
-            if proc is not None:
-                self._release_process(proc)
+        await clone_repository(
+            "https://gitcode.com/OpenHarmonyToolkitsPlaza/Myapplication.git",
+            target,
+            timeout=120,
+            supervisor=self._task_supervisor,
+            task_id=self._task_id,
+            node_id=self._node_id,
+        )
         return target
 
     # ─── Build (via DevEco MCP) ────────────────────────────────────
@@ -1059,30 +1018,7 @@ class D2cFigmaService:
         mcp_configs: List[Dict[str, Any]],
         project_path: Path,
     ) -> Dict[str, Any]:
-        """Pick the deveco-mcp config out of mcp_configs and inject
-        PROJECT_PATH (env) pointing at the given project root.
-
-        The DevEco MCP server (`@deveco-codegenie/mcp`) uses roots/list to
-        resolve project paths, and our mcp_client auto-replies to roots/list
-        with env.PROJECT_PATH (falling back to the Python process cwd). If
-        we don't inject the right PROJECT_PATH, the server replies with the
-        Python cwd (e.g. Platform/backend) and build_project fails with
-        "Project path not found."
-        """
-        cfg = None
-        for c in mcp_configs:
-            if "deveco-mcp" in c.get("key", ""):
-                cfg = dict(c)  # shallow-copy so we don't mutate caller
-                break
-        if not cfg:
-            raise RuntimeError(
-                "deveco-mcp not found in mcp_configs — configure it in the "
-                "MCP Library and bind it to the scenario."
-            )
-        merged_env = dict(cfg.get("env", {}) or {})
-        merged_env["PROJECT_PATH"] = str(project_path)
-        cfg["env"] = merged_env
-        return cfg
+        return resolve_mcp_config(mcp_configs, project_path)
 
     async def build_project(
         self,

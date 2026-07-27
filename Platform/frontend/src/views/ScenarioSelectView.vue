@@ -13,6 +13,7 @@ import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import { benchmarkCases } from '../features/scenarios/benchmarkCases'
+import { isScenarioAvailable } from '../features/scenarios/availability'
 import {
   hasScenarioSpecialComponent,
   specialComponentForKey,
@@ -1201,20 +1202,8 @@ onMounted(async () => {
   finally { loading.value = false }
 })
 
-// Disabled scenario ids — these cards are not clickable
-const disabledScenarioIds = new Set([
-  'kmp-ui-visual-align-debug',
-  'eval-functional-completeness',
-  'eval-quality',
-  'incremental-feature-kmp',
-  'incremental-feature-arkts',
-  'd2c-figma-to-composeui',
-  'android-to-kmp-e2e',
-  'mixed',
-])
-
 function isScenarioDisabled(s: any): boolean {
-  return disabledScenarioIds.has(s.id)
+  return !isScenarioAvailable(s)
 }
 
 function selectScenario(s: any) {

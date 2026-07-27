@@ -6,6 +6,8 @@ scenario:
   description: 输入Figma设计稿+壳工程，输出ComposeUI工程
   category: D2C
   group: d2c
+  enabled: false
+  availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
   - jiuwenswarm
@@ -50,7 +52,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -95,7 +96,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -144,7 +144,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -193,7 +192,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist

@@ -11,13 +11,17 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from routes import devices
+from services.task_runtime_registry import TaskRuntimeRegistry
 
 
 class DeviceScreencastStabilityTests(unittest.TestCase):
     def test_same_device_connections_share_one_lock(self):
-        first = devices._get_screencast_lock("device-a")
-        second = devices._get_screencast_lock("device-a")
-        other = devices._get_screencast_lock("device-b")
+        websocket = MagicMock()
+        websocket.app.state.container.runtime_registry = TaskRuntimeRegistry()
+
+        first = devices._get_screencast_lock(websocket, "device-a")
+        second = devices._get_screencast_lock(websocket, "device-a")
+        other = devices._get_screencast_lock(websocket, "device-b")
 
         self.assertIs(first, second)
         self.assertIsNot(first, other)

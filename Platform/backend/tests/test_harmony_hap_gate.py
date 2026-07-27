@@ -17,7 +17,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from models.models import NodeStatus, Pipeline, PipelineNode, TaskExecution, TaskStatus
 from services.pipeline_service import PipelineService
-from services.hdc_service import HdcError, HdcResolution
+from tools.hdc import HdcError, HdcResolution
 from services.harmony_signing_service import HarmonySigningResult
 
 

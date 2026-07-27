@@ -68,14 +68,14 @@ class AgentExecutor:
                     f"Adapter {agent_adapter_name} lacks capabilities: "
                     f"{', '.join(sorted(missing))}"
                 )
-            skill_path = None
+            loaded_skill = None
             if skill:
                 if "skill" not in adapter.capabilities:
                     raise AgentCapabilityError(
                         f"Adapter {agent_adapter_name} does not support skills"
                     )
-                skill_path = self._skills.resolve(skill)
-                if skill_path is None:
+                loaded_skill = self._skills.resolve(skill)
+                if loaded_skill is None:
                     raise AgentAdapterError(f"Skill not found: {skill}")
             cwd = Path(working_dir or inputs.get("working_dir") or ".").resolve()
             if not cwd.is_dir():
@@ -83,7 +83,7 @@ class AgentExecutor:
             request = AgentRequest(
                 prompt=prompt,
                 working_dir=cwd,
-                skill_path=skill_path,
+                skill=loaded_skill,
                 mcp_configs=tuple(mcp_configs),
                 options=dict(options or {}),
             )

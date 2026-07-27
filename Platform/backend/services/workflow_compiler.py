@@ -7,6 +7,9 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
 from utils.safe_path import UnsafeAssetNameError, validate_path_segment
 
 REFERENCE_RE = re.compile(r"\$\{([^{}]+)\}")
@@ -35,8 +38,25 @@ class WorkflowValidationError(ValueError):
 class WorkflowCompiler:
     """Validate schema, references, capabilities, selection and the DAG."""
 
-    def __init__(self, adapter_registry=None) -> None:
+    def __init__(
+        self,
+        adapter_registry=None,
+        skill_manager=None,
+        schema_path: Optional[Path] = None,
+    ) -> None:
         self._adapters = adapter_registry
+        self._skills = skill_manager
+        self._schema_validator: Optional[Draft202012Validator] = None
+        if schema_path is not None:
+            path = Path(schema_path)
+            try:
+                schema = json.loads(path.read_text(encoding="utf-8"))
+                Draft202012Validator.check_schema(schema)
+            except (OSError, json.JSONDecodeError, SchemaError) as exc:
+                raise WorkflowValidationError(
+                    [f"failed to load workflow schema {path}: {exc}"]
+                ) from exc
+            self._schema_validator = Draft202012Validator(schema)
 
     def compile(
         self,
@@ -46,6 +66,15 @@ class WorkflowCompiler:
         workflow_inputs: Optional[Mapping[str, Any]] = None,
     ) -> List[str]:
         errors: List[str] = []
+        if self._schema_validator is not None:
+            for issue in sorted(
+                self._schema_validator.iter_errors(workflow),
+                key=lambda item: tuple(str(part) for part in item.absolute_path),
+            ):
+                location = ".".join(
+                    str(part) for part in issue.absolute_path
+                ) or "<root>"
+                errors.append(f"schema {location}: {issue.message}")
         nodes = workflow.get("nodes", [])
         if not isinstance(nodes, list) or not nodes:
             return ["workflow must have at least one node"]
@@ -208,6 +237,13 @@ class WorkflowCompiler:
         skill = agent.get("skill")
         if skill is not None and not isinstance(skill, str):
             errors.append(f"node {node_id}: agent.skill must be a string")
+        elif (
+            isinstance(skill, str)
+            and skill
+            and self._skills is not None
+            and not self._skills.is_available(skill)
+        ):
+            errors.append(f"node {node_id}: Skill not found: {skill}")
         requirements = agent.get("requires") or []
         if not isinstance(requirements, list):
             errors.append(f"node {node_id}: agent.requires must be a list")

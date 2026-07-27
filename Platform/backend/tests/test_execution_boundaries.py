@@ -17,6 +17,7 @@ from services.agent_adapters import (
     AgentAdapterRegistry,
     AgentInvocation,
     AgentRequest,
+    AgentServerRequest,
     DevEcoCoderAdapter,
     JiuwenSwarmAdapter,
     OpenCodeAdapter,
@@ -24,7 +25,7 @@ from services.agent_adapters import (
 from services.agent_executor import AgentExecutor
 from services.command_runner import CommandRunner
 from services.execution_types import NodeRunStatus
-from services.skill_manager import SkillManager
+from services.skill_manager import LoadedSkill, SkillManager
 from utils.secret_resolver import SecretResolver
 from utils.task_supervisor import TaskSupervisor
 
@@ -169,7 +170,11 @@ class AgentAdapterContractTests(unittest.TestCase):
             request = AgentRequest(
                 prompt="base prompt",
                 working_dir=root,
-                skill_path=skill,
+                skill=LoadedSkill(
+                    name="skill",
+                    path=skill,
+                    instructions="do the thing",
+                ),
                 mcp_configs=({"name": "demo", "command": ["demo-mcp"]},),
                 options={"env": {"TOKEN_env": "AGENT_TOKEN"}},
             )
@@ -200,6 +205,40 @@ class AgentAdapterContractTests(unittest.TestCase):
             self.assertIn("demo-mcp", config_text)
             self.assertNotIn("secret-value", config_text)
             self.assertNotIn("mcp", DevEcoCoderAdapter.capabilities)
+
+    def test_vibe_server_is_prepared_by_agent_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resolver = lambda name: f"/bin/{name}"
+            runtime_config = {
+                "ui_visual_alignment": {
+                    "multimodal_model": {"enabled": False}
+                }
+            }
+            request = AgentServerRequest(
+                working_dir=root,
+                port=21300,
+                options={
+                    "pure": True,
+                    "cors": ("http://127.0.0.1:5173",),
+                    "env": {"SAFE": "1"},
+                    "runtime_config": runtime_config,
+                },
+            )
+
+            open_invocation = OpenCodeAdapter(
+                executable_resolver=resolver
+            ).prepare_server(request)
+            deveco_invocation = DevEcoCoderAdapter(
+                executable_resolver=resolver
+            ).prepare_server(request)
+
+            for invocation in (open_invocation, deveco_invocation):
+                self.assertIn("serve", invocation.command)
+                self.assertIn("--pure", invocation.command)
+                self.assertIn("--cors", invocation.command)
+                self.assertEqual({"SAFE": "1"}, invocation.env)
+            self.assertFalse((root / ".deveco/deveco.jsonc").exists())
 
 
 class CommandRunnerTests(unittest.IsolatedAsyncioTestCase):

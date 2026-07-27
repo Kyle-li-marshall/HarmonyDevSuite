@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any, Dict, List
 
 from models.models import ProcessInfo
@@ -17,6 +18,8 @@ class TaskRuntimeRegistry:
         self._stdout_buffers: Dict[str, Dict[str, List[str]]] = {}
         self._ws_subscribers: Dict[str, list] = {}
         self._sse_queues: Dict[str, Dict[str, asyncio.Queue]] = {}
+        self._resources: Dict[str, Any] = {}
+        self._resource_lock = threading.RLock()
 
     @property
     def managed_tasks(self) -> Dict[str, list[Any]]:
@@ -64,6 +67,32 @@ class TaskRuntimeRegistry:
 
     def get_sse_queues(self, task_id: str) -> Dict[str, asyncio.Queue]:
         return self._sse_queues.setdefault(task_id, {})
+
+    def get_or_create_resource(self, key: str, factory):
+        """Own a process-local resource that must be closed on shutdown."""
+        with self._resource_lock:
+            resource = self._resources.get(key)
+            if resource is None:
+                resource = factory()
+                self._resources[key] = resource
+            return resource
+
+    def get_resource(self, key: str):
+        with self._resource_lock:
+            return self._resources.get(key)
+
+    def close_resources(self) -> None:
+        with self._resource_lock:
+            resources = list(self._resources.values())
+            self._resources.clear()
+        for resource in resources:
+            close = (
+                getattr(resource, "stop_all", None)
+                or getattr(resource, "close", None)
+                or getattr(resource, "stop", None)
+            )
+            if callable(close):
+                close()
 
     def cleanup_task(self, task_id: str) -> None:
         self._async_tasks.pop(task_id, None)

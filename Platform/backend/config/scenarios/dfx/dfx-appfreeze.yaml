@@ -49,7 +49,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: appfreeze-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: appfreeze-analysis

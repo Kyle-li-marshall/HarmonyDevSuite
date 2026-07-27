@@ -8,13 +8,19 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from models.models import PipelineNode, CodingAgentType
 from services.agent_status_service import AgentStatusService
+from services.agent_adapters import (
+    DEVECO_UI_API_KEY_ENV,
+    DEVECO_UI_PROVIDER_ID,
+    build_agent_environment,
+    sync_deveco_ui_verification_config,
+)
 from services.environment_config_service import get_config_paths, get_platform_config
+from services.skill_manager import SkillManager
 from utils.which import which
 
 
@@ -35,34 +41,26 @@ class AgentRunner:
         "kmp-test-validator-team",
     })
     KMP_SHARED_ASSET_PATH = Path(".a2c") / "agent-assets" / "kmp-shared"
-    DEVECO_UI_PROVIDER_ID = "suite-ui-vision"
-    DEVECO_UI_API_KEY_ENV = "HARMONY_SUITE_UI_API_KEY"
+    DEVECO_UI_PROVIDER_ID = DEVECO_UI_PROVIDER_ID
+    DEVECO_UI_API_KEY_ENV = DEVECO_UI_API_KEY_ENV
 
     def _agent_env(self) -> dict:
         """Build env dict for agent subprocesses, includes SUITE_ROOT."""
-        env = {
-            **os.environ,
-            "PYTHONUNBUFFERED": "1",
-            "NODE_NO_BUFFER": "1",
-            "FORCE_COLOR": "0",
-            "SUITE_ROOT": str(self.SUITE_ROOT),
-        }
-        if self.coding_agent_type == CodingAgentType.DEVECO_CODER:
-            multimodal_model = (
-                (get_platform_config().get("ui_visual_alignment") or {}).get("multimodal_model") or {}
-            )
-            api_key = str(multimodal_model.get("api_key") or "").strip()
-            if bool(multimodal_model.get("enabled", True)) and api_key:
-                env[self.DEVECO_UI_API_KEY_ENV] = api_key
-        return env
+        return build_agent_environment(
+            self.coding_agent_type.value,
+            get_platform_config(),
+            suite_root=self.SUITE_ROOT,
+        )
 
     def __init__(
         self,
         coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE,
         report_language: str = "zh",
+        skill_manager: Optional[SkillManager] = None,
     ):
         self.coding_agent_type = coding_agent_type
         self.report_language = "en" if str(report_language).lower().startswith("en") else "zh"
+        self._skill_manager = skill_manager or SkillManager(self.SKILLS_DIR)
         # Guard _setup_target_skills against parallel stage races — two nodes
         # in the same stage both call run_e2e which calls _setup_target_skills
         # on the same target_path, causing WinError 145 rmtree/symlink races.
@@ -226,171 +224,13 @@ class AgentRunner:
             pass
         return "opencode/big-pickle"
 
-    @staticmethod
-    def _read_jsonc_object(path: Path) -> dict:
-        """Read the JSON/JSONC subset used by DevEco Code configuration."""
-        text = path.read_text(encoding="utf-8")
-        result: List[str] = []
-        in_string = False
-        escaped = False
-        index = 0
-        while index < len(text):
-            char = text[index]
-            if escaped:
-                result.append(char)
-                escaped = False
-                index += 1
-                continue
-            if char == "\\" and in_string:
-                result.append(char)
-                escaped = True
-                index += 1
-                continue
-            if char == '"':
-                in_string = not in_string
-                result.append(char)
-                index += 1
-                continue
-            if not in_string and char == "/" and index + 1 < len(text):
-                next_char = text[index + 1]
-                if next_char == "/":
-                    index += 2
-                    while index < len(text) and text[index] != "\n":
-                        index += 1
-                    continue
-                if next_char == "*":
-                    end = text.find("*/", index + 2)
-                    if end < 0:
-                        raise ValueError(f"unterminated block comment in {path}")
-                    index = end + 2
-                    continue
-            result.append(char)
-            index += 1
-
-        cleaned = re.sub(r",\s*([}\]])", r"\1", "".join(result))
-        value = json.loads(cleaned)
-        if not isinstance(value, dict):
-            raise ValueError(f"DevEco configuration must be a JSON object: {path}")
-        return value
-
-    @staticmethod
-    def _write_json_object_atomic(path: Path, value: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
-        fd, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=str(path.parent),
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(payload)
-            os.replace(temporary_name, path)
-        except Exception:
-            try:
-                os.unlink(temporary_name)
-            except OSError:
-                pass
-            raise
-
     def _sync_deveco_ui_verification_config(self, project_root: Path) -> tuple[str, Optional[Path]]:
-        """Bridge Suite's visual model config into DevEco Code's project config.
-
-        The API key is deliberately passed through an environment variable so it
-        is not duplicated into each target project's configuration file.
-        """
         if self.coding_agent_type != CodingAgentType.DEVECO_CODER:
             return "skipped", None
-
-        root = Path(project_root).expanduser()
-        config_path = root / ".deveco" / "deveco.jsonc"
-        multimodal_model = (
-            (get_platform_config().get("ui_visual_alignment") or {}).get("multimodal_model") or {}
+        return sync_deveco_ui_verification_config(
+            project_root,
+            get_platform_config(),
         )
-        enabled = bool(multimodal_model.get("enabled", True))
-        model_name = str(multimodal_model.get("name") or "").strip()
-        base_url = str(multimodal_model.get("base_url") or "").strip()
-        api_key = str(multimodal_model.get("api_key") or "").strip()
-        complete = enabled and bool(model_name and base_url and api_key)
-
-        if config_path.exists():
-            try:
-                config = self._read_jsonc_object(config_path)
-            except (OSError, ValueError, json.JSONDecodeError) as exc:
-                raise RuntimeError(f"cannot merge DevEco UI model config at {config_path}: {exc}") from exc
-        else:
-            if not complete:
-                return "skipped", None
-            config = {}
-
-        provider = config.get("provider")
-        if not isinstance(provider, dict):
-            provider = {}
-            config["provider"] = provider
-        agents = config.get("agent")
-        if not isinstance(agents, dict):
-            agents = {}
-            config["agent"] = agents
-
-        if not complete:
-            changed = provider.pop(self.DEVECO_UI_PROVIDER_ID, None) is not None
-            ui_verification = agents.get("ui_verification")
-            if (
-                isinstance(ui_verification, dict)
-                and str(ui_verification.get("model") or "").startswith(
-                    f"{self.DEVECO_UI_PROVIDER_ID}/"
-                )
-            ):
-                agents.pop("ui_verification", None)
-                changed = True
-            if not provider:
-                config.pop("provider", None)
-            if not agents:
-                config.pop("agent", None)
-            if changed:
-                self._write_json_object_atomic(config_path, config)
-                return "removed", config_path
-            return "skipped", None
-
-        try:
-            temperature = float(multimodal_model.get("temperature", 0.1))
-        except (TypeError, ValueError):
-            temperature = 0.1
-        try:
-            max_tokens = int(multimodal_model.get("max_tokens", 4096))
-        except (TypeError, ValueError):
-            max_tokens = 4096
-
-        provider[self.DEVECO_UI_PROVIDER_ID] = {
-            "npm": "@ai-sdk/openai-compatible",
-            "name": "HarmonyAINativeSUITE UI Vision",
-            "options": {
-                "baseURL": base_url,
-                "apiKey": f"{{env:{self.DEVECO_UI_API_KEY_ENV}}}",
-            },
-            "models": {
-                model_name: {
-                    "name": model_name,
-                    "modalities": {
-                        "input": ["text", "image"],
-                        "output": ["text"],
-                    },
-                    "options": {
-                        "temperature": temperature,
-                        "maxTokens": max_tokens,
-                    },
-                },
-            },
-        }
-        agents["ui_verification"] = {
-            "mode": "subagent",
-            "model": f"{self.DEVECO_UI_PROVIDER_ID}/{model_name}",
-            "hidden": True,
-        }
-        if "$schema" not in config:
-            config["$schema"] = "https://opencode.ai/config.json"
-        self._write_json_object_atomic(config_path, config)
-        return "configured", config_path
 
     def _sync_deveco_ui_verification_roots(self, roots: List[Path]) -> List[tuple[str, Path]]:
         results: List[tuple[str, Path]] = []
@@ -410,21 +250,19 @@ class AgentRunner:
 
     def build_prompt(self, node: PipelineNode, android_path: str, target_path: str, output_path: str) -> str:
         if node.skill:
-            skill_path = self._find_skill_path(node.skill)
-            if skill_path:
-                skill_md = skill_path / "SKILL.md"
-                if skill_md.exists():
-                    skill_content = skill_md.read_text(encoding="utf-8")
-                    # Replace <输出目录> with node-specific output dir so all
-                    # skill artifacts land under output_path/<node.id>/
-                    node_output = f"{output_path}/{node.id}"
-                    skill_content = skill_content.replace("<前置节点输出目录>", output_path)
-                    skill_content = skill_content.replace("<输出目录>", node_output)
-                    return (
-                        f"Execute skill {node.skill} for Android project at {android_path}, "
-                        f"convert to target at {target_path}, output to {node_output}.\n\n"
-                        f"Skill instructions:\n{skill_content}"
-                    )
+            skill = self._skill_manager.resolve(node.skill)
+            if skill:
+                skill_content = skill.instructions
+                # Replace <输出目录> with node-specific output dir so all
+                # skill artifacts land under output_path/<node.id>/
+                node_output = f"{output_path}/{node.id}"
+                skill_content = skill_content.replace("<前置节点输出目录>", output_path)
+                skill_content = skill_content.replace("<输出目录>", node_output)
+                return (
+                    f"Execute skill {node.skill} for Android project at {android_path}, "
+                    f"convert to target at {target_path}, output to {node_output}.\n\n"
+                    f"Skill instructions:\n{skill_content}"
+                )
             return (
                 f"Execute skill {node.skill} for Android project at {android_path}, "
                 f"convert to target at {target_path}, output to {output_path or './output'}.\n\n"
@@ -453,14 +291,12 @@ class AgentRunner:
         elif node.skill:
             # Plan A hybrid: use parallel orchestration if enabled and skill has PARALLEL_TASK markers
             if self._parallel_enabled() and node.skill:
-                skill_path = self._find_skill_path(node.skill)
-                if skill_path and (skill_path / "SKILL.md").exists():
-                    skill_content = (skill_path / "SKILL.md").read_text(encoding="utf-8")
-                    if self._parse_parallel_tasks(skill_content):
-                        gen = self._run_skill_parallel(node, android_path, target_path, output_path, agent_path)
-                        async for line in gen:
-                            yield line
-                        return
+                skill = self._skill_manager.resolve(node.skill)
+                if skill and self._parse_parallel_tasks(skill.instructions):
+                    gen = self._run_skill_parallel(node, android_path, target_path, output_path, agent_path)
+                    async for line in gen:
+                        yield line
+                    return
             gen = self._run_skill(node, android_path, target_path, output_path, agent_path)
         else:
             gen = self._run_mock(node)
@@ -469,7 +305,7 @@ class AgentRunner:
             yield line
 
     async def _run_skill_simulation(self, node: PipelineNode, android_path: str, target_path: str, output_path: str):
-        skill_path = self._find_skill_path(node.skill)
+        skill = self._skill_manager.resolve(node.skill)
         ts = self._ts
 
         yield f"[{ts()}] === Node: {node.name} ({node.id}) ==="
@@ -484,18 +320,15 @@ class AgentRunner:
         if len(prompt.splitlines()) > 5:
             yield f"[{ts()}]   ... ({len(prompt.splitlines())} lines total)"
 
-        if skill_path:
-            skill_md = skill_path / "SKILL.md"
-            yield f"[{ts()}] Skill path: {skill_path}"
-            if skill_md.exists():
-                size = skill_md.stat().st_size
-                yield f"[{ts()}] SKILL.md loaded ({size} bytes)"
-                content = skill_md.read_text(encoding="utf-8")
-                for line in content.splitlines():
-                    stripped = line.strip()
-                    if stripped and not stripped.startswith('#') and not stripped.startswith('---'):
-                        yield f"[{ts()}] Skill desc: {stripped[:120]}"
-                        break
+        if skill:
+            yield f"[{ts()}] Skill path: {skill.path}"
+            size = len(skill.instructions.encode("utf-8"))
+            yield f"[{ts()}] SKILL.md loaded ({size} bytes)"
+            for line in skill.instructions.splitlines():
+                stripped = line.strip()
+                if stripped and not stripped.startswith('#') and not stripped.startswith('---'):
+                    yield f"[{ts()}] Skill desc: {stripped[:120]}"
+                    break
         else:
             yield f"[{ts()}] [WARN] Skill '{node.skill}' path not found, using generic simulation"
 
@@ -717,18 +550,13 @@ class AgentRunner:
         Serial segments run as a single coding-agent process.
         Parallel blocks run as multiple processes (one per domain).
         """
-        skill_path = self._find_skill_path(node.skill)
-        if not skill_path:
+        skill = self._skill_manager.resolve(node.skill)
+        if not skill:
             yield f"[{self._ts()}] [ERROR] Skill '{node.skill}' not found"
             raise ValueError(f"Skill {node.skill} not found")
 
-        skill_md = skill_path / "SKILL.md"
-        if not skill_md.exists():
-            yield f"[{self._ts()}] [ERROR] SKILL.md not found for '{node.skill}'"
-            raise ValueError(f"SKILL.md not found for {node.skill}")
-
         ts = self._ts
-        skill_content = skill_md.read_text(encoding="utf-8")
+        skill_content = skill.instructions
         parallel_tasks = self._parse_parallel_tasks(skill_content)
 
         yield f"[{ts()}] === Node: {node.name} ({node.id}) [PARALLEL MODE] ==="
@@ -850,15 +678,10 @@ class AgentRunner:
         yield f"[{ts()}] === Node {node.id} completed (simulation) ==="
 
     async def _run_skill(self, node: PipelineNode, android_path: str, target_path: str, output_path: str, agent_path: str):
-        skill_path = self._find_skill_path(node.skill)
-        if not skill_path:
+        skill = self._skill_manager.resolve(node.skill)
+        if not skill:
             yield f"[{self._ts()}] [ERROR] Skill '{node.skill}' not found"
             raise ValueError(f"Skill {node.skill} not found")
-
-        skill_md = skill_path / "SKILL.md"
-        if not skill_md.exists():
-            yield f"[{self._ts()}] [ERROR] SKILL.md not found for '{node.skill}'"
-            raise ValueError(f"SKILL.md not found for {node.skill}")
 
         ts = self._ts
         yield f"[{ts()}] === Node: {node.name} ({node.id}) ==="
@@ -868,9 +691,9 @@ class AgentRunner:
         yield f"[{ts()}] Android: {android_path}"
         yield f"[{ts()}] Target: {target_path}"
         yield f"[{ts()}] Output: {output_path}"
-        yield f"[{ts()}] Loading SKILL.md from {skill_md}..."
+        yield f"[{ts()}] Loading SKILL.md from {skill.path / 'SKILL.md'}..."
 
-        skill_content = skill_md.read_text(encoding="utf-8")
+        skill_content = skill.instructions
         # Keep scratch artifacts node-local while preserving the task-level
         # canonical KMP fact root.
         node_output = f"{output_path}/{node.id}" if output_path else "./output"
@@ -1523,31 +1346,11 @@ class AgentRunner:
     # ------------------------------------------------------------------ #
 
     def _get_all_skills(self) -> dict:
-        """Get all available skills from the Skills directory.
-
-        Supports both flat (Skills/<skill>) and nested
-        (Skills/<category>/<skill> and Skills/<category>/<group>/<skill>) layouts.
-        """
-        skills = {}
-        if not self.SKILLS_DIR.exists():
-            return skills
-        for category_dir in self.SKILLS_DIR.iterdir():
-            if not category_dir.is_dir():
-                continue
-            # Direct skill: Skills/<skill>/SKILL.md
-            if (category_dir / "SKILL.md").exists():
-                skills[category_dir.name] = category_dir
-                continue
-            for child_dir in category_dir.iterdir():
-                if not child_dir.is_dir():
-                    continue
-                if (child_dir / "SKILL.md").exists():
-                    skills[child_dir.name] = child_dir
-                else:
-                    for skill_dir in child_dir.iterdir():
-                        if skill_dir.is_dir() and (skill_dir / "SKILL.md").exists():
-                            skills[skill_dir.name] = skill_dir
-        return skills
+        """Compatibility mapping backed by the authoritative Skill catalog."""
+        return {
+            skill.name: skill.path
+            for skill in self._skill_manager.loaded_skills()
+        }
 
     @staticmethod
     def _ensure_opencode_permission_config(root: Path, android_path: str, target_path: Optional[str] = None, extra_paths: Optional[List[str]] = None):
@@ -1637,11 +1440,11 @@ class AgentRunner:
 
     def _setup_kmp_shared_assets(self, roots: List[Path]) -> None:
         """Materialize tool-neutral KMP contracts and foundation knowledge."""
-        orchestrator = self.SKILLS_DIR / "android-to-kmp" / "kmp-migration-orchestrator"
+        orchestrator = self._skill_manager.require(
+            "kmp-migration-orchestrator"
+        ).path
         migrator_refs = (
-            self.SKILLS_DIR
-            / "android-to-kmp"
-            / "android-to-kmp-migrator-team"
+            self._skill_manager.require("android-to-kmp-migrator-team").path
             / "references"
         )
         sources = {
@@ -2618,10 +2421,10 @@ class AgentRunner:
         prompt_parts.append("Use them by name with a leading slash (e.g., /android-project-analyst-team).")
         prompt_parts.append("")
         for skill_name in skill_names:
-            skill_path = self._find_skill_path(skill_name)
-            if skill_path and (skill_path / "SKILL.md").exists():
+            skill = self._skill_manager.resolve(skill_name)
+            if skill:
                 # Read just the first few lines (description) to keep prompt short
-                lines = (skill_path / "SKILL.md").read_text(encoding="utf-8").splitlines()[:15]
+                lines = skill.instructions.splitlines()[:15]
                 desc_lines = [l for l in lines if l.strip() and not l.startswith('---') and not l.startswith('#')]
                 desc = desc_lines[0][:100] if desc_lines else "No description"
                 prompt_parts.append(f"  • {skill_name}: {desc}")
@@ -3726,17 +3529,6 @@ class AgentRunner:
         yield f"[{ts()}] ═══ E2E PIPELINE COMPLETED ═══"
 
     def _find_skill_path(self, skill_name: str) -> Optional[Path]:
-        if not self.SKILLS_DIR.exists():
-            return None
-        for category_dir in self.SKILLS_DIR.iterdir():
-            if not category_dir.is_dir():
-                continue
-            for skill_dir in category_dir.iterdir():
-                if not skill_dir.is_dir():
-                    continue
-                if skill_dir.name == skill_name:
-                    return skill_dir
-                for sub_dir in skill_dir.iterdir():
-                    if sub_dir.is_dir() and sub_dir.name == skill_name:
-                        return sub_dir
-        return None
+        """Compatibility wrapper; discovery remains owned by SkillManager."""
+        skill = self._skill_manager.resolve(skill_name)
+        return skill.path if skill else None

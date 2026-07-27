@@ -38,8 +38,9 @@ class HomeTransPipelineContractTests(unittest.TestCase):
             self.assertFalse(node.get("is_loop", False))
             self.assertIsNone(node.get("subagent_type"))
             self.assertIn(node["type"], {"agent", "command"})
-            if node.get("skill"):
-                self.assertIn(node["skill"], ALLOWED_SKILLS)
+            skill = node.get("agent", {}).get("skill")
+            if skill:
+                self.assertIn(skill, ALLOWED_SKILLS)
 
         serialized = repr(scenario)
         self.assertNotIn("AutoTestAgent", serialized)
@@ -61,7 +62,10 @@ class HomeTransPipelineContractTests(unittest.TestCase):
                 "hmos-fix-build-errors",
                 None,
             ],
-            [node.get("skill") for node in scenario["pipeline"]["nodes"]],
+            [
+                node.get("agent", {}).get("skill")
+                for node in scenario["pipeline"]["nodes"]
+            ],
         )
 
     def test_incremental_migration_uses_serial_hometrans_codegen_nodes(self):
@@ -86,7 +90,10 @@ class HomeTransPipelineContractTests(unittest.TestCase):
                 "hmos-fix-build-errors",
                 None,
             ],
-            [node.get("skill") for node in scenario["pipeline"]["nodes"]],
+            [
+                node.get("agent", {}).get("skill")
+                for node in scenario["pipeline"]["nodes"]
+            ],
         )
 
 

@@ -27,7 +27,7 @@ from models.models import (
 from services.agent_runner import AgentRunner
 from services.benchmark_score_service import BenchmarkScoreService
 from services.environment_config_service import get_config_paths, get_platform_config
-from services.hdc_service import HdcError, get_device_udid, install_hap, list_targets, resolve_hdc, select_device
+from tools.hdc import HdcError, get_device_udid, install_hap, list_targets, resolve_hdc, select_device
 from services.harmony_signing_service import HarmonySigningService
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 from services.file_task_repository import (
@@ -46,6 +46,7 @@ from services.node_boundary_service import NodeBoundaryService
 from services.stdout_capture import StdoutCapture
 from services.task_runtime_registry import TaskRuntimeRegistry
 from services.scenario_catalog import ScenarioCatalog
+from services.skill_manager import SkillManager
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
 
@@ -88,6 +89,7 @@ class PipelineService:
         scenario_catalog: Optional[ScenarioCatalog] = None,
         workflow_compiler: Optional[WorkflowCompiler] = None,
         workflow_engine: Optional[WorkflowEngine] = None,
+        skill_manager: Optional[SkillManager] = None,
     ):
         self._data_dir = Path(data_dir)
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -112,6 +114,7 @@ class PipelineService:
             self._workflow_compiler,
         )
         self._workflow_engine = workflow_engine
+        self._skill_manager = skill_manager or SkillManager()
         self._test_execution_service = test_execution_service
         self._agent_executor = agent_executor
         self._command_runner = command_runner
@@ -516,6 +519,11 @@ class PipelineService:
         scenario = scenario_service.get_scenario(request.scenario_id)
         if not scenario:
             raise ValueError(f"Scenario {request.scenario_id} not found")
+        if not scenario.enabled:
+            raise ValueError(
+                f"Scenario {request.scenario_id} is unavailable: "
+                f"{scenario.availability_reason or 'disabled by catalog'}"
+            )
         if request.selected_nodes is not None and not request.selected_nodes:
             raise ValueError("selected node set cannot be empty")
         task_id = f"task-{uuid.uuid4().hex[:8]}"
@@ -636,6 +644,15 @@ class PipelineService:
             "platform_root": str(Path(__file__).resolve().parents[3]),
             "task_dir": str(self._task_repository.task_dir(task.id)),
         }
+
+    def _preflight_declarative_task(self, task: TaskExecution) -> None:
+        if self._workflow_engine is None:
+            raise RuntimeError("Declarative WorkflowEngine is not configured")
+        self._workflow_compiler.compile_or_raise(
+            self._declarative_workflow_definition(task),
+            selected_node_ids=task.selected_node_ids,
+            workflow_inputs=self._workflow_inputs_for_task(task),
+        )
 
     @staticmethod
     def _line_mentions_parallel_execution(line: str) -> bool:
@@ -790,14 +807,14 @@ class PipelineService:
             raise ValueError(f"Task {task_id} not found")
         if task.status == TaskStatus.RUNNING:
             return
+        declarative = self._is_declarative_task(task)
+        if declarative:
+            self._preflight_declarative_task(task)
         task.status = TaskStatus.RUNNING
         task.started_at = datetime.now()
         await self._persist_task_async(task)
         await self._broadcast_ws(task_id, {"type": "task_started", "task_id": task_id})
-        declarative = self._is_declarative_task(task)
         if declarative:
-            if self._workflow_engine is None:
-                raise RuntimeError("Declarative WorkflowEngine is not configured")
             self.task_supervisor.submit(
                 task_id,
                 lambda: self._run_declarative_workflow(task_id),
@@ -1143,6 +1160,7 @@ class PipelineService:
             raise ValueError("Only failed or cancelled tasks can resume from an incomplete node")
 
         if self._is_declarative_task(task):
+            self._preflight_declarative_task(task)
             completed_node_ids = [
                 node.id
                 for node in task.pipeline.nodes
@@ -1267,6 +1285,7 @@ class PipelineService:
         runner = AgentRunner(
             coding_agent_type=task.coding_agent_type,
             report_language=task.report_language,
+            skill_manager=self._skill_manager,
         )
 
         async def run() -> None:
@@ -2621,6 +2640,7 @@ class PipelineService:
         runner = AgentRunner(
             coding_agent_type=task.coding_agent_type,
             report_language=task.report_language,
+            skill_manager=self._skill_manager,
         )
         execution_nodes = resume_nodes or task.pipeline.nodes
 
@@ -4774,12 +4794,9 @@ class PipelineService:
         skills_dir = opencode_dir / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
 
-        # Find fidelity-analysis skill
-        # pipeline_service.py is at Platform/backend/services/, Skills is at project root
-        skills_root = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
-        skill_path = skills_root / "fidelity-analysis"
-        if not skill_path.exists():
-            logger.warning("fidelity-analysis skill not found at %s", skill_path)
+        skill = self._skill_manager.resolve("fidelity-analysis")
+        if skill is None:
+            logger.warning("fidelity-analysis skill is not available")
             return
 
         link_path = skills_dir / "fidelity-analysis"
@@ -4794,35 +4811,45 @@ class PipelineService:
 
         # Always copy (not symlink) so the skill can be modified independently
         try:
-            shutil.copytree(str(skill_path), str(link_path))
-            logger.info("Copied skill: %s -> %s", skill_path, link_path)
+            shutil.copytree(str(skill.path), str(link_path))
+            logger.info("Copied skill: %s -> %s", skill.path, link_path)
         except Exception as e:
             logger.warning("Failed to copy skill: %s", e)
 
         # ── Copy D2C skills for d2c-figma-to-arkui scenario ──
         if task.scenario_id == "d2c-figma-to-arkui":
-            d2c_skills_root = skills_root / "figma-to-arkui"
-            if d2c_skills_root.exists():
-                for d2c_skill_name in ("react-to-arkui", "arkui-build-fix", "arkui-visual-fix", "react-jsx-fix"):
-                    src = d2c_skills_root / d2c_skill_name
-                    if not src.exists():
-                        continue
-                    dst = skills_dir / d2c_skill_name
-                    if dst.is_symlink() or dst.exists():
-                        try:
-                            if dst.is_symlink():
-                                dst.unlink()
-                            elif dst.is_dir():
-                                shutil.rmtree(dst, ignore_errors=True)
-                        except Exception:
-                            pass
+            for d2c_skill_name in (
+                "react-to-arkui",
+                "arkui-build-fix",
+                "arkui-visual-fix",
+                "react-jsx-fix",
+            ):
+                d2c_skill = self._skill_manager.resolve(d2c_skill_name)
+                if d2c_skill is None:
+                    logger.warning("D2C skill %s is not available", d2c_skill_name)
+                    continue
+                dst = skills_dir / d2c_skill_name
+                if dst.is_symlink() or dst.exists():
                     try:
-                        shutil.copytree(str(src), str(dst))
-                        logger.info("Copied D2C skill: %s -> %s", src, dst)
-                    except Exception as e:
-                        logger.warning("Failed to copy D2C skill %s: %s", d2c_skill_name, e)
-            else:
-                logger.warning("D2C skills root not found at %s", d2c_skills_root)
+                        if dst.is_symlink():
+                            dst.unlink()
+                        elif dst.is_dir():
+                            shutil.rmtree(dst, ignore_errors=True)
+                    except Exception:
+                        pass
+                try:
+                    shutil.copytree(str(d2c_skill.path), str(dst))
+                    logger.info(
+                        "Copied D2C skill: %s -> %s",
+                        d2c_skill.path,
+                        dst,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "Failed to copy D2C skill %s: %s",
+                        d2c_skill_name,
+                        e,
+                    )
 
     def _build_fidelity_prompt_override(self, task: TaskExecution, base_prompt: str) -> str:
         """Inject fidelity artifact paths into the prompt for the report-llm node."""
@@ -6425,7 +6452,6 @@ class PipelineService:
             return True
 
         suite_root = str(Path(__file__).resolve().parent.parent.parent.parent)
-        skills_dir = os.path.join(suite_root, "Skills", "android-analysis")
         # KMP testcase-gen has one canonical task-private location shared by
         # its artifact gate and device execution service.
         node_output_dir = (
@@ -6533,8 +6559,14 @@ class PipelineService:
             ft_json = os.path.join(node_output_dir, "feature_tree.json")
             if not os.path.isfile(ft_json):
                 return True  # Nothing to translate
-            script = os.path.join(skills_dir, "feature-checklist-gen", "scripts", "translate_tree.py")
-            return await _run_script(script, ft_json, node_output_dir, "feature_tree")
+            skill = self._skill_manager.require("feature-checklist-gen")
+            script = skill.path / "scripts" / "translate_tree.py"
+            return await _run_script(
+                str(script),
+                ft_json,
+                node_output_dir,
+                "feature_tree",
+            )
 
         elif node.skill == "testcase-gen":
             # testcase-gen now produces both languages with the same coding
@@ -6651,7 +6683,9 @@ class PipelineService:
             return False, "no current HAP is available for installation"
         hap_path = max(current_haps, key=lambda path: path.stat().st_mtime)
 
-        resolution = resolve_hdc()
+        resolution = resolve_hdc(
+            get_platform_config().get("tools", {}) or {}
+        )
         if resolution.path is None:
             return False, resolution.detail
 

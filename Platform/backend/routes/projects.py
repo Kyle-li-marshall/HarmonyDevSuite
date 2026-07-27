@@ -11,11 +11,16 @@ import json
 import threading
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException
-from application import get_pipeline_service, get_scenario_service
+from application import (
+    get_pipeline_service,
+    get_scenario_service,
+    get_task_supervisor,
+)
 from models.models import TaskRequest
 from services.scenario_service import ScenarioService
 from services.homegraph_service import get_index_status, update_index
 from services.pipeline_service import PipelineService
+from utils.task_supervisor import TaskSupervisor
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -495,20 +500,36 @@ def _get_project_or_404(project_id: str) -> dict:
 
 
 @router.get("/{project_id}/homegraph")
-async def get_project_homegraph(project_id: str):
+async def get_project_homegraph(
+    project_id: str,
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     project = _get_project_or_404(project_id)
     if project.get("app_type") != "AOS":
         raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
-    return await asyncio.to_thread(get_index_status, project["path"])
+    return await asyncio.to_thread(
+        get_index_status,
+        project["path"],
+        supervisor=supervisor,
+        task_id=f"homegraph-project-{project_id}",
+    )
 
 
 @router.post("/{project_id}/homegraph/index")
-async def update_project_homegraph(project_id: str):
+async def update_project_homegraph(
+    project_id: str,
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     project = _get_project_or_404(project_id)
     if project.get("app_type") != "AOS":
         raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
     try:
-        return await asyncio.to_thread(update_index, project["path"])
+        return await asyncio.to_thread(
+            update_index,
+            project["path"],
+            supervisor=supervisor,
+            task_id=f"homegraph-project-{project_id}",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

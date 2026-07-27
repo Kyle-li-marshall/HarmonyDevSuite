@@ -13,7 +13,7 @@ import yaml
 
 from services.environment_config_service import get_platform_config
 from services.environment_config_service import get_autotest_config
-from services.hdc_service import resolve_hdc
+from tools.hdc import resolve_hdc
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
 from utils.task_supervisor import TaskSupervisor
@@ -237,7 +237,9 @@ class TestExecutionService:
         return get_intents_summary(intents_path)
 
     def _find_hdc_path(self) -> str:
-        resolution = resolve_hdc()
+        resolution = resolve_hdc(
+            get_platform_config().get("tools", {}) or {}
+        )
         return str(resolution.path) if resolution.path else ""
 
     def _detect_hdc_device(self) -> str:

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
+from services.skill_manager import LoadedSkill
+from tools.files import atomic_write_json_object, read_jsonc_object
 from utils.secret_resolver import SecretResolver
 
 
@@ -29,7 +31,7 @@ class AgentCapabilityError(AgentAdapterError):
 class AgentRequest:
     prompt: str
     working_dir: Path
-    skill_path: Optional[Path]
+    skill: Optional[LoadedSkill]
     mcp_configs: tuple[Mapping[str, Any], ...]
     options: Mapping[str, Any]
 
@@ -42,8 +44,147 @@ class AgentInvocation:
     stdin: str
 
 
+@dataclass(frozen=True)
+class AgentServerRequest:
+    working_dir: Path
+    port: int
+    options: Mapping[str, Any]
+
+
+DEVECO_UI_PROVIDER_ID = "suite-ui-vision"
+DEVECO_UI_API_KEY_ENV = "HARMONY_SUITE_UI_API_KEY"
+
+
+def build_agent_environment(
+    adapter_name: str,
+    runtime_config: Mapping[str, Any],
+    *,
+    suite_root: Optional[Path] = None,
+) -> dict[str, str]:
+    env = {
+        **os.environ,
+        "PYTHONUNBUFFERED": "1",
+        "NODE_NO_BUFFER": "1",
+        "FORCE_COLOR": "0",
+    }
+    if suite_root is not None:
+        env["SUITE_ROOT"] = str(suite_root)
+    if adapter_name == "deveco-coder":
+        model = (
+            (runtime_config.get("ui_visual_alignment") or {}).get(
+                "multimodal_model"
+            )
+            or {}
+        )
+        api_key = str(model.get("api_key") or "").strip()
+        if bool(model.get("enabled", True)) and api_key:
+            env[DEVECO_UI_API_KEY_ENV] = api_key
+    return env
+
+
+def sync_deveco_ui_verification_config(
+    project_root: Path,
+    runtime_config: Mapping[str, Any],
+) -> tuple[str, Optional[Path]]:
+    """Merge the Suite-owned visual provider into DevEco project config."""
+    root = Path(project_root).expanduser()
+    config_path = root / ".deveco" / "deveco.jsonc"
+    model = (
+        (runtime_config.get("ui_visual_alignment") or {}).get(
+            "multimodal_model"
+        )
+        or {}
+    )
+    enabled = bool(model.get("enabled", True))
+    model_name = str(model.get("name") or "").strip()
+    base_url = str(model.get("base_url") or "").strip()
+    api_key = str(model.get("api_key") or "").strip()
+    complete = enabled and bool(model_name and base_url and api_key)
+
+    if config_path.exists():
+        try:
+            config = read_jsonc_object(config_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"cannot merge DevEco UI model config at {config_path}: {exc}"
+            ) from exc
+    else:
+        if not complete:
+            return "skipped", None
+        config = {}
+
+    provider = config.get("provider")
+    if not isinstance(provider, dict):
+        provider = {}
+        config["provider"] = provider
+    agents = config.get("agent")
+    if not isinstance(agents, dict):
+        agents = {}
+        config["agent"] = agents
+
+    if not complete:
+        changed = provider.pop(DEVECO_UI_PROVIDER_ID, None) is not None
+        ui_verification = agents.get("ui_verification")
+        if (
+            isinstance(ui_verification, dict)
+            and str(ui_verification.get("model") or "").startswith(
+                f"{DEVECO_UI_PROVIDER_ID}/"
+            )
+        ):
+            agents.pop("ui_verification", None)
+            changed = True
+        if not provider:
+            config.pop("provider", None)
+        if not agents:
+            config.pop("agent", None)
+        if changed:
+            atomic_write_json_object(config_path, config)
+            return "removed", config_path
+        return "skipped", None
+
+    try:
+        temperature = float(model.get("temperature", 0.1))
+    except (TypeError, ValueError):
+        temperature = 0.1
+    try:
+        max_tokens = int(model.get("max_tokens", 4096))
+    except (TypeError, ValueError):
+        max_tokens = 4096
+
+    provider[DEVECO_UI_PROVIDER_ID] = {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "HarmonyAINativeSUITE UI Vision",
+        "options": {
+            "baseURL": base_url,
+            "apiKey": f"{{env:{DEVECO_UI_API_KEY_ENV}}}",
+        },
+        "models": {
+            model_name: {
+                "name": model_name,
+                "modalities": {
+                    "input": ["text", "image"],
+                    "output": ["text"],
+                },
+                "options": {
+                    "temperature": temperature,
+                    "maxTokens": max_tokens,
+                },
+            },
+        },
+    }
+    agents["ui_verification"] = {
+        "mode": "subagent",
+        "model": f"{DEVECO_UI_PROVIDER_ID}/{model_name}",
+        "hidden": True,
+    }
+    config.setdefault("$schema", "https://opencode.ai/config.json")
+    atomic_write_json_object(config_path, config)
+    return "configured", config_path
+
+
 class AgentAdapter:
     name = ""
+    display_name = ""
     capabilities: frozenset[str] = frozenset()
 
     def __init__(
@@ -56,6 +197,17 @@ class AgentAdapter:
         self._secrets = secret_resolver or SecretResolver(None)
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
+        raise NotImplementedError
+
+    def prepare_server(self, request: AgentServerRequest) -> AgentInvocation:
+        raise AgentCapabilityError(
+            f"AgentAdapter {self.name} does not support an embedded server"
+        )
+
+    def is_available(self) -> bool:
+        return bool(self._which(self.executable_name()))
+
+    def executable_name(self) -> str:
         raise NotImplementedError
 
     def parse_event(self, line: str) -> Optional[dict[str, Any]]:
@@ -79,15 +231,12 @@ class AgentAdapter:
         return executable
 
     def _prompt_with_skill(self, request: AgentRequest) -> str:
-        if request.skill_path is None:
+        if request.skill is None:
             return request.prompt
-        instructions = (request.skill_path / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
         return (
             f"{request.prompt}\n\n"
-            f"Loaded Skill: {request.skill_path.name}\n"
-            f"{instructions}"
+            f"Loaded Skill: {request.skill.name}\n"
+            f"{request.skill.instructions}"
         )
 
     def _base_env(self, request: AgentRequest) -> dict[str, str]:
@@ -118,6 +267,7 @@ class AgentAdapter:
 
 class OpenCodeAdapter(AgentAdapter):
     name = "opencode"
+    display_name = "OpenCode"
     capabilities = frozenset({"skill", "mcp", "structured_events"})
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
@@ -140,6 +290,31 @@ class OpenCodeAdapter(AgentAdapter):
             request.working_dir,
             self._base_env(request),
             self._prompt_with_skill(request),
+        )
+
+    def executable_name(self) -> str:
+        return "opencode"
+
+    def prepare_server(self, request: AgentServerRequest) -> AgentInvocation:
+        command = [self._require_executable("opencode"), "serve"]
+        if bool(request.options.get("pure")):
+            command.append("--pure")
+        command.extend(
+            [
+                "--port",
+                str(request.port),
+                "--hostname",
+                "127.0.0.1",
+            ]
+        )
+        for origin in request.options.get("cors") or ():
+            command.extend(["--cors", str(origin)])
+        env = dict(request.options.get("env") or os.environ)
+        return AgentInvocation(
+            tuple(command),
+            request.working_dir,
+            env,
+            "",
         )
 
     def _materialize_mcp_config(self, request: AgentRequest) -> None:
@@ -180,6 +355,7 @@ class OpenCodeAdapter(AgentAdapter):
 
 class DevEcoCoderAdapter(AgentAdapter):
     name = "deveco-coder"
+    display_name = "DevEco Code"
     capabilities = frozenset({"skill", "structured_events"})
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
@@ -200,9 +376,42 @@ class DevEcoCoderAdapter(AgentAdapter):
             self._prompt_with_skill(request),
         )
 
+    def executable_name(self) -> str:
+        return "deveco"
+
+    def prepare_server(self, request: AgentServerRequest) -> AgentInvocation:
+        runtime_config = request.options.get("runtime_config")
+        if not isinstance(runtime_config, Mapping):
+            runtime_config = {}
+        sync_deveco_ui_verification_config(
+            request.working_dir,
+            runtime_config,
+        )
+        command = [self._require_executable("deveco"), "serve"]
+        if bool(request.options.get("pure")):
+            command.append("--pure")
+        command.extend(
+            [
+                "--port",
+                str(request.port),
+                "--hostname",
+                "127.0.0.1",
+            ]
+        )
+        for origin in request.options.get("cors") or ():
+            command.extend(["--cors", str(origin)])
+        env = dict(request.options.get("env") or os.environ)
+        return AgentInvocation(
+            tuple(command),
+            request.working_dir,
+            env,
+            "",
+        )
+
 
 class JiuwenSwarmAdapter(AgentAdapter):
     name = "jiuwenswarm"
+    display_name = "JiuwenSwarm"
     capabilities = frozenset({"skill", "structured_events"})
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
@@ -225,6 +434,9 @@ class JiuwenSwarmAdapter(AgentAdapter):
             self._base_env(request),
             self._prompt_with_skill(request),
         )
+
+    def executable_name(self) -> str:
+        return "conda"
 
 
 class AgentAdapterRegistry:
