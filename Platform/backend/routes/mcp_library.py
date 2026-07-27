@@ -86,7 +86,6 @@ DEFAULT_TEMPLATES = [
     {"id": "browser", "name": "Browser MCP", "category": "automation", "description": "Browser navigation, inspection and screenshots", "transport": "stdio", "command": "browser-mcp", "args": [], "envKeys": [], "icon": "🌐"},
     {"id": "filesystem", "name": "Filesystem MCP", "category": "utility", "description": "Scoped filesystem resources and file operations", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"], "envKeys": [], "icon": "📁"},
     {"id": "github", "name": "GitHub MCP", "category": "connector", "description": "Repositories, issues, pull requests and code search", "transport": "stdio", "command": "github-mcp-server", "args": ["stdio"], "envKeys": ["GITHUB_TOKEN"], "icon": "🔗"},
-    {"id": "anchor-d2c-mcp", "name": "Anchor D2C MCP", "category": "d2c", "description": "Figma 设计稿转 React 代码 MCP（含截图、布局树、JSX 代码）", "transport": "stdio", "command": "npx", "args": ["-y", "anchor-d2c-mcp@latest", "stdio"], "envKeys": ["FIGMA_ACCESS_TOKEN", "MCP_TEXT_FALLBACK", "ENABLE_IMAGE_EMBED", "ENABLE_VECTOR_EMBED"], "tools": [{"name": "figma_to_code_convert", "description": "将 Figma 节点转换为 React/Tailwind JSX 代码", "input": "url, framework, generationMode"}, {"name": "figma_to_code_fetch_screenshot", "description": "获取 Figma 节点截图", "input": "url"}], "icon": "🎨"},
 ]
 
 

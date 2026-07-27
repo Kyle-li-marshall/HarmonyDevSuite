@@ -1522,6 +1522,9 @@ async function submitTask() {
         </div>
       </template>
       <el-form label-width="220px">
+        <div v-if="selectedScenario?.hint" class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
+          <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">{{ selectedScenario.hint }}</div>
+        </div>
         <template v-if="isBenchmarkScenario">
           <el-form-item :label="t('scenarios.benchmarkCase')" required>
             <el-select v-model="form.benchmark_id" class="w-full" :placeholder="t('scenarios.benchmarkPlaceholder')">
@@ -1627,36 +1630,10 @@ async function submitTask() {
           <input ref="harmonyScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_screenshot')" />
           <input ref="harmonyInspectorTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_inspector_tree')" />
         </template>
-        <template v-else-if="isD2cFigmaToArkuiScenario">
-          <!-- Figma URL -->
-          <el-form-item :label="t('scenarios.figmaUrl')" required>
-            <el-input v-model="form.figma_url" :placeholder="t('scenarios.figmaUrlPlaceholder')" />
-          </el-form-item>
-          <!-- Figma Token（可在配置页面配置） -->
-          <el-form-item :label="t('scenarios.figmaToken')">
-            <el-input
-              v-model="form.figma_token"
-              :placeholder="figmaTokenConfiguredInEnv ? t('scenarios.figmaTokenPlaceholderConfigured') : t('scenarios.figmaTokenPlaceholder')"
-              show-password
-            />
-            <p v-if="figmaTokenConfiguredInEnv" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.figmaTokenHintConfigured') }}</p>
-          </el-form-item>
-          <!-- 空间站路径（可选，后续 agent 在该目录下工作） -->
-          <el-form-item :label="t('scenarios.workspacePath')">
-            <el-input v-model="form.workspace_path" :placeholder="t('scenarios.workspacePathPlaceholder')" />
-          </el-form-item>
-          <!-- 手机设备：真机 + 鸿蒙模拟器（含未启动的） -->
-          <el-form-item :label="t('scenarios.deviceSelect')">
-            <component
-              :is="DeviceSelectorInput"
-              v-model="form.device_sn"
-              :devices="deviceList"
-              :loading="deviceLoading"
-              :detail="emulatorDetail"
-              mode="all"
-              @refresh="loadDevices"
-            />
-          </el-form-item>
+        <template v-else-if="isD2cFigmaToArkuiScenario" style="display:none">
+          <!-- d2c-figma-to-arkui now uses generic WorkflowInputForm (figma_url only).
+               This branch is kept as a dead guard so isD2cFigmaToArkuiScenario
+               references in script remain valid but never render. -->
         </template>
         <template v-else-if="isArktsOomLikeScenario">
           <input ref="heapSnapshotFileInput" type="file" accept=".rawheap,.heapsnapshot,.log,.json" class="hidden" @change="onHeapSnapshotFileChange" />

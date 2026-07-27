@@ -6,6 +6,8 @@ const INTERNAL_INPUTS = new Set([
   'python_executable',
   'platform_root',
   'task_dir',
+  'target_project_path',
+  'custom_prompt',
 ])
 
 export function visibleWorkflowInputs(

@@ -511,7 +511,7 @@ export default {
     'design-parse': { name: '设计稿解析', description: '解析设计稿生成UI规格' },
     'feature-gen': { name: '功能生成', description: '基于PRD和设计稿生成KMP代码' },
     'figma-parse': { name: 'Figma解析', description: '解析Figma设计稿为结构化数据' },
-    'figma-fetch': { name: 'Figma解析', description: '通过anchor-d2c-mcp获取Figma截图、布局树和React JSX代码，并准备React预览工程和ArkUI壳工程' },
+    'figma-fetch': { name: 'Figma解析', description: '校验node-id，通过anchor-d2c-mcp CLI获取React JSX代码和参考截图' },
     'react-preview': { name: 'React预览', description: '创建并校验React预览工程，编译通过后启动开发服务器' },
     'ui-generate': { name: 'UI生成', description: '生成ArkUI代码' },
     'feature-extract-android': { name: '安卓功能提取', description: '提取安卓APP功能清单' },

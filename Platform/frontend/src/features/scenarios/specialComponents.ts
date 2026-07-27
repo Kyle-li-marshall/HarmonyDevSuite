@@ -25,7 +25,6 @@ const scenarioSpecialComponents: Readonly<
   'incremental-android-to-arkts': ['feature-tree'],
   'e2e-test-execution': ['test-execution-input', 'device-selector'],
   'eval-ui-fidelity': ['fidelity-input'],
-  'd2c-figma-to-arkui': ['figma-input', 'device-selector'],
   'dfx-arkts-oom': ['heap-snapshot-input'],
   'dfx-arkts-oom-source': ['heap-snapshot-source-input'],
   'dfx-native-oom': ['native-oom-input'],

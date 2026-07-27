@@ -127,17 +127,14 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
      - 如果需求澄清确认了自定义组件，优先读取自定义组件文档，原生组件文档作为补充
      - 位置属性（[api-cards/location.md](references/arkui-knowledge-base/api-cards/location.md)）是基础属性，必读
      - 组件 API、参数、默认行为和易错约束以读取到的组件文档为准；不要凭记忆臆造枚举、参数或链式写法
-   - 把已稳定的 React 层级翻译成 ArkUI：
-     - 页面优先落成真实 `pages/*.ets`
-     - 复用片段拆成 `components/*.ets`
-     - 每个主要区域先说明组件候选与采用/不采用原因
-     - 先加独立页面/组件，再接入现有路由或入口
-     - 入口页面必须落到 `entry/src/main/ets/pages/Index.ets`：壳工程 `EntryAbility.ets` 的 `windowStage.loadContent('pages/Index')` 在启动时加载该文件，不得让 `Index.ets` 保留为空壳或占位内容
-     - 如确需新建其他页面文件（如 `MessagePage.ets`），必须同步接线：
-       1. 在 `entry/src/main/resources/base/profile/main_pages.json` 的 `src` 数组注册该页面路径
-       2. 修改 `EntryAbility.ets` 的 `loadContent` 调用指向正确的入口页面
-       3. 未注册或未接线的页面会导致应用启动加载到错误或空白页面
-     - 不要把 `@Builder` 调用结果继续链式写样式；需要外边距、宽高或背景时，外包一层 `Row`、`Column` 或 `Stack`
+    - 把已稳定的 React 层级翻译成 ArkUI：
+      - 整页产物拆成两部分，便于采集壳直接接入：
+        - 可导出的 `@Component`（页面内容主体，不带 `@Entry`），放在 `pages/` 下，文件内同时 `export struct XxxPageContent`
+        - 单独的 `@Entry` 壳页面，仅实例化该 `@Component`，作为路由入口
+      - 复用片段拆成 `components/*.ets`
+      - 每个主要区域先说明组件候选与采用/不采用原因
+      - 先加独立页面/组件，再接入现有路由或入口
+      - 不要把 `@Builder` 调用结果继续链式写样式；需要外边距、宽高或背景时，外包一层 `Row`、`Column` 或 `Stack`
    - 翻译时保持这些语义不变：
      - 背景层与内容层的归属
      - 顶部工具栏的锚点
@@ -172,7 +169,7 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
      - 命中问题时先做局部最小修复，再进入构建或视觉校验
      - 必须在完成代码编写后读取，不要提前读取
    - 构建验证：
-     - 通过 mcp 工具执行构建，不要随意猜测构建命令，如果 README 里有明确的构建方式也可以使用。
+      - 通过 `devecocli build` 执行构建，不要随意猜测构建命令；若 ArkUI 工程根目录有明确的其他构建方式（如 README 指定），也可使用该方式。`devecocli` 缺失时先执行 `npm install -g @deveco/deveco-cli@latest` 安装。
      - 修到编译通过，或明确报告真实阻塞
      - 修复编译或预览问题时必须正向定位并修复具体错误，保持已归纳出的页面结构、组件选择和视觉层级
      - 禁止为了通过构建而简化 UI 结构、删除真实内容、替换成占位块、降级高阶组件或重写整个页面
@@ -203,6 +200,7 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
 ## 退出标准
 
 - 已产出真实 ArkUI/ArkTS 页面或组件文件
+- 整页产物为可导出 `@Component` + 单独 `@Entry` 壳页面结构，采集壳可直接实例化 `@Component`
 - 页面层级反映的是 Figma 静态 React DOM 中归纳出的移动端结构，而不是原始画布或整页坐标堆叠
 - 已执行需求澄清；已输出高阶组件识别结果，用户已确认或已按默认执行模式继续
 - 假设备外壳已从最终 UI 移除
