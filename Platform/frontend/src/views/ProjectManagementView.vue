@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import axios from 'axios'
+import api from '../api'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Delete, Edit, Search, FolderOpened, Refresh, DataLine, ArrowUp, Share, Loading, MoreFilled, View, Upload, Document, CaretRight } from '@element-plus/icons-vue'
@@ -108,7 +108,7 @@ async function pollGeneratingTrees() {
   if (generating.length === 0) return
   for (const proj of generating) {
     try {
-      const res = await axios.get(`/api/tasks/${proj.function_tree_task_id}`)
+      const res = await api.get(`/tasks/${proj.function_tree_task_id}`)
       const status = res.data?.status
       const idx = projects.value.findIndex(p => p.id === proj.id)
       if (idx < 0) continue
@@ -117,7 +117,7 @@ async function pollGeneratingTrees() {
       if (status === 'completed') {
         // Fetch the updated function tree from the sync endpoint
         try {
-          const syncRes = await axios.post(`/api/projects/${proj.id}/generate-tree-sync`)
+          const syncRes = await api.post(`/projects/${proj.id}/generate-tree-sync`)
           projects.value[idx] = { ...projects.value[idx], ...syncRes.data }
         } catch {
           projects.value[idx].function_tree_status = 'generated'
@@ -186,7 +186,7 @@ onUnmounted(() => {
 async function loadProjects() {
   loading.value = true
   try {
-    const res = await axios.get('/api/projects')
+    const res = await api.get('/projects')
     projects.value = res.data
     void loadHomegraphStatuses()
   } catch (e) {
@@ -200,7 +200,7 @@ async function loadHomegraphStatuses() {
   const androidProjects = projects.value.filter(project => project.app_type === 'AOS')
   await Promise.all(androidProjects.map(async project => {
     try {
-      const res = await axios.get(`/api/projects/${project.id}/homegraph`)
+      const res = await api.get(`/projects/${project.id}/homegraph`)
       homegraphStatuses.value[project.id] = res.data
     } catch (error: any) {
       homegraphStatuses.value[project.id] = { installed: false, indexed: false, status: 'unavailable', detail: error?.response?.data?.detail || '无法检查索引' }
@@ -211,7 +211,7 @@ async function loadHomegraphStatuses() {
 async function updateHomegraphIndex(project: ProjectTableRow) {
   homegraphLoadingIds.value.add(project.id)
   try {
-    const res = await axios.post(`/api/projects/${project.id}/homegraph/index`)
+    const res = await api.post(`/projects/${project.id}/homegraph/index`)
     homegraphStatuses.value[project.id] = res.data
     ElMessage.success(res.data.action === 'synced' ? 'HomeGraph 索引已同步' : 'HomeGraph 索引已建立')
   } catch (error: any) {
@@ -258,7 +258,7 @@ async function selectFolder(target: 'path' = 'path') {
 async function browseTo(path: string) {
   browseLoading.value = true
   try {
-    const res = await axios.get('/api/projects/browse', { params: { path } })
+    const res = await api.get('/projects/browse', { params: { path } })
     browsePath.value = res.data.current || ''
     browseItems.value = res.data.items || []
     browseParent.value = res.data.parent || ''
@@ -302,7 +302,7 @@ async function saveProject() {
     if (editMode.value) {
       const oldPath = projects.value.find(p => p.id === editingId.value)?.path
       const newPath = form.value.path.trim()
-      await axios.put(`/api/projects/${editingId.value}`, {
+      await api.put(`/projects/${editingId.value}`, {
         name: form.value.name,
         path: newPath,
         description: form.value.description,
@@ -313,7 +313,7 @@ async function saveProject() {
       if (oldPath !== newPath) {
         ElMessage.success('目录已更新，正在重新分析成分...')
         try {
-          const res = await axios.post(`/api/projects/${editingId.value}/analyze`)
+          const res = await api.post(`/projects/${editingId.value}/analyze`)
           const idx = projects.value.findIndex(p => p.id === editingId.value)
           if (idx >= 0) {
             projects.value[idx] = { ...projects.value[idx], ...res.data }
@@ -326,7 +326,7 @@ async function saveProject() {
         ElMessage.success('更新成功')
       }
     } else {
-      await axios.post('/api/projects', {
+      await api.post('/projects', {
         name: form.value.name,
         path: form.value.path,
         description: form.value.description,
@@ -357,7 +357,7 @@ async function deleteProject(project: ProjectTableRow) {
         type: 'warning',
       },
     )
-    await axios.delete(`/api/projects/${project.id}`)
+    await api.delete(`/projects/${project.id}`)
     projects.value = projects.value.filter(p => p.id !== project.id)
     ElMessage.success('删除成功')
   } catch (e: any) {
@@ -370,7 +370,7 @@ async function deleteProject(project: ProjectTableRow) {
 async function reAnalyze(project: ProjectTableRow) {
   analyzingIds.value.add(project.id)
   try {
-    const res = await axios.post(`/api/projects/${project.id}/analyze`)
+    const res = await api.post(`/projects/${project.id}/analyze`)
     const idx = projects.value.findIndex(p => p.id === project.id)
     if (idx >= 0) {
       projects.value[idx] = res.data
@@ -394,7 +394,7 @@ function pollPendingCompositions() {
   if (compositionPollTimer) clearInterval(compositionPollTimer)
   compositionPollTimer = setInterval(async () => {
     try {
-      const res = await axios.get('/api/projects')
+      const res = await api.get('/projects')
       const list = res.data as Project[]
       let stillPending = 0
       for (const p of list) {
@@ -420,7 +420,7 @@ function pollPendingCompositions() {
 async function generateTree(project: ProjectTableRow) {
   treeGeneratingIds.value.add(project.id)
   try {
-    const res = await axios.post(`/api/projects/${project.id}/generate-tree`)
+    const res = await api.post(`/projects/${project.id}/generate-tree`)
     const idx = projects.value.findIndex(p => p.id === project.id)
     if (idx >= 0) {
       projects.value[idx] = { ...projects.value[idx], ...res.data }
@@ -454,7 +454,7 @@ async function openTreeViewer(project: ProjectTableRow) {
   treeViewerVisible.value = true
   treeEditing.value = false
   try {
-    const res = await axios.get(`/api/projects/${project.id}/function-tree`)
+    const res = await api.get(`/projects/${project.id}/function-tree`)
     treeViewerData.value = res.data.function_tree
   } catch (e: any) {
     ElMessage.error('获取功能清单树失败')
@@ -474,7 +474,7 @@ async function saveTreeEdit() {
   if (!treeViewerProject.value) return
   try {
     const parsed = JSON.parse(treeEditJson.value)
-    await axios.put(`/api/projects/${treeViewerProject.value.id}/function-tree`, {
+    await api.put(`/projects/${treeViewerProject.value.id}/function-tree`, {
       function_tree: parsed,
     })
     treeViewerData.value = parsed
@@ -500,7 +500,7 @@ function openImportDialog(project: ProjectTableRow) {
 async function doImport() {
   try {
     const parsed = JSON.parse(importJson.value)
-    await axios.post(`/api/projects/${importProjectId.value}/import-tree`, {
+    await api.post(`/projects/${importProjectId.value}/import-tree`, {
       function_tree: parsed,
     })
     const idx = projects.value.findIndex(p => p.id === importProjectId.value)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import axios from 'axios'
+import api from '../api'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import {
   ArrowRight,
@@ -113,7 +113,7 @@ async function loadHistory() {
   if (!vibeReady.value || historyLoading.value) return
   historyLoading.value = true
   try {
-    const res = await axios.get('/api/vibe-coding/history')
+    const res = await api.get('/vibe-coding/history')
     historyTasks.value = res.data.tasks || []
     const currentTask = historyTasks.value.find(task => task.id === selectedTaskId.value)
     if (!currentTask) {
@@ -176,7 +176,7 @@ async function startVibe(restart = false) {
   if (restart) vibeReady.value = false
   vibeError.value = ''
   try {
-    const res = await axios.post('/api/vibe-coding/start', {
+    const res = await api.post('/vibe-coding/start', {
       port: VIBE_PORT,
       target_path: targetPath.value,
       agent_type: selectedAgentType.value,
@@ -214,7 +214,7 @@ async function switchAgent(agent: VibeAgentOption) {
 
 async function stopVibe() {
   try {
-    await axios.post('/api/vibe-coding/stop', {})
+    await api.post('/vibe-coding/stop', {})
   } catch {}
   vibeReady.value = false
   vibePid.value = null
@@ -225,7 +225,7 @@ async function stopVibe() {
 onMounted(async () => {
   // Check if already running
   try {
-    const res = await axios.get('/api/vibe-coding/status')
+    const res = await api.get('/vibe-coding/status')
     applyAgentState(res.data)
     targetPath.value = res.data.default_target_path || ''
     if (res.data.status === 'running') {
