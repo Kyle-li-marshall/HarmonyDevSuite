@@ -382,11 +382,12 @@ HarmonyAINativeSUITE
 | 测试Loop能力 | • 用例执行脚本基于Memory+缓存优化，提升执行效率 | v1.0.2 | 待发布 |
 | 测试Loop能力 | • 支持视频播控等实时交互场景自动化操控 | v1.0.2 | 待发布 |
 | 测试Loop能力 | • 测试结果智能归因：自动对测试问题进行归因分析 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • ArkTS OOM智能定位与修复 | v1.0.2 | 待发布 |
-| DFX Loop能力 | • AppFreeze应用卡顿冻结问题定位与修复 | v1.0.2 | 待发布 |
-| DFX Loop能力 | • JSCrash定位修复：接入Coding Agent，智能排查修复JS崩溃问题 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • CPPCrash定位修复：接入Coding Agent，智能排查修复CPP崩溃问题 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • Native OOM定位修复：接入Coding Agent，支持Native层OOM智能定位与修复 | v1.0.4 | 待发布 |
+| DFX Loop能力 | • ArkTS OOM问题分析：输入内存快照，自动诊断JS内存泄漏并输出报告 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • ArkTS OOM问题分析（可结合源码）：七阶段深度诊断，支持源码AST解析、并行SubAgent归因、修复建议 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • Native OOM问题分析：输入Native内存采样数据，定位PSS/DMA/GPU泄漏根因 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • JS Crash问题分析：输入JS Crash日志，智能排查修复JS崩溃问题 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • CPP Crash问题分析：输入CPP Crash日志，智能排查修复CPP崩溃问题 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • AppFreeze问题分析：输入AppFreeze冻屏日志，定位线程堆栈/Binder/EventHandler根因 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 
 
 ## 参与共建
