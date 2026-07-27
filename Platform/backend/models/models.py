@@ -93,6 +93,45 @@ class CreateRootRequest(BaseModel):
     root_path: str
 
 
+class RemediationDecision(BaseModel):
+    """Verdict-driven remediation control block attached to a validator node."""
+
+    output: str
+    json_pointer: str
+    succeeded: List[str] = Field(default_factory=list)
+    remediate: List[str] = Field(default_factory=list)
+    blocked: List[str] = Field(default_factory=list)
+    failed: List[str] = Field(default_factory=list)
+
+
+class RemediationConfig(BaseModel):
+    """Declarative remediation edge declared in workflow YAML.
+
+    `max_rounds` counts the first attempt, so `max_rounds=3` means at most
+    three `back_to .. controller` attempts, not first + three retries.
+    """
+
+    back_to: str
+    label: Optional[str] = None
+    max_rounds: int = 1
+    decision: RemediationDecision
+
+
+class RemediationState(BaseModel):
+    """Persisted runtime state for a single remediation edge.
+
+    The controller node id (the node carrying `remediation`) is the dict
+    key in `TaskExecution.remediation_states`; do not duplicate it here.
+    """
+
+    back_to: str
+    current_round: int = 1
+    max_rounds: int
+    status: str = "running"  # running | succeeded | failed | blocked | exhausted
+    last_verdict: Optional[str] = None
+    feedback_path: Optional[str] = None
+
+
 class PipelineNode(BaseModel):
     id: str
     name: str
@@ -108,20 +147,14 @@ class PipelineNode(BaseModel):
     gates: Dict[str, Any] = Field(default_factory=dict)
     timeout: Optional[float] = None
     execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
-    is_loop: bool = False
-    max_rounds: int = 1
-    sub_nodes: List[PipelineNode] = Field(default_factory=list)
+    remediation: Optional[RemediationConfig] = None
     depends_on: List[str] = Field(default_factory=list)  # Node IDs this node depends on; empty = serial (backward compatible)
-    loop_back_to: Optional[str] = None  # Node ID to loop back to (for retry/fix loops)
-    loop_label: Optional[str] = None  # Display label for the loop-back edge
     status: NodeStatus = NodeStatus.PENDING
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     duration_seconds: Optional[float] = None
     stdout_lines: List[str] = Field(default_factory=list)
     error_message: Optional[str] = None
-    current_round: int = 0
-    display_round: int = 0
 
 
 class Pipeline(BaseModel):
@@ -202,8 +235,12 @@ class TaskExecution(ReportLanguageModel):
     ended_at: Optional[datetime] = None
     # Schema versioning for forward-compatible task.json reads. Legacy JSON
     # written before step 5 has neither field; pydantic defaults cover that.
-    schema_version: int = 1
+    schema_version: int = 2
     revision: int = 0
+    # Persisted runtime state for remediation edges keyed by controller node id
+    # (the node carrying the `remediation` block). Old tasks have none; the
+    # empty dict default keeps them loadable.
+    remediation_states: Dict[str, RemediationState] = Field(default_factory=dict)
 
     @field_validator("schema_version", mode="before")
     @classmethod

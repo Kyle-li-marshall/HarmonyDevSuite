@@ -39,11 +39,6 @@ export function useTaskLogs(options: TaskLogOptions) {
       if (node.stdout_lines?.length) {
         options.stdoutLines.value[node.id] = [...node.stdout_lines]
       }
-      for (const subNode of node.sub_nodes ?? []) {
-        if (subNode.stdout_lines?.length) {
-          options.stdoutLines.value[subNode.id] = [...subNode.stdout_lines]
-        }
-      }
     }
   }
 

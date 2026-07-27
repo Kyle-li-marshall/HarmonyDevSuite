@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   displayDependencies,
-  displayLoopBackTarget,
   isLegacyIncrementalGraph,
 } from '../src/features/tasks/pipelineTopology'
 import type { PipelineNode } from '../src/types'
@@ -19,12 +18,8 @@ function node(
     inputs: {},
     outputs: {},
     gates: {},
-    is_loop: false,
-    max_rounds: 1,
-    sub_nodes: [],
+    remediation: null,
     depends_on: [],
-    loop_back_to: null,
-    loop_label: null,
     status: 'pending',
     started_at: null,
     ended_at: null,
@@ -44,7 +39,6 @@ describe('pipeline display topology', () => {
 
     expect(isLegacyIncrementalGraph(nodes)).toBe(false)
     expect(displayDependencies(build, false)).toEqual(['analyze'])
-    expect(displayLoopBackTarget(build, false)).toBeNull()
   })
 
   it('isolates the old incremental display fallback from typed workflows', () => {
@@ -63,11 +57,27 @@ describe('pipeline display topology', () => {
       'validate',
       'test-design',
     ])
-    expect(displayLoopBackTarget(node('validate'), true)).toBe(
-      'incremental-migrate',
-    )
 
     const typedNodes = ids.map(id => node(id, { type: 'agent' }))
     expect(isLegacyIncrementalGraph(typedNodes)).toBe(false)
+  })
+
+  it('detects remediation edges as persisted topology', () => {
+    const migrate = node('migrate', { type: 'agent' })
+    const validate = node('validate', {
+      type: 'agent',
+      depends_on: ['migrate'],
+      remediation: {
+        back_to: 'migrate',
+        max_rounds: 3,
+        decision: {
+          output: 'result',
+          json_pointer: '/verdict',
+          outcomes: { succeeded: ['P'], remediate: ['R'], blocked: ['B'], failed: ['F'] },
+        },
+      },
+    })
+    expect(isLegacyIncrementalGraph([migrate, validate])).toBe(false)
+    expect(displayDependencies(validate, false)).toEqual(['migrate'])
   })
 })

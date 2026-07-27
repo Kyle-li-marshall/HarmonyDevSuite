@@ -56,11 +56,11 @@ const nodeCount = computed(() => props.scenario.pipeline.nodes.length)
             :key="node.id"
             :class="[
               'w-3 h-3 rounded-sm flex items-center justify-center text-[7px]',
-              node.is_loop ? 'bg-purple-50 text-purple-400' : 'bg-[#f2f3f5] text-[#c9cdd4]',
+              node.remediation ? 'bg-purple-50 text-purple-400' : 'bg-[#f2f3f5] text-[#c9cdd4]',
             ]"
             :title="node.name"
           >
-            {{ node.is_loop ? '↻' : '·' }}
+            {{ node.remediation ? '↻' : '·' }}
           </div>
           <span v-if="nodeCount > 6" class="text-[9px] text-[var(--text-muted)]">+{{ nodeCount - 6 }}</span>
         </div>

@@ -105,20 +105,27 @@ export interface PipelineNode {
   }
   command?: string | null
   gates: Record<string, unknown>
+  remediation?: {
+    back_to: string
+    label?: string
+    max_rounds: number
+    decision: {
+      output: string
+      json_pointer: string
+      outcomes: {
+        succeeded: string[]
+        remediate: string[]
+        blocked: string[]
+        failed: string[]
+      }
+    }
+  } | null
   timeout?: number | null
-  is_loop: boolean
-  max_rounds: number
-  sub_nodes: PipelineNode[]
   depends_on: string[]
-  loop_back_to: string | null
-  loop_label: string | null
   status: NodeStatus
   started_at: string | null
   ended_at: string | null
   duration_seconds: number | null
-  is_loop_node?: boolean
-  current_round?: number
-  display_round?: number
   error_message?: string | null
   stdout_lines?: string[]
 }
@@ -201,11 +208,8 @@ export interface WsMessage {
   type: string
   task_id: string
   node_id?: string
-  node_ids?: string[]
   status?: string
   line?: string
-  round?: number
-  max_rounds?: number
   duration_seconds?: number
   nodes?: WsNodeInit[]
   pid?: number
@@ -218,17 +222,35 @@ export interface WsMessage {
   summary?: any
   direct_nodes?: { id: string; name: string }[]
   event?: Record<string, unknown>
+  controller_node_id?: string
+  back_to_node_id?: string
+  round?: number
+  max_rounds?: number
+  verdict?: string | null
+  outcome?: string | null
+  feedback_path?: string | null
+  remediation_states?: Record<string, unknown>
 }
 
 export interface WsNodeInit {
   id: string
   name: string
   status: NodeStatus
-  is_loop: boolean
-  max_rounds?: number
-  current_round: number
-  display_round?: number
-  sub_nodes: { id: string; name: string; status: NodeStatus }[]
+  remediation?: {
+    back_to: string
+    label?: string
+    max_rounds: number
+    decision: {
+      output: string
+      json_pointer: string
+      outcomes: {
+        succeeded: string[]
+        remediate: string[]
+        blocked: string[]
+        failed: string[]
+      }
+    }
+  } | null
 }
 
 export interface PromptPreviewItem {

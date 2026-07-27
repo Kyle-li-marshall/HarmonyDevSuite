@@ -28,7 +28,7 @@ export function isLegacyIncrementalGraph(nodes: PipelineNode[]): boolean {
   const nodeIds = new Set(nodes.map(node => node.id))
   const hasIncrementalNodes = incrementalKmpNodeIds.every(id => nodeIds.has(id))
   const hasPersistedTopology = nodes.some(node =>
-    Boolean(node.loop_back_to) || Boolean(node.depends_on?.length),
+    Boolean(node.remediation) || Boolean(node.depends_on?.length),
   )
   return hasIncrementalNodes && !hasPersistedTopology
 }
@@ -40,18 +40,4 @@ export function displayDependencies(
   return legacyIncremental
     ? legacyIncrementalDependencies[node.id] || []
     : node.depends_on || []
-}
-
-export function displayLoopBackTarget(
-  node: PipelineNode,
-  legacyIncremental: boolean,
-): string | null {
-  if (node.loop_back_to) return node.loop_back_to
-  if (
-    legacyIncremental
-    && (node.id === 'validate' || node.id === 'report')
-  ) {
-    return 'incremental-migrate'
-  }
-  return null
 }

@@ -20,6 +20,7 @@ from models.models import (
     Pipeline,
     PipelineNode,
     ProcessInfo,
+    RemediationState,
     TaskExecution,
     TaskRequest,
     TaskStatus,
@@ -370,6 +371,45 @@ class PipelineService:
                 },
             )
 
+        async def on_remediation(state: Mapping[str, Any]) -> None:
+            controller_id = str(state.get("controller_node_id") or "")
+            if not controller_id:
+                return
+            back_to = str(state.get("back_to_node_id") or "")
+            current_round = int(state.get("round") or 1)
+            max_rounds = int(state.get("max_rounds") or 1)
+            status = str(state.get("status") or "running")
+            last_verdict = state.get("verdict")
+            if last_verdict is not None:
+                last_verdict = str(last_verdict)
+            feedback_path = state.get("feedback_path")
+            if feedback_path is not None:
+                feedback_path = str(feedback_path)
+            task.remediation_states[controller_id] = RemediationState(
+                back_to=back_to,
+                current_round=current_round,
+                max_rounds=max_rounds,
+                status=status,
+                last_verdict=last_verdict,
+                feedback_path=feedback_path,
+            )
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "remediation_state_changed",
+                    "task_id": task_id,
+                    "controller_node_id": controller_id,
+                    "back_to_node_id": back_to,
+                    "round": current_round,
+                    "max_rounds": max_rounds,
+                    "verdict": state.get("verdict"),
+                    "status": status,
+                    "outcome": state.get("outcome"),
+                    "feedback_path": feedback_path,
+                },
+            )
+
         try:
             result = await self._workflow_engine.execute(
                 self._declarative_workflow_definition(task),
@@ -382,6 +422,7 @@ class PipelineService:
                 on_stdout=on_stdout,
                 on_stderr=on_stderr,
                 on_event=on_event,
+                on_remediation=on_remediation,
             )
             if any(
                 status == WorkflowNodeStatus.CANCELLED
@@ -424,7 +465,6 @@ class PipelineService:
         node.ended_at = None
         node.duration_seconds = None
         node.error_message = None
-        node.current_round = 0
         node.stdout_lines = []
         self._runtime_registry.get_stdout_buffer(task_id)[node.id] = []
         self._runtime_registry.get_sse_queues(task_id)[node.id] = asyncio.Queue()

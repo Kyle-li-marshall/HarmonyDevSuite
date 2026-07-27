@@ -20,11 +20,21 @@ import {
 import type { PipelineNode, NodeStatus } from '../types'
 import {
   displayDependencies,
-  displayLoopBackTarget,
   isLegacyIncrementalGraph,
 } from '../features/tasks/pipelineTopology'
 import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
+
+interface RemediationStateInfo {
+  controller_node_id: string
+  back_to_node_id: string
+  round: number
+  max_rounds: number
+  verdict: string | null
+  status: string
+  outcome: string | null
+  feedback_path: string | null
+}
 
 const { t, te } = useI18n()
 const { setViewport } = useVueFlow()
@@ -33,8 +43,7 @@ const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
-  loopRounds: Record<string, { round: number; max_rounds: number }>
-  migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
+  remediationStates: Record<string, RemediationStateInfo>
   activeNodeId: string | null
   fullscreen?: boolean
 }>()
@@ -63,15 +72,14 @@ function getDuration(node: PipelineNode): number | null {
 }
 
 function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
-  // Runtime broadcasts (loop_round_changed / migrate_validate_round_changed)
-  const runtimeRound = props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
-  if (runtimeRound) return runtimeRound
-  // Default badge for loop-capable nodes (loop_back_to set or max_rounds > 1)
-  // so the DAG shows R0/N as soon as the node activates, instead of only after
-  // the first loop_round_changed message arrives from the backend.
+  for (const state of Object.values(props.remediationStates)) {
+    if (state.controller_node_id === nodeId || state.back_to_node_id === nodeId) {
+      return { round: state.round, max_rounds: state.max_rounds }
+    }
+  }
   const node = props.nodes.find((n: any) => n.id === nodeId)
-  if (node && (node.loop_back_to || (node.max_rounds && node.max_rounds > 1))) {
-    return { round: 0, max_rounds: node.max_rounds || 3 }
+  if (node?.remediation) {
+    return { round: 1, max_rounds: node.remediation.max_rounds }
   }
   return undefined
 }
@@ -131,8 +139,6 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   const useLegacyIncrementalDemo = isLegacyIncrementalGraph(props.nodes)
   const dependenciesFor = (node: PipelineNode) =>
     displayDependencies(node, useLegacyIncrementalDemo)
-  const loopBackToFor = (node: PipelineNode) =>
-    displayLoopBackTarget(node, useLegacyIncrementalDemo)
   const hasAnyDeps = props.nodes.some(n => dependenciesFor(n).length > 0)
 
   function makeEdge(src: string, tgt: string): Edge {
@@ -204,32 +210,17 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
     }
   }
 
-  // Add loop-back edges — alternate top/bottom routing to avoid crossing
-  const loopLabelFallback: Record<string, string> = {
-    'validate': t('pipeline.codeValidationLoopCompact'),
-    'report': t('pipeline.testFeedbackLoop'),
-    'build': t('pipeline.buildFixLoop'),
-    'fidelity-score': t('pipeline.visualFixLoop'),
-  }
+  // Add remediation back-edges — alternate top/bottom routing to avoid crossing.
   let loopIdx = 0
   for (const n of props.nodes) {
-    const loopBackTo = loopBackToFor(n)
-    if (loopBackTo && nodeMap.has(loopBackTo)) {
-      const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
-      let label = loopLabelFallback[n.id] || n.loop_label || 'retry'
-      if (n.id === 'validate') {
-        const migrateValidateRound = getNodeRound(n.id) || getNodeRound(loopBackTo) || {
-          round: 0,
-          max_rounds: Math.max(3, n.max_rounds || 0, nodeMap.get(loopBackTo)?.max_rounds || 0),
-        }
-        label = `${label} · ${migrateValidateRound.round}/${migrateValidateRound.max_rounds}`
-      } else if (n.id === 'report') {
-        const functionalRound = getNodeRound('test-execution') || { round: 0, max_rounds: 3 }
-        label = `${label} · ${functionalRound.round}/${functionalRound.max_rounds}`
-      }
-      edgeList.push(makeLoopEdge(n.id, loopBackTo, label, route))
-      loopIdx++
-    }
+    const backTo = n.remediation?.back_to
+    if (!backTo || !nodeMap.has(backTo)) continue
+    const route = loopIdx % 2 === 0 ? 'top' : 'bottom'
+    const round = getNodeRound(n.id) || { round: 1, max_rounds: n.remediation?.max_rounds || 1 }
+    const labelBase = n.remediation?.label || t('pipeline.codeValidationLoopCompact')
+    const label = `${labelBase} · ${round.round}/${round.max_rounds}`
+    edgeList.push(makeLoopEdge(n.id, backTo, label, route))
+    loopIdx++
   }
 
   const flowNodes: Node[] = props.nodes.map(n => {
@@ -259,7 +250,6 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
 /* ── Manual layout: main row + test-design below ── */
 
-// Nodes on the main horizontal row (in order) — for KMP incremental migration
 const mainRowOrder = [
   'scope-bind',
   'diff-analyze',
@@ -269,52 +259,14 @@ const mainRowOrder = [
   'report',
 ]
 
-// Full migration with validation remediation loop (without E2E test nodes)
-const fullMigrationOrder = ['analyze', 'migrate', 'validate']
-
-// Test execution scenario node order
-const testExecOrder = ['case-exec', 'intelligent-attribution', 'report']
-
-// Fidelity evaluation scenario node order
-const fidelityOrder = ['figma-baseline', 'compare', 'report']
-// Unique node IDs that only appear in the fidelity scenario (used for detection;
-// 'report' is shared with KMP and must NOT be used to detect fidelity).
-const fidelityOnlyNodes = ['figma-baseline', 'compare']
-
-// D2C Figma-to-ArkUI scenario node order
-// Note: react-preview sits between figma-fetch and ui-generate; if it's missing
-// from this list, applyManualLayout() falls back to the branch path and nodes
-// are no longer horizontally aligned (the DAG looks "un-flat / tilted").
-const d2cFigmaOrder = ['figma-fetch', 'react-preview', 'ui-generate', 'build', 'fidelity-score']
-// Unique node IDs that only appear in the D2C Figma scenario (used for detection)
-const d2cFigmaOnlyNodes = ['figma-fetch', 'react-preview', 'fidelity-score']
-
 function applyManualLayout(nodes: Node[]): Node[] {
-  const gapX = 220   // horizontal gap between nodes
-  const mainY = 0    // main row Y
-  const branchY = -230 // test-design row Y (above all loop edges)
+  const gapX = 220
+  const mainY = 0
+  const branchY = -230
 
-  // Check if this is a test-execution scenario
-  const isTestExec = nodes.some(n => n.id === 'case-exec')
-  // Check if this is a fidelity evaluation scenario (use unique nodes only)
-  const isFidelity = nodes.some(n => fidelityOnlyNodes.includes(n.id))
-  const isFullMigration = fullMigrationOrder.every(id => nodes.some(node => node.id === id))
-  // Check if this is a D2C Figma-to-ArkUI scenario (use unique nodes only)
-  const isD2cFigma = nodes.some(n => d2cFigmaOnlyNodes.includes(n.id))
-  const orderList = isTestExec
-    ? testExecOrder
-    : isFidelity
-      ? fidelityOrder
-      : isFullMigration
-        ? fullMigrationOrder
-      : isD2cFigma
-        ? d2cFigmaOrder
-        : mainRowOrder
-
-  // Check if all nodes are on a single row (no branch nodes)
+  const orderList = mainRowOrder
   const allOnMainRow = nodes.every(n => orderList.includes(n.id))
   if (allOnMainRow) {
-    // Center the graph around x=0 with tighter spacing
     const tightGap = nodes.length <= 3 ? 220 : 170
     const count = nodes.length
     const totalWidth = (count - 1) * tightGap
@@ -329,11 +281,8 @@ function applyManualLayout(nodes: Node[]): Node[] {
   return nodes.map(node => {
     const mainIdx = orderList.indexOf(node.id)
     if (mainIdx !== -1) {
-      // Main row: place left to right
       return { ...node, position: { x: mainIdx * gapX, y: mainY } }
     }
-    // Keep test generation above analysis so its vertical input and upper
-    // horizontal output stay clear of both loop-back edges.
     const branchIdx = branchNodes.findIndex(branch => branch.id === node.id)
     return { ...node, position: { x: (1 + branchIdx) * gapX, y: branchY } }
   })
@@ -471,21 +420,13 @@ function scheduleFitView(delay = 50) {
 
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
-  const nodeIds = new Set(props.nodes.map(node => node.id))
   const usesKnownManualLayout = isLegacyIncrementalGraph(props.nodes)
-    || nodeIds.has('case-exec')
-    || fidelityOnlyNodes.some(id => nodeIds.has(id))
-    || fullMigrationOrder.every(id => nodeIds.has(id))
-    || d2cFigmaOnlyNodes.some(id => nodeIds.has(id))
-  // Preserve the established layouts for existing special workflows. Any
-  // unknown declarative DAG is laid out from its dependencies by dagre, so a
-  // new YAML workflow does not require a frontend node-name branch.
+    || mainRowOrder.every(id => props.nodes.some(n => n.id === id))
   flowNodes.value = usesKnownManualLayout
     ? applyManualLayout(nodes)
     : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 
-  // Apply initial zoom on first render — don't override user zoom afterwards
   if (!hasInitialZoom) {
     hasInitialZoom = true
     scheduleFitView()
@@ -493,7 +434,7 @@ function refreshGraph() {
 }
 
 watch(
-  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.loopRounds, props.migrateValidateRounds, props.activeNodeId],
+  () => [props.nodes, props.nodeStatuses, props.nodeDurations, props.remediationStates, props.activeNodeId],
   refreshGraph,
   { deep: true, immediate: true },
 )

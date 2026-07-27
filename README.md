@@ -326,7 +326,7 @@ HarmonyAINativeSUITE
 <!-- BEGIN GENERATED SCENARIO CAPABILITIES -->
 ## 当前场景能力
 
-当前 Catalog 共声明 **23** 个静态场景，其中 **15** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
+当前 Catalog 共声明 **23** 个静态场景，其中 **17** 个可执行、**6** 个因缺少浏览器端到端验收而禁用。
 
 | 场景组 | 场景数 |
 | --- | ---: |

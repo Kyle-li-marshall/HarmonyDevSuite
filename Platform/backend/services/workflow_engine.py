@@ -6,7 +6,7 @@ import glob
 import inspect
 import json
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -27,10 +27,37 @@ class WorkflowNodeStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-@dataclass(frozen=True)
+class RemediationOutcome(str, Enum):
+    SUCCEEDED = "succeeded"
+    REMEDIATE = "remediate"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+
+
+@dataclass
+class RemediationRuntimeState:
+    controller_id: str
+    back_to: str
+    current_round: int
+    max_rounds: int
+    status: str = "running"
+    last_verdict: Optional[str] = None
+    feedback_path: Optional[str] = None
+    outcome: Optional[RemediationOutcome] = None
+
+
+@dataclass
+class RemediationEvaluation:
+    outcome: RemediationOutcome
+    verdict: str
+    error: Optional[str] = None
+
+
+@dataclass
 class WorkflowExecutionResult:
     statuses: Mapping[str, WorkflowNodeStatus]
     errors: Mapping[str, str]
+    remediation_states: Mapping[str, RemediationRuntimeState] = field(default_factory=dict)
 
     @property
     def succeeded(self) -> bool:
@@ -46,6 +73,10 @@ StatusCallback = Callable[
 ]
 LineCallback = Callable[[str, str], Optional[Awaitable[None]]]
 EventCallback = Callable[[str, Mapping[str, Any]], Optional[Awaitable[None]]]
+RemediationCallback = Callable[
+    [Mapping[str, Any]],
+    Optional[Awaitable[None]],
+]
 
 
 async def _notify(callback, *args) -> None:
@@ -123,6 +154,7 @@ class WorkflowEngine:
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        on_remediation: Optional[RemediationCallback] = None,
     ) -> WorkflowExecutionResult:
         self._compiler.compile_or_raise(
             workflow,
@@ -147,6 +179,19 @@ class WorkflowEngine:
             completed_node_ids=reusable,
         )
         errors: Dict[str, str] = {}
+        remediation_states: Dict[str, RemediationRuntimeState] = {}
+        for node_id, node in node_map.items():
+            remediation = node.get("remediation")
+            if not isinstance(remediation, Mapping):
+                continue
+            back_to = str(remediation.get("back_to") or "")
+            max_rounds = int(remediation.get("max_rounds") or 1)
+            remediation_states[node_id] = RemediationRuntimeState(
+                controller_id=node_id,
+                back_to=back_to,
+                current_round=1,
+                max_rounds=max_rounds,
+            )
 
         for node_id, status in statuses.items():
             await _notify(on_status, node_id, status, None)
@@ -180,7 +225,13 @@ class WorkflowEngine:
                         on_stdout=on_stdout,
                         on_stderr=on_stderr,
                         on_event=on_event,
-                    )
+                    attempt_round=self._attempt_round_for(
+                        node["id"],
+                        node_map,
+                        remediation_states,
+                    ),
+                    remediation_states=remediation_states,
+                )
                     for node in ready
                 ],
                 return_exceptions=True,
@@ -205,6 +256,22 @@ class WorkflowEngine:
                     errors.get(node_id),
                 )
 
+            pending_remediation = self._collect_pending_remediation(
+                node_map, statuses, remediation_states
+            )
+            for controller_id in pending_remediation:
+                await self._apply_remediation_outcome(
+                    controller_id,
+                    node_map=node_map,
+                    statuses=statuses,
+                    errors=errors,
+                    outputs=outputs,
+                    task_dir=Path(task_dir).resolve(),
+                    remediation_states=remediation_states,
+                    on_status=on_status,
+                    on_remediation=on_remediation,
+                )
+
         self._promote_nodes(node_map, statuses, errors, final=True)
         for node_id, status in statuses.items():
             if status in {WorkflowNodeStatus.BLOCKED, WorkflowNodeStatus.SKIPPED}:
@@ -214,7 +281,11 @@ class WorkflowEngine:
                     status,
                     errors.get(node_id),
                 )
-        return WorkflowExecutionResult(dict(statuses), dict(errors))
+        return WorkflowExecutionResult(
+            dict(statuses),
+            dict(errors),
+            {k: v for k, v in remediation_states.items()},
+        )
 
     def _verified_completed_nodes(
         self,
@@ -341,6 +412,8 @@ class WorkflowEngine:
         on_stdout: Optional[LineCallback],
         on_stderr: Optional[LineCallback],
         on_event: Optional[EventCallback],
+        attempt_round: int = 1,
+        remediation_states: Optional[Mapping[str, RemediationRuntimeState]] = None,
     ) -> tuple[WorkflowNodeStatus, Optional[str]]:
         node_id = str(node["id"])
         node_dir = task_dir / "nodes" / node_id
@@ -362,6 +435,7 @@ class WorkflowEngine:
                 workflow_inputs,
                 outputs,
                 statuses,
+                remediation_states=remediation_states or {},
             )
         except (OSError, ValueError) as exc:
             self._write_json(
@@ -376,6 +450,9 @@ class WorkflowEngine:
 
         local_outputs = outputs[node_id]
         self._clear_declared_outputs(local_outputs)
+        remediation_feedback_path = self._remediation_feedback_for_node(
+            node_id, remediation_states or {}
+        )
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},
             "nodes": {
@@ -384,6 +461,7 @@ class WorkflowEngine:
             },
             "inputs": resolved_inputs,
             "outputs": local_outputs,
+            "remediation": {"feedback": remediation_feedback_path},
         }
         try:
             prompt = self._render(str(node.get("prompt") or ""), variables)
@@ -491,9 +569,284 @@ class WorkflowEngine:
             on_stdout=stdout,
             on_stderr=stderr,
         )
+        self._snapshot_attempt(node_dir, attempt_round)
         if gate_error:
             return WorkflowNodeStatus.FAILED, gate_error
         return WorkflowNodeStatus.SUCCEEDED, None
+
+    @staticmethod
+    def _attempt_round_for(
+        node_id: str,
+        node_map: Mapping[str, Mapping[str, Any]],
+        remediation_states: Mapping[str, RemediationRuntimeState],
+    ) -> int:
+        for controller_id, state in remediation_states.items():
+            controller = node_map.get(controller_id) or {}
+            remediation = controller.get("remediation") or {}
+            back_to = str(remediation.get("back_to") or "")
+            if not back_to:
+                continue
+            region = WorkflowCompiler._remediation_region(
+                controller_id, back_to, node_map
+            )
+            if region and node_id in region:
+                return state.current_round
+        return 1
+
+    @staticmethod
+    def _remediation_feedback_for_node(
+        node_id: str,
+        remediation_states: Mapping[str, RemediationRuntimeState],
+    ) -> str:
+        for state in remediation_states.values():
+            if state.feedback_path:
+                return state.feedback_path
+        return ""
+
+    @staticmethod
+    def _snapshot_attempt(node_dir: Path, attempt_round: int) -> None:
+        if attempt_round < 1:
+            return
+        attempt_dir = node_dir / "attempts" / str(attempt_round)
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        for name in (
+            "prompt.md",
+            "stdout.log",
+            "stderr.log",
+            "events.jsonl",
+            "command.sh",
+        ):
+            src = node_dir / name
+            if src.exists():
+                shutil.copy2(src, attempt_dir / name)
+        for sub in ("outputs", "gates"):
+            src = node_dir / sub
+            if not src.exists():
+                continue
+            dst = attempt_dir / sub
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst)
+
+    @staticmethod
+    def _collect_pending_remediation(
+        node_map: Mapping[str, Mapping[str, Any]],
+        statuses: Mapping[str, WorkflowNodeStatus],
+        remediation_states: Mapping[str, RemediationRuntimeState],
+    ) -> List[str]:
+        pending: List[str] = []
+        for controller_id, state in remediation_states.items():
+            if state.outcome is not None:
+                continue
+            if statuses.get(controller_id) != WorkflowNodeStatus.SUCCEEDED:
+                continue
+            pending.append(controller_id)
+        return pending
+
+    async def _apply_remediation_outcome(
+        self,
+        controller_id: str,
+        *,
+        node_map: Mapping[str, Mapping[str, Any]],
+        statuses: Dict[str, WorkflowNodeStatus],
+        errors: Dict[str, str],
+        outputs: Mapping[str, Mapping[str, str]],
+        task_dir: Path,
+        remediation_states: Dict[str, RemediationRuntimeState],
+        on_status: Optional[StatusCallback],
+        on_remediation: Optional[RemediationCallback],
+    ) -> None:
+        controller = node_map[controller_id]
+        remediation = controller.get("remediation") or {}
+        state = remediation_states[controller_id]
+        evaluation = self._evaluate_remediation(
+            controller_id,
+            controller,
+            outputs=outputs,
+            task_dir=task_dir,
+        )
+        state.last_verdict = evaluation.verdict
+        state.outcome = evaluation.outcome
+        if evaluation.error:
+            errors[controller_id] = evaluation.error
+
+        if evaluation.outcome == RemediationOutcome.SUCCEEDED:
+            state.status = "succeeded"
+            statuses[controller_id] = WorkflowNodeStatus.SUCCEEDED
+        elif evaluation.outcome == RemediationOutcome.BLOCKED:
+            state.status = "blocked"
+            statuses[controller_id] = WorkflowNodeStatus.BLOCKED
+        elif evaluation.outcome == RemediationOutcome.FAILED:
+            state.status = "failed"
+            statuses[controller_id] = WorkflowNodeStatus.FAILED
+        elif evaluation.outcome == RemediationOutcome.REMEDIATE:
+            if state.current_round < state.max_rounds:
+                state.status = "running"
+                state.feedback_path = self._controller_feedback_path(
+                    controller_id, task_dir, state.current_round
+                )
+                self._reset_remediation_region(
+                    controller_id=controller_id,
+                    back_to=state.back_to,
+                    node_map=node_map,
+                    statuses=statuses,
+                    errors=errors,
+                )
+                state.current_round += 1
+                state.outcome = None
+                statuses[controller_id] = WorkflowNodeStatus.PENDING
+            else:
+                state.status = "exhausted"
+                statuses[controller_id] = WorkflowNodeStatus.FAILED
+                if not errors.get(controller_id):
+                    errors[controller_id] = "remediation_exhausted"
+
+        await _notify(
+            on_status,
+            controller_id,
+            statuses[controller_id],
+            errors.get(controller_id),
+        )
+        await _notify(
+            on_remediation,
+            {
+                "controller_node_id": controller_id,
+                "back_to_node_id": state.back_to,
+                "round": state.current_round,
+                "max_rounds": state.max_rounds,
+                "verdict": state.last_verdict,
+                "status": state.status,
+                "outcome": evaluation.outcome.value if evaluation.outcome else None,
+                "feedback_path": state.feedback_path,
+            },
+        )
+
+    def _evaluate_remediation(
+        self,
+        controller_id: str,
+        controller: Mapping[str, Any],
+        *,
+        outputs: Mapping[str, Mapping[str, str]],
+        task_dir: Path,
+    ) -> RemediationEvaluation:
+        remediation = controller.get("remediation") or {}
+        decision = remediation.get("decision") or {}
+        output_name = str(decision.get("output") or "")
+        json_pointer = str(decision.get("json_pointer") or "")
+        outcomes = decision.get("outcomes") or {}
+
+        output_path_str = outputs.get(controller_id, {}).get(output_name, "")
+        if not output_path_str:
+            return RemediationEvaluation(
+                outcome=RemediationOutcome.FAILED,
+                verdict="",
+                error="remediation_decision_invalid: missing decision output path",
+            )
+        output_path = Path(output_path_str)
+        try:
+            payload = json.loads(output_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return RemediationEvaluation(
+                outcome=RemediationOutcome.FAILED,
+                verdict="",
+                error=f"remediation_decision_invalid: {exc}",
+            )
+        verdict = self._resolve_json_pointer(payload, json_pointer)
+        if verdict is None:
+            return RemediationEvaluation(
+                outcome=RemediationOutcome.FAILED,
+                verdict="",
+                error=(
+                    "remediation_decision_invalid: json_pointer "
+                    f"{json_pointer!r} not found"
+                ),
+            )
+        if isinstance(verdict, (dict, list)):
+            return RemediationEvaluation(
+                outcome=RemediationOutcome.FAILED,
+                verdict=str(verdict),
+                error=(
+                    "remediation_decision_invalid: json_pointer must resolve to a "
+                    "scalar"
+                ),
+            )
+        verdict_str = str(verdict)
+        for outcome_key in (
+            RemediationOutcome.SUCCEEDED,
+            RemediationOutcome.REMEDIATE,
+            RemediationOutcome.BLOCKED,
+            RemediationOutcome.FAILED,
+        ):
+            allowed = outcomes.get(outcome_key.value) or []
+            if verdict_str in allowed:
+                return RemediationEvaluation(
+                    outcome=RemediationOutcome(outcome_key.value),
+                    verdict=verdict_str,
+                )
+        return RemediationEvaluation(
+            outcome=RemediationOutcome.FAILED,
+            verdict=verdict_str,
+            error=f"remediation_decision_invalid: unknown verdict {verdict_str!r}",
+        )
+
+    @staticmethod
+    def _resolve_json_pointer(payload: Any, pointer: str) -> Any:
+        if not pointer or not pointer.startswith("/"):
+            return None
+        current = payload
+        for token in pointer.split("/")[1:]:
+            if token == "":
+                continue
+            token = token.replace("~1", "/").replace("~0", "~")
+            if isinstance(current, list):
+                try:
+                    index = int(token)
+                except ValueError:
+                    return None
+                if index < 0 or index >= len(current):
+                    return None
+                current = current[index]
+            elif isinstance(current, Mapping):
+                if token not in current:
+                    return None
+                current = current[token]
+            else:
+                return None
+        return current
+
+    @staticmethod
+    def _controller_feedback_path(
+        controller_id: str,
+        task_dir: Path,
+        attempt_round: int,
+    ) -> str:
+        relative = (
+            f"nodes/{controller_id}/attempts/{attempt_round}/outputs/result.json"
+        )
+        return str((task_dir / relative).resolve())
+
+    @staticmethod
+    def _reset_remediation_region(
+        *,
+        controller_id: str,
+        back_to: str,
+        node_map: Mapping[str, Mapping[str, Any]],
+        statuses: Dict[str, WorkflowNodeStatus],
+        errors: Dict[str, str],
+    ) -> None:
+        region = WorkflowCompiler._remediation_region(
+            controller_id, back_to, node_map
+        )
+        if not region:
+            return
+        for member_id in region:
+            if member_id == back_to:
+                statuses[member_id] = WorkflowNodeStatus.READY
+            elif member_id == controller_id:
+                statuses[member_id] = WorkflowNodeStatus.PENDING
+            else:
+                statuses[member_id] = WorkflowNodeStatus.PENDING
+            errors.pop(member_id, None)
 
     def _resolve_inputs(
         self,
@@ -502,13 +855,20 @@ class WorkflowEngine:
         workflow_inputs: Mapping[str, Any],
         outputs: Mapping[str, Mapping[str, str]],
         statuses: Mapping[str, WorkflowNodeStatus],
+        *,
+        remediation_states: Mapping[str, RemediationRuntimeState] = None,
     ) -> Dict[str, str]:
+        remediation_states = remediation_states or {}
+        remediation_feedback_path = self._remediation_feedback_for_node(
+            str(node.get("id") or ""), remediation_states
+        )
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},
             "nodes": {
                 node_id: {"outputs": dict(node_outputs)}
                 for node_id, node_outputs in outputs.items()
             },
+            "remediation": {"feedback": remediation_feedback_path},
         }
         resolved: Dict[str, str] = {}
         for name, spec in (node.get("inputs") or {}).items():
@@ -528,6 +888,7 @@ class WorkflowEngine:
             if not value:
                 if required:
                     raise ValueError(f"input {name}: value is required")
+                resolved[str(name)] = ""
                 continue
             input_type = str(spec.get("type") or "any")
             path = Path(value).expanduser()

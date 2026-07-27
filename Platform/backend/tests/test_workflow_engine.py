@@ -911,5 +911,224 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
             )
 
 
+class _VerdictAgentExecutor:
+    """Write a sequence of verdicts to the validate output; pass through migrate."""
+
+    def __init__(self, verdict_sequence):
+        self.verdict_sequence = list(verdict_sequence)
+        self.calls = []
+
+    async def execute(
+        self,
+        _adapter,
+        _skill,
+        _prompt,
+        _inputs,
+        output_paths,
+        *,
+        node_id,
+        on_stdout=None,
+        on_event=None,
+        **_kwargs,
+    ):
+        self.calls.append(node_id)
+        if on_stdout:
+            await on_stdout(f"ran {node_id}")
+        for name, raw_path in output_paths.items():
+            path = Path(raw_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name == "result" and node_id == "validate":
+                verdict = self.verdict_sequence.pop(0)
+                value = {"verdict": verdict}
+            else:
+                value = {"status": "ok", "node": node_id}
+            path.write_text(json.dumps(value), encoding="utf-8")
+        now = datetime.now()
+        return NodeRunResult(
+            NodeRunStatus.SUCCEEDED,
+            now,
+            now,
+            0,
+            dict(output_paths),
+            None,
+        )
+
+
+def _remediation_workflow(max_rounds=3):
+    return {
+        "inputs": {},
+        "nodes": [
+            {
+                "id": "migrate",
+                "name": "migrate",
+                "type": "agent",
+                "depends_on": [],
+                "inputs": {
+                    "remediation_feedback": {
+                        "path": "${remediation.feedback}",
+                        "type": "json",
+                        "required": False,
+                    }
+                },
+                "outputs": {
+                    "result": {
+                        "path": "nodes/migrate/outputs/result.json",
+                        "type": "json",
+                        "required": True,
+                    }
+                },
+                "agent": {"adapter": "opencode", "skill": "x", "requires": ["skill"]},
+                "prompt": "migrate ${inputs.remediation_feedback}",
+            },
+            {
+                "id": "validate",
+                "name": "validate",
+                "type": "agent",
+                "depends_on": ["migrate"],
+                "inputs": {
+                    "migrate_result": {
+                        "path": "${nodes.migrate.outputs.result}",
+                        "type": "json",
+                        "required": True,
+                    }
+                },
+                "outputs": {
+                    "result": {
+                        "path": "nodes/validate/outputs/result.json",
+                        "type": "json",
+                        "required": True,
+                    }
+                },
+                "agent": {"adapter": "opencode", "skill": "x", "requires": ["skill"]},
+                "prompt": "validate",
+                "remediation": {
+                    "back_to": "migrate",
+                    "label": "fix",
+                    "max_rounds": max_rounds,
+                    "decision": {
+                        "output": "result",
+                        "json_pointer": "/verdict",
+                        "outcomes": {
+                            "succeeded": ["PASSED"],
+                            "remediate": ["NEEDS_FIX"],
+                            "blocked": ["BLOCKED"],
+                            "failed": ["FAILED"],
+                        },
+                    },
+                },
+            },
+        ],
+    }
+
+
+class TestWorkflowEngineRemediation(unittest.IsolatedAsyncioTestCase):
+    async def _run(self, executor, max_rounds=3):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = WorkflowEngine(
+                compiler=WorkflowCompiler(),
+                agent_executor=executor,
+                command_runner=_FakeCommandRunner(),
+            )
+            task_dir = Path(tmp)
+            (task_dir / "nodes" / "migrate" / "outputs").mkdir(parents=True)
+            (task_dir / "nodes" / "migrate" / "gates").mkdir(parents=True)
+            (task_dir / "nodes" / "migrate" / "attempts").mkdir(parents=True)
+            (task_dir / "nodes" / "validate" / "outputs").mkdir(parents=True)
+            (task_dir / "nodes" / "validate" / "gates").mkdir(parents=True)
+            (task_dir / "nodes" / "validate" / "attempts").mkdir(parents=True)
+            return await engine.execute(
+                _remediation_workflow(max_rounds=max_rounds),
+                task_id="t",
+                task_dir=task_dir,
+                workflow_inputs={},
+            )
+
+    async def test_verdict_passed_completes_in_one_round(self):
+        result = await self._run(_VerdictAgentExecutor(["PASSED"]))
+        self.assertEqual(
+            result.statuses["validate"], WorkflowNodeStatus.SUCCEEDED
+        )
+        self.assertEqual(
+            result.statuses["migrate"], WorkflowNodeStatus.SUCCEEDED
+        )
+        state = result.remediation_states["validate"]
+        self.assertEqual(state.current_round, 1)
+        self.assertEqual(state.status, "succeeded")
+
+    async def test_verdict_remediate_then_passed_advances_round(self):
+        result = await self._run(_VerdictAgentExecutor(["NEEDS_FIX", "PASSED"]))
+        self.assertEqual(
+            result.statuses["validate"], WorkflowNodeStatus.SUCCEEDED
+        )
+        state = result.remediation_states["validate"]
+        self.assertEqual(state.current_round, 2)
+        self.assertEqual(state.status, "succeeded")
+        self.assertEqual(
+            result.statuses.get("migrate"), WorkflowNodeStatus.SUCCEEDED
+        )
+
+    async def test_verdict_remediate_until_exhausted_fails(self):
+        result = await self._run(
+            _VerdictAgentExecutor(["NEEDS_FIX", "NEEDS_FIX", "NEEDS_FIX"]),
+            max_rounds=3,
+        )
+        self.assertEqual(
+            result.statuses["validate"], WorkflowNodeStatus.FAILED
+        )
+        self.assertIn("remediation_exhausted", result.errors.get("validate", ""))
+        state = result.remediation_states["validate"]
+        self.assertEqual(state.status, "exhausted")
+        self.assertEqual(state.current_round, 3)
+
+    async def test_verdict_blocked_marks_controller_blocked(self):
+        result = await self._run(_VerdictAgentExecutor(["BLOCKED"]))
+        self.assertEqual(
+            result.statuses["validate"], WorkflowNodeStatus.BLOCKED
+        )
+        state = result.remediation_states["validate"]
+        self.assertEqual(state.status, "blocked")
+
+    async def test_unknown_verdict_fails_with_invalid_marker(self):
+        result = await self._run(_VerdictAgentExecutor(["WAT"]))
+        self.assertEqual(
+            result.statuses["validate"], WorkflowNodeStatus.FAILED
+        )
+        self.assertIn(
+            "remediation_decision_invalid",
+            result.errors.get("validate", ""),
+        )
+
+    async def test_attempt_snapshots_persist_each_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_dir = Path(tmp)
+            for nid in ("migrate", "validate"):
+                for sub in ("outputs", "gates", "attempts"):
+                    (task_dir / "nodes" / nid / sub).mkdir(parents=True)
+            executor = _VerdictAgentExecutor(["NEEDS_FIX", "PASSED"])
+            engine = WorkflowEngine(
+                compiler=WorkflowCompiler(),
+                agent_executor=executor,
+                command_runner=_FakeCommandRunner(),
+            )
+            await engine.execute(
+                _remediation_workflow(max_rounds=3),
+                task_id="t",
+                task_dir=task_dir,
+                workflow_inputs={},
+            )
+            migrate_attempts = sorted(
+                p.name for p in (task_dir / "nodes/migrate/attempts").iterdir()
+            )
+            validate_attempts = sorted(
+                p.name for p in (task_dir / "nodes/validate/attempts").iterdir()
+            )
+            self.assertEqual(migrate_attempts, ["1", "2"])
+            self.assertEqual(validate_attempts, ["1", "2"])
+            for round_n in ("1", "2"):
+                attempt = task_dir / "nodes/validate/attempts" / round_n
+                self.assertTrue((attempt / "outputs/result.json").is_file())
+                self.assertTrue((attempt / "prompt.md").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

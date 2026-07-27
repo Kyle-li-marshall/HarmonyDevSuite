@@ -136,6 +136,10 @@ scenario:
           path: ${nodes.diff-analyze.outputs.result}
           type: json
           required: true
+        remediation_feedback:
+          path: ${remediation.feedback}
+          type: json
+          required: false
       outputs:
         result:
           path: nodes/incremental-migrate/outputs/result.json
@@ -162,6 +166,8 @@ scenario:
         Upstream inputs:
 
         - diff_analyze_result: ${inputs.diff_analyze_result}
+
+        - remediation_feedback: ${inputs.remediation_feedback}
 
         Write a truthful JSON result to: ${outputs.result}
 
@@ -211,9 +217,25 @@ scenario:
 
         - incremental_migrate_result: ${inputs.incremental_migrate_result}
 
-        Write a truthful JSON result to: ${outputs.result}
+        Write a truthful JSON result with a `verdict` field (PASSED / NEEDS_MIGRATION_FIX / BLOCKED / FAILED) to: ${outputs.result}
 
         '
+      remediation:
+        back_to: incremental-migrate
+        label: 修复验证缺口
+        max_rounds: 3
+        decision:
+          output: result
+          json_pointer: /verdict
+          outcomes:
+            succeeded:
+            - PASSED
+            remediate:
+            - NEEDS_MIGRATION_FIX
+            blocked:
+            - BLOCKED
+            failed:
+            - FAILED
       gates:
         quick:
         - type: file_exists

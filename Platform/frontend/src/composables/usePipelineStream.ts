@@ -3,6 +3,17 @@ import type { Ref } from 'vue'
 import type { WsMessage, ProcessInfo, TestExecutionProgress } from '../types'
 
 
+export interface RemediationStateInfo {
+  controller_node_id: string
+  back_to_node_id: string
+  round: number
+  max_rounds: number
+  verdict: string | null
+  status: string
+  outcome: string | null
+  feedback_path: string | null
+}
+
 export interface PipelineStreamOptions {
   createWebSocket?: (url: string) => WebSocket
   reconnectDelayMs?: number
@@ -18,8 +29,7 @@ export function usePipelineStream(
   const stdoutLines = ref<Record<string, string[]>>({})
   const nodeStatuses = ref<Record<string, string>>({})
   const nodeDurations = ref<Record<string, number | null>>({})
-  const loopRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
-  const migrateValidateRounds = ref<Record<string, { round: number; max_rounds: number }>>({})
+  const remediationStates = ref<Record<string, RemediationStateInfo>>({})
   const taskStatus = ref<string | null>(null)
   const processes = ref<ProcessInfo[]>([])
   const directExecutionReady = ref(false)
@@ -90,47 +100,17 @@ export function usePipelineStream(
       messages.value.push(msg)
       if (msg.type === 'init' && msg.status) {
         taskStatus.value = msg.status
-        loopRounds.value = {}
-        migrateValidateRounds.value = {}
+        remediationStates.value = {}
         if (msg.nodes) {
           for (const n of msg.nodes) {
             nodeStatuses.value[n.id] = n.status
-            const reportedDisplayRound = n.display_round ?? n.current_round ?? 0
-            if (
-              (n.id === 'incremental-migrate' || n.id === 'validate')
-              && reportedDisplayRound > 0
-            ) {
-              migrateValidateRounds.value[n.id] = {
-                round: reportedDisplayRound,
-                max_rounds: Math.max(reportedDisplayRound, n.max_rounds || 3),
-              }
-            }
-            if (n.id === 'test-execution' && (n.current_round || 0) > 0) {
-              loopRounds.value[n.id] = {
-                round: n.current_round,
-                max_rounds: n.max_rounds || 3,
-              }
-            }
-            // D2C loop nodes (react-preview / build / fidelity-score) broadcast
-            // loop_round_changed at runtime; on page refresh, restore their
-            // top-right round badge from the persisted current_round/display_round.
-            if (
-              (n.id === 'react-preview' || n.id === 'build' || n.id === 'fidelity-score')
-              && reportedDisplayRound > 0
-            ) {
-              loopRounds.value[n.id] = {
-                round: reportedDisplayRound,
-                max_rounds: Math.max(reportedDisplayRound, n.max_rounds || 3),
-              }
-            }
-            if (n.is_loop) {
-              for (const sn of n.sub_nodes || []) {
-                nodeStatuses.value[sn.id] = sn.status
-              }
-            }
           }
         }
-        // Restore process info from init message
+        if (msg.remediation_states) {
+          for (const [controllerId, state] of Object.entries(msg.remediation_states)) {
+            remediationStates.value[controllerId] = state as RemediationStateInfo
+          }
+        }
         if (msg.processes && msg.processes.length > 0) {
           processes.value = msg.processes
         }
@@ -143,7 +123,6 @@ export function usePipelineStream(
       }
       if (msg.type === 'task_failed') {
         taskStatus.value = 'failed'
-        // Clear stale in_progress node statuses on failure too
         for (const id of Object.keys(nodeStatuses.value)) {
           if (nodeStatuses.value[id] === 'in_progress') {
             nodeStatuses.value[id] = 'failed'
@@ -160,31 +139,20 @@ export function usePipelineStream(
         if (!stdoutLines.value[msg.node_id]) stdoutLines.value[msg.node_id] = []
         stdoutLines.value[msg.node_id].push(msg.line)
       }
-      if (msg.type === 'loop_round_changed' && msg.node_id) {
-        // Use ?? (nullish) instead of || (truthy) so that round=0 (the
-        // "no rounds completed yet" state broadcast at the start of round 1)
-        // is preserved instead of being clobbered to 1.
-        loopRounds.value[msg.node_id] = { round: msg.round ?? 0, max_rounds: msg.max_rounds ?? 3 }
-      }
-      if (msg.type === 'migrate_validate_round_changed' && msg.node_ids) {
-        const round = msg.round ?? 0
-        for (const nodeId of msg.node_ids) {
-          migrateValidateRounds.value[nodeId] = {
-            round,
-            max_rounds: Math.max(round, msg.max_rounds || 3),
-          }
-        }
-      }
-      if (msg.type === 'functional_test_round_changed' && msg.node_id) {
-        loopRounds.value[msg.node_id] = {
-          round: msg.round ?? 0,
-          max_rounds: msg.max_rounds ?? 3,
+      if (msg.type === 'remediation_state_changed' && msg.controller_node_id) {
+        remediationStates.value[msg.controller_node_id] = {
+          controller_node_id: msg.controller_node_id,
+          back_to_node_id: msg.back_to_node_id ?? '',
+          round: msg.round ?? 1,
+          max_rounds: msg.max_rounds ?? 1,
+          verdict: msg.verdict ?? null,
+          status: msg.status ?? 'running',
+          outcome: msg.outcome ?? null,
+          feedback_path: msg.feedback_path ?? null,
         }
       }
       if (msg.type === 'task_cancelled') {
         taskStatus.value = 'cancelled'
-        // Clear any stale in_progress node statuses so the UI matches the backend
-        // terminal state.
         for (const id of Object.keys(nodeStatuses.value)) {
           if (nodeStatuses.value[id] === 'in_progress' || nodeStatuses.value[id] === 'pending') {
             nodeStatuses.value[id] = 'cancelled'
@@ -193,8 +161,6 @@ export function usePipelineStream(
       }
       if (msg.type === 'process_update' && msg.pid) {
         const status = (msg.status as ProcessInfo['status']) || 'running'
-        // Terminal states: remove from list so it disappears immediately,
-        // matching the backend (which del's the entry after broadcasting).
         if (status === 'terminated' || status === 'killed') {
           processes.value = processes.value.filter(p => p.pid !== msg.pid)
         } else {
@@ -249,5 +215,5 @@ export function usePipelineStream(
   onMounted(() => { if (taskIdRef.value) connect() })
   onUnmounted(() => disconnect())
 
-  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
+  return { messages, connected, stdoutLines, nodeStatuses, nodeDurations, remediationStates, taskStatus, processes, directExecutionReady, directExecutionNodes, testExecutionProgress, testExecutionCompleted, testExecutionLines, connect, disconnect }
 }

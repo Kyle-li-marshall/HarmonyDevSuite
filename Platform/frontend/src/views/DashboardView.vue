@@ -193,8 +193,8 @@ function taskScenarioName(task: TaskSummary): string {
                   <div class="flex gap-0.5 ml-auto">
                     <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
                       class="w-1.5 h-1.5 rounded-full"
-                      :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
-                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
+                      :style="{ background: node.remediation ? '#9C27B0' : s.color + '60' }"
+                      :title="nodeName(node) + (node.remediation ? ' (loop)' : '')" />
                     <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
                   </div>
                 </div>

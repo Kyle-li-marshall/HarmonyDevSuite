@@ -1454,8 +1454,8 @@ async function submitTask() {
                   <div class="flex gap-0.5 ml-auto">
                     <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
                       class="w-1.5 h-1.5 rounded-full"
-                      :style="{ background: node.is_loop ? '#9C27B0' : s.color + '60' }"
-                      :title="nodeName(node) + (node.is_loop ? ' (loop)' : '')" />
+                      :style="{ background: node.remediation ? '#9C27B0' : s.color + '60' }"
+                      :title="nodeName(node) + (node.remediation ? ' (loop)' : '')" />
                     <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
                   </div>
                 </div>
@@ -1976,12 +1976,7 @@ async function submitTask() {
           <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="text-[11px] text-[var(--text-muted)]">{{ nodeDesc(row) }}</span>
-              <template v-if="row.sub_nodes?.length">
-                <div v-for="sn in row.sub_nodes" :key="sn.id" class="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                  └ {{ nodeName(sn) }}
-                  <el-tag v-if="sn.skill" size="small" type="info" class="text-[9px]">{{ sn.skill }}</el-tag>
-                </div>
-              </template>
+              <el-tag v-if="row.remediation" size="small" type="warning" class="ml-2 text-[9px]">↻ {{ row.remediation.label || 'remediation' }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column :label="t('scenarios.operation')" width="100" fixed="right">

@@ -196,6 +196,73 @@
       },
       "additionalProperties": false
     },
+    "remediationOutcomeSet": {
+      "type": "object",
+      "required": ["succeeded", "remediate", "blocked", "failed"],
+      "properties": {
+        "succeeded": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        },
+        "remediate": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        },
+        "blocked": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        },
+        "failed": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "remediationDecision": {
+      "type": "object",
+      "required": ["output", "json_pointer", "outcomes"],
+      "properties": {
+        "output": {
+          "$ref": "#/$defs/identifier"
+        },
+        "json_pointer": {
+          "type": "string",
+          "pattern": "^/",
+          "minLength": 1
+        },
+        "outcomes": {
+          "$ref": "#/$defs/remediationOutcomeSet"
+        }
+      },
+      "additionalProperties": false
+    },
+    "remediation": {
+      "type": "object",
+      "required": ["back_to", "max_rounds", "decision"],
+      "properties": {
+        "back_to": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "decision": {
+          "$ref": "#/$defs/remediationDecision"
+        }
+      },
+      "additionalProperties": false
+    },
     "agent": {
       "type": "object",
       "required": ["adapter"],
@@ -273,6 +340,9 @@
         },
         "gates": {
           "$ref": "#/$defs/gates"
+        },
+        "remediation": {
+          "$ref": "#/$defs/remediation"
         },
         "timeout": {
           "type": "number",

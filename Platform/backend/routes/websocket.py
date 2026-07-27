@@ -38,17 +38,17 @@ async def task_ws(
                     "id": n.id,
                     "name": n.name,
                     "status": n.status.value,
-                    "is_loop": n.is_loop,
-                    "max_rounds": n.max_rounds,
-                    "current_round": n.current_round,
-                    "display_round": n.display_round,
-                    "sub_nodes": [
-                        {"id": sn.id, "name": sn.name, "status": sn.status.value}
-                        for sn in n.sub_nodes
-                    ],
+                    "remediation": (
+                        n.remediation.model_dump(exclude_none=True)
+                        if n.remediation else None
+                    ),
                 }
                 for n in task.pipeline.nodes
             ],
+            "remediation_states": {
+                controller_id: state.model_dump(exclude_none=True)
+                for controller_id, state in task.remediation_states.items()
+            } if task.remediation_states else {},
             "processes": process_data,
         })
         # Replay buffered stdout for running tasks only.
@@ -56,28 +56,27 @@ async def task_ws(
         # to avoid flooding the WebSocket with thousands of lines.
         if task.status.value == 'running':
             for node in task.pipeline.nodes:
-                for node_id in [node.id] + [sn.id for sn in node.sub_nodes]:
-                    lines = ps.get_stdout(task_id, node_id)
-                    # Only replay the last 200 lines to avoid blocking the event loop
-                    replay_lines = lines[-200:] if len(lines) > 200 else lines
-                    if len(lines) > 200:
-                        await websocket.send_json({
-                            "type": "stdout_replay_truncated",
-                            "task_id": task_id,
-                            "node_id": node_id,
-                            "total": len(lines),
-                            "replayed": len(replay_lines),
-                        })
-                    for line in replay_lines:
-                        await websocket.send_json({
-                            "type": "stdout_line",
-                            "task_id": task_id,
-                            "node_id": node_id,
-                            "line": line,
-                        })
-                        # Yield to event loop every 50 lines to prevent blocking
-                        if len(replay_lines) > 50:
-                            await asyncio.sleep(0)
+                lines = ps.get_stdout(task_id, node.id)
+                # Only replay the last 200 lines to avoid blocking the event loop
+                replay_lines = lines[-200:] if len(lines) > 200 else lines
+                if len(lines) > 200:
+                    await websocket.send_json({
+                        "type": "stdout_replay_truncated",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "total": len(lines),
+                        "replayed": len(replay_lines),
+                    })
+                for line in replay_lines:
+                    await websocket.send_json({
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node.id,
+                        "line": line,
+                    })
+                    # Yield to event loop every 50 lines to prevent blocking
+                    if len(replay_lines) > 50:
+                        await asyncio.sleep(0)
     try:
         while True:
             data = await websocket.receive_text()

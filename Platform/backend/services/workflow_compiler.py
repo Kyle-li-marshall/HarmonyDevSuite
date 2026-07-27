@@ -142,10 +142,13 @@ class WorkflowCompiler:
 
             self._validate_io(node_id, node, errors)
             self._validate_gates(node_id, node, errors)
+            self._validate_remediation(node_id, node, node_map, errors)
 
         cycle = self._find_cycle(node_map)
         if cycle:
             errors.append(f"dependency cycle detected: {' -> '.join(cycle)}")
+
+        self._validate_remediation_regions(node_map, errors)
 
         workflow_input_names = self._workflow_input_names(workflow)
         ancestors = {
@@ -392,6 +395,257 @@ class WorkflowCompiler:
                     f"node {node_id}: enabled model gate requires prompt"
                 )
 
+    @staticmethod
+    def _remediation_outcome_keys() -> tuple[str, ...]:
+        return ("succeeded", "remediate", "blocked", "failed")
+
+    @classmethod
+    def _remediation_region(
+        cls,
+        controller_id: str,
+        back_to: str,
+        node_map: Mapping[str, Mapping[str, Any]],
+    ) -> Optional[Set[str]]:
+        """Nodes on any path from `back_to` to `controller_id` inclusive.
+
+        Returns None if `back_to` is not actually an ancestor of the controller
+        (the caller is expected to surface that as a validation error first).
+        """
+        if back_to not in node_map or controller_id not in node_map:
+            return None
+        ancestors = cls._ancestors(controller_id, node_map)
+        if back_to not in ancestors:
+            return None
+        region: Set[str] = {controller_id, back_to}
+        stack: List[str] = [controller_id]
+        while stack:
+            current = stack.pop()
+            for dep in node_map[current].get("depends_on") or []:
+                if dep in region:
+                    continue
+                if dep == back_to:
+                    region.add(dep)
+                    continue
+                ancestors_of_dep = cls._ancestors(dep, node_map)
+                if back_to in ancestors_of_dep or dep == back_to:
+                    region.add(dep)
+                    stack.append(dep)
+        return region
+
+    def _validate_remediation(
+        self,
+        node_id: str,
+        node: Mapping[str, Any],
+        node_map: Mapping[str, Mapping[str, Any]],
+        errors: List[str],
+    ) -> None:
+        remediation = node.get("remediation")
+        if remediation is None:
+            return
+        if not isinstance(remediation, Mapping):
+            errors.append(f"node {node_id}: remediation must be an object")
+            return
+        back_to = remediation.get("back_to")
+        if not isinstance(back_to, str) or not back_to:
+            errors.append(f"node {node_id}: remediation.back_to is required")
+            return
+        if not IDENTIFIER_RE.fullmatch(back_to):
+            errors.append(
+                f"node {node_id}: remediation.back_to must match identifier rules"
+            )
+        elif back_to not in node_map:
+            errors.append(
+                f"node {node_id}: remediation.back_to references unknown node "
+                f"{back_to!r}"
+            )
+        elif back_to == node_id:
+            errors.append(
+                f"node {node_id}: remediation.back_to cannot reference itself"
+            )
+        elif back_to not in self._ancestors(node_id, node_map):
+            errors.append(
+                f"node {node_id}: remediation.back_to {back_to!r} must be an ancestor"
+            )
+
+        label = remediation.get("label")
+        if label is not None and (not isinstance(label, str) or not label.strip()):
+            errors.append(f"node {node_id}: remediation.label must be a non-empty string")
+
+        max_rounds = remediation.get("max_rounds")
+        if not isinstance(max_rounds, int) or isinstance(max_rounds, bool):
+            errors.append(
+                f"node {node_id}: remediation.max_rounds must be an integer"
+            )
+        elif max_rounds < 1 or max_rounds > 10:
+            errors.append(
+                f"node {node_id}: remediation.max_rounds must be in range 1..10"
+            )
+
+        decision = remediation.get("decision")
+        if not isinstance(decision, Mapping):
+            errors.append(
+                f"node {node_id}: remediation.decision is required and must be an object"
+            )
+            return
+        output_name = decision.get("output")
+        if not isinstance(output_name, str) or not output_name:
+            errors.append(
+                f"node {node_id}: remediation.decision.output is required"
+            )
+        elif not IDENTIFIER_RE.fullmatch(output_name):
+            errors.append(
+                f"node {node_id}: remediation.decision.output must match identifier rules"
+            )
+        else:
+            outputs = node.get("outputs") or {}
+            spec = outputs.get(output_name)
+            if not isinstance(spec, Mapping):
+                errors.append(
+                    f"node {node_id}: remediation.decision.output "
+                    f"{output_name!r} is not a declared output"
+                )
+            else:
+                if spec.get("type") != "json":
+                    errors.append(
+                        f"node {node_id}: remediation.decision.output "
+                        f"{output_name!r} must be JSON type"
+                    )
+                if not spec.get("required", False):
+                    errors.append(
+                        f"node {node_id}: remediation.decision.output "
+                        f"{output_name!r} must be required"
+                    )
+
+        json_pointer = decision.get("json_pointer")
+        if not isinstance(json_pointer, str) or not json_pointer.startswith("/"):
+            errors.append(
+                f"node {node_id}: remediation.decision.json_pointer "
+                "must start with '/'"
+            )
+
+        outcomes = decision.get("outcomes")
+        if not isinstance(outcomes, Mapping):
+            errors.append(
+                f"node {node_id}: remediation.decision.outcomes is required"
+            )
+            return
+        seen_values: Set[str] = set()
+        duplicate_values: List[str] = []
+        for key in self._remediation_outcome_keys():
+            value = outcomes.get(key)
+            if value is None:
+                errors.append(
+                    f"node {node_id}: remediation.decision.outcomes.{key} is required"
+                )
+                continue
+            if not isinstance(value, list) or any(
+                not isinstance(item, str) or not item for item in value
+            ):
+                errors.append(
+                    f"node {node_id}: remediation.decision.outcomes.{key} "
+                    "must be a list of non-empty strings"
+                )
+                continue
+            for item in value:
+                if item in seen_values:
+                    duplicate_values.append(item)
+                seen_values.add(item)
+        if duplicate_values:
+            errors.append(
+                f"node {node_id}: remediation.decision.outcomes values must be "
+                f"mutually exclusive; duplicates: {sorted(set(duplicate_values))}"
+            )
+
+    def _validate_remediation_regions(
+        self,
+        node_map: Mapping[str, Mapping[str, Any]],
+        errors: List[str],
+    ) -> None:
+        controllers: Dict[str, Set[str]] = {}
+        for controller_id, node in node_map.items():
+            remediation = node.get("remediation")
+            if not isinstance(remediation, Mapping):
+                continue
+            back_to = str(remediation.get("back_to") or "")
+            region = self._remediation_region(controller_id, back_to, node_map)
+            if region is None:
+                continue
+            controllers[controller_id] = region
+            non_controller_region = region - {controller_id}
+            for member_id in non_controller_region:
+                member_outputs = (node_map[member_id].get("outputs") or {}).keys()
+                for other_id, other_node in node_map.items():
+                    if other_id in region:
+                        continue
+                    other_inputs = other_node.get("inputs") or {}
+                    for input_spec in other_inputs.values():
+                        path = (
+                            input_spec.get("path")
+                            if isinstance(input_spec, Mapping)
+                            else None
+                        )
+                        if not isinstance(path, str):
+                            continue
+                        for reference in REFERENCE_RE.findall(path):
+                            parts = reference.split(".")
+                            if (
+                                len(parts) == 4
+                                and parts[0] == "nodes"
+                                and parts[1] == member_id
+                                and parts[2] == "outputs"
+                                and parts[3] in member_outputs
+                            ):
+                                errors.append(
+                                    f"node {other_id}: cannot consume "
+                                    f"{member_id}.{parts[3]} from remediation "
+                                    f"region of {controller_id}"
+                                )
+        for cid_a, region_a in controllers.items():
+            for cid_b, region_b in controllers.items():
+                if cid_a >= cid_b:
+                    continue
+                overlap = (region_a & region_b) - {cid_a, cid_b}
+                if overlap:
+                    errors.append(
+                        f"remediation regions of {cid_a} and {cid_b} overlap "
+                        f"on {sorted(overlap)}"
+                    )
+
+    def _controller_for_node(
+        self,
+        node_id: str,
+        node_map: Mapping[str, Mapping[str, Any]],
+    ) -> Optional[str]:
+        """Return the controller id whose remediation region covers `node_id`.
+
+        A node X lies in the remediation region of controller C with back_to B
+        iff X is on the B..C path inclusive, i.e. X is an ancestor of C (or
+        X == C) AND B is an ancestor of X (or B == X).
+        """
+        ancestors_cache: Dict[str, Set[str]] = {}
+        for controller_id, node in node_map.items():
+            rem = node.get("remediation")
+            if not isinstance(rem, Mapping):
+                continue
+            back_to = str(rem.get("back_to") or "")
+            if back_to not in node_map or back_to == controller_id:
+                continue
+            controller_ancestors = ancestors_cache.get(controller_id)
+            if controller_ancestors is None:
+                controller_ancestors = self._ancestors(controller_id, node_map)
+                ancestors_cache[controller_id] = controller_ancestors
+            if node_id != controller_id and node_id not in controller_ancestors:
+                continue
+            if node_id == back_to:
+                return controller_id
+            x_ancestors = ancestors_cache.get(node_id)
+            if x_ancestors is None:
+                x_ancestors = self._ancestors(node_id, node_map)
+                ancestors_cache[node_id] = x_ancestors
+            if back_to in x_ancestors:
+                return controller_id
+        return None
+
     def _validate_references(
         self,
         node_id: str,
@@ -409,6 +663,17 @@ class WorkflowCompiler:
                 if parts[2] not in workflow_inputs:
                     errors.append(
                         f"node {node_id}: unknown workflow input {parts[2]!r}"
+                    )
+                continue
+            if (
+                len(parts) == 2
+                and parts[0] == "remediation"
+                and parts[1] == "feedback"
+            ):
+                if self._controller_for_node(node_id, node_map) is None:
+                    errors.append(
+                        f"node {node_id}: ${{{reference}}} requires placement in "
+                        "a remediation region"
                     )
                 continue
             if len(parts) == 4 and parts[0] == "nodes" and parts[2] == "outputs":
@@ -455,6 +720,8 @@ class WorkflowCompiler:
             if not match:
                 continue
             parts = match.group(1).split(".")
+            if len(parts) == 2 and parts[0] == "remediation" and parts[1] == "feedback":
+                continue
             if len(parts) != 4 or parts[0] != "nodes":
                 continue
             upstream = node_map.get(parts[1]) or {}

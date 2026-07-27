@@ -58,7 +58,7 @@ function nodeName(node: any): string {
   return node?.name || node.id
 }
 
-const { messages, stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { messages, stdoutLines, nodeStatuses, nodeDurations, remediationStates, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
 const {
   task,
   liveStatus,
@@ -101,7 +101,7 @@ const hasRunningProcess = computed(() => processes.value.some(p => p.status === 
 const canResumeFromFailed = computed(() => {
   if (liveStatus.value !== 'failed' && liveStatus.value !== 'cancelled') return false
   const resumable = new Set(['failed', 'pending', 'in_progress'])
-  return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status) || node.sub_nodes.some(subNode => resumable.has(subNode.status)))
+  return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status))
 })
 interface SkillFile {
   path: string
@@ -177,7 +177,7 @@ const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-f
 const isDfxScenario = computed(() => ['dfx-jscrash', 'dfx-arkts-oom', 'dfx-arkts-oom-source', 'dfx-native-oom', 'dfx-cppcrash', 'dfx-appfreeze'].includes(task.value?.scenario_id || ''))
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
-  if (nodes.some(node => node.loop_back_to)) return 'clamp(260px, 28vh, 340px)'
+  if (nodes.some(node => node.remediation)) return 'clamp(260px, 28vh, 340px)'
   if (nodes.length <= 2) return 'clamp(160px, 18vh, 210px)'
   if (nodes.some(node => node.depends_on?.length)) return 'clamp(230px, 25vh, 300px)'
   return 'clamp(190px, 22vh, 250px)'
@@ -222,13 +222,6 @@ const currentRunningNodeId = computed(() => {
   for (const node of task.value.pipeline.nodes) {
     const status = nodeStatuses.value[node.id] || node.status
     if (status === 'in_progress') return node.id
-    if (node.is_loop) {
-      for (const sn of node.sub_nodes) {
-        const lr = loopRounds.value[node.id]
-        const key = lr ? `${node.id}_round${lr.round}_${sn.id}` : sn.id
-        if (nodeStatuses.value[key] === 'in_progress') return key
-      }
-    }
   }
   return null
 })
@@ -244,20 +237,13 @@ watch(liveStatus, (newStatus) => {
   }
 })
 
-// Sync WS node statuses back to task.value so the pipeline UI stays consistent
 watch(nodeStatuses, (statuses) => {
   if (!task.value) return
   for (const node of task.value.pipeline.nodes) {
     if (statuses[node.id]) node.status = statuses[node.id] as NodeStatus
-    if (node.sub_nodes) {
-      for (const sn of node.sub_nodes) {
-        if (statuses[sn.id]) sn.status = statuses[sn.id] as NodeStatus
-      }
-    }
   }
 }, { deep: true })
 
-// Auto-expand process monitor when a running process appears
 watch(processes, (newProcs) => {
   if (newProcs.some(p => p.status === 'running') && !processExpanded.value) {
     processExpanded.value = true
@@ -270,11 +256,6 @@ function findNodeById(nodeId: string | null): PipelineNode | null {
   if (!nodeId || !task.value) return null
   for (const node of task.value.pipeline.nodes) {
     if (node.id === nodeId) return node
-    for (const subNode of node.sub_nodes || []) {
-      const lr: { round: number; max_rounds: number } | undefined = loopRounds.value[node.id]
-      const roundKey: string = lr ? `${node.id}_round${lr.round}_${subNode.id}` : subNode.id
-      if (subNode.id === nodeId || roundKey === nodeId || nodeId.endsWith(`_${subNode.id}`)) return subNode
-    }
   }
   return null
 }
@@ -694,8 +675,7 @@ const statusBadgeStyle = computed(() => {
           :nodes="task.pipeline.nodes"
           :node-statuses="nodeStatuses"
           :node-durations="nodeDurations"
-          :loop-rounds="loopRounds"
-          :migrate-validate-rounds="migrateValidateRounds"
+          :remediation-states="remediationStates"
           :active-node-id="activeNodeId"
           @node-click="selectNode"
         />

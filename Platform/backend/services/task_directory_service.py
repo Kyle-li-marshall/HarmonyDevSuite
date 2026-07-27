@@ -42,13 +42,8 @@ class TaskDirectoryService:
 
     @staticmethod
     def iter_nodes(task: TaskExecution) -> Iterable[PipelineNode]:
-        def walk(node: PipelineNode):
-            yield node
-            for child in node.sub_nodes:
-                yield from walk(child)
-
         for node in task.pipeline.nodes:
-            yield from walk(node)
+            yield node
 
     def validate_task_paths(self, task: TaskExecution) -> None:
         validate_path_segment(task.id)
@@ -67,8 +62,17 @@ class TaskDirectoryService:
             node_dir = nodes_root / node.id
             (node_dir / "outputs").mkdir(parents=True, exist_ok=True)
             (node_dir / "gates").mkdir(exist_ok=True)
+            (node_dir / "attempts").mkdir(exist_ok=True)
         (task_dir / "task.log").touch(exist_ok=True)
         return task_dir
+
+    @staticmethod
+    def node_attempt_dir(node_dir: Path, attempt_round: int) -> Path:
+        if attempt_round < 1:
+            raise ValueError(f"attempt_round must be >= 1, got {attempt_round}")
+        attempt_dir = node_dir / "attempts" / str(attempt_round)
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        return attempt_dir
 
     @staticmethod
     def _on_rmtree_error(func, path, _exc_info) -> None:

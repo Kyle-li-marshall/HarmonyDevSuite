@@ -58,8 +58,7 @@ class TestStep5Persistence(unittest.TestCase):
             svc = _svc(tmp)
             parent = PipelineNode(id="parent", name="parent")
             child = PipelineNode(id="child", name="child")
-            parent.sub_nodes = [child]
-            task = _task("task-layout", nodes=[parent])
+            task = _task("task-layout", nodes=[parent, child])
             svc._persist_task(task)
             td = svc._task_dir("task-layout")
             for sub in ("workspace", "nodes", "reports", "tmp", "task.log", "task.json"):
@@ -351,27 +350,19 @@ class TestStep5Persistence(unittest.TestCase):
                         for p in tr.rglob("*"):
                             self.assertTrue(p.resolve().is_relative_to(tr.resolve()))
 
-    def test_deep_nested_malicious_node_rejected(self):
+    def test_malicious_node_id_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             svc = _svc(tmp)
-            grandparent = PipelineNode(id="gp", name="gp")
-            parent = PipelineNode(id="p", name="p")
-            child = PipelineNode(id="child", name="child")
-            child.sub_nodes = [PipelineNode(id="../../escaped-deep", name="deep")]
-            parent.sub_nodes = [child]
-            grandparent.sub_nodes = [parent]
-            t = _task("task-deep", nodes=[grandparent])
+            bad = PipelineNode(id="../../escaped-deep", name="deep")
+            t = _task("task-deep", nodes=[bad])
             with self.assertRaises((UnsafeAssetNameError, ValueError)):
                 svc._persist_task(t)
             self.assertFalse(svc._task_dir("task-deep").exists())
-            # deep legitimate nodes created
-            deep_ok = PipelineNode(id="gp2", name="gp2")
-            deep_ok.sub_nodes = [PipelineNode(id="p2", name="p2",
-                                              sub_nodes=[PipelineNode(id="gc2", name="gc2")])]
-            t2 = _task("task-deep-ok", nodes=[deep_ok])
+            legit = PipelineNode(id="gp2", name="gp2")
+            t2 = _task("task-deep-ok", nodes=[legit])
             svc._persist_task(t2)
             td = svc._task_dir("task-deep-ok")
-            for nid in ("gp2", "p2", "gc2"):
+            for nid in ("gp2",):
                 self.assertTrue((td / "nodes" / nid / "outputs").is_dir())
 
     def test_task_id_traversal_in_get_delete(self):

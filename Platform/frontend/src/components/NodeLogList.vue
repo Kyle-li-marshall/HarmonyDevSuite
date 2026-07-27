@@ -2,14 +2,24 @@
 import { useI18n } from 'vue-i18n'
 import type { PipelineNode, NodeStatus } from '../types'
 
+interface RemediationStateInfo {
+  controller_node_id: string
+  back_to_node_id: string
+  round: number
+  max_rounds: number
+  verdict: string | null
+  status: string
+  outcome: string | null
+  feedback_path: string | null
+}
+
 const { t } = useI18n()
 
 const props = defineProps<{
   nodes: PipelineNode[]
   nodeStatuses: Record<string, string>
   nodeDurations: Record<string, number | null>
-  loopRounds: Record<string, { round: number; max_rounds: number }>
-  migrateValidateRounds: Record<string, { round: number; max_rounds: number }>
+  remediationStates: Record<string, RemediationStateInfo>
   activeNodeId: string | null
 }>()
 
@@ -52,19 +62,15 @@ function getDuration(node: PipelineNode): number | null {
   return node.duration_seconds
 }
 
-function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
-  const lr = props.loopRounds[parentId]
-  if (lr) return `${parentId}_round${lr.round}_${subNode.id}`
-  return subNode.id
-}
-
 function getNodeRound(nodeId: string): { round: number; max_rounds: number } | undefined {
-  const runtimeRound = props.migrateValidateRounds[nodeId] || props.loopRounds[nodeId]
-  if (runtimeRound) return runtimeRound
-  // Default R0/N badge for loop-capable nodes before the first runtime broadcast.
+  for (const state of Object.values(props.remediationStates)) {
+    if (state.controller_node_id === nodeId || state.back_to_node_id === nodeId) {
+      return { round: state.round, max_rounds: state.max_rounds }
+    }
+  }
   const node = props.nodes.find((n: any) => n.id === nodeId)
-  if (node && (node.loop_back_to || (node.max_rounds && node.max_rounds > 1))) {
-    return { round: 0, max_rounds: node.max_rounds || 3 }
+  if (node?.remediation) {
+    return { round: 1, max_rounds: node.remediation.max_rounds }
   }
   return undefined
 }
@@ -74,7 +80,7 @@ function getNodeRound(nodeId: string): { round: number; max_rounds: number } | u
   <div class="overflow-auto h-full">
     <div class="px-4 py-2 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border-subtle)]">{{ t('pipeline.nodeList') }}</div>
     <div v-for="node in nodes" :key="node.id" class="px-3">
-      <div v-if="!node.is_loop"
+      <div
         @click="emit('select', node.id)"
         :class="[
           'flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg cursor-pointer transition-all my-1',
@@ -88,33 +94,6 @@ function getNodeRound(nodeId: string): { round: number; max_rounds: number } | u
         </span>
         <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
         <span v-if="hasStdout(node.id)" class="text-[11px] text-[var(--accent-blue)]">▶</span>
-      </div>
-      <div v-else>
-        <div @click="emit('select', node.id)"
-          :class="[
-            'flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg cursor-pointer transition-all my-1',
-            activeNodeId === node.id ? 'bg-[var(--accent-purple)]/10 ring-1 ring-[var(--accent-purple)]/30' : 'hover:bg-[var(--bg-page)]',
-          ]"
-        >
-          <span :style="{ backgroundColor: dotColor(getStatus(node)) }" class="w-2.5 h-2.5 rounded-full shrink-0"></span>
-          <span class="text-[12px] font-medium text-[var(--text-primary)] flex-1">↻ {{ nodeName(node) }}</span>
-          <span v-if="getNodeRound(node.id)" class="text-[11px] text-[var(--accent-purple)] font-medium">
-            R{{ getNodeRound(node.id)?.round }}/{{ getNodeRound(node.id)?.max_rounds }}
-          </span>
-          <span v-if="getDuration(node)" class="text-[11px] text-[var(--text-muted)]">{{ formatDuration(getDuration(node)) }}</span>
-        </div>
-        <div v-for="sn in node.sub_nodes" :key="sn.id" class="ml-7">
-          <div @click="emit('select', getSubNodeKey(node.id, sn))"
-            :class="[
-              'flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-all my-0.5',
-              activeNodeId === getSubNodeKey(node.id, sn) ? 'bg-[var(--accent-blue)]/10' : 'hover:bg-[var(--bg-page)]',
-            ]"
-          >
-            <span :style="{ backgroundColor: dotColor(getStatus(sn)) }" class="w-2 h-2 rounded-full shrink-0"></span>
-            <span class="text-[11px] text-[var(--text-secondary)] flex-1">{{ nodeName(sn) }}</span>
-            <span v-if="hasStdout(getSubNodeKey(node.id, sn))" class="text-[11px] text-[var(--accent-blue)]">▶</span>
-          </div>
-        </div>
       </div>
     </div>
   </div>

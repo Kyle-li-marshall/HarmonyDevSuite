@@ -243,6 +243,53 @@ quick gate 当前支持 `file_exists`、`directory_exists`、`glob`、`non_empty
 
 Skill 的结构化过程事件采用 JSONL，至少可包含 `type`、`phase`、`message`、`round`、`progress` 和相关文件。Adapter 解析成功的事件写入 `events.jsonl`；未知或普通文本保留在 stdout，前端不得解释具体 Skill 的业务语义。
 
+### 7.4 remediation 回边
+
+判定节点（agent 或 command）可以声明 `remediation` 块，按其结构化输出的 verdict 驱动一次"判定→修复→再判定"循环，普通依赖仍保持 DAG，回边只属于控制流，不参与依赖图环检测。
+
+```yaml
+- id: migrate
+  type: agent
+  depends_on: [diff-analyze]
+  inputs:
+    remediation_feedback:
+      path: ${remediation.feedback}
+      type: json
+      required: false
+- id: validate
+  type: agent
+  depends_on: [migrate]
+  outputs:
+    result:
+      path: nodes/validate/outputs/result.json
+      type: json
+      required: true
+  remediation:
+    back_to: migrate
+    label: 修复验证缺口
+    max_rounds: 3
+    decision:
+      output: result
+      json_pointer: /verdict
+      outcomes:
+        succeeded: [PASSED]
+        remediate: [NEEDS_MIGRATION_FIX]
+        blocked: [BLOCKED]
+        failed: [FAILED]
+```
+
+语义固定：
+
+- `max_rounds: 3` 表示最多执行三轮 `back_to..controller`，包含首轮，不是首轮加三次重试。
+- `decision.output` 必须是判定节点本地、required、JSON 类型输出；`json_pointer` 从该输出取标量 verdict。
+- 四组 `outcomes` 值必须互斥；命中 `remediate` 且未达 `max_rounds` 时回退到 `back_to`，达到上限时判定节点 `failed` 且错误码 `remediation_exhausted`。
+- Agent 非零退出、超时、输入缺失、判定文件缺失或未知 verdict 都不回退，分别归为 `failed`/`blocked`/`failed(remediation_decision_invalid)`。
+- `back_to` 必须是判定节点的祖先；依赖图仍必须无环；`remediation` 不加入 `depends_on`。
+- 修复区域为 `back_to` 到判定节点路径上的所有节点；首版禁止重叠区域，且区域中除判定节点外不允许直接输出到区域外节点，避免其他分支消费上一轮旧产物。
+- `${remediation.feedback}` 引用由 Engine 注入上一轮判定节点 attempt 目录下的 result.json 路径，只允许在 remediation 区域内的节点上使用。
+- 每轮 attempt 文件落盘到 `nodes/<id>/attempts/<N>/`，节点根目录的 `prompt.md`、`stdout.log`、`outputs/` 作为当前轮投影；`task.json` 中 `remediation_states[controller_id]` 是唯一持久化的轮次事实，前端不得在节点上各自保存一份。
+- 平台公共层、Router、Repository、TaskSupervisor 不得按 controller/back_to 节点 ID 分支；新增 remediation 流程只需写 YAML，不需要改 Engine、Compiler 或前端代码。
+
 ## 8. 如何新增流程
 
 先判断需求属于哪一种扩展：

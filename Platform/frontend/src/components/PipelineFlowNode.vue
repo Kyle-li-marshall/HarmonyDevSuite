@@ -78,16 +78,6 @@ function nodeName(node: PipelineNode | null | undefined): string {
   if (te(key)) return t(key)
   return node?.name || node.id
 }
-
-function getSubNodeKey(parentId: string, subNode: PipelineNode): string {
-  const lr = props.data.loopRounds
-  if (lr) return `${parentId}_round${lr.round}_${subNode.id}`
-  return `${parentId}_${subNode.id}`
-}
-
-function getStatus(node: PipelineNode): NodeStatus {
-  return node.status
-}
 </script>
 
 <template>
@@ -106,19 +96,14 @@ function getStatus(node: PipelineNode): NodeStatus {
     }"
     @click="emit('click')"
   >
-    <!-- Target handle (left side, incoming) -->
     <Handle id="left" type="target" :position="Position.Left" class="pf-handle pf-handle-left" />
 
-    <!-- Top handle (for loop-back edges) -->
     <Handle id="top" type="target" :position="Position.Top" class="pf-handle pf-handle-top" />
 
-    <!-- Bottom handle (for loop-back edges going below) -->
     <Handle id="bottom" type="target" :position="Position.Bottom" class="pf-handle pf-handle-bottom" />
 
-    <!-- Loop round badge (top-right corner, absolute so it doesn't
-         push status row content and cause wrapping) -->
     <span
-      v-if="data.loopRounds && !['incremental-migrate', 'validate'].includes(data.pipelineNode.id)"
+      v-if="data.loopRounds"
       class="pf-loop-badge"
       :title="`Round ${data.loopRounds.round}/${data.loopRounds.max_rounds}`"
     >R{{ data.loopRounds.round }}/{{ data.loopRounds.max_rounds }}</span>
@@ -135,18 +120,6 @@ function getStatus(node: PipelineNode): NodeStatus {
       </el-icon>
       <span>{{ statusText(data.status) }}</span>
       <span v-if="data.duration">{{ formatDuration(data.duration) }}</span>
-    </span>
-    <span v-if="data.pipelineNode.sub_nodes?.length" class="pf-sub-strip">
-      <span
-        v-for="sn in data.pipelineNode.sub_nodes"
-        :key="getSubNodeKey(data.pipelineNode.id, sn)"
-        class="pf-sub-dot"
-        :title="nodeName(sn)"
-      >
-        <el-icon>
-          <component :is="getStatusIcon(getStatus(sn))" />
-        </el-icon>
-      </span>
     </span>
 
     <!-- Source handle (right side, outgoing) -->
