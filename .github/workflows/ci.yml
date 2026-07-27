@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
@@ -41,9 +42,80 @@ jobs:
           cache-dependency-path: Platform/frontend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - name: Run tests
         run: npm test
       - name: Type check
         run: npm run typecheck
       - name: Build
         run: npm run build
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv
+      - name: Sync backend dependencies
+        run: uv sync --group dev --locked
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Platform/frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm --prefix Platform/frontend ci
+      - name: Install Chromium
+        run: npm --prefix Platform/frontend exec -- playwright install --with-deps chromium
+      - name: Run browser E2E and visual regression
+        run: npm --prefix Platform/frontend run test:e2e
+
+  governance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv
+      - name: Sync metadata tooling
+        run: uv sync --group dev --locked
+      - name: Check generated capability matrix
+        run: uv run python scripts/generate_capability_matrix.py --check
+      - name: Check license, NOTICE, and version metadata
+        run: uv run python scripts/check_release.py
+      - name: Scan Git-visible files for secrets
+        run: uv run python scripts/scan_secrets.py
+
+  clean-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv
+      - name: Clean Python install from lock
+        run: uv sync --all-groups --locked
+      - name: Import application after clean install
+        run: uv run --directory Platform/backend python -c "import main; assert main.app.version"
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Platform/frontend/package-lock.json
+      - name: Clean frontend install from lock
+        run: npm --prefix Platform/frontend ci
+      - name: Build frontend after clean install
+        run: npm --prefix Platform/frontend run build

@@ -12,7 +12,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from services.hdc_service import (
+from tools.hdc import (
     HdcError,
     get_device_udid,
     install_hap,
@@ -50,7 +50,7 @@ class HdcResolutionTests(unittest.TestCase):
             resolution = resolve_hdc({"hdc_path": "", "deveco_path": str(contents)})
         self.assertEqual(hdc, resolution.path)
 
-    @patch("services.hdc_service.shutil.which")
+    @patch("tools.hdc.shutil.which")
     def test_falls_back_to_path(self, which):
         with tempfile.TemporaryDirectory() as tmp:
             path_hdc = Path(tmp) / "hdc"
@@ -62,7 +62,7 @@ class HdcResolutionTests(unittest.TestCase):
 
 
 class HdcDeviceTests(unittest.TestCase):
-    @patch("services.hdc_service.subprocess.run")
+    @patch("tools.hdc.subprocess.run")
     def test_queries_profile_udid_instead_of_using_hdc_target_serial(self, run):
         run.return_value = subprocess.CompletedProcess(
             [], 0, "udid of current device is :\nABCDEF0123456789\n", ""
@@ -76,7 +76,7 @@ class HdcDeviceTests(unittest.TestCase):
             run.call_args.args[0],
         )
 
-    @patch("services.hdc_service.subprocess.run")
+    @patch("tools.hdc.subprocess.run")
     def test_rejects_udid_query_without_a_udid_value(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, "udid of current device is :", "")
 
@@ -109,7 +109,7 @@ class HdcDeviceTests(unittest.TestCase):
 
 
 class HdcInstallTests(unittest.TestCase):
-    @patch("services.hdc_service.subprocess.run")
+    @patch("tools.hdc.subprocess.run")
     def test_installs_hap_with_replace(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, "success", "")
         result = install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
@@ -119,13 +119,13 @@ class HdcInstallTests(unittest.TestCase):
         )
         self.assertEqual("success", result.stdout)
 
-    @patch("services.hdc_service.subprocess.run")
+    @patch("tools.hdc.subprocess.run")
     def test_nonzero_install_is_error(self, run):
         run.return_value = subprocess.CompletedProcess([], 1, "", "install failed")
         with self.assertRaisesRegex(HdcError, "device-a.*app.hap"):
             install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
 
-    @patch("services.hdc_service.subprocess.run")
+    @patch("tools.hdc.subprocess.run")
     def test_zero_exit_with_install_error_output_is_error(self, run):
         run.return_value = subprocess.CompletedProcess(
             [],
@@ -142,7 +142,7 @@ class HdcInstallTests(unittest.TestCase):
         ):
             install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
 
-    @patch("services.hdc_service.subprocess.run", side_effect=subprocess.TimeoutExpired("hdc", 120))
+    @patch("tools.hdc.subprocess.run", side_effect=subprocess.TimeoutExpired("hdc", 120))
     def test_install_timeout_is_error(self, _run):
         with self.assertRaisesRegex(HdcError, "timed out.*device-a"):
             install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))

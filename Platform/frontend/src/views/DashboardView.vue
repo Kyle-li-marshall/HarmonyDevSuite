@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getTasks, getScenarioGroups } from '../api'
 import type { TaskSummary, ScenarioGroup } from '../types'
+import { isScenarioAvailable } from '../features/scenarios/availability'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -36,21 +37,8 @@ onMounted(() => {
 onActivated(() => { loadData() })
 onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 
-// Disabled scenario ids — keep in sync with ScenarioSelectView.vue
-const disabledScenarioIds = new Set([
-  'kmp-ui-visual-align-debug',
-  'eval-functional-completeness',
-  'eval-quality',
-  'incremental-feature-kmp',
-  'incremental-feature-arkts',
-  'd2c-figma-to-composeui',
-  'd2c-figma-to-arkui',
-  'android-to-kmp-e2e',
-  'mixed',
-])
-
 function isScenarioDisabled(s: any): boolean {
-  return disabledScenarioIds.has(s.id)
+  return !isScenarioAvailable(s)
 }
 
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }

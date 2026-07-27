@@ -23,6 +23,7 @@ from services.execution_types import NodeRunResult, NodeRunStatus
 from services.scenario_catalog import ScenarioCatalog, ScenarioCatalogError
 from services.skill_manager import SkillManager
 from services.workflow_compiler import WorkflowCompiler
+from services.workflow_compiler import WorkflowValidationError
 from services.workflow_engine import (
     WorkflowEngine,
     WorkflowExecutionResult,
@@ -41,6 +42,7 @@ scenario:
   category: test
   group: test
   enabled: {str(enabled).lower()}
+  availability_reason: {"null" if enabled else "test fixture disabled"}
   pipeline:
     inputs:
       agent_adapter:
@@ -209,7 +211,7 @@ class TestScenarioCatalog(unittest.TestCase):
                 if node["type"] == "agent":
                     skill = node["agent"].get("skill")
                     self.assertTrue(skill, f"{scenario['id']}/{node['id']}")
-                    self.assertEqual(skill, node.get("skill"))
+                    self.assertNotIn("skill", node)
                     self.assertTrue(
                         skill_manager.is_available(skill),
                         f"unresolvable skill {skill!r} in "
@@ -247,6 +249,29 @@ class TestScenarioCatalog(unittest.TestCase):
         self.assertIn(
             "ui",
             definitions["workflowInput"]["properties"],
+        )
+
+    def test_production_compiler_enforces_machine_readable_schema(self):
+        compiler = WorkflowCompiler(
+            schema_path=BACKEND_ROOT / "config/workflow.schema.json",
+        )
+        workflow = {
+            "inputs": {},
+            "nodes": [
+                {
+                    **_agent_node("agent"),
+                    "unexpected": True,
+                }
+            ],
+        }
+        errors = compiler.compile(workflow)
+        self.assertTrue(
+            any(
+                error.startswith("schema nodes.0:")
+                and "unexpected" in error
+                for error in errors
+            ),
+            errors,
         )
 
     def test_declarative_runtime_has_no_production_scenario_branches(self):
@@ -355,6 +380,23 @@ class TestWorkflowCompiler(unittest.TestCase):
         )
         self.assertTrue(any("limited lacks capabilities" in error for error in errors))
         self.assertTrue(any("skill" in error for error in errors))
+
+    def test_rejects_missing_skill_during_compile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = SkillManager(Path(tmp) / "missing-skills")
+            node = _agent_node("agent")
+            node["agent"] = {
+                "adapter": "fake",
+                "skill": "missing-skill",
+                "requires": ["skill"],
+            }
+            errors = WorkflowCompiler(
+                skill_manager=skills,
+            ).compile({"nodes": [node]})
+            self.assertIn(
+                "node agent: Skill not found: missing-skill",
+                errors,
+            )
 
 
 class _FakeAgentExecutor:
@@ -738,6 +780,46 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                 container.workflow_engine.execute = original_execute
             self.assertEqual(called, [task.id])
             self.assertEqual(task.status, TaskStatus.COMPLETED)
+
+    async def test_missing_skill_preflight_keeps_task_and_nodes_not_running(self):
+        from application import ApplicationContainer
+        from models.models import NodeStatus, TaskRequest, TaskStatus
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            target = root / "target"
+            source.mkdir()
+            target.mkdir()
+            container = ApplicationContainer(root / "data")
+            container.scenario_service.load()
+            task = container.pipeline_service.create_task(
+                TaskRequest(
+                    scenario_id="dfx-jscrash",
+                    android_project_path=str(source),
+                    target_project_path=str(target),
+                ),
+                container.scenario_service,
+            )
+            missing_skills = SkillManager(root / "missing-skills")
+            missing_skills.load()
+            container.workflow_compiler._skills = missing_skills
+
+            with self.assertRaisesRegex(
+                WorkflowValidationError,
+                "Skill not found",
+            ):
+                await container.pipeline_service.start_task(task.id)
+
+            persisted = container.task_repository.require(task.id)
+            self.assertEqual(persisted.status, TaskStatus.CREATED)
+            self.assertTrue(
+                all(node.status == NodeStatus.PENDING for node in persisted.pipeline.nodes)
+            )
+            self.assertEqual(
+                container.task_supervisor.list_managed(task.id),
+                [],
+            )
 
     async def test_static_task_resume_stays_on_workflow_engine(self):
         from application import ApplicationContainer

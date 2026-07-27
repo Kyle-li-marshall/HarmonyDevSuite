@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from functools import lru_cache
 
+from utils.task_supervisor import COMPLETED, FAILED, TIMED_OUT, TaskSupervisor
 from utils.which import which
 
 
@@ -57,7 +58,14 @@ def homegraph_command() -> list[str]:
     return [npx, "-y", "node@24", executable]
 
 
-def _run(args: list[str], project_path: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def _run(
+    args: list[str],
+    project_path: str,
+    timeout: int,
+    *,
+    supervisor: TaskSupervisor | None = None,
+    task_id: str = "system-homegraph",
+) -> subprocess.CompletedProcess[str]:
     command = homegraph_command()
     root = _project_root(project_path)
     try:
@@ -65,9 +73,19 @@ def _run(args: list[str], project_path: str, timeout: int) -> subprocess.Complet
             [*command, *args], cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, start_new_session=True, encoding="utf-8", errors="replace",
         )
+        if supervisor is not None:
+            supervisor.register_process(
+                task_id,
+                process,
+                name=f"homegraph-{args[0] if args else 'command'}",
+                owner="homegraph",
+            )
+        outcome = FAILED
         try:
             stdout, stderr = process.communicate(timeout=timeout)
+            outcome = COMPLETED if process.returncode == 0 else FAILED
         except subprocess.TimeoutExpired as exc:
+            outcome = TIMED_OUT
             # HomeGraph starts Node worker children. Terminate the whole process
             # group so a timed-out request does not leave locks or workers behind.
             try:
@@ -76,17 +94,35 @@ def _run(args: list[str], project_path: str, timeout: int) -> subprocess.Complet
                 pass
             process.communicate()
             raise RuntimeError(f"HomeGraph 操作超过 {timeout} 秒，已停止后台进程") from exc
+        finally:
+            if supervisor is not None:
+                supervisor.unregister_process(task_id, process.pid, outcome)
         return subprocess.CompletedProcess([*command, *args], process.returncode, stdout, stderr)
     except OSError as exc:
         raise RuntimeError(f"HomeGraph 启动失败：{exc}") from exc
 
 
-def get_index_status(project_path: str) -> dict[str, Any]:
+def get_index_status(
+    project_path: str,
+    *,
+    supervisor: TaskSupervisor | None = None,
+    task_id: str = "system-homegraph",
+) -> dict[str, Any]:
     """Return project index state without mutating it."""
     if not shutil.which("homegraph"):
         return {"installed": False, "indexed": False, "status": "cli_missing", "detail": "未安装 HomeGraph CLI"}
     try:
-        result = _run(["status", "--json", str(_project_root(project_path))], project_path, 30)
+        run_options = (
+            {"supervisor": supervisor, "task_id": task_id}
+            if supervisor is not None
+            else {}
+        )
+        result = _run(
+            ["status", "--json", str(_project_root(project_path))],
+            project_path,
+            30,
+            **run_options,
+        )
     except (ValueError, RuntimeError) as exc:
         return {"installed": True, "indexed": False, "status": "unavailable", "detail": str(exc)}
     raw_detail = result.stdout or result.stderr
@@ -116,15 +152,31 @@ def get_index_status(project_path: str) -> dict[str, Any]:
     }
 
 
-def update_index(project_path: str, *, force_init: bool = False) -> dict[str, Any]:
+def update_index(
+    project_path: str,
+    *,
+    force_init: bool = False,
+    supervisor: TaskSupervisor | None = None,
+    task_id: str = "system-homegraph",
+) -> dict[str, Any]:
     """Initialize an absent index, otherwise incrementally synchronize it."""
     root = _project_root(project_path)
-    current = get_index_status(str(root))
+    call_options = (
+        {"supervisor": supervisor, "task_id": task_id}
+        if supervisor is not None
+        else {}
+    )
+    current = get_index_status(str(root), **call_options)
     if not current["installed"]:
         raise ValueError(current["detail"])
     rebuild = current.get("status") == "needs_rebuild"
     if rebuild:
-        removed = _run(["uninit", "--force", str(root)], str(root), 60)
+        removed = _run(
+            ["uninit", "--force", str(root)],
+            str(root),
+            60,
+            **call_options,
+        )
         if removed.returncode != 0:
             detail = _clean_output(removed.stderr or removed.stdout)
             # Some legacy schemas fail during HomeGraph's own pre-uninit DB
@@ -136,14 +188,19 @@ def update_index(project_path: str, *, force_init: bool = False) -> dict[str, An
                 raise RuntimeError(detail or "旧版 HomeGraph 索引清理失败")
     initialize = force_init or not current["indexed"]
     args = ["init", "-i", str(root)] if initialize else ["sync", str(root)]
-    result = _run(args, str(root), 900)
+    result = _run(args, str(root), 900, **call_options)
     if result.returncode != 0:
         detail = _clean_output(result.stderr or result.stdout)
         # HomeGraph sync may hit internal RangeError (e.g. negative count on
         # edge cases).  Fall back to a full re-init so the task can proceed.
         if not initialize and "RangeError" in detail:
             shutil.rmtree(root / ".homegraph", ignore_errors=True)
-            init_result = _run(["init", "-i", str(root)], str(root), 900)
+            init_result = _run(
+                ["init", "-i", str(root)],
+                str(root),
+                900,
+                **call_options,
+            )
             if init_result.returncode != 0:
                 init_detail = _clean_output(init_result.stderr or init_result.stdout)
                 raise RuntimeError(init_detail or "HomeGraph 索引初始化失败 (sync 回退)")

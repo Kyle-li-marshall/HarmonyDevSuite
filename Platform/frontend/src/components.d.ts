@@ -8,10 +8,6 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
-    AgentStatusBar: typeof import('./components/AgentStatusBar.vue')['default']
-    ArtifactPanel: typeof import('./components/ArtifactPanel.vue')['default']
-    DeviceScreencastPanel: typeof import('./components/DeviceScreencastPanel.vue')['default']
-    DeviceSelectorInput: typeof import('./components/DeviceSelectorInput.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElButton: typeof import('element-plus/es')['ElButton']
     ElDialog: typeof import('element-plus/es')['ElDialog']
@@ -41,24 +37,8 @@ declare module 'vue' {
     ElTag: typeof import('element-plus/es')['ElTag']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElTree: typeof import('element-plus/es')['ElTree']
-    LoopEdge: typeof import('./components/LoopEdge.vue')['default']
-    NodeGatePanel: typeof import('./components/NodeGatePanel.vue')['default']
-    NodeLogList: typeof import('./components/NodeLogList.vue')['default']
-    NodeOutputBrowser: typeof import('./components/NodeOutputBrowser.vue')['default']
-    PipelineFlow: typeof import('./components/PipelineFlow.vue')['default']
-    PipelineFlowNode: typeof import('./components/PipelineFlowNode.vue')['default']
-    ProcessMonitorPanel: typeof import('./components/ProcessMonitorPanel.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    ScenarioCard: typeof import('./components/ScenarioCard.vue')['default']
-    StdoutTerminal: typeof import('./components/StdoutTerminal.vue')['default']
-    TaskHeaderActions: typeof import('./components/TaskHeaderActions.vue')['default']
-    TaskWorkspace: typeof import('./components/TaskWorkspace.vue')['default']
-    TestDesignDialog: typeof import('./components/TestDesignDialog.vue')['default']
-    TestExecutionDialog: typeof import('./components/TestExecutionDialog.vue')['default']
-    TestIntentsDialog: typeof import('./components/TestIntentsDialog.vue')['default']
-    TestReportDialog: typeof import('./components/TestReportDialog.vue')['default']
-    WorkflowInputForm: typeof import('./components/WorkflowInputForm.vue')['default']
   }
   export interface ComponentCustomProperties {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

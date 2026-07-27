@@ -21,6 +21,10 @@ interface Project {
   updated_at: number
 }
 
+// Element Plus exposes slot rows as DefaultRow. Keep the cast at this UI
+// boundary; API/domain state remains strongly typed as Project.
+type ProjectTableRow = Project | Record<PropertyKey, any>
+
 const projects = ref<Project[]>([])
 const loading = ref(true)
 const searchQuery = ref('')
@@ -204,7 +208,7 @@ async function loadHomegraphStatuses() {
   }))
 }
 
-async function updateHomegraphIndex(project: Project) {
+async function updateHomegraphIndex(project: ProjectTableRow) {
   homegraphLoadingIds.value.add(project.id)
   try {
     const res = await axios.post(`/api/projects/${project.id}/homegraph/index`)
@@ -224,7 +228,7 @@ function openCreateDialog() {
   dialogVisible.value = true
 }
 
-function openEditDialog(project: Project) {
+function openEditDialog(project: ProjectTableRow) {
   editMode.value = true
   editingId.value = project.id
   form.value = {
@@ -342,7 +346,7 @@ async function saveProject() {
   }
 }
 
-async function deleteProject(project: Project) {
+async function deleteProject(project: ProjectTableRow) {
   try {
     await ElMessageBox.confirm(
       `确定删除工程"${project.name}"吗？`,
@@ -363,7 +367,7 @@ async function deleteProject(project: Project) {
   }
 }
 
-async function reAnalyze(project: Project) {
+async function reAnalyze(project: ProjectTableRow) {
   analyzingIds.value.add(project.id)
   try {
     const res = await axios.post(`/api/projects/${project.id}/analyze`)
@@ -413,7 +417,7 @@ function pollPendingCompositions() {
   }, 3000)
 }
 
-async function generateTree(project: Project) {
+async function generateTree(project: ProjectTableRow) {
   treeGeneratingIds.value.add(project.id)
   try {
     const res = await axios.post(`/api/projects/${project.id}/generate-tree`)
@@ -434,19 +438,19 @@ async function generateTree(project: Project) {
   }
 }
 
-function handleTreeCommand(project: Project, cmd: string) {
+function handleTreeCommand(project: ProjectTableRow, cmd: string) {
   if (cmd === 'generate') generateTree(project)
   else if (cmd === 'import') openImportDialog(project)
 }
 
-function goTaskPage(project: Project) {
+function goTaskPage(project: ProjectTableRow) {
   if (project.function_tree_task_id) {
     router.push(`/run/${project.function_tree_task_id}`)
   }
 }
 
-async function openTreeViewer(project: Project) {
-  treeViewerProject.value = project
+async function openTreeViewer(project: ProjectTableRow) {
+  treeViewerProject.value = project as Project
   treeViewerVisible.value = true
   treeEditing.value = false
   try {
@@ -487,7 +491,7 @@ async function saveTreeEdit() {
   }
 }
 
-function openImportDialog(project: Project) {
+function openImportDialog(project: ProjectTableRow) {
   importProjectId.value = project.id
   importJson.value = ''
   importDialogVisible.value = true

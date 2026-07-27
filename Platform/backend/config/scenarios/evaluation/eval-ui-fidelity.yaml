@@ -50,7 +50,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -95,7 +94,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist
@@ -144,7 +142,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: fidelity-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: fidelity-analysis

@@ -45,6 +45,7 @@ class ManagedTask:
     outcome: Optional[str] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = None
+    metadata: Optional[dict[str, Any]] = None
 
 
 class TaskSupervisor:
@@ -162,6 +163,7 @@ class TaskSupervisor:
         node_id: Optional[str] = None,
         name: str = "",
         owner: str = "pipeline",
+        metadata: Optional[dict[str, Any]] = None,
     ) -> ManagedTask:
         managed = ManagedTask(
             task_id=task_id,
@@ -172,6 +174,7 @@ class TaskSupervisor:
             process=process,
             pid=process.pid,
             process_group_id=self._resolve_process_group(process.pid),
+            metadata=dict(metadata or {}),
         )
         if not self._accepting:
             managed.outcome = SHUTDOWN_INTERRUPTED
@@ -189,6 +192,7 @@ class TaskSupervisor:
         node_id: Optional[str] = None,
         name: str = "",
         owner: str = "agent",
+        metadata: Optional[dict[str, Any]] = None,
     ) -> ManagedTask:
         existing = self.get_process(task_id, pid)
         if existing:
@@ -201,6 +205,7 @@ class TaskSupervisor:
             owner=owner,
             pid=pid,
             process_group_id=self._resolve_process_group(pid),
+            metadata=dict(metadata or {}),
         )
         if not self._accepting:
             managed.outcome = SHUTDOWN_INTERRUPTED

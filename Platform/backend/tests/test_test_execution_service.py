@@ -16,7 +16,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from routes.tasks import cancel_task as cancel_task_route
 from services.test_execution_service import TestExecutionService, resolve_autotest_python
-from services.hdc_service import HdcResolution
+from tools.hdc import HdcResolution
 
 
 class TestExecutionServicePythonTests(unittest.TestCase):

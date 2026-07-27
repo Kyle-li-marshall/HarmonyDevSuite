@@ -6,6 +6,7 @@ ApplicationContainer, and two app instances must not share state.
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 import os
 import subprocess
@@ -68,12 +69,23 @@ class TestApplicationFactory(unittest.TestCase):
 
     def test_health_endpoint_exists(self):
         from application import create_app, ApplicationContainer
+        from version import get_version
         with tempfile.TemporaryDirectory() as tmp:
             c = ApplicationContainer(Path(tmp) / "data")
             app = create_app(c)
             routes = [r.path for r in app.routes if hasattr(r, "path")]
             self.assertIn("/api/health", routes)
             self.assertIn("/api/session", routes)
+            self.assertEqual(app.version, get_version())
+            health_route = next(
+                route
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/health"
+            )
+            self.assertEqual(
+                asyncio.run(health_route.endpoint()),
+                {"status": "ok", "version": get_version()},
+            )
 
     def test_backward_compat_singletons_in_main(self):
         import main

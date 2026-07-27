@@ -40,7 +40,7 @@ FastAPI routers
       → TaskRuntimeRegistry
 ```
 
-当前 `PipelineService` 是兼容 Facade，仍承载部分历史入口；`AgentRunner`、`d2c_service.py`、若干场景 Service 也是迁移期兼容实现。它们只能被收缩、委托或隔离，禁止继续添加新场景分支。新增功能必须优先进入静态 YAML、Skill、Adapter 或无场景依赖的公共工具。
+当前 23 个静态流程和 Vibe Coding 生产入口已不再实例化 `AgentRunner`。`PipelineService`、`AgentRunner`、`d2c_service.py` 以及若干场景 Service 仍作为历史兼容实现保留，只能被收缩、委托或隔离，禁止继续添加新场景分支。新增功能必须进入静态 YAML、Skill、Adapter 或无场景依赖的公共工具。
 
 ## 3. 目录与所有权
 
@@ -52,12 +52,13 @@ FastAPI routers
 | `Platform/backend/config/scenarios/` | 每个可执行流程的静态 YAML |
 | `Platform/backend/config/workflow.schema.json` | 流程 YAML 的基础 schema |
 | `Platform/backend/services/scenario_catalog.py` | 原子加载、分组和拒绝重复/非法场景 |
-| `Platform/backend/services/workflow_compiler.py` | 校验节点、DAG、引用、选择子图、输入和 Adapter capability |
+| `Platform/backend/services/workflow_compiler.py` | 校验 JSON Schema、节点、DAG、引用、选择子图、输入、Skill 和 Adapter capability |
 | `Platform/backend/services/workflow_engine.py` | 调度两类节点、状态转换、门禁、日志和过程文件 |
 | `Platform/backend/services/agent_executor.py` | Agent 的统一执行边界 |
 | `Platform/backend/services/agent_adapters.py` | Agent 命令、权限、Skill/MCP 注入、模型参数和事件解析 |
 | `Platform/backend/services/command_runner.py` | 执行受信任 YAML 中声明的本地命令 |
-| `Platform/backend/services/skill_manager.py` | 统一发现并按名称解析 Skill |
+| `Platform/backend/services/skill_manager.py` | 原子发现、加载 `SKILL.md` 内容并拒绝重复名称 |
+| `Platform/backend/tools/` | 无场景依赖的 HDC、MCP、Git、Figma、DevEco 和文件公共能力 |
 | `Platform/backend/services/file_task_repository.py` | `task.json` 的唯一持久化入口 |
 | `Platform/backend/services/task_directory_service.py` | 任务和节点目录的安全路径与创建 |
 | `Platform/backend/services/task_runtime_registry.py` | 当前进程中的 Task、进程、缓冲和订阅者句柄 |
@@ -128,7 +129,7 @@ AgentExecutor + CommandRunner
 | --- | --- | --- |
 | 任务/节点状态、revision、输入输出路径 | `FileTaskRepository` / `task.json` | 跨进程重启 |
 | Prompt、stdout/stderr、事件、结果、输出和门禁 | `TaskDirectoryService` 管理的任务目录 | 随任务保留 |
-| asyncio Task、Popen/PID、缓冲和订阅者 | `TaskRuntimeRegistry` | 当前进程 |
+| asyncio Task、Popen/PID、端口、设备流、缓冲和订阅者 | `TaskRuntimeRegistry` | 当前进程 |
 | 创建、取消、等待、异常收集和优雅关闭 | `TaskSupervisor` | 当前执行周期 |
 
 不得在 `task.json` 中保存 asyncio Task、Popen、订阅者或其他当前进程句柄；也不得在 RuntimeRegistry 中复制持久化业务事实。
@@ -166,6 +167,7 @@ Platform/backend/data/tasks/<task-id>/
 
 - 生产后台任务统一经 `TaskSupervisor.submit()` 创建，并登记 `task_id`、`node_id`、名称、创建时间和 owner。
 - Agent、Command、测试执行和项目分析启动的子进程必须登记到 Supervisor，并在成功、失败、取消和超时路径中回收。
+- Agent 状态探测、HomeGraph、设备截图/投屏和 Vibe Coding 也必须服从同一 Supervisor/RuntimeRegistry；Router 和 Service 不得维护第二套 PID、端口或刷新状态表。
 - 子进程应创建独立进程组；取消和关闭先发终止信号，超时后升级强杀父子进程树。
 - 禁止维护第二张 `_running_async_tasks` 或进程表。
 - FastAPI 关闭顺序固定为：停止接收新任务 → 将运行任务标记为 interrupted → 取消后台任务 → 终止进程组 → 持久化 `task.json`。
@@ -187,6 +189,7 @@ includes:
 
 `ScenarioCatalog` 在启动时原子加载全部文件，并拒绝：
 
+- 不满足 `workflow.schema.json` 的场景；
 - 重复场景 ID；
 - 缺失场景元数据；
 - 不安全或越界 include；
@@ -323,8 +326,9 @@ scenario:
 ### 8.2 新增或修改 Skill
 
 - Skill 目录必须包含 `SKILL.md`。
-- 当前 `SkillManager` 只发现 `Skills/<name>/SKILL.md` 或 `Skills/<group>/<name>/SKILL.md`，不要再嵌套更深。
+- `SkillManager` 只发现 `Skills/<name>/SKILL.md` 或 `Skills/<group>/<name>/SKILL.md`，一次性加载内容并拒绝同名 Skill；不要再嵌套更深。
 - Skill 名称必须与 YAML 中 `agent.skill` 完全一致。
+- Compiler 必须在任务进入运行态前解析 Skill；Adapter 只消费 `LoadedSkill`，不得自行查找或读取 `SKILL.md`。
 - Skill 承载业务知识和内部执行循环；不要让 Skill 反向修改平台状态或直接写 `task.json`。
 - Skill 可以调用无场景依赖的公共工具，也可以要求 Agent 执行仓库脚本。
 - 多个 Skill 共享的参考资料应放入 canonical knowledge 目录并显式引用，不复制相同大文件。
@@ -398,7 +402,7 @@ scenario:
 
 ## 11. 质量门与常用命令
 
-Python 的唯一依赖源是根 `pyproject.toml` 和 `uv.lock`；前端使用 `Platform/frontend/package-lock.json`。不要同时维护另一套独立依赖事实源。
+Python 的唯一依赖源是根 `pyproject.toml` 和 `uv.lock`；应用版本的唯一事实是 `pyproject.toml` 中的 `[project].version`；前端使用 `Platform/frontend/package-lock.json`。不要同时维护另一套独立依赖或版本事实源。
 
 安装：
 
@@ -431,6 +435,20 @@ uv run --directory Platform/backend python -m unittest \
 npm --prefix Platform/frontend test
 npm --prefix Platform/frontend run typecheck
 npm --prefix Platform/frontend run build
+```
+
+浏览器 E2E 与视觉回归：
+
+```bash
+npm --prefix Platform/frontend run test:e2e
+```
+
+能力矩阵、基本发布元数据和秘密门禁：
+
+```bash
+uv run python scripts/generate_capability_matrix.py --check
+uv run python scripts/check_release.py
+uv run python scripts/scan_secrets.py
 ```
 
 提交前至少运行与改动直接相关的测试；涉及共享编排、持久化、生命周期、依赖、构建配置或发布资料时，必须运行完整对应质量门。不能用“测试文件存在”“命令开始运行”或无覆盖的静态搜索代替通过结果。

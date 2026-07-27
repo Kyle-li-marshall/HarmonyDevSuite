@@ -6,6 +6,8 @@ scenario:
   description: 输入安卓APP&鸿蒙APP，输出完备度评测报告
   category: 评测
   group: evaluation
+  enabled: false
+  availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
   - jiuwenswarm
@@ -50,7 +52,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-source-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-source-analysis
@@ -95,7 +96,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: android-source-analysis
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: android-source-analysis
@@ -144,7 +144,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: workflow-generalist
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: workflow-generalist

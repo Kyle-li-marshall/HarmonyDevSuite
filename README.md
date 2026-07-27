@@ -3,6 +3,8 @@
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
+> 当前发布版本：`1.0.1`（唯一版本源：[pyproject.toml](pyproject.toml) 的 `[project].version`）
+
 ### 🗞️ News
 
 🚀 2026\-07.15 — v1.0.1 基础能力支持：工程管理、Vibe Coding；生码和迁移能力支持：ATKmp（增量）、ATArkTs（增量）、文本用例E2E执行
@@ -88,7 +90,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 
 - Python 3.13+（推荐 3.13 或 3.14；要求 `>=3.13,<3.15`）
 - Node.js 18+（推荐 22.5+）
-- npm 或 pnpm
+- npm
 - [uv](https://docs.astral.sh/uv/)（统一 Python 依赖与虚拟环境）
 - opencode CLI（`npm install -g opencode-ai`）或 jiuwenswarm CLI
 
@@ -98,15 +100,11 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 # 1. 创建虚环境并安装后端依赖（uv 是唯一依赖源）
 uv sync --all-groups
 
-# 1.1 安装测试执行环境依赖（Hypium/xdevice 须从华为云镜像安装）
-uv pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
-uv pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
-
 # 2. 启动后端（端口 21002，默认监听 127.0.0.1）
 uv run --directory Platform/backend python -m uvicorn main:app --host 127.0.0.1 --port 21002
 
 # 3. 安装前端依赖
-npm --prefix Platform/frontend install
+npm --prefix Platform/frontend ci
 
 # 4. 启动前端（端口 21001，默认监听 127.0.0.1）
 npm --prefix Platform/frontend run dev
@@ -122,6 +120,15 @@ uv run --directory Platform/backend python -m unittest discover -s tests -p 'tes
 npm --prefix Platform/frontend test
 npm --prefix Platform/frontend run typecheck
 npm --prefix Platform/frontend run build
+
+# 浏览器 E2E 与视觉回归（首次运行前需安装 Playwright Chromium）
+npm --prefix Platform/frontend exec -- playwright install chromium
+npm --prefix Platform/frontend run test:e2e
+
+# 元数据和安全检查
+uv run python scripts/generate_capability_matrix.py --check
+uv run python scripts/check_release.py
+uv run python scripts/scan_secrets.py
 ```
 
 ### 其他依赖准备
@@ -146,14 +153,15 @@ npm i -g @deveco/deveco-code
 
 ## 环境配置
 
-启动前端和后端后，推荐访问 [http://localhost:21001/config](http://localhost:21001/config)，在左侧 **配置** 页面统一维护运行环境、视觉模型、Figma Token 和测试 Agent 模型。保存后配置会分别写入：
+启动前端和后端后，推荐访问 [http://localhost:21001/config](http://localhost:21001/config)，在左侧 **配置** 页面统一维护运行环境、视觉模型、Figma Token 和测试 Agent 模型。非秘密配置与秘密引用写入 YAML；页面中输入的真实密钥只写入根目录 `.env`（Git 忽略、权限 `0600`）：
 
 | 配置范围 | 配置文件 | 主要用途 |
 | --- | --- | --- |
-| 平台运行配置 | `Platform/backend/config/runtime.yaml` | DevEco/HDC 路径、视觉模型、Figma Token、Benchmark 工作目录等 |
-| 测试 Agent 配置 | `SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml` | E2E 测试 Agent 模式及模型服务 |
+| 平台运行配置 | `Platform/backend/config/runtime.yaml` | DevEco/HDC 路径、视觉模型元数据、秘密环境变量名、Benchmark 工作目录等 |
+| 测试 Agent 配置 | `SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml` | E2E 测试 Agent 模式、模型服务和秘密环境变量名 |
+| 本机秘密 | `.env` | API Key、Figma Token 等真实值；也可由同名进程环境变量覆盖 |
 
-> API Key 和 Token 在页面/API 返回时会被隐藏。编辑已有配置时，密钥输入框留空并保存会保留原值。请勿将包含真实密钥的本地配置提交到版本库，也不要把真实密钥写进 README、Issue 或日志。
+> API Key 和 Token 在页面/API 返回时只暴露“是否已配置”，不回显真实值。编辑已有配置时，密钥输入框留空并保存会保留原值。请勿提交 `.env`，也不要把真实密钥写进 YAML、README、Issue 或日志。
 
 ### 必填项速查
 
@@ -188,20 +196,20 @@ ui_visual_alignment:
     enabled: true
     name: qwen-vl-max
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key: "<MULTIMODAL_MODEL_API_KEY>"
+    api_key_env: UI_VISUAL_MODEL_API_KEY
     provider: openai
     temperature: 0.1
     max_tokens: 4096
 
 figma:
-  token: "<FIGMA_PERSONAL_ACCESS_TOKEN>"
+  token_env: FIGMA_ACCESS_TOKEN
 ```
 
 字段说明：
 
 - `base_url`：模型服务的 OpenAI 兼容 API 地址，通常以 `/v1` 结尾。
 - `provider`：调用适配器名称；OpenAI 兼容接口通常填写 `openai`。
-- `figma.token`：仅用于通过 Figma URL 自动读取设计稿；Token 所属账号必须能访问对应文件。
+- `figma.token_env`：Figma Token 的环境变量名；真实值来自进程环境或根 `.env`，Token 所属账号必须能访问对应文件。
 - `hypium_mcp_startup_timeout_seconds`：Hypium MCP 启动超时时间，建议保持在 `30–120` 秒。
 - 页面配置中未展示的 `feature_tree`、`kmp_benchmark`、`arkts_benchmark`、`harmony_signing` 等高级路径仍可在 `runtime.yaml` 中维护。
 
@@ -225,7 +233,7 @@ agent_mode: single
 unified_model:
   name: glm-5.2
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  api_key: "<TEST_AGENT_API_KEY>"
+  api_key_env: AUTOTEST_UNIFIED_MODEL_API_KEY
   provider: openai
   temperature: 0.1
   top_p: 0.9
@@ -240,7 +248,7 @@ agent_mode: layered
 decision_model:
   name: glm-5.2
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  api_key: "<DECISION_MODEL_API_KEY>"
+  api_key_env: AUTOTEST_DECISION_MODEL_API_KEY
   provider: openai
   temperature: 0.0
   top_p: 0.1
@@ -249,7 +257,7 @@ decision_model:
 execute_model:
   name: gui-plus-2026-02-26
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  api_key: "<GUI_EXECUTE_MODEL_API_KEY>"
+  api_key_env: AUTOTEST_EXECUTE_MODEL_API_KEY
   provider: mai-ui
   max_steps: 3
 ```
@@ -321,49 +329,26 @@ HarmonyAINativeSUITE
 | 截图 2 | <img src="img/native-android-2.png" alt="Android 原工程截图 2" width="220"> | <img src="img/migrated-ohos-2.jpg" alt="迁移后鸿蒙截图 2" width="220"> | <img src="img/migrated-android-2.jpg" alt="迁移后 Android 截图 2" width="220"> |
 | 截图 3 | <img src="img/native-android-3.png" alt="Android 原工程截图 3" width="220"> | <img src="img/migrated-ohos-3.jpg" alt="迁移后鸿蒙截图 3" width="220"> | <img src="img/migrated-android-3.jpg" alt="迁移后 Android 截图 3" width="220"> |
 
-## 特性清单与版本计划
-| 能力模块 | 功能特性说明 | 版本号 | 版本状态 |
-| ---- | ---- | ---- | ---- |
-| SUITE基础能力基座 | • 用户交互&账号体系：本版本为单机单用户本地工具，不具备账号体系；多用户能力待后续架构项目支持 | v1.0.0 | <span style="color:#9b9b9b;font-weight:bold">**待规划**</span> |
-| SUITE基础能力基座 | • 仪表盘：搭建产品核心仪表盘基座 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 预设场景：支持各类预设场景一键启动 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 历史任务管理：支持历史任务增删改查 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 模型配置：支持SUITE依赖模型参数配置 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 工程管理：优化首页展示，呈现核心功能入口与推荐内容 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 氛围编程：Web页面直连opencode、deveco code，打通云端编程能力 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 技能库管理：支持SKILL增删改查、一键下载安装全流程管理 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span>|
-| SUITE基础能力基座 | • 节点自定义编排：支持基于节点维度进行自定义业务编排 | v1.1.0 | 待发布 |
-| 开发Loop能力 | • 全量ATKmp转换：支持全量安卓工程转KMP工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • 全量ATArkTs转换：支持全量安卓工程转ArkTs工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • 开发Loop：基于源代码智能分析，生成L1-LX多级功能清单树 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • 工程增量转换：支持安卓工程增量转KMP工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • 工程增量转换：支持安卓工程增量转ArkTs工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • ATCangJie全量/增量转换：支持安卓工程转仓颉工程 | v1.0.2 | 待发布 |
-| 开发Loop能力 | • Figma转ComposeUI：设计稿一键生成ComposeUI代码 | v1.0.4 |待发布 |
-| 开发Loop能力 | • Figma转Ark-UI：设计稿一键生成鸿蒙Ark-UI代码 | v1.0.2 | 待发布 |
-| 开发Loop能力 | • ATRN全量/增量转换：支持安卓工程转RN工程（含三方库转换） | v1.0.3 | 待发布 |
-| 开发Loop能力 | • Figma转RN代码：设计稿一键生成RN前端代码 | v1.0.3 | 待发布 |
-| 开发Loop能力 | • Figma转CangJie-UI代码：设计稿一键生成仓颉UI代码 | v1.0.3 | 待发布 |
-| 开发Loop能力 | • 鸿蒙原生设备操控：提供鸿蒙原生设备操控MCP能力 | v1.0.3 | 待发布 |
-| 评测能力 | • 像素级页面还原度评测 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 评测能力 | • 像素+布局级双维度页面还原度评测 | v1.0.2 |  <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 评测能力 | • 功能正确性评测：基于GUI用例实现自动化功能校验 | v1.0.3 | 待发布 |
-| 评测能力 | • 综合质量评测-稳定性：提供Testing稳定性测试能力 | v1.0.4 | 待发布 |
-| 评测能力 | • 综合质量评测-性能：提供Testing性能测试能力 | v1.0.4 | 待发布 |
-| 评测能力 | • 综合质量评测-UX：提供Testing UX体验测试能力 | v1.0.4 | 待发布 |
-| 测试Loop能力 | • 文本用例E2E执行：支持文本测试用例端到端自动化执行，打通测试闭环 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 测试Loop能力 | • 支持自动生成测试用例 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持合并测试用例冗余步骤 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持测试用例标准化改写 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 用例执行脚本基于Memory+缓存优化，提升执行效率 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持视频播控等实时交互场景自动化操控 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 测试结果智能归因：自动对测试问题进行归因分析 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • ArkTS OOM智能定位与修复 | v1.0.2 | 待发布 |
-| DFX Loop能力 | • AppFreeze应用卡顿冻结问题定位与修复 | v1.0.2 | 待发布 |
-| DFX Loop能力 | • JSCrash定位修复：接入Coding Agent，智能排查修复JS崩溃问题 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • CPPCrash定位修复：接入Coding Agent，智能排查修复CPP崩溃问题 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • Native OOM定位修复：接入Coding Agent，支持Native层OOM智能定位与修复 | v1.0.4 | 待发布 |
+<!-- BEGIN GENERATED SCENARIO CAPABILITIES -->
+## 当前场景能力
 
+当前 Catalog 共声明 **23** 个静态场景，其中 **15** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
+
+| 场景组 | 场景数 |
+| --- | ---: |
+| `d2c` | 2 |
+| `dfx` | 6 |
+| `e2e-test` | 3 |
+| `evaluation` | 5 |
+| `full-migration` | 3 |
+| `incremental-feature` | 2 |
+| `incremental-migration` | 2 |
+
+完整场景、节点、Skill、可用状态与 YAML 来源见
+[自动生成的能力矩阵](docs/capability-matrix.md)。
+
+> 本区块由 `scripts/generate_capability_matrix.py` 生成，禁止手工修改。
+<!-- END GENERATED SCENARIO CAPABILITIES -->
 
 ---
 

@@ -1,13 +1,9 @@
-"""SkillManager: unified skill discovery and loading.
-
-Step 11: scans the Skills directory, resolves skill by name, and
-provides skills to AgentAdapters for injection. No version locking,
-no digest, no runtime download — those are explicitly out of scope.
-"""
+"""Authoritative discovery and loading for repository-owned Skills."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import logging
 
@@ -17,43 +13,87 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 SKILLS_DIR = PROJECT_ROOT / "Skills"
 
 
-class SkillManager:
-    """Discovers and resolves skills from the Skills/ directory.
+class SkillCatalogError(ValueError):
+    """Raised when the on-disk Skill catalog is ambiguous or unreadable."""
 
-    Skills are plain directories with a SKILL.md file. SkillManager
-    scans once at startup and provides path resolution by name.
-    """
+
+@dataclass(frozen=True)
+class LoadedSkill:
+    """Immutable Skill content supplied to AgentAdapters."""
+
+    name: str
+    path: Path
+    instructions: str
+
+
+class SkillManager:
+    """Load every visible ``SKILL.md`` once and index it by directory name."""
 
     def __init__(self, skills_dir: Path = SKILLS_DIR) -> None:
-        self._skills_dir = skills_dir
-        self._skills: Dict[str, Path] = {}
+        self._skills_dir = Path(skills_dir)
+        self._skills: Dict[str, LoadedSkill] = {}
         self._loaded = False
 
     def load(self) -> None:
-        """Scan the Skills directory and index all skills by name."""
-        self._skills.clear()
+        """Atomically replace the catalog after a complete successful scan."""
+        discovered: Dict[str, LoadedSkill] = {}
         if not self._skills_dir.is_dir():
             logger.warning("Skills directory not found: %s", self._skills_dir)
+            self._skills = discovered
             self._loaded = True
             return
-        for entry in sorted(self._skills_dir.iterdir()):
-            if not entry.is_dir() or entry.name.startswith("."):
+
+        root = self._skills_dir.resolve()
+        candidates = {
+            *root.glob("*/SKILL.md"),
+            *root.glob("*/*/SKILL.md"),
+        }
+        for skill_file in sorted(candidates):
+            relative = skill_file.relative_to(root)
+            if any(part.startswith(".") for part in relative.parts):
                 continue
-            if (entry / "SKILL.md").exists():
-                self._skills[entry.name] = entry
-            # Also scan one level deep for grouped skills
-            for sub in sorted(entry.iterdir()) if entry.is_dir() else []:
-                if sub.is_dir() and not sub.name.startswith("."):
-                    if (sub / "SKILL.md").exists():
-                        self._skills[sub.name] = sub
+            skill_dir = skill_file.parent
+            name = skill_dir.name
+            previous = discovered.get(name)
+            if previous is not None:
+                raise SkillCatalogError(
+                    f"Duplicate Skill name {name!r}: "
+                    f"{previous.path} and {skill_dir}"
+                )
+            try:
+                instructions = skill_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise SkillCatalogError(
+                    f"Failed to read Skill {name!r} from {skill_file}: {exc}"
+                ) from exc
+            discovered[name] = LoadedSkill(
+                name=name,
+                path=skill_dir,
+                instructions=instructions,
+            )
+
+        self._skills = discovered
         self._loaded = True
         logger.info("SkillManager: loaded %d skills", len(self._skills))
 
-    def resolve(self, skill_name: str) -> Optional[Path]:
-        """Resolve a skill by name, returning its directory path."""
+    def resolve(self, skill_name: str) -> Optional[LoadedSkill]:
+        """Resolve a loaded Skill by its exact directory name."""
         if not self._loaded:
             self.load()
         return self._skills.get(skill_name)
+
+    def require(self, skill_name: str) -> LoadedSkill:
+        """Resolve a Skill or fail with a stable catalog error."""
+        skill = self.resolve(skill_name)
+        if skill is None:
+            raise SkillCatalogError(f"Skill not found: {skill_name}")
+        return skill
+
+    def loaded_skills(self) -> Tuple[LoadedSkill, ...]:
+        """Return the immutable loaded catalog in deterministic name order."""
+        if not self._loaded:
+            self.load()
+        return tuple(self._skills[name] for name in sorted(self._skills))
 
     def list_all(self) -> List[str]:
         """Return all skill names."""

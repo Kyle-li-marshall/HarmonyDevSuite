@@ -4,16 +4,17 @@ import asyncio
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from models.models import CodingAgentType
-from utils.which import which
-
-# Windows: prevent console window popups for subprocess calls
-_SUBPROCESS_KWARGS = {}
-if os.name == 'nt':
-    _SUBPROCESS_KWARGS = {"creationflags": subprocess.CREATE_NO_WINDOW}
-
+from utils.task_supervisor import (
+    CANCELLED,
+    COMPLETED,
+    FAILED,
+    TIMED_OUT,
+    TaskSupervisor,
+)
 
 class AgentStatusInfo:
     def __init__(self, agent_type: CodingAgentType, installed: bool, ready: bool,
@@ -37,9 +38,13 @@ class AgentStatusInfo:
 
 
 class AgentStatusService:
-    _cache: Dict[str, tuple[List[dict], float]] = {}
     _CACHE_TTL = 30.0
-    _refreshing = False
+    _SUPERVISOR_TASK_ID = "system-agent-status"
+
+    def __init__(self, task_supervisor: TaskSupervisor) -> None:
+        self._task_supervisor = task_supervisor
+        self._cache: Dict[str, tuple[List[dict], float]] = {}
+        self._refresh_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ #
     # conda discovery
@@ -98,19 +103,24 @@ class AgentStatusService:
 
     async def check_all(self) -> List[AgentStatusInfo]:
         cached = self._cache.get("all")
-        if cached and time.time() - cached[1] < self._CACHE_TTL:
-            if not self._refreshing:
-                self._refreshing = True
-                asyncio.create_task(self._do_refresh())
-            return [AgentStatusInfo(
-                agent_type=CodingAgentType(r["agent_type"]),
-                installed=r["installed"], ready=r["ready"],
-                version=r.get("version"), path=r.get("path"), error=r.get("error"),
-            ) for r in cached[0]]
+        if cached:
+            if (
+                time.time() - cached[1] >= self._CACHE_TTL
+                and self._task_supervisor.get_async_task(
+                    self._SUPERVISOR_TASK_ID
+                ) is None
+            ):
+                self._task_supervisor.submit(
+                    self._SUPERVISOR_TASK_ID,
+                    self._do_refresh,
+                    name="refresh-agent-status",
+                    owner="agent-status",
+                )
+            return self._restore(cached[0])
         return await self._do_refresh()
 
     async def _do_refresh(self) -> List[AgentStatusInfo]:
-        try:
+        async with self._refresh_lock:
             results = await asyncio.gather(
                 self._fast_check_opencode(),
                 self._fast_check_jiuwenswarm(),
@@ -119,8 +129,83 @@ class AgentStatusService:
             data = [r.to_dict() for r in results]
             self._cache["all"] = (data, time.time())
             return list(results)
+
+    @staticmethod
+    def _restore(values: List[dict]) -> List[AgentStatusInfo]:
+        return [
+            AgentStatusInfo(
+                agent_type=CodingAgentType(value["agent_type"]),
+                installed=value["installed"],
+                ready=value["ready"],
+                version=value.get("version"),
+                path=value.get("path"),
+                error=value.get("error"),
+            )
+            for value in values
+        ]
+
+    async def _run_command(
+        self,
+        *command: str,
+        timeout: float,
+        merge_stderr: bool = False,
+    ) -> tuple[int, bytes, bytes]:
+        process_kwargs: dict[str, Any] = (
+            {
+                "creationflags": getattr(
+                    subprocess,
+                    "CREATE_NEW_PROCESS_GROUP",
+                    0,
+                )
+            }
+            if sys.platform == "win32"
+            else {"start_new_session": True}
+        )
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=(
+                asyncio.subprocess.STDOUT
+                if merge_stderr
+                else asyncio.subprocess.PIPE
+            ),
+            **process_kwargs,
+        )
+        self._task_supervisor.register_pid(
+            self._SUPERVISOR_TASK_ID,
+            process.pid,
+            name=f"probe-{Path(command[0]).name}",
+            owner="agent-status",
+        )
+        outcome = FAILED
+        try:
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(),
+                    timeout=timeout,
+                )
+            except asyncio.TimeoutError:
+                outcome = TIMED_OUT
+                await self._task_supervisor.terminate_process(
+                    self._SUPERVISOR_TASK_ID,
+                    process.pid,
+                )
+                raise
+            outcome = COMPLETED if process.returncode == 0 else FAILED
+            return process.returncode, stdout or b"", stderr or b""
+        except asyncio.CancelledError:
+            outcome = CANCELLED
+            await self._task_supervisor.terminate_process(
+                self._SUPERVISOR_TASK_ID,
+                process.pid,
+            )
+            raise
         finally:
-            self._refreshing = False
+            self._task_supervisor.unregister_process(
+                self._SUPERVISOR_TASK_ID,
+                process.pid,
+                outcome,
+            )
 
     # ------------------------------------------------------------------ #
     # opencode: check via  opencode --version
@@ -131,15 +216,12 @@ class AgentStatusService:
         if not opencode_path:
             return AgentStatusInfo(CodingAgentType.OPENCODE, installed=False, ready=False)
         try:
-            proc = await asyncio.create_subprocess_shell(
-                f'"{opencode_path}" --version',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_SUBPROCESS_KWARGS,
+            _, stdout, _ = await self._run_command(
+                opencode_path,
+                "--version",
+                timeout=3,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3)
             version = stdout.decode("utf-8", errors="replace").strip()
-            await proc.wait()
             return AgentStatusInfo(CodingAgentType.OPENCODE, installed=True, ready=True,
                                    version=version, path=opencode_path)
         except Exception as e:
@@ -159,14 +241,15 @@ class AgentStatusService:
                                    error="conda not found in PATH or common install locations")
         try:
             # Step 1: verify the command is runnable via --help
-            proc = await asyncio.create_subprocess_shell(
-                f'"{conda_path}" run -n jiuwenclaw jiuwenswarm-start --help',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_SUBPROCESS_KWARGS,
+            returncode, _, stderr = await self._run_command(
+                conda_path,
+                "run",
+                "-n",
+                "jiuwenclaw",
+                "jiuwenswarm-start",
+                "--help",
+                timeout=15,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
-            returncode = await proc.wait()
 
             if returncode != 0:
                 err = stderr.decode("utf-8", errors="replace").strip()
@@ -178,14 +261,16 @@ class AgentStatusService:
             # Step 2: try to grab the version via pip show
             version: Optional[str] = None
             try:
-                proc2 = await asyncio.create_subprocess_shell(
-                    f'"{conda_path}" run -n jiuwenclaw pip show jiuwenswarm',
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    **_SUBPROCESS_KWARGS,
+                _, stdout2, _ = await self._run_command(
+                    conda_path,
+                    "run",
+                    "-n",
+                    "jiuwenclaw",
+                    "pip",
+                    "show",
+                    "jiuwenswarm",
+                    timeout=10,
                 )
-                stdout2, _ = await asyncio.wait_for(proc2.communicate(), timeout=10)
-                await proc2.wait()
                 for line in stdout2.decode("utf-8", errors="replace").splitlines():
                     if line.startswith("Version:"):
                         version = line.split(":", 1)[1].strip()
@@ -214,15 +299,12 @@ class AgentStatusService:
         if not deveco_path:
             return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=False, ready=False)
         try:
-            proc = await asyncio.create_subprocess_shell(
-                f'"{deveco_path}" --version',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **_SUBPROCESS_KWARGS,
+            _, stdout, _ = await self._run_command(
+                deveco_path,
+                "--version",
+                timeout=3,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3)
             version = stdout.decode("utf-8", errors="replace").strip()
-            await proc.wait()
             return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=True, ready=True,
                                    version=version, path=deveco_path)
         except Exception as e:
@@ -251,14 +333,16 @@ class AgentStatusService:
             if not npm_path:
                 return AgentStatusInfo(CodingAgentType.OPENCODE, installed=False, ready=False,
                                        error="npm not found")
-            proc = await asyncio.create_subprocess_shell(
-                f'"{npm_path}" install -g opencode',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+            returncode, stdout, _ = await self._run_command(
+                npm_path,
+                "install",
+                "-g",
+                "opencode",
+                timeout=120,
+                merge_stderr=True,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
             output = stdout.decode("utf-8", errors="replace")
-            if await self._process_exit_ok(proc):
+            if returncode == 0:
                 return await self._fast_check_opencode()
             return AgentStatusInfo(CodingAgentType.OPENCODE, installed=False, ready=False,
                                    error=f"Install failed: {output[-200:]}")
@@ -274,14 +358,19 @@ class AgentStatusService:
             if not conda_path:
                 return AgentStatusInfo(CodingAgentType.JIUWENSWARM, installed=False, ready=False,
                                        error="conda not found")
-            proc = await asyncio.create_subprocess_shell(
-                f'"{conda_path}" run -n jiuwenclaw pip install jiuwenswarm',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+            returncode, stdout, _ = await self._run_command(
+                conda_path,
+                "run",
+                "-n",
+                "jiuwenclaw",
+                "pip",
+                "install",
+                "jiuwenswarm",
+                timeout=180,
+                merge_stderr=True,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=180)
             output = stdout.decode("utf-8", errors="replace")
-            if await self._process_exit_ok(proc):
+            if returncode == 0:
                 return await self._fast_check_jiuwenswarm()
             return AgentStatusInfo(CodingAgentType.JIUWENSWARM, installed=False, ready=False,
                                    error=f"Install failed: {output[-200:]}")
@@ -297,14 +386,16 @@ class AgentStatusService:
             if not npm_path:
                 return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=False, ready=False,
                                        error="npm not found")
-            proc = await asyncio.create_subprocess_shell(
-                f'"{npm_path}" install -g @deveco/deveco-code',
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+            returncode, stdout, _ = await self._run_command(
+                npm_path,
+                "install",
+                "-g",
+                "@deveco/deveco-code",
+                timeout=120,
+                merge_stderr=True,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
             output = stdout.decode("utf-8", errors="replace")
-            if await self._process_exit_ok(proc):
+            if returncode == 0:
                 return await self._fast_check_deveco_coder()
             return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=False, ready=False,
                                    error=f"Install failed: {output[-200:]}")
@@ -313,7 +404,3 @@ class AgentStatusService:
                                    error="Install timed out")
         except Exception as e:
             return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=False, ready=False, error=str(e))
-
-    async def _process_exit_ok(self, proc: asyncio.subprocess.Process) -> bool:
-        returncode = await proc.wait()
-        return returncode == 0

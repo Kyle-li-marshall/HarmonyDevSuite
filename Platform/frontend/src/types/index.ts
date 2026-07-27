@@ -66,6 +66,8 @@ export interface Scenario {
   description: string
   category: string
   group: string
+  enabled: boolean
+  availability_reason: string | null
   supported_agents: string[]
   inputs: string[]
   outputs: string[]

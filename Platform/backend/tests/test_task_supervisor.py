@@ -252,7 +252,7 @@ class TestProductionTaskWiring(unittest.TestCase):
         asyncio.run(run())
 
     def test_mcp_command_uses_supervisor_and_closes_session(self):
-        from services.mcp_client import McpStdioClient
+        from tools.mcp import McpStdioClient
 
         async def run():
             supervisor = TaskSupervisor()

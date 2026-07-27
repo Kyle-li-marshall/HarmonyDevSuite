@@ -27,10 +27,16 @@ class ScenarioService:
         scenarios: Dict[str, Scenario] = {}
         for raw in self._catalog.list_all():
             pipeline_data = raw["pipeline"]
-            nodes = [
-                PipelineNode(**node)
-                for node in pipeline_data.get("nodes", [])
-            ]
+            nodes = []
+            for raw_node in pipeline_data.get("nodes", []):
+                node = dict(raw_node)
+                agent = node.get("agent")
+                if isinstance(agent, dict):
+                    # ``PipelineNode.skill`` remains a public DTO compatibility
+                    # field. Static YAML has one authoritative declaration:
+                    # ``agent.skill``.
+                    node["skill"] = agent.get("skill")
+                nodes.append(PipelineNode(**node))
             pipeline = Pipeline(
                 nodes=nodes,
                 inputs=pipeline_data.get("inputs", {}),

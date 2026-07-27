@@ -49,7 +49,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: hmos-spec-generate
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: hmos-spec-generate
@@ -94,7 +93,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: hmos-batch-ui-align
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: hmos-batch-ui-align
@@ -143,7 +141,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: hmos-convert-pipeline
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: hmos-convert-pipeline
@@ -192,7 +189,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: hmos-fix-build-errors
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: hmos-fix-build-errors

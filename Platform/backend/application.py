@@ -59,6 +59,7 @@ from utils.local_security import (
 from utils.local_security_middleware import LocalSecurityMiddleware
 from utils.task_supervisor import TaskSupervisor
 from utils.secret_resolver import SecretResolver
+from version import get_version
 from datetime import datetime
 
 import os
@@ -119,7 +120,11 @@ class ApplicationContainer:
         self.agent_adapter_registry = AgentAdapterRegistry.with_defaults(
             secret_resolver=self.secret_resolver,
         )
-        self.workflow_compiler = WorkflowCompiler(self.agent_adapter_registry)
+        self.workflow_compiler = WorkflowCompiler(
+            self.agent_adapter_registry,
+            self.skill_manager,
+            settings.config_dir / "workflow.schema.json",
+        )
         self.scenario_catalog = ScenarioCatalog(
             settings.config_dir,
             self.workflow_compiler,
@@ -129,7 +134,7 @@ class ApplicationContainer:
             self.scenario_catalog,
         )
         self.command_runner = CommandRunner(self.task_supervisor)
-        self.agent_status_service = AgentStatusService()
+        self.agent_status_service = AgentStatusService(self.task_supervisor)
         self.agent_executor = AgentExecutor(
             self.agent_adapter_registry,
             self.skill_manager,
@@ -154,6 +159,7 @@ class ApplicationContainer:
             scenario_catalog=self.scenario_catalog,
             workflow_compiler=self.workflow_compiler,
             workflow_engine=self.workflow_engine,
+            skill_manager=self.skill_manager,
         )
         self.session_token_store = SessionTokenStore(settings.session_token_path)
 
@@ -180,6 +186,7 @@ async def graceful_shutdown(
 
     cancellation = None
     try:
+        container.runtime_registry.close_resources()
         await supervisor.shutdown(timeout=timeout)
     except asyncio.CancelledError as exc:
         cancellation = exc
@@ -248,7 +255,12 @@ def create_app(
         yield
         await graceful_shutdown(container, timeout=10.0)
 
-    app = FastAPI(title="FLOW - Full-Link-Optimal-Workflow", version="1.0.0", lifespan=lifespan)
+    app_version = get_version()
+    app = FastAPI(
+        title="FLOW - Full-Link-Optimal-Workflow",
+        version=app_version,
+        lifespan=lifespan,
+    )
     app.state.container = container
 
     _cors_env = os.environ.get("CORS_ALLOWED_ORIGINS")
@@ -299,7 +311,7 @@ def create_app(
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok"}
+        return {"status": "ok", "version": app_version}
 
     @app.get("/api/session")
     async def session_token():
@@ -335,8 +347,14 @@ def get_task_repository(connection: HTTPConnection) -> FileTaskRepository:
 def get_agent_executor(connection: HTTPConnection) -> AgentExecutor:
     return connection.app.state.container.agent_executor
 
+def get_agent_adapter_registry(connection: HTTPConnection) -> AgentAdapterRegistry:
+    return connection.app.state.container.agent_adapter_registry
+
 def get_command_runner(connection: HTTPConnection) -> CommandRunner:
     return connection.app.state.container.command_runner
 
 def get_agent_status_service(connection: HTTPConnection) -> AgentStatusService:
     return connection.app.state.container.agent_status_service
+
+def get_skill_manager(connection: HTTPConnection) -> SkillManager:
+    return connection.app.state.container.skill_manager

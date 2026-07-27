@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
@@ -6,6 +6,8 @@ import io
 import zipfile
 import shutil
 
+from application import get_skill_manager
+from services.skill_manager import SkillManager
 from utils.safe_path import (
     PathEscapeError,
     ResolvedAsset,
@@ -45,67 +47,36 @@ def _resolve_skill_dir_or_404(category: str, skill_name: str) -> Path:
 
 
 @router.get("")
-async def list_skills():
-    """List all skill categories and their skills."""
-    categories = {}
-    if not SKILLS_DIR.exists():
-        return {"categories": {}}
-
-    root_skills = []
-    for category_dir in sorted(SKILLS_DIR.iterdir()):
-        if not category_dir.is_dir() or category_dir.name.startswith("."):
-            continue
-        if (category_dir / "SKILL.md").exists():
-            skill_md = category_dir / "SKILL.md"
-            description = ""
-            lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines()[:10]
-            for line in lines:
-                stripped = line.strip()
-                if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
-                    description = stripped[:100]
-                    break
-            root_skills.append({
-                "name": category_dir.name,
-                "description": description,
-                "has_skill_md": True,
-                "has_workflow": (category_dir / "workflow.md").exists(),
-                "has_roles": (category_dir / "roles").is_dir(),
-            })
-            continue
-
-        skills = []
-        for skill_dir in sorted(category_dir.iterdir()):
-            if not skill_dir.is_dir() or skill_dir.name.startswith("."):
-                continue
-            skill_md = skill_dir / "SKILL.md"
-            description = ""
-            if skill_md.exists():
-                # Read first few lines for description
-                lines = skill_md.read_text(encoding="utf-8").splitlines()[:10]
-                for line in lines:
-                    stripped = line.strip()
-                    if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
-                        description = stripped[:100]
-                        break
-            skills.append({
-                "name": skill_dir.name,
-                "description": description,
-                "has_skill_md": skill_md.exists(),
-                "has_workflow": (skill_dir / "workflow.md").exists(),
-                "has_roles": (skill_dir / "roles").is_dir(),
-            })
-        categories[category_dir.name] = {
-            "name": category_dir.name,
-            "skills": skills,
-            "skill_count": len(skills),
-        }
-
-    if root_skills:
-        categories[ROOT_CATEGORY] = {
-            "name": "Root Skills",
-            "skills": root_skills,
-            "skill_count": len(root_skills),
-        }
+async def list_skills(
+    skill_manager: SkillManager = Depends(get_skill_manager),
+):
+    """List the same immutable Skill catalog used by compilers and adapters."""
+    categories: dict[str, dict] = {}
+    for loaded in skill_manager.loaded_skills():
+        relative = loaded.path.relative_to(SKILLS_DIR)
+        category = ROOT_CATEGORY if len(relative.parts) == 1 else relative.parts[0]
+        description = ""
+        for line in loaded.instructions.splitlines()[:10]:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+                description = stripped[:100]
+                break
+        category_entry = categories.setdefault(
+            category,
+            {
+                "name": "Root Skills" if category == ROOT_CATEGORY else category,
+                "skills": [],
+                "skill_count": 0,
+            },
+        )
+        category_entry["skills"].append({
+            "name": loaded.name,
+            "description": description,
+            "has_skill_md": True,
+            "has_workflow": (loaded.path / "workflow.md").exists(),
+            "has_roles": (loaded.path / "roles").is_dir(),
+        })
+        category_entry["skill_count"] += 1
     return {"categories": categories}
 
 
@@ -154,7 +125,13 @@ class FileUpdateRequest(BaseModel):
 
 
 @router.put("/{category}/{skill_name}/files/{file_path:path}")
-async def write_skill_file(category: str, skill_name: str, file_path: str, req: FileUpdateRequest):
+async def write_skill_file(
+    category: str,
+    skill_name: str,
+    file_path: str,
+    req: FileUpdateRequest,
+    skill_manager: SkillManager = Depends(get_skill_manager),
+):
     """Write/update a skill file content."""
     asset = _resolve_skill_asset(category, skill_name)
     try:
@@ -168,6 +145,8 @@ async def write_skill_file(category: str, skill_name: str, file_path: str, req: 
         target.parent.mkdir(parents=True, exist_ok=True)
 
     target.write_text(req.content, encoding="utf-8")
+    if target.name == "SKILL.md":
+        skill_manager.load()
     return {"success": True, "path": file_path, "size": target.stat().st_size}
 
 
@@ -197,7 +176,12 @@ class SkillMetaUpdate(BaseModel):
 
 
 @router.put("/{category}/{skill_name}/meta")
-async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate):
+async def update_skill_meta(
+    category: str,
+    skill_name: str,
+    req: SkillMetaUpdate,
+    skill_manager: SkillManager = Depends(get_skill_manager),
+):
     """Update skill metadata: rename directory, move category, update SKILL.md description."""
     asset = _resolve_skill_asset(category, skill_name)
     skill_dir = asset.directory
@@ -228,6 +212,9 @@ async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate
     final_category = req.new_category if req.new_category else category
 
     if req.new_name and req.new_name != skill_name:
+        existing = skill_manager.resolve(req.new_name)
+        if existing is not None and existing.path != skill_dir:
+            raise HTTPException(409, f"Skill name {req.new_name} already exists")
         try:
             _validate_asset_name(req.new_name)
         except UnsafeAssetNameError as exc:
@@ -256,6 +243,7 @@ async def update_skill_meta(category: str, skill_name: str, req: SkillMetaUpdate
             skill_dir = new_dir
         changes.append("category")
 
+    skill_manager.load()
     return {
         "success": True,
         "changes": changes,

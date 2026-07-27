@@ -16,6 +16,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from services.homegraph_service import homegraph_command
+from tools.deveco import (
+    clean_process_output,
+    deveco_mcp_entry,
+    probe_cli_compatibility,
+)
+from tools.files import atomic_write_json_object
 from utils.which import which as _which
 
 _IS_WIN = os.name == "nt"
@@ -166,41 +172,11 @@ def _write_agent_config(path: Path, config: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
+    atomic_write_json_object(path, config)
 
 
 def _deveco_mcp_entry(project_path: str) -> dict[str, Any]:
-    """DevEco MCP server entry.
-
-    Historically this called `devecocli serve mcp`, but that bundled server
-    only exposes the `check` (ArkTS/C++ static analysis) tool. The richer
-    device-interaction tools — `start_app`, `save_ui_screenshot`,
-    `get_app_ui_tree`, `perform_ui_action`, `verify_ui` — live in the
-    DevEco Toolbox package `@deveco-codegenie/mcp` (a.k.a. DevEco MCP),
-    which is what we spawn here. `DEVECO_PATH` must point at the user's
-    DevEco Studio install so the toolbox can locate ohpm/hvigor/hdc.
-    """
-    environment = {
-        "PROJECT_PATH": project_path or ".",
-        "NODE_MAX_OLD_SPACE_SIZE": "8192",
-    }
-    deveco_path = os.environ.get("DEVECO_PATH")
-    if not deveco_path:
-        # Fallback to the canonical Windows install path so the toolbox
-        # can still find DevEco Studio if the env var wasn't exported.
-        default_win = r"C:\Program Files\Huawei\DevEco Studio"
-        if os.path.isdir(default_win):
-            deveco_path = default_win
-    if deveco_path:
-        environment["DEVECO_PATH"] = deveco_path
-    return {
-        "type": "local",
-        "command": ["npx", "-y", "@deveco-codegenie/mcp"],
-        "environment": environment,
-        "enabled": True,
-    }
+    return deveco_mcp_entry(project_path)
 
 
 def _android_studio_mcp_entry(endpoint: str) -> dict[str, Any]:
@@ -216,29 +192,14 @@ def _homegraph_mcp_entry() -> dict[str, Any]:
 
 
 def _clean_process_output(value: str) -> str:
-    without_ansi = re.sub(r"\x1b\[[0-9;]*m", "", value or "")
-    return " ".join(without_ansi.split())
+    return clean_process_output(value)
 
 
 def _probe_deveco_compatibility(project_path: str = "") -> tuple[bool, str]:
-    executable = _which("devecocli")
-    if not executable:
-        return False, "devecocli is not installed"
-    try:
-        probe = subprocess.run(
-            [executable, "device", "list"],
-            cwd=project_path or None,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            **_SUBPROCESS_KW,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, f"DevEco CLI compatibility check failed: {exc}"
-    detail = _clean_process_output(probe.stderr or probe.stdout)
-    if probe.returncode != 0:
-        return False, detail or "DevEco CLI compatibility check failed"
-    return True, "DevEco CLI and DevEco Studio compatibility check passed"
+    return probe_cli_compatibility(
+        project_path,
+        executable_resolver=_which,
+    )
 
 
 def _probe_instance(instance: dict[str, Any]) -> tuple[str, str]:
@@ -409,10 +370,7 @@ def _load() -> dict[str, Any]:
 
 def _save(data: dict[str, Any]) -> None:
     with _LOCK:
-        DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-        temp = DATA_FILE.with_suffix(".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(DATA_FILE)
+        atomic_write_json_object(DATA_FILE, data, trailing_newline=False)
 
 
 def _mask_instance(instance: dict[str, Any]) -> dict[str, Any]:

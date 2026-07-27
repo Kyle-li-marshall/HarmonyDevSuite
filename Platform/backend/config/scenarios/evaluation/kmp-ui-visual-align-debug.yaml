@@ -6,6 +6,8 @@ scenario:
   description: 输入KMP工程、Android参考截图和可选Android源工程，单节点补齐预览截图、生成KMP截图、评分并按最多两个视觉问题进行源代码支撑的局部修复
   category: 评测场景
   group: evaluation
+  enabled: false
+  availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
   - deveco-coder
@@ -51,7 +53,6 @@ scenario:
           type: json
           required: true
       type: agent
-      skill: kmp-ui-visual-aligner-node
       agent:
         adapter: ${workflow.inputs.agent_adapter}
         skill: kmp-ui-visual-aligner-node

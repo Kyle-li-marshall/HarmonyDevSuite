@@ -1,10 +1,27 @@
 import { defineConfig } from 'vite'
+import { readFileSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
+const pyproject = readFileSync(
+  new URL('../../pyproject.toml', import.meta.url),
+  'utf8',
+)
+const projectSection = pyproject.match(/\[project\]([\s\S]*?)(?:\n\[|$)/)?.[1]
+const appVersion = projectSection?.match(
+  /^\s*version\s*=\s*["']([^"']+)["']/m,
+)?.[1]
+
+if (!appVersion) {
+  throw new Error('pyproject.toml 缺少 [project].version')
+}
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   server: {
     host: '127.0.0.1',
     port: 21001,

@@ -7,9 +7,18 @@ from main import app
 from routes import mcp_library
 
 
+def _client() -> TestClient:
+    token = app.state.container.session_token_store.load_or_create()
+    return TestClient(
+        app,
+        base_url="http://127.0.0.1",
+        headers={"X-Suite-Session": token},
+    )
+
+
 def test_mcp_instance_lifecycle_and_secret_masking(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
-    client = TestClient(app)
+    client = _client()
 
     library = client.get("/api/mcp-library")
     assert library.status_code == 200
@@ -49,7 +58,7 @@ def test_mcp_instance_lifecycle_and_secret_masking(tmp_path, monkeypatch):
 
 def test_harmonyos_developer_knowledge_template(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
-    client = TestClient(app)
+    client = _client()
 
     response = client.get("/api/mcp-library")
 
@@ -72,7 +81,7 @@ def test_install_developer_knowledge_mcp_for_deveco_code_globally(tmp_path, monk
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
     monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
     monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/harmonyos-developer-knowledge/install", json={
         "agent": "deveco-code",
@@ -112,7 +121,7 @@ def test_developer_knowledge_mcp_does_not_overwrite_conflict(tmp_path, monkeypat
     config_path.parent.mkdir(parents=True)
     existing = {"type": "remote", "url": "https://example.test/other-mcp", "enabled": True}
     config_path.write_text(json.dumps({"mcp": {"harmonyos-developer-knowledge": existing}}), encoding="utf-8")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/harmonyos-developer-knowledge/install", json={
         "agent": "opencode",
@@ -126,7 +135,7 @@ def test_developer_knowledge_mcp_does_not_overwrite_conflict(tmp_path, monkeypat
 
 def test_binding_rejects_unknown_instance(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
-    client = TestClient(app)
+    client = _client()
     response = client.put("/api/mcp-library/bindings/demo", json={
         "scenarioId": "demo",
         "instanceIds": ["missing"],
@@ -142,7 +151,7 @@ def test_install_deveco_mcp_for_deveco_code_project(tmp_path, monkeypatch):
     project = tmp_path / "HarmonyApp"
     project.mkdir()
     (project / "build-profile.json5").write_text("{}", encoding="utf-8")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/deveco-cli/install", json={
         "agent": "deveco-code",
@@ -156,7 +165,11 @@ def test_install_deveco_mcp_for_deveco_code_project(tmp_path, monkeypatch):
     assert instance["projectPath"] == str(project.resolve())
     config_path = project / ".deveco/deveco.jsonc"
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    assert config["mcp"]["deveco-mcp"]["command"] == ["devecocli", "serve", "mcp"]
+    assert config["mcp"]["deveco-mcp"]["command"] == [
+        "npx",
+        "-y",
+        "@deveco-codegenie/mcp",
+    ]
     assert config["mcp"]["deveco-mcp"]["environment"]["PROJECT_PATH"] == str(project.resolve())
 
     deleted = client.delete(f"/api/mcp-library/instances/{instance['id']}")
@@ -174,7 +187,7 @@ def test_install_deveco_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
     config_path.parent.mkdir(parents=True)
     (project / "build-profile.json5").write_text("{}", encoding="utf-8")
     config_path.write_text(json.dumps({"mcp": {"deveco-mcp": {"type": "remote", "url": "http://example.test"}}}), encoding="utf-8")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/deveco-cli/install", json={
         "agent": "opencode",
@@ -195,7 +208,7 @@ def test_install_android_studio_mcp_for_opencode_project(tmp_path, monkeypatch):
     project = tmp_path / "AndroidApp"
     project.mkdir()
     (project / "settings.gradle.kts").write_text("", encoding="utf-8")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/android-studio/install", json={
         "agent": "opencode",
@@ -230,7 +243,7 @@ def test_android_studio_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
     config_path.parent.mkdir(parents=True)
     (project / "build.gradle").write_text("", encoding="utf-8")
     config_path.write_text(json.dumps({"mcp": {"android-studio": {"type": "remote", "url": "http://example.test"}}}), encoding="utf-8")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/android-studio/install", json={
         "agent": "deveco-code",
@@ -250,7 +263,7 @@ def test_install_homegraph_mcp_configures_agent_globally(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
     monkeypatch.setattr(mcp_library, "homegraph_command", lambda: ["homegraph"])
     monkeypatch.setattr(mcp_library, "_probe_homegraph_instance", lambda instance: ("ready", "connected"))
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/templates/homegraph/install", json={
         "agent": "deveco-code",
@@ -292,7 +305,7 @@ def test_install_deveco_cli_on_explicit_request(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library.shutil, "which", fake_which)
     monkeypatch.setattr(mcp_library.subprocess, "run", fake_run)
     monkeypatch.setattr(mcp_library, "_probe_deveco_compatibility", lambda: (True, "compatible"))
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/deveco-cli/install")
 
@@ -307,7 +320,7 @@ def test_install_deveco_cli_on_explicit_request(tmp_path, monkeypatch):
 
 def test_import_mcp_servers_json_and_skip_duplicate(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
-    client = TestClient(app)
+    client = _client()
     payload = {
         "config": {
             "mcpServers": {
@@ -344,7 +357,7 @@ def test_import_mcp_servers_json_and_skip_duplicate(tmp_path, monkeypatch):
 
 def test_import_opencode_mcp_json_command_array(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
-    client = TestClient(app)
+    client = _client()
 
     response = client.post("/api/mcp-library/instances/import", json={
         "config": {
