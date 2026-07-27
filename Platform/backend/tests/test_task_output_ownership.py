@@ -1,11 +1,4 @@
-"""Step 5 output ownership tests: new tasks must keep all outputs inside
-data/tasks/<id>/, not in external target/test_pipeline_outputs/<id>.
-
-Covers Item 2 of the step 5 finalization audit: BenchmarkScoreService
-and PipelineService production write paths must use task.assets_output_path
-as the canonical output root. Legacy tasks with empty assets_output_path
-fall back to target/test_pipeline_outputs/<id>.
-"""
+"""Task output ownership tests for canonical task directories."""
 from __future__ import annotations
 
 import sys
@@ -19,11 +12,8 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from models.models import (
-    Pipeline, PipelineNode, TaskExecution, TaskStatus,
-)
+from models.models import Pipeline, PipelineNode
 from services.pipeline_service import PipelineService
-from services.benchmark_score_service import BenchmarkScoreService
 
 
 def _svc(tmp):
@@ -32,7 +22,14 @@ def _svc(tmp):
 def _scenario(sid="test-scenario"):
     from models.models import Scenario
     return Scenario(id=sid, name=sid, icon="t", color="#000", description="t",
-                    category="t", pipeline=Pipeline(nodes=[PipelineNode(id="n1", name="n1")]))
+                    category="t", pipeline=Pipeline(nodes=[
+                        PipelineNode(
+                            id="n1",
+                            name="n1",
+                            type="command",
+                            command="true",
+                        )
+                    ]))
 
 def _mock_ss(s):
     class M:
@@ -68,81 +65,6 @@ class TestOutputOwnership(unittest.TestCase):
             self.assertFalse((ext / task3.id).exists())
             self.assertFalse(
                 Path(req3.target_project_path, "test_pipeline_outputs", task3.id).exists()
-            )
-
-    def test_benchmark_score_uses_canonical_assets_path(self):
-        bss = BenchmarkScoreService.__new__(BenchmarkScoreService)
-        task = TaskExecution(
-            id="task-bench", scenario_id="s", scenario_name="s",
-            status=TaskStatus.CREATED,
-            pipeline=Pipeline(nodes=[PipelineNode(id="n1", name="n1")]),
-            android_project_path="/tmp/src", target_project_path="/tmp/tgt",
-            assets_output_path="/tmp/canonical/workspace",
-        )
-        target_root = Path("/tmp/tgt")
-        d = bss._evaluation_output_dir(task, target_root)
-        self.assertEqual(d, Path("/tmp/canonical/workspace/benchmark_score"))
-        task.assets_output_path = None
-        d = bss._evaluation_output_dir(task, target_root)
-        self.assertEqual(d, target_root / "test_pipeline_outputs" / "task-bench" / "benchmark_score")
-
-    def test_benchmark_prepare_preserves_canonical_assets_path(self):
-        """prepare_task_workspace must not overwrite existing canonical assets_output_path.
-        Runs the full prepare path with a minimal real zip template and precise mocks;
-        no catch-Exception, deterministic completion.
-        """
-        import zipfile as _zipfile
-        from services.benchmark_score_service import BenchmarkScoreService
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_p = Path(tmp)
-            zip_path = tmp_p / "template.zip"
-            with _zipfile.ZipFile(zip_path, "w") as zf:
-                zf.writestr("target_project/.gitkeep", "")
-            suite_path = tmp_p / "suite.yaml"
-            suite_path.write_text("id: test\n", encoding="utf-8")
-            canonical = tmp_p / "canonical" / "workspace"
-            canonical.mkdir(parents=True)
-            task = TaskExecution(
-                id="task-prep", scenario_id="s", scenario_name="s",
-                status=TaskStatus.CREATED,
-                pipeline=Pipeline(nodes=[PipelineNode(id="n1", name="n1")]),
-                android_project_path="/tmp/src", target_project_path="/tmp/tgt",
-                assets_output_path=str(canonical),
-            )
-            original_aop = task.assets_output_path
-            bss = BenchmarkScoreService.__new__(BenchmarkScoreService)
-            bss._default_suite_path = lambda: suite_path
-            bss._default_workspace_root = lambda: tmp_p / "bench_runs"
-            def _fake_clone(repository, destination):
-                Path(destination).mkdir(parents=True, exist_ok=True)
-                (Path(destination) / ".git").mkdir(exist_ok=True)
-                return "abc123"
-            bss._clone_repository = _fake_clone
-            bss._checkout_matches = lambda repository, destination: True
-            bss._load_yaml = lambda path: {
-                "id": "test",
-                "default_target_template": {"zip_path": str(zip_path)},
-            }
-            bss._resolve_benchmark = lambda sp, bid: (
-                {"source": {"repo": "dummy", "commit": "main"}},
-                sp,
-            )
-            bss._benchmark_context = lambda cp: (
-                suite_path, "test-bench",
-                {"id": "test", "default_target_template": {"zip_path": str(zip_path)}},
-                {"source": {"repo": "dummy", "commit": "main"}},
-            )
-            bss.materialize_benchmark_scope_selection = lambda t, b: []
-
-            logs, result = bss.prepare_task_workspace(task)
-
-            self.assertEqual(task.assets_output_path, original_aop,
-                             "canonical assets_output_path must not be overwritten")
-            self.assertEqual(result["output_dir"], original_aop)
-            self.assertTrue(canonical.exists())
-            self.assertFalse(
-                (tmp_p / "target_project" / "test_pipeline_outputs" / "task-prep").exists(),
-                "must not create external test_pipeline_outputs when canonical is set",
             )
 
     def test_create_failure_no_external_dirs(self):

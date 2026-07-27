@@ -1438,16 +1438,14 @@ class ContinueFunctionalLoopRequest(BaseModel):
 async def continue_functional_loop_from_report(
     task_id: str,
     request: ContinueFunctionalLoopRequest,
-    tes: TestExecutionService = Depends(get_test_execution_service),
-    ps: PipelineService = Depends(get_pipeline_service),
 ):
-    try:
-        await ps.continue_functional_loop_from_report(
-            task_id, Path(request.reports_dir), tes,
-        )
-        return {"status": "started", "task_id": task_id}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "The legacy functional remediation loop has been removed. "
+            "Create or resume a static declarative workflow instead."
+        ),
+    )
 
 
 @router.get("/{task_id}/test-execution/intents")
@@ -1523,7 +1521,7 @@ async def start_test_execution(
             selected_ids=request.selected_ids,
             model_override=request.model_override,
             broadcast_ws=broadcast_ws,
-            pipeline_service=ps,
+            pipeline_service=None,
             lang=lang,
             task_output_path=task.assets_output_path,
         )
@@ -1539,7 +1537,7 @@ async def start_test_execution(
                 device_sn_override=task.device_sn,
                 model_override=request.model_override,
                 broadcast_ws=broadcast_ws,
-                pipeline_service=ps,
+                pipeline_service=None,
                 task_output_path=task.assets_output_path,
             )
             return result

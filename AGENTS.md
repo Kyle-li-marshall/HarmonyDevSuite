@@ -40,7 +40,7 @@ FastAPI routers
       → TaskRuntimeRegistry
 ```
 
-当前 23 个静态流程和 Vibe Coding 生产入口已不再实例化 `AgentRunner`。`PipelineService`、`AgentRunner`、`d2c_service.py` 以及若干场景 Service 仍作为历史兼容实现保留，只能被收缩、委托或隔离，禁止继续添加新场景分支。新增功能必须进入静态 YAML、Skill、Adapter 或无场景依赖的公共工具。
+当前 23 个静态流程统一由 `WorkflowEngine` 执行；旧 `AgentRunner`、非声明式 Pipeline 执行器和 D2C/KMP/Fidelity 场景 Service 已删除。`PipelineService` 仅保留静态流程的任务生命周期兼容 Facade，历史无类型任务只读且禁止启动或恢复。新增功能必须进入静态 YAML、Skill、Adapter 或无场景依赖的公共工具。
 
 ## 3. 目录与所有权
 
@@ -54,6 +54,7 @@ FastAPI routers
 | `Platform/backend/services/scenario_catalog.py` | 原子加载、分组和拒绝重复/非法场景 |
 | `Platform/backend/services/workflow_compiler.py` | 校验 JSON Schema、节点、DAG、引用、选择子图、输入、Skill 和 Adapter capability |
 | `Platform/backend/services/workflow_engine.py` | 调度两类节点、状态转换、门禁、日志和过程文件 |
+| `Platform/backend/services/pipeline_service.py` | 静态流程任务的创建、启动、恢复、取消和通用事件兼容 Facade；不得包含场景分支 |
 | `Platform/backend/services/agent_executor.py` | Agent 的统一执行边界 |
 | `Platform/backend/services/agent_adapters.py` | Agent 命令、权限、Skill/MCP 注入、模型参数和事件解析 |
 | `Platform/backend/services/command_runner.py` | 执行受信任 YAML 中声明的本地命令 |
@@ -95,7 +96,7 @@ FastAPI routers
 
 ### 4.1 新架构开发要求
 
-- **新增功能必须基于新架构实现。** 新流程进入静态 YAML 与 Skill，新 Agent 协议进入 Adapter，无场景依赖能力进入公共工具，运行时句柄进入 Supervisor/RuntimeRegistry；禁止向 `PipelineService`、`AgentRunner`、场景 Service 或 Router 增加新的业务分支。
+- **新增功能必须基于新架构实现。** 新流程进入静态 YAML 与 Skill，新 Agent 协议进入 Adapter，无场景依赖能力进入公共工具，运行时句柄进入 Supervisor/RuntimeRegistry；禁止向 `PipelineService` 或 Router 增加业务分支，也禁止恢复已删除的 `AgentRunner`、非声明式执行器或场景 Service。
 - **修改既有代码时优先使用新架构。** 只要改动范围允许，就应在同一变更中把真实生产调用迁移到上述权威边界，不能因为旧代码已经存在而继续复制旧模式。
 - 只有当迁移明显超出当前需求边界或缺少可验证条件时，才允许对兼容层做最小修复；此类修改不得扩大兼容层职责，必须写明暂不迁移的原因、退出条件，并用测试证明新架构路径不依赖该兼容逻辑。
 

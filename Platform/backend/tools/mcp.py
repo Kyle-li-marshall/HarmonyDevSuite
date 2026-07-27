@@ -292,10 +292,8 @@ class McpStdioClient:
                         # "method" and an "id"). @deveco-codegenie/mcp sends
                         # roots/list right after initialized and blocks until
                         # we reply; if we don't reply, subsequent tools/call
-                        # hang forever. We auto-reply with env.PROJECT_PATH
-                        # (callers like d2c_service inject this before
-                        # spawning), falling back to the Python process cwd
-                        # if unset.
+                        # hang forever. We auto-reply with env.PROJECT_PATH,
+                        # falling back to the Python process cwd if unset.
                         if "method" in msg and "id" in msg and msg.get("id") is not None:
                             req_method = msg["method"]
                             req_id = msg["id"]

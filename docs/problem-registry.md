@@ -24,7 +24,7 @@
 | REL-04 | P1 | 缺少受控关闭和后台任务监督 | 步骤 6 | 已关闭（主流程及 AgentStatus、HomeGraph、设备、Vibe 边缘入口纳入 Supervisor） |
 | BUILD-01 | P1 | Python 和安装入口互相冲突 | 步骤 4 | 已关闭 |
 | TEST-01 | P1 | 没有统一测试命令和 CI | 步骤 4 | 已关闭 |
-| ARCH-01 | P1 | 四个超大热点承载过多变化原因 | 步骤 7、9、10 | 进行中（23 个静态流程和 Vibe 已绕过旧执行器；`PipelineService`/`AgentRunner` 仍是待删除的隔离兼容体） |
+| ARCH-01 | P1 | 四个超大热点承载过多变化原因 | 步骤 7、9、10 | 进行中（旧 `AgentRunner` 和场景执行服务已删除，`PipelineService` 已收缩为静态任务 Facade；`routes/tasks.py` 与 `PipelineRunView.vue` 仍待继续拆分） |
 | ARCH-02 | P1 | 依赖方向倒置 | 步骤 7 | 已关闭（生产 Router 经 `ApplicationContainer` 注入，导入/双容器反例覆盖） |
 | ARCH-03 | P1 | 存在并行且不一致的「空间站」模型 | 步骤 8、9 | 已关闭（`FileTaskRepository`、`TaskDirectoryService` 与 RuntimeRegistry 分别成为持久化/目录/运行句柄唯一 owner） |
 | ASYNC-01 | P1 | 异步 API 中包含阻塞和无界操作 | 步骤 3（上传）、步骤 6 | 已关闭（上传有界流式处理，生产子进程与后台任务由 Supervisor 回收） |

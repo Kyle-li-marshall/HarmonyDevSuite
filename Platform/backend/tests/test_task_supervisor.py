@@ -17,9 +17,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from models.models import Pipeline, PipelineNode, TaskExecution, TaskRequest, TaskStatus
-from services.pipeline_service import PipelineService
-from services.command_runner import CommandRunner
+from models.models import Pipeline, PipelineNode, TaskExecution, TaskStatus
 from utils.task_supervisor import (
     CANCELLED,
     COMPLETED,
@@ -32,85 +30,7 @@ from utils.task_supervisor import (
 )
 
 
-def _service(tmp: str) -> tuple[PipelineService, TaskSupervisor]:
-    supervisor = TaskSupervisor()
-    return (
-        PipelineService(
-            Path(tmp) / "data",
-            task_supervisor=supervisor,
-            command_runner=CommandRunner(supervisor),
-        ),
-        supervisor,
-    )
-
-
-def _scenario():
-    from models.models import Scenario
-
-    return Scenario(
-        id="test",
-        name="test",
-        icon="t",
-        color="#000",
-        description="t",
-        category="t",
-        pipeline=Pipeline(nodes=[PipelineNode(id="n1", name="n1")]),
-    )
-
-
-def _create_pipeline_task(service: PipelineService) -> TaskExecution:
-    class ScenarioService:
-        @staticmethod
-        def get_scenario(_scenario_id):
-            return _scenario()
-
-    request = TaskRequest(
-        scenario_id="test",
-        android_project_path="/tmp/src",
-        target_project_path=f"/tmp/tgt-{time.time_ns()}",
-    )
-    return service.create_task(request, ScenarioService())
-
-
 class TestProductionTaskWiring(unittest.TestCase):
-    def test_start_and_resume_use_supervisor_without_legacy_task_table(self):
-        async def run():
-            with tempfile.TemporaryDirectory() as tmp:
-                service, supervisor = _service(tmp)
-                task = _create_pipeline_task(service)
-                started = asyncio.Event()
-                release = asyncio.Event()
-
-                async def pipeline(*_args, **_kwargs):
-                    started.set()
-                    await release.wait()
-
-                with patch.object(service, "_run_pipeline_e2e", side_effect=pipeline):
-                    await service.start_task(task.id)
-                    await started.wait()
-                    managed = supervisor.list_managed(task.id)
-                    self.assertEqual(len(managed), 1)
-                    self.assertEqual(managed[0].owner, "pipeline")
-                    self.assertEqual(managed[0].node_id, "pipeline")
-                    self.assertFalse(hasattr(service, "_running_async_tasks"))
-                    release.set()
-                    await supervisor.wait(task.id, timeout=2)
-                    await asyncio.sleep(0)
-                    self.assertEqual(supervisor.list_managed(task.id), [])
-
-                task.status = TaskStatus.FAILED
-                task.pipeline.nodes[0].status = "failed"
-                started.clear()
-                release.clear()
-                with patch.object(service, "_run_pipeline_e2e", side_effect=pipeline):
-                    await service.resume_from_failed(task.id)
-                    await started.wait()
-                    self.assertIsNotNone(supervisor.get_async_task(task.id))
-                    release.set()
-                    await supervisor.wait(task.id, timeout=2)
-
-        asyncio.run(run())
-
     def test_test_execution_batch_uses_same_supervisor(self):
         from services.test_execution_service import TestExecutionService
 
@@ -167,87 +87,6 @@ class TestProductionTaskWiring(unittest.TestCase):
                         Path(tmp) / "reports",
                     )
             self.assertEqual(service._executions[task_id]["status"], "failed")
-
-        asyncio.run(run())
-
-    def test_production_command_is_registered_and_reaped(self):
-        async def run():
-            with tempfile.TemporaryDirectory() as tmp:
-                service, supervisor = _service(tmp)
-                log_path = Path(tmp) / "command.log"
-                command_task = asyncio.create_task(
-                    service._run_hap_packaging_command(
-                        "command-task",
-                        "probe",
-                        [
-                            sys.executable,
-                            "-c",
-                            "import time; time.sleep(0.05); print('done')",
-                        ],
-                        Path(tmp),
-                        os.environ.copy(),
-                        log_path,
-                    )
-                )
-                deadline = time.monotonic() + 2
-                while (
-                    not supervisor.list_managed("command-task")
-                    and time.monotonic() < deadline
-                ):
-                    await asyncio.sleep(0.01)
-                managed = supervisor.list_managed("command-task")
-                self.assertEqual(len(managed), 1)
-                self.assertEqual(managed[0].owner, "command")
-                return_code, output = await command_task
-                self.assertEqual(return_code, 0)
-                self.assertIn("done", output)
-                self.assertEqual(supervisor.list_managed("command-task"), [])
-
-        asyncio.run(run())
-
-    def test_d2c_command_cancellation_does_not_leave_child_process(self):
-        from services import d2c_service as module
-        from services.d2c_service import D2cFigmaService
-
-        async def run():
-            supervisor = TaskSupervisor()
-            service = D2cFigmaService(
-                supervisor,
-                "d2c-task",
-                "react-preview",
-            )
-            spawned = asyncio.Event()
-            process_holder = {}
-
-            async def spawn(_command, **_kwargs):
-                await asyncio.sleep(0.05)
-                proc = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-c",
-                    "import time; time.sleep(60)",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    start_new_session=sys.platform != "win32",
-                )
-                process_holder["proc"] = proc
-                spawned.set()
-                return proc
-
-            with patch.object(module, "_spawn", side_effect=spawn):
-                command_task = supervisor.submit(
-                    "d2c-task",
-                    lambda: service._npm_install(Path(".")),
-                    node_id="react-preview",
-                    owner="pipeline",
-                )
-                await asyncio.sleep(0)
-                await supervisor.cancel("d2c-task", timeout=1)
-                await asyncio.gather(command_task, return_exceptions=True)
-
-            self.assertTrue(spawned.is_set())
-            proc = process_holder["proc"]
-            self.assertIsNotNone(proc.returncode)
-            self.assertEqual(supervisor.list_managed("d2c-task"), [])
 
         asyncio.run(run())
 
