@@ -14,6 +14,12 @@
 ## 项目介绍
 ---
 
+### 产品边界声明
+
+> 本版本是**单机、单用户、可信本地开发工具**，不是多人或云端平台。详见 [ADR-0001](docs/adr/0001-single-machine-single-user-boundary.md)。
+>
+> 当前版本：默认监听 `127.0.0.1`，不提供账号体系，不支持公网或局域网共享访问。多用户能力是另一条独立产品路线，不在本版本实现。
+
 ### 愿景
 
 打造鸿蒙AI原生开发数据飞轮生态与一站式迁移开发平台，覆盖ATK、D2C、混合场景一键迁移、代码生成、评测迭代、智能进化及Skill套件全生命周期管理能力，全方位赋能安卓工程鸿蒙化、KMP跨端改造高效落地。
@@ -80,34 +86,42 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 
 ### 环境要求
 
-- Python 3.11+
-- Node.js 18+
+- Python 3.13+（推荐 3.13 或 3.14；要求 `>=3.13,<3.15`）
+- Node.js 18+（推荐 22.5+）
 - npm 或 pnpm
+- [uv](https://docs.astral.sh/uv/)（统一 Python 依赖与虚拟环境）
 - opencode CLI（`npm install -g opencode-ai`）或 jiuwenswarm CLI
 
 ### 安装与启动
 
 ```bash
-# 1. 创建虚环境并安装后端依赖
-conda create -n myenv python=3.11
-conda activate myenv
+# 1. 创建虚环境并安装后端依赖（uv 是唯一依赖源）
+uv sync --all-groups
 
-cd Platform/backend
-pip install -r requestments.txt
+# 1.1 安装测试执行环境依赖（Hypium/xdevice 须从华为云镜像安装）
+uv pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
+uv pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
 
-# 1.1安装测试执行环境依赖
-pip install hypium -i https://mirrors.huaweicloud.com/repository/pypi/simple
-pip install xdevice -i https://mirrors.huaweicloud.com/repository/pypi/simple
-
-# 2. 启动后端（端口 21002）
-python -m uvicorn main:app --host 127.0.0.1 --port 21002
+# 2. 启动后端（端口 21002，默认监听 127.0.0.1）
+uv run --directory Platform/backend python -m uvicorn main:app --host 127.0.0.1 --port 21002
 
 # 3. 安装前端依赖
-cd Platform/frontend
-npm install
+npm --prefix Platform/frontend install
 
-# 4. 启动前端（端口 21001）
-npm run dev
+# 4. 启动前端（端口 21001，默认监听 127.0.0.1）
+npm --prefix Platform/frontend run dev
+```
+
+### 验证
+
+```bash
+# 后端离线测试
+uv run --directory Platform/backend python -m unittest discover -s tests -p 'test_*.py'
+
+# 前端测试、类型检查、生产构建
+npm --prefix Platform/frontend test
+npm --prefix Platform/frontend run typecheck
+npm --prefix Platform/frontend run build
 ```
 
 ### 其他依赖准备
@@ -280,7 +294,7 @@ HarmonyAINativeSUITE
 │   ├── android-to-arkts-ks    # 快手SKILL套件：Android 转 ArkTS
 │   ├── android-to-arkts-official # 鸿蒙官方SKILL套件：Android 转ArkTS
 │   └── android-to-kmp         # ATK预置模块SKILL：Android 转KMP
-├── SubAgents           # 智能AI代理模块（5+智能子代理）
+├── SubAgents           # 智能AI代理模块（当前内嵌 AutoTestAgent 工程）
 └── .gitignore          # Git版本忽略配置
 ```
 
@@ -310,7 +324,7 @@ HarmonyAINativeSUITE
 ## 特性清单与版本计划
 | 能力模块 | 功能特性说明 | 版本号 | 版本状态 |
 | ---- | ---- | ---- | ---- |
-| SUITE基础能力基座 | • 用户交互&账号体系：支持邮箱、手机号注册账号 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| SUITE基础能力基座 | • 用户交互&账号体系：本版本为单机单用户本地工具，不具备账号体系；多用户能力待后续架构项目支持 | v1.0.0 | <span style="color:#9b9b9b;font-weight:bold">**待规划**</span> |
 | SUITE基础能力基座 | • 仪表盘：搭建产品核心仪表盘基座 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 预设场景：支持各类预设场景一键启动 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 历史任务管理：支持历史任务增删改查 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |

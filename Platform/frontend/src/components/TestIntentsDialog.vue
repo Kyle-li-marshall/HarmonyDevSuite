@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTestIntents } from '../api'
-import { ElDialog, ElTabs, ElTabPane, ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 
 const { t, locale } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()

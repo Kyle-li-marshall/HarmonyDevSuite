@@ -18,6 +18,11 @@ import {
   VideoPlay,
 } from '@element-plus/icons-vue'
 import type { PipelineNode, NodeStatus } from '../types'
+import {
+  displayDependencies,
+  displayLoopBackTarget,
+  isLegacyIncrementalGraph,
+} from '../features/tasks/pipelineTopology'
 import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
@@ -116,35 +121,6 @@ const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.
 const NODE_WIDTH = 130
 const NODE_HEIGHT = 120
 
-const incrementalKmpNodeIds = [
-  'scope-bind',
-  'diff-analyze',
-  'incremental-migrate',
-  'validate',
-  'test-design',
-  'test-execution',
-  'report',
-]
-
-const legacyIncrementalDependencies: Record<string, string[]> = {
-  'scope-bind': [],
-  'diff-analyze': ['scope-bind'],
-  'incremental-migrate': ['diff-analyze'],
-  'validate': ['incremental-migrate'],
-  'test-design': ['diff-analyze'],
-  'test-execution': ['validate', 'test-design'],
-  'report': ['test-execution'],
-}
-
-function isLegacyIncrementalGraph(nodes: PipelineNode[]): boolean {
-  const nodeIds = new Set(nodes.map(node => node.id))
-  const hasIncrementalNodes = incrementalKmpNodeIds.every(id => nodeIds.has(id))
-  const hasPersistedTopology = nodes.some(node =>
-    Boolean(node.loop_back_to) || Boolean(node.depends_on?.length),
-  )
-  return hasIncrementalNodes && !hasPersistedTopology
-}
-
 function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   const nodeMap = new Map<string, PipelineNode>()
   for (const n of props.nodes) {
@@ -154,16 +130,9 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   const edgeList: Edge[] = []
   const useLegacyIncrementalDemo = isLegacyIncrementalGraph(props.nodes)
   const dependenciesFor = (node: PipelineNode) =>
-    useLegacyIncrementalDemo
-      ? legacyIncrementalDependencies[node.id] || []
-      : node.depends_on || []
-  const loopBackToFor = (node: PipelineNode) => {
-    if (node.loop_back_to) return node.loop_back_to
-    if (useLegacyIncrementalDemo && (node.id === 'validate' || node.id === 'report')) {
-      return 'incremental-migrate'
-    }
-    return null
-  }
+    displayDependencies(node, useLegacyIncrementalDemo)
+  const loopBackToFor = (node: PipelineNode) =>
+    displayLoopBackTarget(node, useLegacyIncrementalDemo)
   const hasAnyDeps = props.nodes.some(n => dependenciesFor(n).length > 0)
 
   function makeEdge(src: string, tgt: string): Edge {
@@ -502,10 +471,18 @@ function scheduleFitView(delay = 50) {
 
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
-  // Use manual layout for DAG with depends_on, dagre fallback for simple serial
-  const hasDisplayTopology = props.nodes.some(n => n.depends_on && n.depends_on.length > 0)
-    || isLegacyIncrementalGraph(props.nodes)
-  flowNodes.value = hasDisplayTopology ? applyManualLayout(nodes) : applyDagreLayout(nodes, edges)
+  const nodeIds = new Set(props.nodes.map(node => node.id))
+  const usesKnownManualLayout = isLegacyIncrementalGraph(props.nodes)
+    || nodeIds.has('case-exec')
+    || fidelityOnlyNodes.some(id => nodeIds.has(id))
+    || fullMigrationOrder.every(id => nodeIds.has(id))
+    || d2cFigmaOnlyNodes.some(id => nodeIds.has(id))
+  // Preserve the established layouts for existing special workflows. Any
+  // unknown declarative DAG is laid out from its dependencies by dagre, so a
+  // new YAML workflow does not require a frontend node-name branch.
+  flowNodes.value = usesKnownManualLayout
+    ? applyManualLayout(nodes)
+    : applyDagreLayout(nodes, edges)
   flowEdges.value = edges
 
   // Apply initial zoom on first render — don't override user zoom afterwards

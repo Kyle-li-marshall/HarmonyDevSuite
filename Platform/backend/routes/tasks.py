@@ -4,13 +4,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from models.models import TaskRequest, CustomTaskRequest, TaskExecution, TaskSummary, PipelineNode, CodingAgentType, ReportLanguageModel
+from models.models import TaskRequest, TaskExecution, TaskSummary, CodingAgentType
 from services.pipeline_service import PipelineService
 from services.scenario_service import ScenarioService
 from services.agent_runner import AgentRunner
 from services.test_execution_service import TestExecutionService
+from utils.task_supervisor import TaskSupervisor
 from services.environment_config_service import get_platform_config
 from services.homegraph_service import update_index
+from application import (
+    get_pipeline_service,
+    get_scenario_service,
+    get_task_supervisor,
+    get_test_execution_service,
+)
 import asyncio
 import json
 from pathlib import Path
@@ -199,29 +206,6 @@ ARKUI_BUILD_KEY_ARTIFACTS = (
     "harmony_output/inspector_tree_content.json",
     "build_errors.json",
 )
-
-
-def get_pipeline_service():
-    from main import pipeline_service
-    return pipeline_service
-
-
-def get_scenario_service():
-    from main import scenario_service
-    return scenario_service
-
-
-def get_test_execution_service():
-    from main import test_execution_service
-    return test_execution_service
-
-
-class PromptPreviewRequest(ReportLanguageModel):
-    android_project_path: str
-    target_project_path: str
-    assets_output_path: Optional[str] = None
-    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    nodes: List[PipelineNode]
 
 
 def _is_inside(path: Path, root: Path) -> bool:
@@ -561,7 +545,92 @@ def _dedupe_artifacts(items: List[dict]) -> List[dict]:
     return unique
 
 
+def _is_declarative_task(task: TaskExecution) -> bool:
+    return bool(task.pipeline.nodes) and all(
+        node.type in {"agent", "command"}
+        for node in task.pipeline.nodes
+    )
+
+
+def _declarative_task_root(task: TaskExecution) -> Path:
+    if not task.assets_output_path:
+        raise ValueError("Task output path not configured")
+    workspace = Path(task.assets_output_path).expanduser().resolve()
+    return workspace.parent if workspace.name == "workspace" else workspace
+
+
+def _declared_output_path(
+    task: TaskExecution,
+    output_name: str,
+) -> Optional[Path]:
+    if not _is_declarative_task(task):
+        return None
+    task_root = _declarative_task_root(task)
+    for node in task.pipeline.nodes:
+        spec = node.outputs.get(output_name)
+        if not isinstance(spec, dict) or not spec.get("path"):
+            continue
+        path = (task_root / str(spec["path"])).resolve()
+        if _is_inside(path, task_root):
+            return path
+    return None
+
+
+def _build_declared_task_artifacts(task: TaskExecution) -> dict:
+    task_root = _declarative_task_root(task)
+    artifacts: Dict[str, List[dict]] = {}
+    for node in task.pipeline.nodes:
+        items: List[dict] = []
+        for output_name, spec in node.outputs.items():
+            if not isinstance(spec, dict) or not spec.get("path"):
+                continue
+            path = (task_root / str(spec["path"])).resolve()
+            if path.is_file() and _is_inside(path, task_root):
+                items.append(
+                    _artifact_payload(
+                        path,
+                        task_root,
+                        node.id,
+                        str(spec.get("label") or output_name),
+                        task.started_at.timestamp() if task.started_at else None,
+                    )
+                )
+        node_dir = task_root / "nodes" / node.id
+        for name, label in (
+            ("prompt.md", "Prompt"),
+            ("command.sh", "Command"),
+            ("stdout.log", "stdout"),
+            ("stderr.log", "stderr"),
+            ("events.jsonl", "Events"),
+            ("gates/preconditions.json", "Input preconditions"),
+            ("gates/execution.json", "Execution gate"),
+            ("gates/quick.json", "Quick gates"),
+            ("gates/model.json", "Model gate"),
+            ("gates/model-verdict.json", "Model gate verdict"),
+        ):
+            path = node_dir / name
+            if path.is_file():
+                items.append(
+                    _artifact_payload(
+                        path,
+                        task_root,
+                        node.id,
+                        label,
+                        task.started_at.timestamp() if task.started_at else None,
+                    )
+                )
+        artifacts[node.id] = _dedupe_artifacts(items)
+    return {
+        "task_id": task.id,
+        "target_root": str(task_root),
+        "started_at": task.started_at.isoformat() if task.started_at else None,
+        "artifacts": artifacts,
+    }
+
+
 def _build_task_artifacts(task: TaskExecution, artifact_root: Optional[Path] = None) -> dict:
+    if _is_declarative_task(task):
+        return _build_declared_task_artifacts(task)
     if artifact_root is not None:
         target_root = artifact_root.expanduser().resolve()
     else:
@@ -899,56 +968,26 @@ async def create_task(
 
 @router.post("/custom", response_model=TaskExecution)
 async def create_custom_task(
-    request: CustomTaskRequest,
-    ps: PipelineService = Depends(get_pipeline_service),
+    _request: Dict[str, Any],
 ):
-    return ps.create_custom_task(request)
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Runtime workflow creation has been removed. "
+            "Submit a static scenario YAML and create a task by scenario_id."
+        ),
+    )
 
 
 @router.post("/preview-prompt")
-async def preview_prompt(request: PromptPreviewRequest):
-    runner = AgentRunner(
-        coding_agent_type=request.coding_agent_type,
-        report_language=request.report_language,
+async def preview_prompt(_request: Dict[str, Any]):
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Dynamic node prompt preview has been removed. "
+            "Prompts are rendered from the selected static scenario YAML."
+        ),
     )
-    prompts = []
-    # Flatten nodes: expand sub_nodes for loop/container nodes (same logic as execution)
-    flat_nodes = []
-    for node in request.nodes:
-        if node.is_loop and node.sub_nodes:
-            for sn in node.sub_nodes:
-                flat_nodes.append(sn)
-        else:
-            flat_nodes.append(node)
-    for node in flat_nodes:
-        prompt_text = runner.build_prompt(
-            node=node,
-            android_path=request.android_project_path,
-            target_path=request.target_project_path,
-            output_path=request.assets_output_path or "",
-        )
-        prompts.append({
-            "node_id": node.id,
-            "node_name": node.name,
-            "skill": node.skill,
-            "subagent_type": node.subagent_type,
-            "prompt": prompt_text,
-        })
-    # Build the E2E prompt that will actually be sent during execution
-    e2e_prompt = runner.build_e2e_prompt(
-        nodes=request.nodes,
-        android_path=request.android_project_path,
-        target_path=request.target_project_path,
-        output_path=request.assets_output_path or "",
-    )
-    available, agent_path = runner._agent_available()
-    return {
-        "agent_type": request.coding_agent_type.value,
-        "agent_available": available,
-        "agent_path": agent_path,
-        "prompts": prompts,
-        "e2e_prompt": e2e_prompt,
-    }
 
 
 @router.get("", response_model=List[TaskSummary])
@@ -997,7 +1036,7 @@ async def delete_task(task_id: str, ps: PipelineService = Depends(get_pipeline_s
 async def start_task(task_id: str, ps: PipelineService = Depends(get_pipeline_service)):
     try:
         task = ps.get_task(task_id)
-        if task and _task_uses_homegraph(task):
+        if task and not _is_declarative_task(task) and _task_uses_homegraph(task):
             await asyncio.to_thread(update_index, task.android_project_path)
         await ps.start_task(task_id)
         return {"status": "started", "task_id": task_id}
@@ -1090,6 +1129,8 @@ async def get_task_artifacts(task_id: str, ps: PipelineService = Depends(get_pip
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    if _is_declarative_task(task):
+        return _build_declared_task_artifacts(task)
     fidelity_root = _get_fidelity_artifact_root(task)
     if fidelity_root and fidelity_root.is_dir():
         return _build_task_artifacts(task, fidelity_root)
@@ -1108,11 +1149,17 @@ async def get_task_artifact_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    fidelity_root = _get_fidelity_artifact_root(task)
-    if fidelity_root and fidelity_root.is_dir():
-        target_root = fidelity_root
+    if _is_declarative_task(task):
+        target_root = _declarative_task_root(task)
     else:
-        target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
+        fidelity_root = _get_fidelity_artifact_root(task)
+        target_root = (
+            fidelity_root
+            if fidelity_root and fidelity_root.is_dir()
+            else Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else Path(task.target_project_path).expanduser().resolve()
+        )
     file_path = (target_root / path).resolve()
     if not _is_inside(file_path, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -1144,11 +1191,17 @@ async def get_task_artifact_raw_file(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    fidelity_root = _get_fidelity_artifact_root(task)
-    if fidelity_root and fidelity_root.is_dir():
-        target_root = fidelity_root
+    if _is_declarative_task(task):
+        target_root = _declarative_task_root(task)
     else:
-        target_root = Path(task.assets_output_path).expanduser().resolve() if task.assets_output_path else Path(task.target_project_path).expanduser().resolve()
+        fidelity_root = _get_fidelity_artifact_root(task)
+        target_root = (
+            fidelity_root
+            if fidelity_root and fidelity_root.is_dir()
+            else Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else Path(task.target_project_path).expanduser().resolve()
+        )
     resolved = (target_root / file_path).resolve()
     if not _is_inside(resolved, target_root):
         raise HTTPException(status_code=400, detail="Artifact path escapes target project")
@@ -1205,6 +1258,22 @@ async def get_task_artifact(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if _is_declarative_task(task):
+        declared = _declared_output_path(task, artifact_type)
+        if not declared or not declared.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail=f"{artifact_type} not generated yet",
+            )
+        try:
+            data = await asyncio.to_thread(_read_json_file, str(declared))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to read {artifact_type}: {exc}",
+            ) from exc
+        return {"data": data, "file_path": str(declared)}
 
     task_output = task.assets_output_path or ""
     if not task_output:
@@ -1272,6 +1341,21 @@ def _find_task_output_file(task: TaskExecution, filename: str | list[str]) -> Op
     filenames = [filename] if isinstance(filename, str) else filename
     if not task.assets_output_path:
         return None
+    if _is_declarative_task(task):
+        for node in task.pipeline.nodes:
+            for spec in node.outputs.values():
+                if not isinstance(spec, dict) or not spec.get("path"):
+                    continue
+                candidate = (
+                    _declarative_task_root(task) / str(spec["path"])
+                ).resolve()
+                if (
+                    candidate.name in filenames
+                    and candidate.exists()
+                    and _is_inside(candidate, _declarative_task_root(task))
+                ):
+                    return candidate
+        return None
     output_root = Path(task.assets_output_path)
     for name in filenames:
         for subdir in ("feature-checklist-gen", "testcase-gen"):
@@ -1297,7 +1381,7 @@ async def get_test_intents(
     intents_path = _find_task_output_file(task, filenames)
     if not intents_path:
         # Fallback for e2e-test-execution: return user-input test cases
-        if task.scenario_id == "e2e-test-execution" and (task.single_test_case or task.batch_test_cases):
+        if task.single_test_case or task.batch_test_cases:
             import json
             test_cases = []
             idx = 0
@@ -1366,7 +1450,7 @@ async def get_execution_intents(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     try:
-        summary = tes.get_intents(task_id, task.target_project_path, lang)
+        summary = tes.get_intents(task_id, task.target_project_path, lang, task_output_path=task.assets_output_path)
         return summary
     except FileNotFoundError:
         # Fallback: build a synthetic summary from user-provided test cases
@@ -1430,6 +1514,7 @@ async def start_test_execution(
             broadcast_ws=broadcast_ws,
             pipeline_service=ps,
             lang=lang,
+            task_output_path=task.assets_output_path,
         )
         return result
     except FileNotFoundError:
@@ -1444,6 +1529,7 @@ async def start_test_execution(
                 model_override=request.model_override,
                 broadcast_ws=broadcast_ws,
                 pipeline_service=ps,
+                task_output_path=task.assets_output_path,
             )
             return result
         raise HTTPException(status_code=404, detail="test_intents.json not found")
@@ -1460,7 +1546,7 @@ async def get_test_execution_status(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task)
+    status = tes.get_execution_status_from_task(task_id, task.target_project_path, task, task_output_path=task.assets_output_path)
     if not status:
         raise HTTPException(status_code=404, detail="No test execution found")
     return status
@@ -1486,7 +1572,7 @@ async def list_test_reports(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    return tes.list_reports(task_id, task.target_project_path or task.assets_output_path or "")
+    return tes.list_reports(task_id, task.target_project_path or task.assets_output_path or "", task_output_path=task.assets_output_path)
 
 
 @router.get("/{task_id}/test-execution/reports/{exec_id}")
@@ -1499,7 +1585,7 @@ async def get_test_report_detail(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    detail = tes.get_report_detail(task_id, task.target_project_path or task.assets_output_path or "", exec_id)
+    detail = tes.get_report_detail(task_id, task.target_project_path or task.assets_output_path or "", exec_id, task_output_path=task.assets_output_path)
     if not detail:
         raise HTTPException(status_code=404, detail="Report not found")
     return detail
@@ -1516,7 +1602,7 @@ async def get_case_html_report(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    html = tes.get_case_html(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir)
+    html = tes.get_case_html(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, task_output_path=task.assets_output_path)
     if html is None:
         raise HTTPException(status_code=404, detail="Case HTML report not found")
     from fastapi.responses import HTMLResponse
@@ -1535,7 +1621,7 @@ async def get_case_asset(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    asset = tes.get_case_asset(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, p)
+    asset = tes.get_case_asset(task_id, task.target_project_path or task.assets_output_path or "", exec_id, case_dir, p, task_output_path=task.assets_output_path)
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     data, mime = asset
@@ -1550,7 +1636,7 @@ import shutil
 from pathlib import Path as _Path
 from utils.which import which as _which
 
-_vibe_processes: dict[str, subprocess.Popen] = {}
+_vibe_pids: dict[str, int] = {}
 _vibe_ports: dict[str, int] = {}
 _vibe_agents: dict[str, str] = {}
 _vibe_agent_types: dict[str, str] = {}
@@ -1558,6 +1644,23 @@ _vibe_agent_types: dict[str, str] = {}
 class VibeStartRequest(BaseModel):
     port: int = 21300
     target_path: str = ""
+
+
+def _vibe_process_group_kwargs() -> dict:
+    if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _vibe_process(
+    supervisor: TaskSupervisor,
+    key: str,
+) -> Optional[subprocess.Popen]:
+    pid = _vibe_pids.get(key)
+    if pid is None:
+        return None
+    managed = supervisor.get_process(key, pid)
+    return managed.process if managed else None
 
 
 def _build_vibe_agent_command(agent_type: CodingAgentType, port: int) -> tuple[list[str], str]:
@@ -1591,16 +1694,10 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
     # Stop existing if any
-    if task_id in _vibe_processes:
-        proc = _vibe_processes.pop(task_id)
-        try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    existing_pid = _vibe_pids.pop(task_id, None)
+    if existing_pid is not None:
+        await ps.task_supervisor.terminate_process(task_id, existing_pid)
+        ps.task_supervisor.unregister_process(task_id, existing_pid, "cancelled")
 
     target = req.target_path or task.target_project_path or task.android_project_path
     if not target or not _Path(target).exists():
@@ -1627,6 +1724,7 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
 
     command, agent_label = _build_vibe_agent_command(task.coding_agent_type, actual_port)
 
+    proc = None
     try:
         runtime_runner = AgentRunner(coding_agent_type=task.coding_agent_type)
         if task.coding_agent_type == CodingAgentType.DEVECO_CODER:
@@ -1639,21 +1737,27 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
         proc = subprocess.Popen(
             command,
             cwd=target,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env=env,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+            **_vibe_process_group_kwargs(),
         )
-        _vibe_processes[task_id] = proc
+        ps.task_supervisor.register_process(
+            task_id,
+            proc,
+            name="vibe-server",
+            owner="vibe",
+        )
+        _vibe_pids[task_id] = proc.pid
         # Wait briefly to check if process stays alive
-        import time
-        time.sleep(5)
+        await asyncio.sleep(5)
         if proc.poll() is not None:
-            stderr_out = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
-            # Check if it's a Bun crash (known issue on Windows)
-            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
-                raise HTTPException(status_code=500, detail="opencode web 不支持当前 Windows 环境（Bun 运行时崩溃），请使用 opencode TUI 或桌面版")
-            raise HTTPException(status_code=500, detail=f"{agent_label} web exited immediately: {stderr_out[:500]}")
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "failed")
+            _vibe_pids.pop(task_id, None)
+            raise HTTPException(
+                status_code=500,
+                detail=f"{agent_label} web exited immediately",
+            )
 
         _vibe_ports[task_id] = actual_port
         return {
@@ -1664,35 +1768,47 @@ async def start_vibe_coding(task_id: str, req: VibeStartRequest, ps: PipelineSer
             "agent_type": task.coding_agent_type.value,
             "agent_label": agent_label,
         }
+    except asyncio.CancelledError:
+        if proc is not None:
+            await ps.task_supervisor.terminate_process(task_id, proc.pid)
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "cancelled")
+            _vibe_pids.pop(task_id, None)
+        raise
     except HTTPException:
         raise
     except Exception as e:
+        if proc is not None:
+            await ps.task_supervisor.terminate_process(task_id, proc.pid)
+            ps.task_supervisor.unregister_process(task_id, proc.pid, "failed")
+            _vibe_pids.pop(task_id, None)
         raise HTTPException(status_code=500, detail=f"Failed to start opencode web: {e}")
 
 
 @router.post("/{task_id}/vibe-coding/stop")
-async def stop_vibe_coding(task_id: str):
+async def stop_vibe_coding(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     _vibe_ports.pop(task_id, None)
-    if task_id in _vibe_processes:
-        proc = _vibe_processes.pop(task_id)
-        try:
-            proc.terminate()
-            proc.wait(timeout=5)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    pid = _vibe_pids.pop(task_id, None)
+    if pid is not None:
+        await ps.task_supervisor.terminate_process(task_id, pid)
+        ps.task_supervisor.unregister_process(task_id, pid, "cancelled")
     return {"status": "ok"}
 
 
 @router.get("/{task_id}/vibe-coding/status")
-async def vibe_coding_status(task_id: str):
-    if task_id not in _vibe_processes:
+async def vibe_coding_status(
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    pid = _vibe_pids.get(task_id)
+    if pid is None:
         return {"status": "stopped"}
-    proc = _vibe_processes[task_id]
-    if proc.poll() is not None:
-        _vibe_processes.pop(task_id, None)
+    proc = _vibe_process(ps.task_supervisor, task_id)
+    if proc is None or not ps.task_supervisor.is_process_running(task_id, pid):
+        ps.task_supervisor.unregister_process(task_id, pid)
+        _vibe_pids.pop(task_id, None)
         return {"status": "stopped"}
     return {"status": "running", "pid": proc.pid}
 
@@ -1784,20 +1900,6 @@ def _is_vibe_port_listening(port: Optional[int]) -> bool:
             return True
         except OSError:
             return False
-
-
-def _terminate_vibe_process(process: Optional[subprocess.Popen]) -> None:
-    if not process or process.poll() is not None:
-        return
-    try:
-        process.terminate()
-        process.wait(timeout=0.5)
-    except Exception:
-        try:
-            process.kill()
-            process.wait(timeout=0.5)
-        except Exception:
-            pass
 
 
 def _terminate_vibe_port(port: Optional[int]) -> None:
@@ -2015,7 +2117,10 @@ def _wait_for_vibe_server(
 
 
 @vibe_router.post("/start")
-async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
+async def start_standalone_vibe_coding(
+    req: StandaloneVibeStartRequest,
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     """Start or switch the standalone Vibe Coding Agent server."""
     key = "_standalone"
     target = req.target_path.strip() or str(_STANDALONE_VIBE_DEFAULT_PATH)
@@ -2025,11 +2130,17 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
     executable, agent_label, selected_agent_type = _resolve_standalone_vibe_agent(req.agent_type)
 
     existing_port = _vibe_ports.get(key)
-    existing_proc = _vibe_processes.get(key)
+    existing_pid = _vibe_pids.get(key)
+    existing_proc = _vibe_process(supervisor, key)
     existing_server_running = _is_vibe_port_listening(existing_port)
     if existing_server_running and _vibe_agent_types.get(key) == selected_agent_type:
-        if existing_proc and existing_proc.poll() is not None:
-            _vibe_processes.pop(key, None)
+        if (
+            existing_proc
+            and existing_pid is not None
+            and not supervisor.is_process_running(key, existing_pid)
+        ):
+            supervisor.unregister_process(key, existing_proc.pid)
+            _vibe_pids.pop(key, None)
             existing_proc = None
         return {
             "status": "ok",
@@ -2043,10 +2154,12 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
 
     # Stop the wrapper and its actual listener before switching Agent. Some CLI
     # versions spawn the HTTP server as a child and let the wrapper exit.
-    _terminate_vibe_process(existing_proc)
+    if existing_pid is not None:
+        await supervisor.terminate_process(key, existing_pid)
+        supervisor.unregister_process(key, existing_pid, "cancelled")
     if existing_server_running:
         _terminate_vibe_port(existing_port)
-    _vibe_processes.pop(key, None)
+    _vibe_pids.pop(key, None)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
     _vibe_agent_types.pop(key, None)
@@ -2101,6 +2214,7 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
 
     command = [executable, "serve", "--port", str(actual_port), "--hostname", "127.0.0.1", "--cors", "http://127.0.0.1:5173", "--cors", "http://localhost:5173"]
 
+    proc = None
     try:
         import time
 
@@ -2115,34 +2229,28 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
         proc = subprocess.Popen(
             command,
             cwd=target,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env=env,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") else 0,
+            **_vibe_process_group_kwargs(),
         )
-        _vibe_processes[key] = proc
+        supervisor.register_process(
+            key,
+            proc,
+            name="standalone-vibe-server",
+            owner="vibe",
+        )
+        _vibe_pids[key] = proc.pid
         server_ready = await asyncio.to_thread(_wait_for_vibe_server, proc, actual_port)
         if not server_ready:
-            stderr_out = (
-                proc.stderr.read().decode(errors="replace")
-                if proc.stderr and proc.poll() is not None
-                else ""
-            )
-            if proc.poll() is None:
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=2)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "failed")
             _terminate_vibe_port(actual_port)
-            _vibe_processes.pop(key, None)
-            if "Bun has crashed" in stderr_out or "reached unreachable" in stderr_out:
-                raise HTTPException(status_code=500, detail=f"{agent_label} web 不支持当前 Windows 环境（Bun 运行时崩溃）")
-            detail = stderr_out[:500] or "服务在 15 秒内未就绪"
-            raise HTTPException(status_code=500, detail=f"{agent_label} web 启动失败: {detail}")
+            _vibe_pids.pop(key, None)
+            raise HTTPException(
+                status_code=500,
+                detail=f"{agent_label} web 启动失败: 服务在 15 秒内未就绪",
+            )
 
         _vibe_ports[key] = actual_port
         _vibe_agents[key] = agent_label
@@ -2157,17 +2265,31 @@ async def start_standalone_vibe_coding(req: StandaloneVibeStartRequest):
             "startup_ms": round((time.monotonic() - startup_started_at) * 1000),
             "available_agents": _standalone_vibe_agent_options(),
         }
+    except asyncio.CancelledError:
+        if proc is not None:
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "cancelled")
+            _vibe_pids.pop(key, None)
+        raise
     except HTTPException:
         raise
     except Exception as e:
+        if proc is not None:
+            await supervisor.terminate_process(key, proc.pid)
+            supervisor.unregister_process(key, proc.pid, "failed")
+            _vibe_pids.pop(key, None)
         raise HTTPException(status_code=500, detail=f"Failed to start: {e}")
 
 @vibe_router.post("/stop")
-async def stop_standalone_vibe_coding():
+async def stop_standalone_vibe_coding(
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     key = "_standalone"
     port = _vibe_ports.get(key)
-    proc = _vibe_processes.pop(key, None)
-    _terminate_vibe_process(proc)
+    pid = _vibe_pids.pop(key, None)
+    if pid is not None:
+        await supervisor.terminate_process(key, pid)
+        supervisor.unregister_process(key, pid, "cancelled")
     _terminate_vibe_port(port)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
@@ -2234,13 +2356,21 @@ async def standalone_vibe_coding_history(ps: PipelineService = Depends(get_pipel
 
 
 @vibe_router.get("/status")
-async def standalone_vibe_coding_status():
+async def standalone_vibe_coding_status(
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+):
     key = "_standalone"
     port = _vibe_ports.get(key)
-    proc = _vibe_processes.get(key)
+    pid = _vibe_pids.get(key)
+    proc = _vibe_process(supervisor, key)
     if _is_vibe_port_listening(port):
-        if proc and proc.poll() is not None:
-            _vibe_processes.pop(key, None)
+        if (
+            proc
+            and pid is not None
+            and not supervisor.is_process_running(key, pid)
+        ):
+            supervisor.unregister_process(key, proc.pid)
+            _vibe_pids.pop(key, None)
             proc = None
         return {
             "status": "running",
@@ -2252,13 +2382,10 @@ async def standalone_vibe_coding_status():
             "default_target_path": str(_STANDALONE_VIBE_DEFAULT_PATH),
         }
 
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
-    if proc:
-        _vibe_processes.pop(key, None)
+    if pid is not None:
+        await supervisor.terminate_process(key, pid)
+        supervisor.unregister_process(key, pid, "cancelled")
+        _vibe_pids.pop(key, None)
     _vibe_ports.pop(key, None)
     _vibe_agents.pop(key, None)
     _vibe_agent_types.pop(key, None)

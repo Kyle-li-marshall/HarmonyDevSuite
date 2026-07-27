@@ -2,15 +2,32 @@
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElForm, ElFormItem, ElInput, ElButton, ElDialog, ElMessage, ElTag, ElTree, ElSelect, ElOption, ElOptionGroup, ElTable, ElTableColumn, ElRadioGroup, ElRadio, ElTooltip } from 'element-plus'
-import { Refresh, QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, previewPrompt, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
+import { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
 import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
+import WorkflowInputForm from '../components/WorkflowInputForm.vue'
+import { benchmarkCases } from '../features/scenarios/benchmarkCases'
+import {
+  hasScenarioSpecialComponent,
+  specialComponentForKey,
+  scenarioUsesGenericForm,
+  projectPathSelectProps,
+} from '../features/scenarios/specialComponents'
+import {
+  createWorkflowInputValues,
+  normalizeWorkflowInputValues,
+  validateWorkflowInputValues,
+} from '../features/scenarios/workflowForm'
+import {
+  buildStaticPromptPreview,
+  withReportLanguage,
+} from '../features/tasks/taskRequest'
 import { normalizeFeatureTree } from '../utils/featureTree'
 import type { FeatureTreeNode } from '../utils/featureTree'
 
@@ -75,6 +92,7 @@ const homeGraphInstalled = ref(false)
 const homeGraphVersion = ref<string | null>(null)
 const homeGraphError = ref('')
 const generatedTaskId = ref<string | null>(null)
+const workflowInputValues = ref<Record<string, unknown>>({})
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
 let featureTreeLoadSeq = 0
@@ -154,30 +172,52 @@ const form = ref({
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
-const benchmarkCases = [
-  { id: 'headline-duel-full-small-app', name: 'Headline Duel · full small app' },
-  { id: 'sdk-newpipe-extractor-core', name: 'NewPipeExtractor · SDK core' },
-  { id: 'newpipe-live-list-live-detail', name: 'NewPipe · Live → live detail' },
-  { id: 'jetcaster-home-detail', name: 'Jetcaster · home/detail' },
-  { id: 'jetcaster-player-flow', name: 'Jetcaster · player flow' },
-  { id: 'nia-topic-bookmark-slice', name: 'NowInAndroid · topic/bookmark' },
-  { id: 'mifos-mobile-accounts-list-detail-nav', name: 'Mifos Mobile · XML accounts → CMP/KMP' },
-  { id: 'goodweather-home-weather', name: 'GoodWeather · 首页' },
-  { id: 'funnytranslation-basic-translate-settings', name: 'FunnyTranslation · translate/settings' },
-]
-
-const isBenchmarkScenario = computed(() => selectedScenario.value?.id === 'full-migration-android-to-kmp-benchmark')
+const DeviceSelectorInput = specialComponentForKey('device-selector')
+const isBenchmarkScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'benchmark-case-selector',
+))
 const isUiVisualAlignScenario = computed(() => selectedScenario.value?.id === 'kmp-ui-visual-align-debug')
-const isTestExecutionScenario = computed(() => selectedScenario.value?.id === 'e2e-test-execution')
-const isUiFidelityScenario = computed(() => selectedScenario.value?.id === 'eval-ui-fidelity')
-const isD2cFigmaToArkuiScenario = computed(() => selectedScenario.value?.id === 'd2c-figma-to-arkui')
-const isArktsOomScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom')
-const isArktsOomSourceScenario = computed(() => selectedScenario.value?.id === 'dfx-arkts-oom-source')
+const isTestExecutionScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'test-execution-input',
+))
+const isUiFidelityScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'fidelity-input',
+))
+const isD2cFigmaToArkuiScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'figma-input',
+))
+const isArktsOomScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'heap-snapshot-input',
+))
+const isArktsOomSourceScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'heap-snapshot-source-input',
+))
 const isArktsOomLikeScenario = computed(() => isArktsOomScenario.value || isArktsOomSourceScenario.value)
-const isNativeOomScenario = computed(() => selectedScenario.value?.id === 'dfx-native-oom')
-const isJsCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-jscrash')
-const isCppCrashScenario = computed(() => selectedScenario.value?.id === 'dfx-cppcrash')
-const isAppFreezeScenario = computed(() => selectedScenario.value?.id === 'dfx-appfreeze')
+const isNativeOomScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'native-oom-input',
+))
+const isJsCrashScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'js-crash-input',
+))
+const isCppCrashScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'cpp-crash-input',
+))
+const isAppFreezeScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'app-freeze-input',
+))
+const usesGenericWorkflowForm = computed(
+  () => scenarioUsesGenericForm(selectedScenario.value?.id),
+)
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
@@ -426,7 +466,10 @@ const allNodesSelected = computed(() => {
 })
 
 const showFeatureTreePicker = computed(() => {
-  return ['incremental-android-to-kmp', 'incremental-android-to-arkts'].includes(selectedScenario.value?.id)
+  return hasScenarioSpecialComponent(
+    selectedScenario.value?.id,
+    'feature-tree',
+  )
     && selectedNodeIds.value.has('scope-bind')
 })
 
@@ -475,66 +518,6 @@ function deriveSnapshotWorkDir(path: string): string {
     return lastSlash > 0 ? cleaned.substring(0, lastSlash) : '/'
   }
   return cleaned
-}
-
-function buildPreviewRequest() {
-  if (!selectedScenario.value) return null
-  const benchmarkBase = isBenchmarkScenario.value ? benchmarkPendingBase() : ''
-  // D2C Figma-to-ArkUI 场景：没有 Android/Target 路径，用 workspace_path 占位
-  const d2cWorkspace = isD2cFigmaToArkuiScenario.value
-    ? (form.value.workspace_path?.trim() || '')
-    : ''
-  // ArkTS OOM 场景：用 heap_snapshot_path 作为 android_project_path（source data），
-  // 从快照路径派生工作目录作为 target_project_path
-  const arktsOomSnapshotPath = isArktsOomLikeScenario.value
-    ? (form.value.heap_snapshot_path?.trim() || '')
-    : ''
-  const arktsOomTargetPath = isArktsOomLikeScenario.value
-    ? deriveSnapshotWorkDir(form.value.heap_snapshot_path?.trim() || '')
-    : ''
-  // Native OOM 场景：用 native_oom_data_path 作为 android_project_path（source data），
-  // 从数据路径派生工作目录作为 target_project_path
-  const nativeOomDataPath = isNativeOomScenario.value
-    ? (form.value.native_oom_data_path?.trim() || '')
-    : ''
-  const nativeOomTargetPath = isNativeOomScenario.value
-    ? deriveSnapshotWorkDir(form.value.native_oom_data_path?.trim() || '')
-    : ''
-  // JS Crash 场景：用 js_crash_log_path 作为 android_project_path（source data），
-  // 从日志路径派生工作目录作为 target_project_path
-  const jsCrashLogPath = isJsCrashScenario.value
-    ? (form.value.js_crash_log_path?.trim() || '')
-    : ''
-  const jsCrashTargetPath = isJsCrashScenario.value
-    ? deriveSnapshotWorkDir(form.value.js_crash_log_path?.trim() || '')
-    : ''
-  // CPP Crash 场景
-  const cppCrashLogPath = isCppCrashScenario.value
-    ? (form.value.cppcrash_log_path?.trim() || '')
-    : ''
-  const cppCrashTargetPath = isCppCrashScenario.value
-    ? deriveSnapshotWorkDir(form.value.cppcrash_log_path?.trim() || '')
-    : ''
-  // AppFreeze 场景
-  const appFreezeLogPath = isAppFreezeScenario.value
-    ? (form.value.appfreeze_log_path?.trim() || '')
-    : ''
-  const appFreezeTargetPath = isAppFreezeScenario.value
-    ? deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
-    : ''
-  return {
-    android_project_path: isBenchmarkScenario.value
-      ? `${benchmarkBase}/source`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomSnapshotPath : (isNativeOomScenario.value ? nativeOomDataPath : (isJsCrashScenario.value ? jsCrashLogPath : (isCppCrashScenario.value ? cppCrashLogPath : (isAppFreezeScenario.value ? appFreezeLogPath : form.value.android_project_path)))))),
-    target_project_path: isBenchmarkScenario.value
-      ? `${benchmarkBase}/target`
-      : (isD2cFigmaToArkuiScenario.value ? d2cWorkspace : (isArktsOomLikeScenario.value ? arktsOomTargetPath : (isNativeOomScenario.value ? nativeOomTargetPath : (isJsCrashScenario.value ? jsCrashTargetPath : (isCppCrashScenario.value ? cppCrashTargetPath : (isAppFreezeScenario.value ? appFreezeTargetPath : form.value.target_project_path)))))),
-    assets_output_path: isD2cFigmaToArkuiScenario.value
-      ? (d2cWorkspace || undefined)
-      : (isArktsOomLikeScenario.value || isNativeOomScenario.value || isJsCrashScenario.value || isCppCrashScenario.value || isAppFreezeScenario.value ? undefined : (form.value.assets_output_path || undefined)),
-    coding_agent_type: selectedAgent.value,
-    nodes: selectedScenario.value.pipeline.nodes,
-  }
 }
 
 function rebuildFeatureNodeMap(nodes: FeatureTreeNode[]) {
@@ -1135,29 +1118,25 @@ function schedulePromptPreview() {
   previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
 }
 
-async function doFetchPromptPreview() {
-  const req = buildPreviewRequest()
-  if (!req) { promptPreviewItems.value = []; e2ePrompt.value = ''; return }
-  promptPreviewLoading.value = true
-  try {
-    const res = await previewPrompt({
-      android_project_path: req.android_project_path || '(not set)',
-      target_project_path: req.target_project_path || '(not set)',
-      assets_output_path: req.assets_output_path,
-      coding_agent_type: req.coding_agent_type,
-      nodes: req.nodes,
-      report_language: locale.value === 'en' ? 'en' : 'zh',
-    })
-    promptPreviewItems.value = res.data.prompts
-    agentAvailable.value = res.data.agent_available
-    agentPath.value = res.data.agent_path
-    if (!e2ePromptEdited.value) e2ePrompt.value = res.data.e2e_prompt || ''
-  } catch (e) { promptPreviewItems.value = []; e2ePrompt.value = '' }
-  finally { promptPreviewLoading.value = false }
+function doFetchPromptPreview() {
+  const scenario = selectedScenario.value
+  const preview = buildStaticPromptPreview(
+    scenario,
+    selectedAgent.value,
+    agentStatuses.value,
+  )
+  promptPreviewItems.value = preview.items
+  agentAvailable.value = preview.agentAvailable
+  agentPath.value = preview.agentPath
+  promptPreviewLoading.value = false
 }
 
 function onE2ePromptInput() { e2ePromptEdited.value = true }
-function resetE2ePrompt() { e2ePromptEdited.value = false; doFetchPromptPreview() }
+function resetE2ePrompt() {
+  e2ePrompt.value = ''
+  e2ePromptEdited.value = false
+  doFetchPromptPreview()
+}
 
 watch([form, selectedAgent, selectedNodeIds], () => {
   if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
@@ -1241,7 +1220,6 @@ function isScenarioDisabled(s: any): boolean {
 function selectScenario(s: any) {
   if (isScenarioDisabled(s)) return
   selectedScenario.value = s
-  if (s.pipeline.custom) { router.push({ name: 'orchestrate' }); return }
   if (s.id === 'e2e-test-design') {
     showTestDesignDialog.value = true
     return
@@ -1251,9 +1229,19 @@ function selectScenario(s: any) {
   featureTreeLoadSeq++
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
+  workflowInputValues.value = createWorkflowInputValues(
+    s.pipeline?.inputs || {},
+    {
+      android_project_path: form.value.android_project_path,
+      target_project_path: form.value.target_project_path,
+      custom_prompt: '',
+    },
+  )
   resetFeatureTreeState()
   featureTreeLoading.value = false
-  if (['incremental-android-to-kmp', 'incremental-android-to-arkts'].includes(s.id)) scheduleFeatureTreeLoad(false, 0)
+  if (hasScenarioSpecialComponent(s.id, 'feature-tree')) {
+    scheduleFeatureTreeLoad(false, 0)
+  }
   showDialog.value = true
   if (usesHomeGraphScenario.value) checkHomeGraph()
 }
@@ -1281,18 +1269,24 @@ async function loadDevices() {
   finally { deviceLoading.value = false }
 }
 
-// Device list partitioned by source for grouped dropdown display.
-const realDeviceList = computed(() => deviceList.value.filter((d) => !d.is_emulator))
-const emulatorList = computed(() => deviceList.value.filter((d) => d.is_emulator))
-
-async function onDeviceDropdownVisible(visible: boolean) {
-  if (visible) {
-    await loadDevices()
-  }
-}
-
 async function submitTask() {
   if (!selectedScenario.value) return
+  if (usesGenericWorkflowForm.value) {
+    const validationErrors = validateWorkflowInputValues(
+      selectedScenario.value.pipeline?.inputs || {},
+      workflowInputValues.value,
+    )
+    if (validationErrors.length) {
+      ElMessage.warning(validationErrors[0])
+      return
+    }
+    form.value.android_project_path = String(
+      workflowInputValues.value.android_project_path ?? '',
+    ).trim()
+    form.value.target_project_path = String(
+      workflowInputValues.value.target_project_path ?? '',
+    ).trim()
+  }
   if (isBenchmarkScenario.value) {
     const base = benchmarkPendingBase()
     form.value.android_project_path = `${base}/source`
@@ -1324,7 +1318,7 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
@@ -1366,7 +1360,13 @@ async function submitTask() {
     const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
     const isAllSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
-    const res = await createTask({
+    const genericPrompt = usesGenericWorkflowForm.value
+      ? String(workflowInputValues.value.custom_prompt ?? '').trim()
+      : ''
+    const customPrompt = [genericPrompt, buildSubmitPrompt()]
+      .filter(Boolean)
+      .join('\n')
+    const res = await createTask(withReportLanguage({
       scenario_id: selectedScenario.value.id,
       android_project_path: form.value.android_project_path,
       target_project_path: form.value.target_project_path,
@@ -1379,10 +1379,15 @@ async function submitTask() {
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
       coding_agent_type: selectedAgent.value,
-      custom_prompt: buildSubmitPrompt() || undefined,
+      custom_prompt: customPrompt || undefined,
       selected_nodes,
-      report_language: locale.value === 'en' ? 'en' : 'zh',
-    })
+      workflow_inputs: usesGenericWorkflowForm.value
+        ? normalizeWorkflowInputValues(
+            selectedScenario.value.pipeline?.inputs || {},
+            workflowInputValues.value,
+          )
+        : undefined,
+    }, locale.value))
     showDialog.value = false
     ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
@@ -1654,36 +1659,15 @@ async function submitTask() {
           </el-form-item>
           <!-- 手机设备：真机 + 鸿蒙模拟器（含未启动的） -->
           <el-form-item :label="t('scenarios.deviceSelect')">
-            <div class="flex gap-2 w-full">
-              <el-select
-                v-model="form.device_sn"
-                :placeholder="t('scenarios.deviceSelectPlaceholder')"
-                filterable
-                :loading="deviceLoading"
-                class="flex-1"
-                @visible-change="onDeviceDropdownVisible"
-              >
-                <el-option-group v-if="realDeviceList.length" :label="t('scenarios.deviceGroupReal')">
-                  <el-option
-                    v-for="d in realDeviceList"
-                    :key="d.device_sn"
-                    :label="`${d.model || d.device_sn} (${d.device_sn})`"
-                    :value="d.device_sn"
-                  />
-                </el-option-group>
-                <el-option-group v-if="emulatorList.length" :label="t('scenarios.deviceGroupEmulator')">
-                  <el-option
-                    v-for="d in emulatorList"
-                    :key="d.device_sn"
-                    :label="`${d.model || d.device_sn}${d.status === 'online' ? '' : ' (' + t('scenarios.emulatorOffline') + ')'}`"
-                    :value="d.device_sn"
-                  />
-                </el-option-group>
-              </el-select>
-              <el-button :icon="Refresh" :loading="deviceLoading" @click="loadDevices" />
-            </div>
-            <p v-if="!realDeviceList.length && !emulatorList.length && emulatorDetail" class="text-[12px] text-[var(--text-muted)] mt-1">{{ emulatorDetail }}</p>
-            <p v-else-if="emulatorList.length" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.emulatorHint') }}</p>
+            <component
+              :is="DeviceSelectorInput"
+              v-model="form.device_sn"
+              :devices="deviceList"
+              :loading="deviceLoading"
+              :detail="emulatorDetail"
+              mode="all"
+              @refresh="loadDevices"
+            />
           </el-form-item>
         </template>
         <template v-else-if="isArktsOomLikeScenario">
@@ -1760,14 +1744,18 @@ async function submitTask() {
           </el-form-item>
         </template>
         <template v-else>
+          <WorkflowInputForm
+            v-if="usesGenericWorkflowForm"
+            v-model="workflowInputValues"
+            :inputs="selectedScenario?.pipeline?.inputs || {}"
+          />
+          <template v-else>
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
             <el-select
               v-if="useProjectDropdown"
               v-model="form.android_project_path"
               :placeholder="t('scenarios.androidPathPlaceholder')"
-              filterable
-              allow-create
-              default-first-option
+              v-bind="projectPathSelectProps"
               class="w-full"
               @change="onSourceProjectChange"
             >
@@ -1792,9 +1780,7 @@ async function submitTask() {
               v-if="useProjectDropdown"
               v-model="form.target_project_path"
               :placeholder="t('scenarios.targetPathPlaceholder')"
-              filterable
-              allow-create
-              default-first-option
+              v-bind="projectPathSelectProps"
               class="w-full"
               @change="onTargetProjectChange"
             >
@@ -1846,25 +1832,16 @@ async function submitTask() {
             </div>
           </el-form-item>
           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.deviceSelect')">
-            <div class="flex gap-2 w-full">
-              <el-select
-                v-model="form.device_sn"
-                :placeholder="t('scenarios.deviceSelectPlaceholderRealOnly')"
-                filterable
-                :loading="deviceLoading"
-                class="flex-1"
-                @visible-change="onDeviceDropdownVisible"
-              >
-                <el-option
-                  v-for="d in realDeviceList"
-                  :key="d.device_sn"
-                  :label="`${d.model || d.device_sn} (${d.device_sn})`"
-                  :value="d.device_sn"
-                />
-              </el-select>
-              <el-button :icon="Refresh" :loading="deviceLoading" @click="loadDevices" />
-            </div>
+            <component
+              :is="DeviceSelectorInput"
+              v-model="form.device_sn"
+              :devices="deviceList"
+              :loading="deviceLoading"
+              mode="real-only"
+              @refresh="loadDevices"
+            />
           </el-form-item>
+          </template>
         </template>
         <el-form-item :label="t('scenarios.agentType')">
           <div class="flex gap-2">
@@ -2159,8 +2136,3 @@ textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 textarea::-webkit-scrollbar-track { background: #1a1a2e; }
 </style>
-const isAndroidToArktsScenario = computed(() => [
-  'full-migration-android-to-arkts',
-  'full-migration-android-to-arkts-benchmark',
-  'incremental-android-to-arkts',
-].includes(selectedScenario.value?.id))

@@ -80,6 +80,7 @@ export interface ScenarioGroup {
 
 export interface Pipeline {
   nodes: PipelineNode[]
+  inputs: Record<string, WorkflowValueSpec>
   custom: boolean
   available_skills: string[]
   available_subagents: string[]
@@ -88,9 +89,21 @@ export interface Pipeline {
 export interface PipelineNode {
   id: string
   name: string
+  type?: 'agent' | 'command' | null
   skill: string | null
   subagent_type: string | null
   description: string
+  inputs: Record<string, WorkflowValueSpec>
+  outputs: Record<string, WorkflowOutputSpec>
+  prompt: string
+  agent: {
+    adapter?: string
+    skill?: string
+    requires?: string[]
+  }
+  command?: string | null
+  gates: Record<string, unknown>
+  timeout?: number | null
   is_loop: boolean
   max_rounds: number
   sub_nodes: PipelineNode[]
@@ -108,7 +121,44 @@ export interface PipelineNode {
   stdout_lines?: string[]
 }
 
-export type NodeStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'skipped'
+export interface WorkflowValueSpec {
+  path?: string
+  type?: 'any' | 'path' | 'file' | 'directory' | 'json' | 'text' | 'glob'
+  required?: boolean
+  default?: unknown
+  ui?: WorkflowInputUiSpec
+}
+
+export interface WorkflowInputUiSpec {
+  label?: string
+  description?: string
+  placeholder?: string
+  component?: string
+  options?: Array<
+    string
+    | number
+    | boolean
+    | { label: string; value: unknown }
+  >
+}
+
+export interface WorkflowOutputSpec {
+  path: string
+  type?: 'file' | 'directory' | 'json' | 'text'
+  required?: boolean
+  label?: string
+}
+
+export type NodeStatus =
+  | 'pending'
+  | 'ready'
+  | 'in_progress'
+  | 'completed'
+  | 'succeeded'
+  | 'failed'
+  | 'blocked'
+  | 'skipped'
+  | 'cancelled'
 
 export interface TaskExecution {
   id: string
@@ -124,6 +174,8 @@ export interface TaskExecution {
   batch_test_cases: string | null
   device_sn: string | null
   coding_agent_type: CodingAgentType
+  workflow_inputs: Record<string, unknown>
+  selected_node_ids: string[] | null
   report_language: 'zh' | 'en'
   created_at: string
   started_at: string | null
@@ -163,6 +215,7 @@ export interface WsMessage {
   total_cases?: number
   summary?: any
   direct_nodes?: { id: string; name: string }[]
+  event?: Record<string, unknown>
 }
 
 export interface WsNodeInit {
@@ -174,24 +227,6 @@ export interface WsNodeInit {
   current_round: number
   display_round?: number
   sub_nodes: { id: string; name: string; status: NodeStatus }[]
-}
-
-export interface CustomNodeTemplate {
-  id: string
-  name: string
-  skill: string | null
-  subagent_type: string | null
-  description: string
-  is_loop: boolean
-  max_rounds: number
-}
-
-export interface PromptPreviewResponse {
-  agent_type: string
-  agent_available: boolean
-  agent_path: string | null
-  prompts: PromptPreviewItem[]
-  e2e_prompt: string
 }
 
 export interface PromptPreviewItem {

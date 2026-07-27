@@ -1,0 +1,229 @@
+scenario:
+  id: incremental-feature-arkts
+  name: 鸿蒙增量生成ArkTS
+  icon: ⚡
+  color: '#FF9500'
+  description: 输入PRD+设计稿+鸿蒙工程，输出ArkTS鸿蒙工程
+  category: 增量功能生成
+  group: incremental-feature
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - prd
+  - design
+  - harmony_project
+  outputs:
+  - arkts_project
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: prd-analyze
+      name: PRD分析
+      description: 解析PRD需求文档
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/prd-analyze/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: android-project-analyst-team
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: android-project-analyst-team
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        解析PRD需求文档
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: design-parse
+      name: 设计稿解析
+      description: 解析设计稿生成UI规格
+      depends_on:
+      - prd-analyze
+      inputs:
+        prd_analyze_result:
+          path: ${nodes.prd-analyze.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/design-parse/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        解析设计稿生成UI规格
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - prd_analyze_result: ${inputs.prd_analyze_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: feature-gen
+      name: 功能生成
+      description: 基于PRD和设计稿生成ArkTS代码
+      depends_on:
+      - design-parse
+      inputs:
+        design_parse_result:
+          path: ${nodes.design-parse.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/feature-gen/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: hmos-convert-pipeline
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-convert-pipeline
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        基于PRD和设计稿生成ArkTS代码
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - design_parse_result: ${inputs.design_parse_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: build
+      name: 编译构建
+      description: 编译HarmonyOS项目
+      depends_on:
+      - feature-gen
+      inputs:
+        feature_gen_result:
+          path: ${nodes.feature-gen.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/build/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: hmos-fix-build-errors
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-fix-build-errors
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        编译HarmonyOS项目
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - feature_gen_result: ${inputs.feature_gen_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

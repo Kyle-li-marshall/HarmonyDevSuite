@@ -32,3 +32,12 @@ Platform/backend/projects.db
 
 # Isolated local worktrees
 .worktrees/
+
+.history
+.omo
+.hvigor
+
+# Local secrets
+.env
+.env.*
+!.env.example

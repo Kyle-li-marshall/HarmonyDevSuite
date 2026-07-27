@@ -1,19 +1,18 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
 from services.pipeline_service import PipelineService
+from application import get_pipeline_service
 import asyncio
 
 router = APIRouter(tags=["websocket"])
 
 
-def get_pipeline_service():
-    from main import pipeline_service
-    return pipeline_service
-
-
 @router.websocket("/ws/tasks/{task_id}")
-async def task_ws(websocket: WebSocket, task_id: str):
+async def task_ws(
+    websocket: WebSocket,
+    task_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+):
     await websocket.accept()
-    ps = get_pipeline_service()
     ps.register_ws(task_id, websocket)
     task = ps.get_task(task_id)
     if task:

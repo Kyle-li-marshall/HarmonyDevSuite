@@ -1,27 +1,40 @@
 from __future__ import annotations
 
 from pathlib import Path
-
-import yaml
+import sys
+import unittest
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-SCENARIOS_PATH = BACKEND_ROOT / "config" / "scenarios.yaml"
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from services.scenario_catalog import ScenarioCatalog
+
+
 SCENARIO_ID = "full-migration-android-to-kmp-validate-loop"
 
 
-def test_full_kmp_validate_loop_scenario_has_only_three_migration_nodes():
-    data = yaml.safe_load(SCENARIOS_PATH.read_text(encoding="utf-8"))
-    scenario = next(
-        item for item in data["scenarios"] if item["id"] == SCENARIO_ID
-    )
-    nodes = scenario["pipeline"]["nodes"]
+class KmpValidateWorkflowContractTests(unittest.TestCase):
+    def test_has_only_three_declarative_nodes(self):
+        scenario = ScenarioCatalog(BACKEND_ROOT / "config").get(SCENARIO_ID)
+        self.assertIsNotNone(scenario)
+        nodes = scenario["pipeline"]["nodes"]
 
-    assert [node["id"] for node in nodes] == ["analyze", "migrate", "validate"]
-    assert all(node.get("execution_mode") != "direct" for node in nodes)
-    assert not any(node.get("skill") == "testcase-gen" for node in nodes)
+        self.assertEqual(
+            ["analyze", "migrate", "validate"],
+            [node["id"] for node in nodes],
+        )
+        self.assertEqual(
+            [[], ["analyze"], ["migrate"]],
+            [node.get("depends_on", []) for node in nodes],
+        )
+        self.assertTrue(all(node["type"] == "agent" for node in nodes))
+        self.assertTrue(all("execution_mode" not in node for node in nodes))
+        self.assertTrue(all("loop_back_to" not in node for node in nodes))
+        self.assertTrue(all("max_rounds" not in node for node in nodes))
+        self.assertFalse(any(node.get("skill") == "testcase-gen" for node in nodes))
 
-    validate = nodes[-1]
-    assert validate["depends_on"] == ["migrate"]
-    assert validate["loop_back_to"] == "migrate"
-    assert validate["max_rounds"] == 3
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,99 +1,22 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { useI18n } from 'vue-i18n'
 import { getEnvironmentConfig, updateEnvironmentConfig } from '../api'
+import {
+  assignEnvironmentConfig,
+  createEnvironmentConfigForm,
+} from '../features/environment/environmentConfigModel'
 import type { EnvironmentConfig, ModelRuntimeConfig } from '../types'
 
 const { t } = useI18n()
 const loading = ref(false)
 const saving = ref(false)
 
-const form = reactive<EnvironmentConfig>({
-  platform: {
-    tools: {
-      hdc_path: '',
-      deveco_path: '',
-    },
-    autotest: {
-      hypium_mcp_startup_timeout_seconds: 60,
-    },
-    ui_visual_alignment: {
-      multimodal_model: {
-        enabled: true,
-        name: '',
-        base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        api_key: '',
-        provider: 'openai',
-        temperature: 0.1,
-        max_tokens: 4096,
-      },
-    },
-    figma: {
-      token: '',
-    },
-  },
-  autotest: {
-    agent_mode: 'single',
-    unified_model: {
-      name: '',
-      base_url: '',
-      api_key: '',
-      provider: 'openai',
-      temperature: 0.1,
-      top_p: 0.9,
-      frequency_penalty: 0.5,
-    },
-    decision_model: {
-      name: '',
-      base_url: '',
-      api_key: '',
-      provider: 'openai',
-      temperature: 0,
-      top_p: 0.1,
-      frequency_penalty: 1,
-    },
-    execute_model: {
-      name: '',
-      base_url: '',
-      api_key: '',
-      provider: 'mai-ui',
-      max_steps: 3,
-    },
-  },
-  paths: {
-    runtime: '',
-    autotest: '',
-  },
-})
+const form = reactive<EnvironmentConfig>(createEnvironmentConfigForm())
 
 function assignConfig(data: EnvironmentConfig) {
-  Object.assign(form.platform.tools, data.platform.tools)
-  Object.assign(form.platform.autotest, data.platform.autotest)
-  if (data.platform.ui_visual_alignment?.multimodal_model) {
-    form.platform.ui_visual_alignment ||= {
-      multimodal_model: {
-        enabled: true,
-        name: '',
-        base_url: '',
-        api_key: '',
-        provider: 'openai',
-        temperature: 0.1,
-        max_tokens: 4096,
-      },
-    }
-    Object.assign(form.platform.ui_visual_alignment.multimodal_model, data.platform.ui_visual_alignment.multimodal_model)
-  }
-  if (data.platform.figma) {
-    form.platform.figma = { token: data.platform.figma.token || '' }
-  }
-  form.autotest.agent_mode = data.autotest.agent_mode
-  Object.assign(form.autotest.unified_model, data.autotest.unified_model)
-  Object.assign(form.autotest.decision_model, data.autotest.decision_model)
-  Object.assign(form.autotest.execute_model, data.autotest.execute_model)
-  if (data.paths) {
-    form.paths = data.paths
-  }
+  assignEnvironmentConfig(form, data)
 }
 
 async function loadConfig() {

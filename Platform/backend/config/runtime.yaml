@@ -1,13 +1,13 @@
 tools:
-  hdc_path: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
-  deveco_path: /Applications/DevEco-Studio.app
+  hdc_path: /Users/yiyi/code/HarmonyAINativeSUITE/\Applications\DevEco-Studio.app\Contents\sdk\default\openharmony\toolchains\hdc
+  deveco_path: /Users/yiyi/code/HarmonyAINativeSUITE/\Applications\DevEco-Studio.app
 autotest:
   hypium_mcp_startup_timeout_seconds: 60
 feature_tree:
   source_path: ''
 kmp_benchmark:
-  suite_path: /Users/zhangpeiyu/Desktop/A2K/HarmonyAINativeSUITE/Platform/backend/D:\code\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
-  workspace_root: /Users/zhangpeiyu/Desktop/A2K/HarmonyAINativeSUITE/Platform/backend/D:\code\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
+  suite_path: /Users/yiyi/code/HarmonyAINativeSUITE/Platform/backend/D:\code\HarmonyAINativeSUITE\Platform\backend\benchmarks\kmp-migration-bench\suite.yaml
+  workspace_root: /Users/yiyi/code/HarmonyAINativeSUITE/Platform/backend/D:\code\HarmonyAINativeSUITE\Platform\backend\data\kmp-benchmark-runs
 harmony_signing:
   debug_source: ''
 ui_visual_alignment:
@@ -15,9 +15,9 @@ ui_visual_alignment:
     enabled: true
     name: qwen3.7-plus
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key: sk-ccd45466f1d7458fb459f0ad5a2e1283
-    provider: openai
+    api_key_env: UI_VISUAL_MODEL_API_KEY
+    provider: Bailian
     temperature: 0.1
     max_tokens: 4096
 figma:
-  token: figd_bsL6Md1cVq-9A9uuOPSQwfmJCl5EvobWAnZaxcVy
+  token_env: FIGMA_ACCESS_TOKEN

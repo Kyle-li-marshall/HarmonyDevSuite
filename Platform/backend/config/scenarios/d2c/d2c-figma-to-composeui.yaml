@@ -1,0 +1,228 @@
+scenario:
+  id: d2c-figma-to-composeui
+  name: Figma to ComposeUI
+  icon: 🎨
+  color: '#4CAF50'
+  description: 输入Figma设计稿+壳工程，输出ComposeUI工程
+  category: D2C
+  group: d2c
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - figma_design
+  - shell_project
+  outputs:
+  - composeui_project
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: figma-parse
+      name: Figma解析
+      description: 解析Figma设计稿为结构化数据
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/figma-parse/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        解析Figma设计稿为结构化数据
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: ui-generate
+      name: UI生成
+      description: 生成Compose UI代码
+      depends_on:
+      - figma-parse
+      inputs:
+        figma_parse_result:
+          path: ${nodes.figma-parse.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/ui-generate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        生成Compose UI代码
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - figma_parse_result: ${inputs.figma_parse_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: build
+      name: 编译构建
+      description: 编译Compose UI工程
+      depends_on:
+      - ui-generate
+      inputs:
+        ui_generate_result:
+          path: ${nodes.ui-generate.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/build/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        编译Compose UI工程
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - ui_generate_result: ${inputs.ui_generate_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: validate
+      name: 还原度验证
+      description: 验证生成UI与设计稿还原度
+      depends_on:
+      - build
+      inputs:
+        build_result:
+          path: ${nodes.build.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/validate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        验证生成UI与设计稿还原度
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - build_result: ${inputs.build_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

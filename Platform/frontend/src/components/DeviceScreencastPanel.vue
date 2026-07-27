@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElSelect, ElOption, ElTag, ElButton } from 'element-plus'
 import { getDevices, createScreencastWsUrl, type DeviceInfo } from '../api'
 
 const { t } = useI18n()

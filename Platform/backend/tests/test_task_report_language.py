@@ -10,10 +10,9 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from models.models import CustomTaskRequest, Pipeline, PipelineNode, Scenario, TaskRequest
+from models.models import Pipeline, PipelineNode, Scenario, TaskRequest
 from services.agent_runner import AgentRunner
 from services.pipeline_service import PipelineService
-from routes.tasks import PromptPreviewRequest
 from services.benchmark_score_service import BenchmarkScoreService
 from services.migrate_validate_loop import MigrateValidateLoopService, ValidationGapReport
 
@@ -53,7 +52,7 @@ class TaskLanguageModelTests(unittest.TestCase):
         self.assertEqual(TaskRequest(**base, report_language="EN-us").report_language, "en")
         self.assertEqual(TaskRequest(**base, report_language="fr").report_language, "zh")
 
-    def test_standard_and_custom_tasks_persist_report_language(self):
+    def test_static_tasks_persist_report_language(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             service = PipelineService(root / "data")
@@ -64,26 +63,8 @@ class TaskLanguageModelTests(unittest.TestCase):
                 target_project_path=str(root / "target"),
                 report_language="en",
             ), ScenarioStub(scenario))
-            custom = service.create_custom_task(CustomTaskRequest(
-                android_project_path=str(root / "android"),
-                target_project_path=str(root / "custom-target"),
-                nodes=scenario.pipeline.nodes,
-                report_language="en",
-            ))
 
         self.assertEqual(standard.report_language, "en")
-        self.assertEqual(custom.report_language, "en")
-
-    def test_prompt_preview_request_normalizes_report_language(self):
-        request = PromptPreviewRequest(
-            android_project_path="/android",
-            target_project_path="/target",
-            nodes=sample_scenario().pipeline.nodes,
-            report_language="en-US",
-        )
-
-        self.assertEqual(request.report_language, "en")
-
 
 class AgentReportLanguagePromptTests(unittest.TestCase):
     def build_prompt(self, language: str) -> str:

@@ -14,10 +14,14 @@ class CodingAgentType(str, Enum):
 
 class NodeStatus(str, Enum):
     PENDING = "pending"
+    READY = "ready"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
+    SUCCEEDED = "succeeded"
     FAILED = "failed"
+    BLOCKED = "blocked"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"
 
 
 class TaskStatus(str, Enum):
@@ -27,6 +31,7 @@ class TaskStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
 
 
 # ── 空间站四层架构：Root → 项目 → 场景 → 任务 ──────────────────────────
@@ -91,9 +96,17 @@ class CreateRootRequest(BaseModel):
 class PipelineNode(BaseModel):
     id: str
     name: str
+    type: Optional[str] = None
     skill: Optional[str] = None
     subagent_type: Optional[str] = None
     description: str = ""
+    inputs: Dict[str, Any] = Field(default_factory=dict)
+    outputs: Dict[str, Any] = Field(default_factory=dict)
+    prompt: str = ""
+    agent: Dict[str, Any] = Field(default_factory=dict)
+    command: Optional[str] = None
+    gates: Dict[str, Any] = Field(default_factory=dict)
+    timeout: Optional[float] = None
     execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
     is_loop: bool = False
     max_rounds: int = 1
@@ -113,6 +126,7 @@ class PipelineNode(BaseModel):
 
 class Pipeline(BaseModel):
     nodes: List[PipelineNode] = Field(default_factory=list)
+    inputs: Dict[str, Any] = Field(default_factory=dict)
     custom: bool = False
     available_skills: List[str] = Field(default_factory=list)
     available_subagents: List[str] = Field(default_factory=list)
@@ -158,15 +172,7 @@ class TaskRequest(ReportLanguageModel):
     custom_prompt: Optional[str] = None
     selected_nodes: Optional[List[str]] = None  # Node IDs to run; None = all
     project_id: Optional[str] = None  # 工程管理项目ID，用于查找绑定的空间站路径
-
-
-class CustomTaskRequest(ReportLanguageModel):
-    android_project_path: str
-    target_project_path: str
-    assets_output_path: Optional[str] = None
-    nodes: List[PipelineNode]
-    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
-    custom_prompt: Optional[str] = None
+    workflow_inputs: Dict[str, Any] = Field(default_factory=dict)
 
 
 class TaskExecution(ReportLanguageModel):
@@ -187,9 +193,31 @@ class TaskExecution(ReportLanguageModel):
     skip_test: bool = False
     coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
     custom_prompt: Optional[str] = None
+    workflow_inputs: Dict[str, Any] = Field(default_factory=dict)
+    selected_node_ids: Optional[List[str]] = None
     created_at: datetime = Field(default_factory=datetime.now)
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
+    # Schema versioning for forward-compatible task.json reads. Legacy JSON
+    # written before step 5 has neither field; pydantic defaults cover that.
+    schema_version: int = 1
+    revision: int = 0
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _validate_schema_version(cls, v):
+        val = int(v) if v is not None else 1
+        if val < 1:
+            raise ValueError(f"schema_version must be >= 1, got {val}")
+        return val
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def _validate_revision(cls, v):
+        val = int(v) if v is not None else 0
+        if val < 0:
+            raise ValueError(f"revision must be >= 0, got {val}")
+        return val
 
 
 class StdoutLine(BaseModel):

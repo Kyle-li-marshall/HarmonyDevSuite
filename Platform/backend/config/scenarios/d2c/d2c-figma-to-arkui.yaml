@@ -1,0 +1,277 @@
+scenario:
+  id: d2c-figma-to-arkui
+  name: Figma to ArkUI
+  icon: 🖌
+  color: '#E84026'
+  description: 输入Figma设计稿+壳工程，输出ArkUI工程
+  category: D2C
+  group: d2c
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - figma_design
+  - shell_project
+  outputs:
+  - arkui_project
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: figma-fetch
+      name: Figma解析
+      description: 通过anchor-d2c-mcp获取Figma截图、布局树和React JSX代码，并准备ArkUI壳工程
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/figma-fetch/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: workflow-generalist
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: workflow-generalist
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        通过anchor-d2c-mcp获取Figma截图、布局树和React JSX代码，并准备ArkUI壳工程
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: react-preview
+      name: React预览
+      description: 创建React预览工程，编译验证并修复JSX错误，确保静态资源正常渲染，最多3轮
+      depends_on:
+      - figma-fetch
+      inputs:
+        figma_fetch_result:
+          path: ${nodes.figma-fetch.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/react-preview/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: react-jsx-fix
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: react-jsx-fix
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        创建React预览工程，编译验证并修复JSX错误，确保静态资源正常渲染，最多3轮
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - figma_fetch_result: ${inputs.figma_fetch_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: ui-generate
+      name: UI生成
+      description: 将Figma导出的React/Tailwind DOM翻译为ArkUI/ArkTS代码
+      depends_on:
+      - react-preview
+      inputs:
+        react_preview_result:
+          path: ${nodes.react-preview.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/ui-generate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: react-to-arkui
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: react-to-arkui
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        将Figma导出的React/Tailwind DOM翻译为ArkUI/ArkTS代码
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - react_preview_result: ${inputs.react_preview_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: build
+      name: 编译构建
+      description: 通过deveco-mcp构建鸿蒙工程，构建失败时回到ui-generate修复代码，最多10轮
+      depends_on:
+      - ui-generate
+      inputs:
+        ui_generate_result:
+          path: ${nodes.ui-generate.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/build/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: arkui-build-fix
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: arkui-build-fix
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        通过deveco-mcp构建鸿蒙工程，构建失败时回到ui-generate修复代码，最多10轮
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - ui_generate_result: ${inputs.ui_generate_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: fidelity-score
+      name: 还原度验证
+      description: 对比设计稿与实现截图，输出评分；评分低于阈值时回到ui-generate做视觉修复，最多3轮
+      depends_on:
+      - build
+      inputs:
+        build_result:
+          path: ${nodes.build.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/fidelity-score/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: arkui-visual-fix
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: arkui-visual-fix
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        对比设计稿与实现截图，输出评分；评分低于阈值时回到ui-generate做视觉修复，最多3轮
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - build_result: ${inputs.build_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

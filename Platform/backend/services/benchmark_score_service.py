@@ -255,7 +255,8 @@ class BenchmarkScoreService:
 
         task.android_project_path = str(source_dir)
         task.target_project_path = str(target_root)
-        task.assets_output_path = str(target_root / "test_pipeline_outputs" / task.id)
+        if not task.assets_output_path:
+            task.assets_output_path = str(target_root / "test_pipeline_outputs" / task.id)
         Path(task.assets_output_path).mkdir(parents=True, exist_ok=True)
         scope_selection_paths = self.materialize_benchmark_scope_selection(task, benchmark)
 
@@ -1834,6 +1835,16 @@ class BenchmarkScoreService:
             status = "FAIL"
         return score, status, failures
 
+    def _evaluation_output_dir(self, task: TaskExecution, target_root: Path) -> Path:
+        """Canonical output dir for benchmark score results.
+
+        New tasks (step 5): assets_output_path/benchmark_score.
+        Legacy tasks (empty assets_output_path): target/test_pipeline_outputs/<id>/benchmark_score.
+        """
+        if task.assets_output_path:
+            return Path(task.assets_output_path).expanduser() / "benchmark_score"
+        return target_root / "test_pipeline_outputs" / task.id / "benchmark_score"
+
     def score_task(self, task: TaskExecution) -> tuple[Dict[str, Any], str]:
         prompt_config = self._parse_custom_prompt(task.custom_prompt)
         suite_path = Path(prompt_config.get("benchmark_suite_path") or self._default_suite_path()).expanduser()
@@ -1963,10 +1974,12 @@ class BenchmarkScoreService:
             "created_at": datetime.now().isoformat(),
         }
 
-        evaluation_dir = target_root / "test_pipeline_outputs" / task.id / "benchmark_score"
+        evaluation_dir = self._evaluation_output_dir(task, target_root)
         evaluation_dir.mkdir(parents=True, exist_ok=True)
         report_path = evaluation_dir / "evaluation-report.json"
         summary_path = evaluation_dir / "evaluation-summary.md"
+
+        report["artifacts"]["static_evaluation_report"] = str(report_path)
 
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         summary_path.write_text(self._summary_markdown(report, task.report_language), encoding="utf-8")

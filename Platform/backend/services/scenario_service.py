@@ -1,52 +1,79 @@
+"""Typed public view over the strict static ScenarioCatalog."""
 from __future__ import annotations
-from typing import Optional, List, Dict, Any
-import yaml
-from pathlib import Path
-from models.models import Scenario, Pipeline, PipelineNode
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from models.models import Pipeline, PipelineNode, Scenario
+from services.scenario_catalog import CONFIG_DIR, ScenarioCatalog
 
 
 class ScenarioService:
-    _scenarios: Dict[str, Scenario] = {}
-    _loaded: bool = False
+    def __init__(
+        self,
+        config_dir: Path = CONFIG_DIR,
+        catalog: Optional[ScenarioCatalog] = None,
+    ) -> None:
+        self._catalog = catalog or ScenarioCatalog(config_dir)
+        self._scenarios: Dict[str, Scenario] = {}
+        self._loaded = False
 
-    def load(self):
-        path = CONFIG_DIR / "scenarios.yaml"
-        with open(path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-        for s in data.get("scenarios", []):
-            pipeline_data = s.get("pipeline", {})
-            s_copy = {k: v for k, v in s.items() if k != "pipeline"}
-            nodes = [PipelineNode(**n) for n in pipeline_data.get("nodes", [])]
+    @property
+    def catalog(self) -> ScenarioCatalog:
+        return self._catalog
+
+    def load(self) -> None:
+        self._catalog.load()
+        scenarios: Dict[str, Scenario] = {}
+        for raw in self._catalog.list_all():
+            pipeline_data = raw["pipeline"]
+            nodes = [
+                PipelineNode(**node)
+                for node in pipeline_data.get("nodes", [])
+            ]
             pipeline = Pipeline(
                 nodes=nodes,
-                custom=pipeline_data.get("custom", False),
+                inputs=pipeline_data.get("inputs", {}),
+                custom=False,
                 available_skills=pipeline_data.get("available_skills", []),
-                available_subagents=pipeline_data.get("available_subagents", []),
+                available_subagents=pipeline_data.get(
+                    "available_subagents",
+                    [],
+                ),
             )
-            scenario = Scenario(**s_copy, pipeline=pipeline)
-            self._scenarios[scenario.id] = scenario
+            metadata = {
+                key: value
+                for key, value in raw.items()
+                if key != "pipeline"
+            }
+            scenario = Scenario(**metadata, pipeline=pipeline)
+            scenarios[scenario.id] = scenario
+        self._scenarios = scenarios
         self._loaded = True
 
-    def list_groups(self) -> List[dict]:
-        """Return distinct groups with their scenarios."""
+    def _ensure_loaded(self) -> None:
         if not self._loaded:
             self.load()
+
+    def list_groups(self) -> List[dict]:
+        self._ensure_loaded()
         groups: Dict[str, dict] = {}
-        for s in self._scenarios.values():
-            g = s.group or s.category
-            if g not in groups:
-                groups[g] = {"group": g, "category": s.category, "scenarios": []}
-            groups[g]["scenarios"].append(s)
+        for scenario in self._scenarios.values():
+            group = scenario.group or scenario.category
+            groups.setdefault(
+                group,
+                {
+                    "group": group,
+                    "category": scenario.category,
+                    "scenarios": [],
+                },
+            )["scenarios"].append(scenario)
         return list(groups.values())
 
     def list_scenarios(self) -> List[Scenario]:
-        if not self._loaded:
-            self.load()
+        self._ensure_loaded()
         return list(self._scenarios.values())
 
     def get_scenario(self, scenario_id: str) -> Optional[Scenario]:
-        if not self._loaded:
-            self.load()
+        self._ensure_loaded()
         return self._scenarios.get(scenario_id)

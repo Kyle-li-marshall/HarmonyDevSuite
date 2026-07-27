@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CustomNodeTemplate, CodingAgentType, AgentStatus, PromptPreviewResponse, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget } from '../types'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -7,7 +7,7 @@ export const getScenarios = () => api.get<Scenario[]>('/scenarios')
 export const getProjects = () => api.get<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>('/projects')
 export const getScenarioGroups = () => api.get<ScenarioGroup[]>('/scenarios/groups')
 export const getScenario = (id: string) => api.get<Scenario>(`/scenarios/${id}`)
-export const createTask = (data: {
+export interface CreateTaskPayload {
   scenario_id: string
   android_project_path: string
   target_project_path: string
@@ -24,16 +24,11 @@ export const createTask = (data: {
   selected_nodes?: string[]
   project_id?: string
   report_language?: 'zh' | 'en'
-}) => api.post<TaskExecution>('/tasks', data)
-export const createCustomTask = (data: {
-  android_project_path: string
-  target_project_path: string
-  assets_output_path?: string
-  nodes: CustomNodeTemplate[]
-  coding_agent_type?: CodingAgentType
-  custom_prompt?: string
-  report_language?: 'zh' | 'en'
-}) => api.post<TaskExecution>('/tasks/custom', data)
+  workflow_inputs?: Record<string, unknown>
+}
+
+export const createTask = (data: CreateTaskPayload) =>
+  api.post<TaskExecution>('/tasks', data)
 export const getTasks = () => api.get<TaskSummary[]>('/tasks')
 export const getTask = (id: string) => api.get<TaskExecution>(`/tasks/${id}`)
 export const deleteTask = (id: string) => api.delete<{ status: string; task_id: string }>(`/tasks/${id}`)
@@ -53,15 +48,6 @@ export const getAgentStatusAll = () => api.get<AgentStatus[]>('/agents/status')
 export const getAgentStatus = (agentType: CodingAgentType) => api.get<AgentStatus>(`/agents/status/${agentType}`)
 export const installAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/install/${agentType}`)
 export const validateAgent = (agentType: CodingAgentType) => api.post<AgentStatus>(`/agents/validate/${agentType}`)
-export const previewPrompt = (data: {
-  android_project_path: string
-  target_project_path: string
-  assets_output_path?: string
-  coding_agent_type: CodingAgentType
-  nodes: CustomNodeTemplate[]
-  report_language?: 'zh' | 'en'
-}) => api.post<PromptPreviewResponse>('/tasks/preview-prompt', data)
-
 export function createStdoutSSEUrl(taskId: string, nodeId: string) {
   return `/api/tasks/${taskId}/stream/${nodeId}`
 }

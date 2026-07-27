@@ -1,0 +1,80 @@
+scenario:
+  id: dfx-arkts-oom
+  name: ArkTS OOM问题分析
+  icon: 🔍
+  color: '#7C3AED'
+  description: 输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告
+  category: DFX智能定位&修复
+  group: dfx
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - heap_snapshot
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: arkts-oom
+      name: ArkTS OOM诊断与修复
+      description: 内存泄漏诊断：rawheap转换→heap cluster聚类→故障模式匹配→根因分析→报告输出
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/arkts-oom/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      skill: jsleak-analysis
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: jsleak-analysis
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        内存泄漏诊断：rawheap转换→heap cluster聚类→故障模式匹配→根因分析→报告输出
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

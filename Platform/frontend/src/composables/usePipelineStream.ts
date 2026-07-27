@@ -1,9 +1,18 @@
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { WsMessage, ProcessInfo, TestExecutionProgress } from '../types'
 
-export function usePipelineStream(taskIdRef: Ref<string | null>) {
-  const ws = ref<WebSocket | null>(null)
+
+export interface PipelineStreamOptions {
+  createWebSocket?: (url: string) => WebSocket
+  reconnectDelayMs?: number
+}
+
+export function usePipelineStream(
+  taskIdRef: Ref<string | null>,
+  options: PipelineStreamOptions = {},
+) {
+  const ws = shallowRef<WebSocket | null>(null)
   const messages = ref<WsMessage[]>([])
   const connected = ref(false)
   const stdoutLines = ref<Record<string, string[]>>({})
@@ -18,6 +27,11 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   const testExecutionProgress = ref<TestExecutionProgress | null>(null)
   const testExecutionCompleted = ref(false)
   const testExecutionLines = ref<string[]>([])
+  const createWebSocket = options.createWebSocket
+    ?? ((url: string) => new WebSocket(url))
+  const reconnectDelayMs = options.reconnectDelayMs ?? 1000
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let allowReconnect = false
 
   const baseUrl = computed(() => {
     if (!taskIdRef.value) return null
@@ -25,15 +39,53 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
     return `${protocol}//${location.host}/ws/tasks/${taskIdRef.value}`
   })
 
+  function clearReconnectTimer(): void {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  function scheduleReconnect(): void {
+    if (!allowReconnect || !taskIdRef.value || reconnectTimer) return
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      connect()
+    }, reconnectDelayMs)
+  }
+
   function connect() {
     if (!taskIdRef.value) return
+    allowReconnect = true
+    clearReconnectTimer()
+    if (
+      ws.value
+      && (
+        ws.value.readyState === WebSocket.CONNECTING
+        || ws.value.readyState === WebSocket.OPEN
+      )
+    ) {
+      return
+    }
     const url = baseUrl.value
     if (!url) return
-    const socket = new WebSocket(url)
-    socket.onopen = () => { connected.value = true }
-    socket.onclose = () => { connected.value = false }
-    socket.onerror = () => { connected.value = false }
+    const socket = createWebSocket(url)
+    socket.onopen = () => {
+      if (ws.value === socket) connected.value = true
+    }
+    socket.onclose = () => {
+      if (ws.value !== socket) return
+      ws.value = null
+      connected.value = false
+      scheduleReconnect()
+    }
+    socket.onerror = () => {
+      if (ws.value !== socket) return
+      connected.value = false
+      scheduleReconnect()
+    }
     socket.onmessage = (event) => {
+      if (ws.value !== socket) return
       const msg: WsMessage = JSON.parse(event.data)
       messages.value.push(msg)
       if (msg.type === 'init' && msg.status) {
@@ -132,10 +184,10 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
       if (msg.type === 'task_cancelled') {
         taskStatus.value = 'cancelled'
         // Clear any stale in_progress node statuses so the UI matches the backend
-        // (backend marks in_progress/pending nodes as failed on cancel)
+        // terminal state.
         for (const id of Object.keys(nodeStatuses.value)) {
           if (nodeStatuses.value[id] === 'in_progress' || nodeStatuses.value[id] === 'pending') {
-            nodeStatuses.value[id] = 'failed'
+            nodeStatuses.value[id] = 'cancelled'
           }
         }
       }
@@ -179,9 +231,12 @@ export function usePipelineStream(taskIdRef: Ref<string | null>) {
   }
 
   function disconnect() {
-    if (ws.value) {
-      ws.value.close()
-      ws.value = null
+    allowReconnect = false
+    clearReconnectTimer()
+    const socket = ws.value
+    ws.value = null
+    if (socket) {
+      socket.close()
     }
     connected.value = false
   }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import MarkdownIt from 'markdown-it'
@@ -10,10 +10,14 @@ import xmlLang from 'highlight.js/lib/languages/xml'
 import bashLang from 'highlight.js/lib/languages/bash'
 import markdownLang from 'highlight.js/lib/languages/markdown'
 import 'highlight.js/styles/github.css'
-import { getTask, cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, getTaskArtifacts, createArtifactUrl, createArtifactRawUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
+import { cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, createArtifactUrl, getSkills, getSkillFiles, readSkillFile, getSubAgentFiles, readSubAgentFile } from '../api'
 import axios from 'axios'
 import { usePipelineStream } from '../composables/usePipelineStream'
-import type { TaskExecution, NodeStatus, TaskArtifact, PipelineNode } from '../types'
+import { useTaskLifecycle } from '../composables/useTaskLifecycle'
+import { useNodeOutputs } from '../composables/useNodeOutputs'
+import { useTaskLogs } from '../composables/useTaskLogs'
+import { useNodeEvents } from '../composables/useNodeEvents'
+import type { TaskExecution, NodeStatus, PipelineNode } from '../types'
 import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
 import ProcessMonitorPanel from '../components/ProcessMonitorPanel.vue'
@@ -21,14 +25,24 @@ import TestIntentsDialog from '../components/TestIntentsDialog.vue'
 import TestExecutionDialog from '../components/TestExecutionDialog.vue'
 import TestReportDialog from '../components/TestReportDialog.vue'
 import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import TaskHeaderActions from '../components/TaskHeaderActions.vue'
+import TaskWorkspace from '../components/TaskWorkspace.vue'
+import type { TaskWorkspaceTab } from '../components/TaskWorkspace.vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
+
+const NodeOutputBrowser = defineAsyncComponent(
+  () => import('../components/NodeOutputBrowser.vue'),
+)
+const NodeGatePanel = defineAsyncComponent(
+  () => import('../components/NodeGatePanel.vue'),
+)
 
 const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const taskIdRef = computed(() => route.params.taskId as string)
-const task = ref<TaskExecution | null>(null)
 const activeNodeId = ref<string | null>(null)
 const autoScroll = ref(true)
 
@@ -45,38 +59,51 @@ function nodeName(node: any): string {
   return node?.name || node.id
 }
 
-const { stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const { messages, stdoutLines, nodeStatuses, nodeDurations, loopRounds, migrateValidateRounds, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
+const {
+  task,
+  liveStatus,
+  loadTask,
+  refreshTask,
+  startPolling,
+  stopPolling,
+} = useTaskLifecycle(taskIdRef, {
+  connected,
+  streamStatus: taskStatus,
+})
+const {
+  loading: artifactsLoading,
+  selectedArtifactPath,
+  activeArtifacts,
+  refreshOutputs: refreshArtifacts,
+} = useNodeOutputs(task, activeNodeId)
 
 const processExpanded = ref(false)
-const activeBottomTab = ref<'log' | 'skill' | 'artifact'>('log')
-const expandedArtifactGroups = ref<Set<string>>(new Set())
-const unreadLogCount = ref(0)
+const activeBottomTab = ref<TaskWorkspaceTab>('log')
+const {
+  unreadLogCount,
+  activeLogIsLive,
+  getStdoutForNode,
+  hydrateHistoricalLogs,
+} = useTaskLogs({
+  task,
+  liveStatus,
+  activeNodeId,
+  nodeStatuses,
+  stdoutLines,
+  activeTab: activeBottomTab,
+})
+const {
+  activeEvents,
+  replayJsonLines: replayNodeEventLines,
+} = useNodeEvents(messages, activeNodeId)
 const sidebarCollapsed = ref(false)
-const sidebarWidth = ref(420)
-const SIDEBAR_MIN = 300
-const SIDEBAR_MAX = 680
-const isResizingSidebar = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
   if (liveStatus.value !== 'failed' && liveStatus.value !== 'cancelled') return false
   const resumable = new Set(['failed', 'pending', 'in_progress'])
   return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status) || node.sub_nodes.some(subNode => resumable.has(subNode.status)))
 })
-const artifactsByNode = ref<Record<string, TaskArtifact[]>>({})
-const artifactsLoading = ref(false)
-const ARTIFACT_PREVIEW_LIMIT = 8
-const artifactPreviewLoading = ref(false)
-const artifactPreviewError = ref('')
-const artifactPreviewKind = ref<'markdown' | 'json' | 'text' | 'frame' | 'image'>('text')
-const artifactPreviewContent = ref('')
-const artifactPreviewHtml = ref('')
-const artifactPreviewUrl = ref('')
-const selectedArtifactPath = ref<string | null>(null)
-const artifactSidebarWidth = ref(360)
-const artifactBrowserRef = ref<HTMLElement | null>(null)
-const isResizingArtifactPane = ref(false)
-const ARTIFACT_SIDEBAR_MIN = 260
-const ARTIFACT_SIDEBAR_MAX = 620
 interface SkillFile {
   path: string
   name: string
@@ -141,7 +168,9 @@ const showReportDialog = ref(false)
 const flowCollapsed = ref(false)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
-const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-execution' || node.id === 'case-exec') || false)
+const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(
+  node => !node.type && (node.id === 'test-execution' || node.id === 'case-exec'),
+) || false)
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
@@ -189,13 +218,6 @@ watch(directExecutionReady, (ready) => {
   }
 })
 
-const liveStatus = computed<string>(() => {
-  // Prefer WS status (real-time) when connected; fall back to REST status
-  if (connected.value && taskStatus.value) return String(taskStatus.value)
-  if (task.value?.status) return String(task.value.status)
-  return 'created'
-})
-
 const currentRunningNodeId = computed(() => {
   if (!task.value) return null
   for (const node of task.value.pipeline.nodes) {
@@ -210,13 +232,6 @@ const currentRunningNodeId = computed(() => {
     }
   }
   return null
-})
-
-const activeLogIsLive = computed(() => {
-  if (!activeNodeId.value) return liveStatus.value === 'running'
-  const activeStatus = nodeStatuses.value[activeNodeId.value]
-    || task.value?.pipeline.nodes.find(node => node.id === activeNodeId.value)?.status
-  return liveStatus.value === 'running' || activeStatus === 'in_progress'
 })
 
 watch(currentRunningNodeId, (id) => {
@@ -250,13 +265,7 @@ watch(processes, (newProcs) => {
   }
 }, { deep: true })
 
-let refreshTimer: ReturnType<typeof setInterval> | null = null
-
 function selectNode(nodeId: string) { activeNodeId.value = nodeId }
-
-function getStdoutForNode(nodeId: string): string[] {
-  return stdoutLines.value[nodeId] || []
-}
 
 function findNodeById(nodeId: string | null): PipelineNode | null {
   if (!nodeId || !task.value) return null
@@ -486,322 +495,53 @@ watch([activeSkillName, activeSubagentName, activeBottomTab], () => {
   if (activeBottomTab.value === 'skill') loadActiveSkill()
 })
 
-const activeArtifacts = computed(() => {
-  if (!activeNodeId.value) return []
-  return artifactsByNode.value[activeNodeId.value] || []
-})
-
-const selectedArtifact = computed(() => {
-  if (!selectedArtifactPath.value) return null
-  return activeArtifacts.value.find(artifact => artifact.path === selectedArtifactPath.value) || null
-})
-
-const platformOrder: TaskArtifact['platform'][] = ['android', 'harmony', 'ios', 'common']
-
-const platformLabels = computed<Record<TaskArtifact['platform'], string>>(() => ({
-  android: 'Android',
-  harmony: 'HarmonyOS',
-  ios: 'iOS',
-  common: t('pipelineRun.artifactTitleDefault'),
-}))
-
-function artifactPriority(artifact: TaskArtifact) {
-  const name = artifact.name.toLowerCase()
-  const path = artifact.path.toLowerCase()
-  const label = artifact.label.toLowerCase()
-  const text = `${name} ${path} ${label}`
-
-  if (artifact.type === 'apk' || artifact.type === 'aab' || artifact.type === 'hap' || artifact.type === 'har' || artifact.type === 'ipa' || artifact.type === 'framework') return 0
-  if (text.includes('final-report') || text.includes('validation-report') || text.includes('validation_gap_report') || text.includes('migration-report')) return 1
-  if (text.includes('scope_binding') || text.includes('feature_scope_selection') || text.includes('feature_tree')) return 2
-  if (text.includes('prd') || text.includes('plan') || text.includes('design') || text.includes('verification')) return 3
-  if (text.includes('ui_tree') || text.includes('ui_parity') || text.includes('logic_behavior')) return 4
-  if (artifact.is_current) return 5
-  return 6
-}
-
-const groupedArtifacts = computed(() => {
-  return platformOrder
-    .map(platform => {
-      const artifacts = activeArtifacts.value
-        .filter(artifact => artifact.platform === platform)
-        .sort((a, b) => artifactPriority(a) - artifactPriority(b) || Number(b.is_current) - Number(a.is_current) || b.modified_at - a.modified_at)
-      const key = `${activeNodeId.value || 'none'}:${platform}`
-      const expanded = expandedArtifactGroups.value.has(key)
-      return {
-        key,
-        platform,
-        label: platformLabels.value[platform],
-        artifacts,
-        visibleArtifacts: expanded ? artifacts : artifacts.slice(0, ARTIFACT_PREVIEW_LIMIT),
-        hiddenCount: Math.max(0, artifacts.length - ARTIFACT_PREVIEW_LIMIT),
-        expanded,
-      }
-    })
-    .filter(group => group.artifacts.length > 0)
-})
-
-function toggleArtifactGroup(key: string) {
-  const next = new Set(expandedArtifactGroups.value)
-  if (next.has(key)) next.delete(key)
-  else next.add(key)
-  expandedArtifactGroups.value = next
-}
-
 function artifactUrl(path: string) {
   if (!task.value) return '#'
   return createArtifactUrl(task.value.id, path)
 }
 
-function artifactRawUrl(path: string) {
-  if (!task.value) return '#'
-  return createArtifactRawUrl(task.value.id, path)
-}
-
-function openInNewTabUrl(artifact: TaskArtifact) {
-  const lowerName = artifact.name.toLowerCase()
-  // HTML files need path-based URL so relative resources resolve correctly
-  if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
-    return artifactRawUrl(artifact.path)
-  }
-  return artifactUrl(artifact.path)
-}
-
-const artifactBrowserStyle = computed(() => ({
-  '--artifact-sidebar-width': `${artifactSidebarWidth.value}px`,
-}))
-
-function clampArtifactSidebarWidth(width: number) {
-  const browserWidth = artifactBrowserRef.value?.clientWidth || 0
-  const responsiveMax = browserWidth ? Math.min(ARTIFACT_SIDEBAR_MAX, Math.max(ARTIFACT_SIDEBAR_MIN, browserWidth - 360)) : ARTIFACT_SIDEBAR_MAX
-  return Math.min(Math.max(width, ARTIFACT_SIDEBAR_MIN), responsiveMax)
-}
-
-function handleArtifactPaneResizeMove(event: MouseEvent) {
-  if (!isResizingArtifactPane.value || !artifactBrowserRef.value) return
-  const bounds = artifactBrowserRef.value.getBoundingClientRect()
-  artifactSidebarWidth.value = clampArtifactSidebarWidth(event.clientX - bounds.left)
-}
-
-function stopArtifactPaneResize() {
-  if (!isResizingArtifactPane.value) return
-  isResizingArtifactPane.value = false
-  window.removeEventListener('mousemove', handleArtifactPaneResizeMove)
-  window.removeEventListener('mouseup', stopArtifactPaneResize)
-}
-
-function startArtifactPaneResize(event: MouseEvent) {
-  event.preventDefault()
-  isResizingArtifactPane.value = true
-  window.addEventListener('mousemove', handleArtifactPaneResizeMove)
-  window.addEventListener('mouseup', stopArtifactPaneResize)
-}
-
-function isArtifactPreviewable(artifact: TaskArtifact) {
-  if (artifact.is_directory) return false
-  const name = artifact.name.toLowerCase()
-  if (artifact.type === 'image') return true
-  if (artifact.is_text || artifact.type === 'data' || artifact.type === 'report') return true
-  return name.endsWith('.pdf') || name.endsWith('.html') || name.endsWith('.htm') || /\.(png|jpe?g|webp)$/i.test(name)
-}
-
-function artifactOriginLabel(artifact: TaskArtifact) {
-  return artifact.is_current ? t('pipelineRun.artifactOriginCurrent') : t('pipelineRun.artifactOriginHistory')
-}
-
-function artifactTypeLabel(artifact: TaskArtifact) {
-  const labels: Record<TaskArtifact['type'], string> = {
-    apk: 'APK',
-    aab: 'AAB',
-    hap: 'HAP',
-    har: 'HAR',
-    ipa: 'IPA',
-    so: 'SO',
-    klib: 'KLIB',
-    framework: 'FRAMEWORK',
-    text: 'TEXT',
-    data: 'DATA',
-    report: 'REPORT',
-    image: 'IMAGE',
-    file: 'FILE',
-  }
-  return labels[artifact.type] || 'FILE'
-}
-
-function formatSize(size: number) {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / 1024 / 1024).toFixed(1)} MB`
-}
-
-watch(() => activeArtifacts.value.map(artifact => artifact.path).join('|'), () => {
-  if (!activeArtifacts.value.length) {
-    selectedArtifactPath.value = null
-    artifactPreviewContent.value = ''
-    artifactPreviewHtml.value = ''
-    artifactPreviewUrl.value = ''
-    artifactPreviewError.value = ''
-    return
-  }
-  if (!selectedArtifact.value) {
-    selectArtifact(activeArtifacts.value[0])
-  }
-})
-
-async function refreshArtifacts() {
-  if (!task.value || artifactsLoading.value) return
-  artifactsLoading.value = true
+async function replayPersistedNodeEvents() {
+  if (activeBottomTab.value !== 'event' || !activeNodeId.value) return
+  const eventsArtifact = activeArtifacts.value.find(
+    artifact => artifact.name === 'events.jsonl'
+      || artifact.path.endsWith('/events.jsonl'),
+  )
+  if (!eventsArtifact) return
   try {
-    const res = await getTaskArtifacts(task.value.id)
-    artifactsByNode.value = res.data.artifacts || {}
-  } catch (e) {
-    console.error(e)
-  } finally {
-    artifactsLoading.value = false
-  }
-}
-
-async function loadArtifactPreview(artifact: TaskArtifact) {
-  if (!task.value) return
-  artifactPreviewLoading.value = true
-  artifactPreviewError.value = ''
-  artifactPreviewContent.value = ''
-  artifactPreviewHtml.value = ''
-  // Use path-based URL for HTML files so relative URLs (img/css) inside
-  // the HTML resolve correctly against the URL path.
-  const lowerName = artifact.name.toLowerCase()
-  const isHtml = lowerName.endsWith('.html') || lowerName.endsWith('.htm')
-  artifactPreviewUrl.value = isHtml ? artifactRawUrl(artifact.path) : artifactUrl(artifact.path)
-
-  if (!isArtifactPreviewable(artifact)) {
-    artifactPreviewKind.value = 'text'
-    artifactPreviewLoading.value = false
-    return
-  }
-
-  if (artifact.type === 'image' || /\.(png|jpe?g|webp)$/i.test(lowerName)) {
-    artifactPreviewKind.value = 'image'
-    artifactPreviewLoading.value = false
-    return
-  }
-
-  if (lowerName.endsWith('.pdf') || lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
-    artifactPreviewKind.value = 'frame'
-    artifactPreviewLoading.value = false
-    return
-  }
-
-  artifactPreviewKind.value = 'text'
-  try {
-    const res = await fetch(artifactPreviewUrl.value)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-
-    // Limit preview size to avoid browser freeze on large files
-    const MAX_PREVIEW_BYTES = 512 * 1024 // 512KB
-    let text: string
-    const contentLength = parseInt(res.headers.get('content-length') || '0', 10)
-    if (contentLength > MAX_PREVIEW_BYTES) {
-      // Read only the first 512KB
-      const reader = res.body?.getReader()
-      if (reader) {
-        const chunks: Uint8Array[] = []
-        let total = 0
-        while (total < MAX_PREVIEW_BYTES) {
-          const { done, value } = await reader.read()
-          if (done) break
-          chunks.push(value)
-          total += value.length
-        }
-        const blob = new Blob(chunks, { type: 'text/plain; charset=utf-8' })
-        text = await blob.text()
-        text += `\n\n[... 文件过大，仅显示前 512KB，完整文件请下载查看 ...]`
-      } else {
-        text = await res.text()
-      }
-    } else {
-      text = await res.text()
+    const response = await fetch(artifactUrl(eventsArtifact.path))
+    if (response.ok) {
+      replayNodeEventLines(activeNodeId.value, await response.text())
     }
-
-    if (lowerName.endsWith('.md') || lowerName.endsWith('.markdown')) {
-      artifactPreviewKind.value = 'markdown'
-      artifactPreviewContent.value = text
-      artifactPreviewHtml.value = markdownRenderer.render(text)
-    } else if (lowerName.endsWith('.json') || lowerName.endsWith('.json5')) {
-      artifactPreviewKind.value = 'json'
-      try {
-        const parsed = JSON.parse(text)
-        const formatted = JSON.stringify(parsed, null, 2)
-        const truncated = formatted.length > 200000 ? formatted.slice(0, 200000) + '\n  [... truncated ...]' : formatted
-        artifactPreviewContent.value = truncated
-        artifactPreviewHtml.value = hljs.highlight(truncated, { language: 'json' }).value
-      } catch {
-        const truncated = text.length > 200000 ? text.slice(0, 200000) + '\n[... truncated ...]' : text
-        artifactPreviewContent.value = truncated
-        artifactPreviewHtml.value = hljs.highlight(truncated, { language: 'json' }).value
-      }
-    } else {
-      artifactPreviewKind.value = 'text'
-      const truncated = text.length > 200000 ? text.slice(0, 200000) + '\n[... truncated ...]' : text
-      artifactPreviewContent.value = truncated
-    }
-  } catch (e: any) {
-    artifactPreviewError.value = e?.message || t('pipelineRun.previewFailed')
-  } finally {
-    artifactPreviewLoading.value = false
+  } catch {
+    // Live events remain available even when persisted replay is unavailable.
   }
 }
 
-async function selectArtifact(artifact: TaskArtifact) {
-  selectedArtifactPath.value = artifact.path
-  await loadArtifactPreview(artifact)
-}
-
-function openArtifactTab() {
-  activeBottomTab.value = 'artifact'
-  if (!selectedArtifact.value && activeArtifacts.value.length > 0) {
-    selectArtifact(activeArtifacts.value[0])
-  }
-}
-
-function refreshTask() {
-  if (!task.value) return
-  getTask(task.value.id).then(res => {
-    task.value = res.data
-    refreshArtifacts()
-  })
-}
+watch(
+  [
+    activeBottomTab,
+    activeNodeId,
+    () => activeArtifacts.value.map(artifact => artifact.path).join('|'),
+  ],
+  replayPersistedNodeEvents,
+)
 
 onMounted(async () => {
-  const id = route.params.taskId as string
+  const id = taskIdRef.value
   try {
-    const res = await getTask(id)
-    task.value = res.data
+    const loadedTask = await loadTask()
+    if (!loadedTask) throw new Error('Task not found')
 
-    // Restore historical stdout lines from REST data (only for live/running tasks)
-    // For completed tasks, StdoutTerminal uses pagination API directly
-    if (liveStatus.value === 'running' || liveStatus.value === 'created') {
-      for (const node of task.value.pipeline.nodes) {
-        if (node.stdout_lines && node.stdout_lines.length > 0) {
-          stdoutLines.value[node.id] = [...node.stdout_lines]
-        }
-        if (node.sub_nodes) {
-          for (const sn of node.sub_nodes) {
-            if (sn.stdout_lines && sn.stdout_lines.length > 0) {
-              stdoutLines.value[sn.id] = [...sn.stdout_lines]
-            }
-          }
-        }
-      }
-    }
+    hydrateHistoricalLogs(loadedTask)
 
-    const runningNode = task.value.pipeline.nodes.find(n => n.status === 'in_progress')
+    const runningNode = loadedTask.pipeline.nodes.find(n => n.status === 'in_progress')
     if (runningNode) activeNodeId.value = runningNode.id
     else {
-      const lastCompletedIdx = task.value.pipeline.nodes.reduce((acc, n, i) => n.status === 'completed' ? i : acc, -1)
-      if (lastCompletedIdx >= 0 && lastCompletedIdx + 1 < task.value.pipeline.nodes.length)
-        activeNodeId.value = task.value.pipeline.nodes[lastCompletedIdx + 1].id
-      else if (task.value.pipeline.nodes.length > 0)
-        activeNodeId.value = task.value.pipeline.nodes[0].id
+      const lastCompletedIdx = loadedTask.pipeline.nodes.reduce((acc, n, i) => n.status === 'completed' ? i : acc, -1)
+      if (lastCompletedIdx >= 0 && lastCompletedIdx + 1 < loadedTask.pipeline.nodes.length)
+        activeNodeId.value = loadedTask.pipeline.nodes[lastCompletedIdx + 1].id
+      else if (loadedTask.pipeline.nodes.length > 0)
+        activeNodeId.value = loadedTask.pipeline.nodes[0].id
     }
     // Fetch process info via REST (backup for WS init, and for late subscribers)
     try {
@@ -812,7 +552,7 @@ onMounted(async () => {
     } catch (_) { /* ignore — WS will deliver process_update messages */ }
     await refreshArtifacts()
     // WS connect is handled by usePipelineStream's onMounted
-    refreshTimer = setInterval(refreshTask, 3000)
+    startPolling(refreshArtifacts)
   } catch (e) {
     ElMessage.error(t('pipeline.taskNotFound'))
     router.push({ name: 'dashboard' })
@@ -821,12 +561,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disconnect()
-  stopArtifactPaneResize()
-  stopSidebarResize()
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-    refreshTimer = null
-  }
+  stopPolling()
 })
 
 async function handleCancel() {
@@ -910,87 +645,28 @@ const statusBadgeStyle = computed(() => {
   return colors[s || 'created'] || colors.created
 })
 
-// --- Sidebar helpers ---
-function handleSidebarResizeMove(event: MouseEvent) {
-  if (!isResizingSidebar.value) return
-  const delta = -event.movementX
-  sidebarWidth.value = Math.min(Math.max(sidebarWidth.value + delta, SIDEBAR_MIN), SIDEBAR_MAX)
-}
-
-function stopSidebarResize() {
-  if (!isResizingSidebar.value) return
-  isResizingSidebar.value = false
-  window.removeEventListener('mousemove', handleSidebarResizeMove)
-  window.removeEventListener('mouseup', stopSidebarResize)
-}
-
-function startSidebarResize(event: MouseEvent) {
-  event.preventDefault()
-  isResizingSidebar.value = true
-  window.addEventListener('mousemove', handleSidebarResizeMove)
-  window.addEventListener('mouseup', stopSidebarResize)
-}
-
-// Reset unread log badge when switching to log tab
-watch(activeBottomTab, (tab) => {
-  if (tab === 'log') unreadLogCount.value = 0
-})
-
-// Track new log lines when not on log tab
-watch(stdoutLines, () => {
-  if (activeBottomTab.value !== 'log') {
-    unreadLogCount.value++
-  }
-}, { deep: true })
 </script>
 
 <template>
   <div class="pipeline-run-page flex flex-col min-h-0" v-if="task">
-    <header class="page-header" :class="{ 'is-running': connected && liveStatus === 'running' }">
-      <div class="header-left flex items-center gap-3">
-        <h3 class="text-[15px] font-semibold text-[var(--text-primary)] truncate">{{ scenarioNameByObj(task) }}</h3>
-        <span :style="{ backgroundColor: statusBadgeStyle.bg, color: statusBadgeStyle.text }"
-          class="px-2.5 py-0.5 rounded-[6px] text-[11px] font-medium flex-shrink-0">{{ statusLabel }}</span>
-        <span class="text-[11px] text-[var(--text-muted)] font-mono hidden lg:inline">{{ task.id }}</span>
-        <span v-if="connected && liveStatus === 'running'" class="live-badge flex-shrink-0">
-          <span class="live-dot"></span>{{ t('common.live') }}
-        </span>
-        <span v-else-if="!connected && liveStatus === 'running'" class="text-[11px] text-[var(--accent-orange)] flex-shrink-0">
-          {{ t('common.reconnecting') }}
-        </span>
-        <span v-else class="text-[11px] text-[var(--text-muted)] flex-shrink-0">{{ t('common.offline') }}</span>
-      </div>
-      <div class="header-right min-w-0 overflow-x-auto">
-        <el-button class="header-refresh-button" size="small" text @click="refreshTask" :title="t('common.refresh')">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M11.5 7a4.5 4.5 0 1 1-1.32-3.18M11.5 2v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </el-button>
-        <div v-if="hasScenarioTestControls" class="header-view-actions flex-shrink-0">
-          <el-button size="small" @click="showIntentsDialog = true">{{ t('pipelineRun.testCases') }}</el-button>
-          <el-button size="small" @click="showReportDialog = true">{{ t('testReport.title') }}</el-button>
-          <el-button
-            v-if="hasTestExecutionNode"
-            size="small"
-            type="primary"
-            @click="showExecutionDialog = true"
-          >
-            {{ t('testExecution.title') }}
-          </el-button>
-        </div>
-        <!-- Primary state-driven actions -->
-        <el-button
-          v-if="canResumeFromFailed"
-          size="small"
-          type="primary"
-          :loading="resumingFromFailed"
-          @click="handleResumeFromFailed"
-        >
-          {{ t('pipelineRun.fromFailedResume') }}
-        </el-button>
-        <div v-if="liveStatus === 'running' || liveStatus === 'created'" class="header-danger-zone">
-          <el-button size="small" type="danger" plain @click="handleCancel">{{ t('common.cancel') }}</el-button>
-        </div>
-      </div>
-    </header>
+    <TaskHeaderActions
+      :scenario-name="scenarioNameByObj(task)"
+      :task-id="task.id"
+      :live-status="liveStatus"
+      :connected="connected"
+      :status-label="statusLabel"
+      :status-style="statusBadgeStyle"
+      :can-resume="canResumeFromFailed"
+      :resuming="resumingFromFailed"
+      :has-test-controls="hasScenarioTestControls"
+      :has-test-execution="hasTestExecutionNode"
+      @refresh="refreshTask"
+      @intents="showIntentsDialog = true"
+      @report="showReportDialog = true"
+      @execution="showExecutionDialog = true"
+      @resume="handleResumeFromFailed"
+      @cancel="handleCancel"
+    />
 
     <!-- Disconnect warning bar -->
     <div v-if="!connected && liveStatus === 'running'" class="disconnect-warn-bar">
@@ -1076,52 +752,14 @@ watch(stdoutLines, () => {
       </div>
     </section>
 
-    <!-- Bottom section with tabs: Log Output | Artifacts -->
-    <section class="pipeline-workspace flex flex-row min-h-0" style="height: 100vh;">
-      <div class="flex-1 flex flex-col min-w-0">
-        <!-- Tab bar -->
-        <div class="flex items-center justify-between bg-[#1e1e2e] border-b border-white/5">
-          <div class="flex">
-            <button
-              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
-              :class="activeBottomTab === 'log'
-                ? 'text-[#00d2ff] border-[#00d2ff]'
-                : 'text-white/40 border-transparent hover:text-white/70'"
-              @click="activeBottomTab = 'log'"
-            >
-              {{ t('pipelineRun.logOutput') }}
-              <span v-if="unreadLogCount > 0 && activeBottomTab !== 'log'" class="tab-badge">{{ unreadLogCount > 99 ? '99+' : unreadLogCount }}</span>
-            </button>
-            <button
-              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
-              :class="activeBottomTab === 'skill'
-                ? 'text-[#00d2ff] border-[#00d2ff]'
-                : 'text-white/40 border-transparent hover:text-white/70'"
-              @click="activeBottomTab = 'skill'"
-            >
-              {{ t('pipelineRun.skills') }}
-            </button>
-            <button
-              class="tab-btn px-4 py-2 text-[12px] font-medium transition-colors border-b-2"
-              :class="activeBottomTab === 'artifact'
-                ? 'text-[#00d2ff] border-[#00d2ff]'
-                : 'text-white/40 border-transparent hover:text-white/70'"
-              @click="openArtifactTab"
-            >
-              {{ t('pipelineRun.artifacts') }}
-            </button>
-          </div>
-          <div class="flex items-center gap-3 pr-4">
-            <!-- Log controls (only visible on log tab) -->
-            <template v-if="activeBottomTab === 'log'">
-              <span v-if="activeNodeId" class="font-mono text-[#00d2ff] text-[12px]">{{ activeNodeId }}</span>
-              <span v-else class="text-white/30 text-[12px]">{{ t('pipeline.selectNode') }}</span>
-              <label class="flex items-center gap-1.5 cursor-pointer text-white/60 hover:text-white/80 transition-colors">
-                <input type="checkbox" v-model="autoScroll" class="accent-[#4f6ef]" /> {{ t('pipeline.autoScroll') }}
-              </label>
-            </template>
-          </div>
-        </div>
+    <TaskWorkspace
+      v-model:active-tab="activeBottomTab"
+      v-model:auto-scroll="autoScroll"
+      v-model:sidebar-collapsed="sidebarCollapsed"
+      :unread-logs="unreadLogCount"
+      :active-node-id="activeNodeId"
+      :show-sidebar="hasScenarioTestControls"
+    >
 
         <!-- Tab content: Log -->
         <div v-show="activeBottomTab === 'log'" class="flex-1 flex" style="min-height: 0;">
@@ -1132,6 +770,46 @@ watch(stdoutLines, () => {
             :task-id="task.id"
             :is-live="activeLogIsLive"
             class="flex-1"
+          />
+        </div>
+
+        <!-- Tab content: structured Skill events -->
+        <div
+          v-show="activeBottomTab === 'event'"
+          class="flex-1 overflow-auto bg-[#161622] p-4"
+          data-testid="node-event-timeline"
+        >
+          <div
+            v-if="!activeEvents.length"
+            class="h-full flex items-center justify-center text-[12px] text-white/35"
+          >
+            {{ t('pipelineRun.eventEmpty') }}
+          </div>
+          <ol v-else class="space-y-2">
+            <li
+              v-for="(event, index) in activeEvents"
+              :key="`${activeNodeId}-${index}`"
+              class="rounded-md border border-white/10 bg-white/[0.03] px-3 py-2 text-[12px] text-white/75"
+            >
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-[#00d2ff]">{{ event.type }}</span>
+                <span v-if="event.phase" class="text-white/45">{{ event.phase }}</span>
+                <span v-if="event.round != null" class="text-white/45">R{{ event.round }}</span>
+                <span v-if="event.progress != null" class="ml-auto text-white/55">{{ event.progress }}%</span>
+              </div>
+              <p v-if="event.message" class="mt-1 whitespace-pre-wrap">{{ event.message }}</p>
+              <pre v-if="event.raw !== undefined" class="mt-1 whitespace-pre-wrap break-all text-white/50">{{ JSON.stringify(event.raw, null, 2) }}</pre>
+            </li>
+          </ol>
+        </div>
+
+        <div
+          v-show="activeBottomTab === 'gate'"
+          class="flex-1 overflow-hidden"
+        >
+          <NodeGatePanel
+            :task-id="task.id"
+            :artifacts="activeArtifacts"
           />
         </div>
 
@@ -1217,161 +895,25 @@ watch(stdoutLines, () => {
 
         <!-- Tab content: Artifacts -->
         <div v-show="activeBottomTab === 'artifact'" class="flex-1 overflow-hidden bg-white flex flex-col">
-          <div
-            ref="artifactBrowserRef"
-            class="artifact-browser"
-            :class="{ 'is-resizing': isResizingArtifactPane }"
-            :style="artifactBrowserStyle"
-          >
-            <aside class="artifact-file-pane">
-              <div class="artifact-file-header">
-                <div>
-                  <div class="artifact-file-title">{{ artifactFileTitle }}</div>
-                  <div v-if="activeNodeId" class="artifact-file-node">{{ activeNodeId }}</div>
-                </div>
-                <el-button size="small" text :loading="artifactsLoading" @click="refreshArtifacts">{{ t('pipelineRun.refresh') }}</el-button>
-              </div>
-              <div v-if="groupedArtifacts.length" class="artifact-tree">
-                <div v-for="group in groupedArtifacts" :key="group.platform" class="artifact-tree-group">
-                  <div class="artifact-tree-group-title">
-                    <span>{{ group.label }}</span>
-                    <span>{{ group.artifacts.length }}</span>
-                  </div>
-                  <button
-                    v-for="artifact in group.visibleArtifacts"
-                    :key="artifact.path"
-                    type="button"
-                    class="artifact-file-row"
-                    :class="{ active: selectedArtifactPath === artifact.path }"
-                    @click="selectArtifact(artifact)"
-                  >
-                    <span class="artifact-file-kind">{{ artifactTypeLabel(artifact) }}</span>
-                    <span
-                      class="artifact-file-origin"
-                      :class="{ 'is-existing': !artifact.is_current }"
-                    >{{ artifactOriginLabel(artifact) }}</span>
-                    <span class="artifact-file-main">
-                      <span class="artifact-file-name" :title="artifact.name">{{ artifact.name }}</span>
-                      <span class="artifact-file-path" :title="artifact.path">{{ artifact.label }} · {{ artifact.path }}</span>
-                    </span>
-                    <span class="artifact-file-size">{{ artifact.is_directory ? t('pipelineRun.artifactDirLabel') : formatSize(artifact.size) }}</span>
-                  </button>
-                  <button
-                    v-if="group.hiddenCount"
-                    type="button"
-                    class="artifact-more"
-                    @click="toggleArtifactGroup(group.key)"
-                  >
-                    {{ group.expanded ? t('pipelineRun.artifactCollapse') : t('pipelineRun.artifactShowMore', { count: group.hiddenCount }) }}
-                  </button>
-                </div>
-              </div>
-              <div v-else class="artifact-empty">{{ artifactEmptyText }}</div>
-            </aside>
-            <div
-              class="artifact-pane-resizer"
-              role="separator"
-              aria-orientation="vertical"
-              :title="t('pipelineRun.artifactResizeHint')"
-              @mousedown="startArtifactPaneResize"
-            ></div>
-            <section class="artifact-preview-pane">
-              <div v-if="selectedArtifact" class="artifact-preview-toolbar">
-                <div class="artifact-preview-meta">
-                  <div class="artifact-preview-name" :title="selectedArtifact.path">{{ selectedArtifact.name }}</div>
-                  <div class="artifact-preview-sub">
-                    <span>{{ artifactTypeLabel(selectedArtifact) }}</span>
-                    <span>{{ selectedArtifact.is_directory ? t('pipelineRun.artifactDirLabel') : formatSize(selectedArtifact.size) }}</span>
-                    <span>{{ artifactOriginLabel(selectedArtifact) }}</span>
-                  </div>
-                </div>
-                <div class="artifact-preview-actions">
-                  <a
-                    v-if="!selectedArtifact.is_directory"
-                    class="artifact-download-btn"
-                    :href="artifactUrl(selectedArtifact.path)"
-                    :download="selectedArtifact.name"
-                  >{{ t('pipelineRun.artifactDownload') }}</a>
-                  <a
-                    class="artifact-open-btn"
-                    :href="openInNewTabUrl(selectedArtifact)"
-                    target="_blank"
-                  >{{ t('pipelineRun.artifactOpenNew') }}</a>
-                </div>
-              </div>
-              <div v-if="!selectedArtifact" class="artifact-preview-placeholder">{{ t('pipelineRun.artifactSelectFileHint') }}</div>
-              <div v-else-if="artifactPreviewLoading" class="artifact-preview-placeholder">{{ t('pipelineRun.loadingHint') }}</div>
-              <div v-else-if="artifactPreviewError" class="artifact-preview-placeholder is-error">{{ artifactPreviewError }}</div>
-              <iframe
-                v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'frame'"
-                class="artifact-inline-frame"
-                :src="artifactPreviewUrl"
-              ></iframe>
-              <div
-                v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'image'"
-                class="artifact-image-stage"
-              >
-                <img class="artifact-inline-image" :src="artifactPreviewUrl" :alt="selectedArtifact.name" />
-              </div>
-              <article
-                v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'markdown'"
-                class="artifact-markdown-body"
-                v-html="artifactPreviewHtml"
-              ></article>
-              <pre
-                v-else-if="isArtifactPreviewable(selectedArtifact) && artifactPreviewKind === 'json'"
-                class="artifact-json-body"
-              ><code v-html="artifactPreviewHtml"></code></pre>
-              <pre
-                v-else-if="isArtifactPreviewable(selectedArtifact)"
-                class="artifact-inline-text"
-              >{{ artifactPreviewContent }}</pre>
-              <div v-else class="artifact-preview-placeholder">
-                <div class="artifact-binary-title">{{ t('pipelineRun.artifactBinaryTitle') }}</div>
-                <div class="artifact-binary-desc">{{ t('pipelineRun.artifactBinaryDesc') }}</div>
-              </div>
-            </section>
-          </div>
+          <NodeOutputBrowser
+            :task-id="task.id"
+            :node-id="activeNodeId"
+            :artifacts="activeArtifacts"
+            :loading="artifactsLoading"
+            :title="artifactFileTitle"
+            :empty-text="artifactEmptyText"
+            :selected-path="selectedArtifactPath"
+            @refresh="refreshArtifacts"
+            @update:selected-path="selectedArtifactPath = $event"
+          />
         </div>
 
-      </div>
-
-      <!-- Right sidebar: collapsible + resizable -->
-      <div
-        v-if="hasScenarioTestControls && !sidebarCollapsed"
-        class="sidebar-container border-l border-[var(--border-subtle)] bg-white flex flex-col flex-shrink-0 overflow-hidden relative"
-        :style="{ width: sidebarWidth + 'px' }"
-      >
+      <template #sidebar>
         <DeviceScreencastPanel
           class="flex-1 min-h-0"
         />
-        <!-- Sidebar resize handle -->
-        <div
-          class="sidebar-resizer"
-          @mousedown="startSidebarResize"
-        ></div>
-      </div>
-      <!-- Collapsed sidebar rail -->
-      <div
-        v-if="hasScenarioTestControls && sidebarCollapsed"
-        class="sidebar-collapsed-rail border-l border-[var(--border-subtle)] flex flex-col items-center py-2 gap-3 flex-shrink-0"
-        @click="sidebarCollapsed = false"
-      >
-        <button class="sidebar-rail-btn" :title="t('pipelineRun.sidebarExpand')">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5 3l5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <span class="sidebar-rail-icon">📋</span>
-      </div>
-      <!-- Collapse button (visible when sidebar is expanded) -->
-      <button
-        v-if="hasScenarioTestControls && !sidebarCollapsed"
-        class="sidebar-collapse-btn"
-        :title="t('pipelineRun.sidebarCollapse')"
-        @click="sidebarCollapsed = true"
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M9 3L4 7l5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-    </section>
+      </template>
+    </TaskWorkspace>
   </div>
 
   <!-- Skeleton loading state -->
@@ -1418,74 +960,6 @@ watch(stdoutLines, () => {
 .pipeline-run-page {
   min-height: 100%;
   overflow-y: visible;
-}
-
-.pipeline-workspace {
-  min-height: 600px;
-  position: relative;
-}
-
-/* ===== Header ===== */
-.page-header {
-  background: #fff;
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 0 24px;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  position: relative;
-  flex-shrink: 0;
-}
-
-.page-header.is-running::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg,
-    transparent 0%,
-    var(--accent-cyan) 25%,
-    var(--accent-green) 50%,
-    var(--accent-cyan) 75%,
-    transparent 100%);
-  background-size: 200% 100%;
-  animation: header-flow 3s linear infinite;
-}
-
-@keyframes header-flow {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
-}
-
-/* ===== LIVE badge ===== */
-.live-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: rgba(52, 199, 89, 0.12);
-  color: var(--accent-green);
-  font-size: 11px;
-  font-weight: 600;
-  position: relative;
-}
-
-.live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent-green);
-  animation: live-pulse 2s ease-in-out infinite;
-}
-
-@keyframes live-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0.5); }
-  70% { box-shadow: 0 0 0 7px rgba(52, 199, 89, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0); }
 }
 
 /* ===== Disconnect warning bar ===== */
@@ -1545,140 +1019,6 @@ watch(stdoutLines, () => {
 .execution-flow-body.is-collapsed :deep(.pipeline-flow-shell) {
   transform: translateY(-8px);
   opacity: 0;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  scrollbar-width: none;
-}
-.header-right::-webkit-scrollbar { display: none; }
-.header-right :deep(.el-button + .el-button) { margin-left: 0; }
-.header-refresh-button {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 8px;
-}
-.header-view-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px;
-  white-space: nowrap;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: #f7f8fa;
-}
-.header-view-actions :deep(.el-button) {
-  height: 28px;
-  padding: 0 14px;
-  border-radius: 7px;
-}
-.header-danger-zone {
-  display: flex;
-  align-items: center;
-  padding-left: 12px;
-  border-left: 1px solid var(--border-subtle);
-}
-.header-danger-zone :deep(.el-button) {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: 8px;
-}
-
-/* ===== Tab badges ===== */
-.tab-btn {
-  position: relative;
-}
-
-.tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  margin-left: 6px;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.85);
-  color: #fff;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-/* ===== Sidebar collapse/resizer ===== */
-.sidebar-resizer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  cursor: col-resize;
-  background: transparent;
-  transition: background 0.15s;
-  z-index: 10;
-}
-
-.sidebar-resizer:hover {
-  background: var(--accent-blue);
-}
-
-.sidebar-collapsed-rail {
-  width: 32px;
-  background: #f8fafc;
-  cursor: pointer;
-}
-
-.sidebar-rail-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.sidebar-rail-btn:hover {
-  background: rgba(79, 110, 247, 0.08);
-  color: var(--accent-blue);
-}
-
-.sidebar-rail-icon {
-  font-size: 16px;
-}
-
-.sidebar-collapse-btn {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  right: -12px;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 40px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all 0.15s;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
-}
-
-.sidebar-collapse-btn:hover {
-  color: var(--accent-blue);
-  border-color: var(--accent-blue);
 }
 
 /* ===== Skeleton loading ===== */
@@ -2100,602 +1440,4 @@ watch(stdoutLines, () => {
   border-color: rgba(239, 68, 68, 0.5);
 }
 
-.artifact-platforms {
-  display: grid;
-  gap: 10px;
-  max-height: 210px;
-  overflow: auto;
-}
-
-.artifact-platform {
-  display: grid;
-  gap: 6px;
-}
-
-.artifact-platform-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.artifact-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 8px;
-}
-
-.artifact-item {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  grid-template-areas:
-    "kind name origin action"
-    "kind path path size";
-  gap: 3px 8px;
-  align-items: center;
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--bg-page);
-  text-decoration: none;
-  color: inherit;
-}
-
-.artifact-item:hover {
-  border-color: rgba(59, 130, 246, 0.35);
-  background: rgba(59, 130, 246, 0.04);
-}
-
-.artifact-kind {
-  grid-area: kind;
-  align-self: start;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.08);
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.artifact-name {
-  grid-area: name;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.artifact-path {
-  grid-area: path;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.artifact-size {
-  grid-area: size;
-  justify-self: end;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.artifact-origin {
-  grid-area: origin;
-  justify-self: end;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(16, 185, 129, 0.12);
-  color: #047857;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.artifact-origin.is-existing {
-  background: rgba(100, 116, 139, 0.12);
-  color: #64748b;
-}
-
-.artifact-action {
-  grid-area: action;
-  justify-self: end;
-  color: var(--accent-blue);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.artifact-browser {
-  display: grid;
-  grid-template-columns: minmax(260px, var(--artifact-sidebar-width, 360px)) 8px minmax(0, 1fr);
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-.artifact-browser.is-resizing {
-  cursor: col-resize;
-  user-select: none;
-}
-
-.artifact-file-pane {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: #f8fafc;
-  display: flex;
-  flex-direction: column;
-}
-
-.artifact-pane-resizer {
-  position: relative;
-  background: #eef2f7;
-  cursor: col-resize;
-}
-
-.artifact-pane-resizer::before {
-  content: "";
-  position: absolute;
-  inset: 0 3px;
-  border-radius: 999px;
-  background: rgba(100, 116, 139, 0.28);
-  opacity: 0;
-  transition: opacity 0.16s ease, background 0.16s ease;
-}
-
-.artifact-pane-resizer:hover::before,
-.artifact-browser.is-resizing .artifact-pane-resizer::before {
-  opacity: 1;
-  background: rgba(37, 99, 235, 0.45);
-}
-
-.artifact-file-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: white;
-}
-
-.artifact-file-title {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.artifact-file-node {
-  margin-top: 2px;
-  color: var(--text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 11px;
-}
-
-.artifact-tree {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 10px;
-}
-
-.artifact-tree-group {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-.artifact-tree-group-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.artifact-file-row {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.artifact-file-row:hover {
-  background: white;
-  border-color: rgba(59, 130, 246, 0.18);
-}
-
-.artifact-file-row.active {
-  background: white;
-  border-color: rgba(59, 130, 246, 0.45);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
-}
-
-.artifact-file-kind {
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.08);
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.artifact-file-origin {
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: rgba(16, 185, 129, 0.12);
-  color: #047857;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.artifact-file-origin.is-existing {
-  background: rgba(100, 116, 139, 0.12);
-  color: #64748b;
-}
-
-.artifact-file-main {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.artifact-file-name,
-.artifact-file-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.artifact-file-name {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.artifact-file-path {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.artifact-file-size {
-  color: var(--text-muted);
-  font-size: 11px;
-  justify-self: end;
-}
-
-.artifact-empty,
-.artifact-preview-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  padding: 24px;
-  color: var(--text-muted);
-  font-size: 13px;
-  text-align: center;
-}
-
-.artifact-preview-placeholder.is-error {
-  color: var(--accent-red);
-}
-
-.artifact-preview-pane {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: white;
-}
-
-.artifact-preview-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 58px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: white;
-}
-
-.artifact-preview-meta {
-  min-width: 0;
-}
-
-.artifact-preview-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.artifact-preview-sub {
-  display: flex;
-  gap: 10px;
-  margin-top: 3px;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.artifact-preview-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.artifact-download-btn,
-.artifact-open-btn {
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 5px 10px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 650;
-  text-decoration: none;
-  background: white;
-}
-
-.artifact-download-btn {
-  border-color: rgba(59, 130, 246, 0.35);
-  color: var(--accent-blue);
-}
-
-.artifact-inline-text {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 16px;
-  overflow: auto;
-  background: #0f172a;
-  color: #e5e7eb;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.artifact-json-body {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 16px;
-  overflow: auto;
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.artifact-markdown-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 22px 28px 32px;
-  color: #1f2937;
-  font-size: 14px;
-  line-height: 1.7;
-}
-
-.artifact-markdown-body :deep(h1),
-.artifact-markdown-body :deep(h2),
-.artifact-markdown-body :deep(h3) {
-  color: #111827;
-  font-weight: 750;
-  line-height: 1.3;
-}
-
-.artifact-markdown-body :deep(h1) {
-  margin: 0 0 18px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #e5e7eb;
-  font-size: 24px;
-}
-
-.artifact-markdown-body :deep(h2) {
-  margin: 24px 0 10px;
-  font-size: 18px;
-}
-
-.artifact-markdown-body :deep(h3) {
-  margin: 18px 0 8px;
-  font-size: 15px;
-}
-
-.artifact-markdown-body :deep(p) {
-  margin: 8px 0;
-}
-
-.artifact-markdown-body :deep(ul),
-.artifact-markdown-body :deep(ol) {
-  margin: 8px 0 12px;
-  padding-left: 22px;
-}
-
-.artifact-markdown-body :deep(li) {
-  margin: 3px 0;
-}
-
-.artifact-markdown-body :deep(a) {
-  color: var(--accent-blue);
-  text-decoration: none;
-}
-
-.artifact-markdown-body :deep(code) {
-  border-radius: 4px;
-  padding: 1px 4px;
-  background: #eef2f7;
-  color: #334155;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-}
-
-.artifact-markdown-body :deep(pre) {
-  margin: 12px 0;
-  padding: 12px;
-  overflow: auto;
-  border-radius: 6px;
-  background: #f8fafc;
-  border: 1px solid #e5e7eb;
-}
-
-.artifact-markdown-body :deep(pre code) {
-  padding: 0;
-  background: transparent;
-  color: inherit;
-}
-
-.artifact-markdown-body :deep(table) {
-  width: 100%;
-  margin: 12px 0 16px;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.artifact-markdown-body :deep(th),
-.artifact-markdown-body :deep(td) {
-  border: 1px solid #e5e7eb;
-  padding: 7px 9px;
-  vertical-align: top;
-  word-break: break-word;
-}
-
-.artifact-markdown-body :deep(th) {
-  background: #f8fafc;
-  color: #374151;
-  font-weight: 700;
-}
-
-.artifact-markdown-body :deep(blockquote) {
-  margin: 12px 0;
-  padding: 8px 12px;
-  border-left: 3px solid #93c5fd;
-  background: #eff6ff;
-  color: #334155;
-}
-
-.artifact-inline-frame {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  border: 0;
-  background: white;
-}
-
-.artifact-image-stage {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 18px;
-  background:
-    linear-gradient(45deg, #f1f5f9 25%, transparent 25%),
-    linear-gradient(-45deg, #f1f5f9 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #f1f5f9 75%),
-    linear-gradient(-45deg, transparent 75%, #f1f5f9 75%);
-  background-color: #ffffff;
-  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
-  background-size: 20px 20px;
-}
-
-.artifact-inline-image {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  object-fit: contain;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: white;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
-}
-
-.artifact-binary-title {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.artifact-binary-desc {
-  margin-top: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.artifact-preview-dialog :deep(.el-dialog__body) {
-  padding: 0;
-}
-
-.artifact-preview-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 240px;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.artifact-preview-state.is-error {
-  color: var(--accent-red);
-}
-
-.artifact-preview-text {
-  max-height: 70vh;
-  min-height: 360px;
-  margin: 0;
-  padding: 16px;
-  overflow: auto;
-  background: #0f172a;
-  color: #e5e7eb;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.artifact-preview-frame {
-  width: 100%;
-  height: 72vh;
-  border: 0;
-  background: white;
-}
-
-.artifact-preview-open {
-  color: var(--accent-blue);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-}
 </style>

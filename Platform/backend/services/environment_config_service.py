@@ -2,15 +2,89 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
 import yaml
+
+from utils.secret_resolver import SecretResolver
 
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent.parent
 RUNTIME_CONFIG_PATH = BACKEND_DIR / "config" / "runtime.yaml"
 AUTOTEST_CONFIG_PATH = PROJECT_ROOT / "SubAgents" / "AutoTestAgent-master" / "AutoTest" / "config" / "config.local.yaml"
+ENV_PATH = PROJECT_ROOT / ".env"
+
+SECRET_RESOLVER = SecretResolver(ENV_PATH)
+
+# Mapping from YAML secret field to (env_var_name, env_reference_field).
+# Used both for reading (inject) and writing (extract to .env).
+_RUNTIME_SECRET_SPECS = [
+    # (path_components, literal_field, ref_field, default_env_var)
+    (("ui_visual_alignment", "multimodal_model"), "api_key", "api_key_env", "UI_VISUAL_MODEL_API_KEY"),
+    (("figma",), "token", "token_env", "FIGMA_ACCESS_TOKEN"),
+]
+_AUTOTEST_SECRET_SPECS = [
+    (("execute_model",), "api_key", "api_key_env", "AUTOTEST_EXECUTE_MODEL_API_KEY"),
+    (("decision_model",), "api_key", "api_key_env", "AUTOTEST_DECISION_MODEL_API_KEY"),
+    (("unified_model",), "api_key", "api_key_env", "AUTOTEST_UNIFIED_MODEL_API_KEY"),
+]
+
+
+def _dig(container: dict[str, Any] | None, components: tuple[str, ...]) -> dict[str, Any] | None:
+    if not isinstance(container, dict):
+        return None
+    current: Any = container
+    for part in components:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+        if current is None:
+            return None
+    return current if isinstance(current, dict) else None
+
+
+def _inject_secrets(config: dict[str, Any], specs) -> dict[str, Any]:
+    """Resolve *_env references into the literal fields for internal use.
+
+    Backend code that needs the actual secret value reads it from the
+    returned config's literal field. The YAML itself never stores the value.
+    """
+    for components, literal_field, ref_field, _default_env in specs:
+        target = _dig(config, components)
+        if target is None:
+            continue
+        env_var = target.get(ref_field)
+        if not env_var:
+            continue
+        value = SECRET_RESOLVER.resolve(env_var)
+        if value:
+            target[literal_field] = value
+        else:
+            target.pop(literal_field, None)
+    return config
+
+
+def _persist_secrets(config: dict[str, Any], specs) -> dict[str, Any]:
+    """Move non-empty literal secret values to .env, leaving only *_env refs.
+
+    Called by save_*_config before writing YAML. Empty literal values are
+    treated as "leave the existing .env value alone" (preserves the prior
+    secret when the user did not type a new one).
+    """
+    for components, literal_field, ref_field, default_env in specs:
+        target = _dig(config, components)
+        if target is None:
+            continue
+        literal = target.get(literal_field)
+        env_var = target.get(ref_field) or default_env
+        if isinstance(literal, str) and literal:
+            SECRET_RESOLVER.set(env_var, literal)
+        # Strip the literal field from YAML; keep only the env reference.
+        target.pop(literal_field, None)
+        target[ref_field] = env_var
+    return config
+
 
 DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
     "tools": {
@@ -35,14 +109,14 @@ DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
             "enabled": True,
             "name": "",
             "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            "api_key": "",
+            "api_key_env": "UI_VISUAL_MODEL_API_KEY",
             "provider": "openai",
             "temperature": 0.1,
             "max_tokens": 4096,
         },
     },
     "figma": {
-        "token": "",
+        "token_env": "FIGMA_ACCESS_TOKEN",
     },
 }
 
@@ -51,14 +125,14 @@ DEFAULT_AUTOTEST_CONFIG: Dict[str, Any] = {
     "execute_model": {
         "name": "gui-plus-2026-02-26",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "api_key": "",
+        "api_key_env": "AUTOTEST_EXECUTE_MODEL_API_KEY",
         "provider": "mai-ui",
         "max_steps": 3,
     },
     "decision_model": {
         "name": "glm-5.2",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "api_key": "",
+        "api_key_env": "AUTOTEST_DECISION_MODEL_API_KEY",
         "provider": "openai",
         "temperature": 0.0,
         "top_p": 0.1,
@@ -67,7 +141,7 @@ DEFAULT_AUTOTEST_CONFIG: Dict[str, Any] = {
     "unified_model": {
         "name": "glm-5.2",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "api_key": "",
+        "api_key_env": "AUTOTEST_UNIFIED_MODEL_API_KEY",
         "provider": "openai",
         "temperature": 0.1,
         "top_p": 0.9,
@@ -119,14 +193,19 @@ def get_runtime_config() -> Dict[str, Any]:
     debug_source = harmony_signing.get("debug_source")
     if isinstance(debug_source, str) and debug_source and not Path(debug_source).is_absolute():
         harmony_signing["debug_source"] = str((PROJECT_ROOT / debug_source).resolve())
+    _inject_secrets(config, _RUNTIME_SECRET_SPECS)
     return config
 
 
 def save_runtime_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    # Persist any non-empty secret literals to .env, leaving only *_env refs.
+    _persist_secrets(config, _RUNTIME_SECRET_SPECS)
     current = get_runtime_config()
     merged = _deep_merge(current, config)
+    # YAML must never store literal secrets; strip them again defensively.
+    _persist_secrets(merged, _RUNTIME_SECRET_SPECS)
     _write_yaml(RUNTIME_CONFIG_PATH, merged)
-    return merged
+    return get_runtime_config()
 
 
 def get_platform_config() -> Dict[str, Any]:
@@ -134,40 +213,45 @@ def get_platform_config() -> Dict[str, Any]:
 
 
 def get_autotest_config() -> Dict[str, Any]:
-    return _deep_merge(DEFAULT_AUTOTEST_CONFIG, _read_yaml(AUTOTEST_CONFIG_PATH))
+    config = _deep_merge(DEFAULT_AUTOTEST_CONFIG, _read_yaml(AUTOTEST_CONFIG_PATH))
+    _inject_secrets(config, _AUTOTEST_SECRET_SPECS)
+    return config
 
 
 def save_autotest_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    _persist_secrets(config, _AUTOTEST_SECRET_SPECS)
     current = get_autotest_config()
     merged = _deep_merge(current, config)
+    _persist_secrets(merged, _AUTOTEST_SECRET_SPECS)
     _write_yaml(AUTOTEST_CONFIG_PATH, merged)
-    return merged
+    return get_autotest_config()
 
 
 def mask_api_keys(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Mask autotest API keys: return only configured/source, never the value."""
     result = deepcopy(config)
-    for section in ("execute_model", "decision_model", "unified_model"):
-        model = result.get(section)
-        if not isinstance(model, dict):
+    for components, literal_field, ref_field, _default in _AUTOTEST_SECRET_SPECS:
+        target = _dig(result, components)
+        if not isinstance(target, dict):
             continue
-        key = model.get("api_key") or ""
-        model["api_key_configured"] = bool(key)
-        model["api_key"] = ""
+        env_var = target.get(ref_field) or ""
+        target.pop(literal_field, None)
+        target[f"{literal_field}_configured"] = SECRET_RESOLVER.is_configured(env_var)
+        target[f"{literal_field}_source"] = SECRET_RESOLVER.source(env_var)
     return result
 
 
 def mask_runtime_api_keys(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Mask runtime API key + Figma token: return only configured/source."""
     result = deepcopy(config)
-    model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
-    if isinstance(model, dict):
-        key = model.get("api_key") or ""
-        model["api_key_configured"] = bool(key)
-        model["api_key"] = ""
-    figma = result.get("figma")
-    if isinstance(figma, dict):
-        token = figma.get("token") or ""
-        figma["token_configured"] = bool(token)
-        figma["token"] = ""
+    for components, literal_field, ref_field, _default in _RUNTIME_SECRET_SPECS:
+        target = _dig(result, components)
+        if not isinstance(target, dict):
+            continue
+        env_var = target.get(ref_field) or ""
+        target.pop(literal_field, None)
+        target[f"{literal_field}_configured"] = SECRET_RESOLVER.is_configured(env_var)
+        target[f"{literal_field}_source"] = SECRET_RESOLVER.source(env_var)
     return result
 
 
@@ -175,34 +259,35 @@ def get_config_paths() -> Dict[str, str]:
     return {
         "runtime": str(RUNTIME_CONFIG_PATH),
         "autotest": str(AUTOTEST_CONFIG_PATH),
+        "env": str(ENV_PATH),
     }
 
 
 def merge_preserving_blank_api_keys(incoming: Dict[str, Any]) -> Dict[str, Any]:
-    current = get_autotest_config()
+    """Drop blank api_key literals so save_autotest_config leaves .env alone.
+
+    The frontend sends api_key="" when the user did not type a new value.
+    We must NOT treat that as "clear the secret" — it means "preserve".
+    Stripping the blank literal before save lets _persist_secrets skip the
+    .env write (it only writes when the literal is non-empty).
+    """
     result = deepcopy(incoming)
-    for section in ("execute_model", "decision_model", "unified_model"):
-        model = result.get(section)
-        if not isinstance(model, dict):
+    for components, literal_field, _ref, _default in _AUTOTEST_SECRET_SPECS:
+        target = _dig(result, components)
+        if not isinstance(target, dict):
             continue
-        if model.get("api_key", "") == "":
-            model["api_key"] = (current.get(section) or {}).get("api_key", "")
+        if target.get(literal_field, "") == "":
+            target.pop(literal_field, None)
     return result
 
 
 def merge_preserving_blank_runtime_api_keys(incoming: Dict[str, Any]) -> Dict[str, Any]:
-    current = get_runtime_config()
+    """Drop blank api_key/token literals so save_runtime_config preserves .env."""
     result = deepcopy(incoming)
-    model = ((result.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
-    if isinstance(model, dict):
-        model.pop("api_key_configured", None)
-        if model.get("api_key", "") == "":
-            current_model = ((current.get("ui_visual_alignment") or {}).get("multimodal_model") or {})
-            model["api_key"] = current_model.get("api_key", "")
-    figma = result.get("figma")
-    if isinstance(figma, dict):
-        figma.pop("token_configured", None)
-        if figma.get("token", "") == "":
-            current_figma = current.get("figma") or {}
-            figma["token"] = current_figma.get("token", "")
+    for components, literal_field, _ref, _default in _RUNTIME_SECRET_SPECS:
+        target = _dig(result, components)
+        if not isinstance(target, dict):
+            continue
+        if target.get(literal_field, "") == "":
+            target.pop(literal_field, None)
     return result
