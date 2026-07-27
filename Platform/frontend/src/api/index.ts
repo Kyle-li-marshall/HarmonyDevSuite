@@ -1,7 +1,57 @@
-import axios from 'axios'
+import axios, {
+  AxiosHeaders,
+  type AxiosError,
+  type InternalAxiosRequestConfig,
+} from 'axios'
 import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget } from '../types'
+import {
+  getSessionToken,
+  refreshSessionToken,
+  requiresSessionToken,
+  SESSION_HEADER,
+} from './session'
 
 const api = axios.create({ baseURL: '/api' })
+
+type SessionRetryConfig = InternalAxiosRequestConfig & {
+  __suiteSessionRetried?: boolean
+}
+
+api.interceptors.request.use(async (config) => {
+  if (!requiresSessionToken(config.method)) return config
+
+  const headers = AxiosHeaders.from(config.headers)
+  headers.set(SESSION_HEADER, await getSessionToken())
+  config.headers = headers
+  return config
+})
+
+api.interceptors.response.use(undefined, async (
+  error: AxiosError<{ detail?: string }>,
+) => {
+  const config = error.config as SessionRetryConfig | undefined
+  const isRejectedSession = error.response?.status === 401
+    && error.response.data?.detail === 'Missing or invalid session token'
+
+  if (
+    !config
+    || !requiresSessionToken(config.method)
+    || !isRejectedSession
+    || config.__suiteSessionRetried
+  ) {
+    return Promise.reject(error)
+  }
+
+  config.__suiteSessionRetried = true
+  const headers = AxiosHeaders.from(config.headers)
+  const rejectedHeader = headers.get(SESSION_HEADER)
+  const rejectedToken = typeof rejectedHeader === 'string'
+    ? rejectedHeader
+    : undefined
+  headers.set(SESSION_HEADER, await refreshSessionToken(rejectedToken))
+  config.headers = headers
+  return api.request(config)
+})
 
 export const getScenarios = () => api.get<Scenario[]>('/scenarios')
 export const getProjects = () => api.get<Array<{ id: string; name: string; path: string; app_type?: string; project_category?: string }>>('/projects')
@@ -181,4 +231,5 @@ export function createScreencastWsUrl(deviceSn: string) {
   return `${proto}//${location.host}/api/devices/${deviceSn}/screencast`
 }
 
+export { api }
 export default api

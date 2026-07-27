@@ -6,7 +6,7 @@ scenario:
   description: 输入Figma设计稿+壳工程，输出ArkUI工程
   category: D2C
   group: d2c
-  enabled: false
+  enabled: true
   availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode

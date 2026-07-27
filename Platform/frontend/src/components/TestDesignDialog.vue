@@ -9,7 +9,7 @@ import {
   buildStaticPromptPreview,
   withReportLanguage,
 } from '../features/tasks/taskRequest'
-import axios from 'axios'
+import api from '../api'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
 const { t, locale } = useI18n()
@@ -92,7 +92,7 @@ let previewTimer: ReturnType<typeof setTimeout> | null = null
 async function loadProjects() {
   projectLoading.value = true
   try {
-    const res = await axios.get('/api/projects')
+    const res = await api.get('/projects')
     projectList.value = res.data.map((p: any) => ({
       id: p.id,
       name: p.name,

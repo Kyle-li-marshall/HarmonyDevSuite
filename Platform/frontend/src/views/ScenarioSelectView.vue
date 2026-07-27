@@ -5,9 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
+import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
-import axios from 'axios'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
@@ -356,7 +355,7 @@ const useProjectDropdown = computed(() => {
 
 async function loadProjectList() {
   try {
-    const res = await axios.get('/api/projects')
+    const res = await api.get('/projects')
     projectList.value = res.data.map((p: any) => ({
       id: p.id,
       name: p.name,
@@ -654,7 +653,7 @@ async function generateFeatureTree() {
   generatingFeatureTree.value = true
   featureTreeError.value = ''
   try {
-    const response = await axios.post(`/api/projects/${project.id}/generate-tree`)
+    const response = await api.post(`/projects/${project.id}/generate-tree`)
     generatedTaskId.value = response.data?.function_tree_task_id || null
     if (!generatedTaskId.value) throw new Error(t('scenarios.generateTreeFailed'))
     ElMessage.success(t('scenarios.generateTreeStarted'))
@@ -753,7 +752,7 @@ async function onFidelityFileChange(event: Event, target: 'figma_screenshot' | '
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value[target] = res.data.path
@@ -776,7 +775,7 @@ async function onHeapSnapshotFileChange(event: Event) {
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.heap_snapshot_path = res.data.path
@@ -795,7 +794,7 @@ async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_cra
 async function browseTo(path: string) {
   browseLoading.value = true
   try {
-    const res = await axios.get('/api/projects/browse', { params: { path } })
+    const res = await api.get('/projects/browse', { params: { path } })
     browsePath.value = res.data.current || ''
     browseItems.value = res.data.items || []
     browseParent.value = res.data.parent || ''
@@ -850,7 +849,7 @@ async function onNativeOomFileChange(event: Event) {
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.native_oom_data_path = res.data.path
@@ -873,7 +872,7 @@ async function onJsCrashFileChange(event: Event) {
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.js_crash_log_path = res.data.path
@@ -896,7 +895,7 @@ async function onCppCrashFileChange(event: Event) {
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.cppcrash_log_path = res.data.path
@@ -919,7 +918,7 @@ async function onAppFreezeFileChange(event: Event) {
   try {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await axios.post('/api/upload/fidelity', formData, {
+    const res = await api.post('/upload/fidelity', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.appfreeze_log_path = res.data.path
