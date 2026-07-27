@@ -171,6 +171,7 @@ class Scenario(BaseModel):
     icon: str
     color: str
     description: str
+    hint: Optional[str] = None
     category: str
     group: str = ""
     enabled: bool = True

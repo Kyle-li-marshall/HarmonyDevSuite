@@ -64,6 +64,7 @@ export interface Scenario {
   icon: string
   color: string
   description: string
+  hint?: string
   category: string
   group: string
   enabled: boolean

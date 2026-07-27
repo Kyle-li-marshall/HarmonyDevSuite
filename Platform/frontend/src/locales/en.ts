@@ -511,7 +511,7 @@ export default {
     'design-parse': { name: 'Design Parse', description: 'Parse design to generate UI spec' },
     'feature-gen': { name: 'Feature Generation', description: 'Generate KMP code based on PRD and design' },
     'figma-parse': { name: 'Figma Parse', description: 'Parse Figma design into structured data' },
-    'figma-fetch': { name: 'Figma Fetch', description: 'Fetch Figma screenshot, layout tree and React JSX via anchor-d2c-mcp, and prepare React preview and ArkUI shell projects' },
+    'figma-fetch': { name: 'Figma Fetch', description: 'Validate node-id, fetch React JSX and reference screenshot via anchor-d2c-mcp CLI' },
     'react-preview': { name: 'React Preview', description: 'Create and validate the React preview project; start dev server once build passes' },
     'ui-generate': { name: 'UI Generation', description: 'Generate ArkUI code' },
     'feature-extract-android': { name: 'Android Feature Extraction', description: 'Extract Android app feature checklist' },

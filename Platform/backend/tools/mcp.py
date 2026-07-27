@@ -6,9 +6,8 @@ via JSON-RPC over stdio, supporting:
   - tools/call request
   - structuredContent or content[0].text response parsing
 
-Used by D2C platform nodes (figma-fetch / build / fidelity-score) to call
-anchor-d2c-mcp and deveco-mcp directly, bypassing the Agent process which
-runs with --pure (MCP disabled).
+Used by platform nodes to call MCP servers directly from Python when the
+Agent process runs with --pure (MCP disabled).
 
 Key design decisions:
 - Uses subprocess.Popen (NOT asyncio subprocess) because Windows
