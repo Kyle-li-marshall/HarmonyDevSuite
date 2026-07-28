@@ -134,7 +134,7 @@ AgentExecutor + CommandRunner
 
 | 数据 | 唯一 owner | 生命周期 |
 | --- | --- | --- |
-| 任务/节点状态、revision、输入输出路径 | `FileTaskRepository` / `task.json` | 跨进程重启 |
+| 任务/节点状态、revision、输入输出路径、Agent session、门禁修复轮次 | `FileTaskRepository` / `task.json` | 跨进程重启 |
 | Prompt、stdout/stderr、事件、结果、输出和门禁 | `TaskDirectoryService` 管理的任务目录 | 随任务保留 |
 | asyncio Task、Popen/PID、端口、设备流、缓冲和订阅者 | `TaskRuntimeRegistry` | 当前进程 |
 | 创建、取消、等待、异常收集和优雅关闭 | `TaskSupervisor` | 当前执行周期 |
@@ -240,6 +240,8 @@ includes:
 4. 可选 model gate。
 
 quick gate 当前支持 `file_exists`、`directory_exists`、`glob`、`non_empty_file` 和 `json_valid`。门禁结果写入节点 `gates/`，失败时下游不得启动。
+
+Agent 节点门禁失败时，如果 Adapter 声明 `session_continue` 且节点已返回 session，Engine 使用同一 session 自动修复并重新执行门禁。总轮数由 `gates.auto_fix.max_rounds` 配置，包含首次执行，默认 3、范围 1..10，设为 1 等价于关闭自动修复。每轮失败证据写入 `nodes/<id>/attempts/<remediation-round>/gate-attempts/<gate-round>/gate-feedback.json`，并通过固定续跑 Prompt 交给 Agent；`task.json.gate_retry_states[node_id]` 是唯一持久化轮次事实。Command 节点、缺少 continue capability/session、Agent 非零退出和超时不进入门禁自动修复。门禁自动修复属于单节点局部循环，与 7.4 的跨节点 remediation 状态和轮次相互独立。
 
 Skill 的结构化过程事件采用 JSONL，至少可包含 `type`、`phase`、`message`、`round`、`progress` 和相关文件。Adapter 解析成功的事件写入 `events.jsonl`；未知或普通文本保留在 stdout，前端不得解释具体 Skill 的业务语义。
 

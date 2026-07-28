@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from models.models import (
+    GateRetryState,
     NodeStatus,
     Pipeline,
     PipelineNode,
@@ -390,6 +391,41 @@ class PipelineService:
                 },
             )
 
+        async def on_gate_retry(state: Mapping[str, Any]) -> None:
+            node_id = str(state.get("node_id") or "")
+            if not node_id:
+                return
+            feedback_path = state.get("feedback_path")
+            task.gate_retry_states[node_id] = GateRetryState(
+                current_round=int(state.get("round") or 1),
+                max_rounds=int(state.get("max_rounds") or 3),
+                status=str(state.get("status") or "running"),
+                last_error=(
+                    str(state["error"])
+                    if state.get("error") is not None
+                    else None
+                ),
+                feedback_path=(
+                    str(feedback_path)
+                    if feedback_path is not None
+                    else None
+                ),
+            )
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "gate_retry_state_changed",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                    "round": state.get("round"),
+                    "max_rounds": state.get("max_rounds"),
+                    "status": state.get("status"),
+                    "error": state.get("error"),
+                    "feedback_path": feedback_path,
+                },
+            )
+
         async def on_remediation(state: Mapping[str, Any]) -> None:
             controller_id = str(state.get("controller_node_id") or "")
             if not controller_id:
@@ -451,7 +487,12 @@ class PipelineService:
                     controller_id: state.model_dump(mode="python")
                     for controller_id, state in task.remediation_states.items()
                 },
+                initial_gate_retry_states={
+                    node_id: state.model_dump(mode="python")
+                    for node_id, state in task.gate_retry_states.items()
+                },
                 on_session=on_session,
+                on_gate_retry=on_gate_retry,
             )
             if any(
                 status == WorkflowNodeStatus.CANCELLED

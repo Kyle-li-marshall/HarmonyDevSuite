@@ -12,7 +12,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from models.models import (
-    Pipeline, PipelineNode, TaskExecution, TaskStatus, ProcessInfo,
+    GateRetryState, Pipeline, PipelineNode, TaskExecution, TaskStatus, ProcessInfo,
 )
 from services.file_task_repository import FileTaskRepository, StaleSnapshotError
 from services.task_runtime_registry import TaskRuntimeRegistry
@@ -33,15 +33,26 @@ class TestFileTaskRepository(unittest.TestCase):
             repo = FileTaskRepository(Path(tmp) / "data")
             t = _task("task-roundtrip")
             t.pipeline.nodes[0].session_id = "session-persisted"
+            t.gate_retry_states["n1"] = GateRetryState(
+                current_round=2,
+                max_rounds=3,
+                status="running",
+                last_error="json gate failed",
+                feedback_path="/tmp/gate-feedback.json",
+            )
             repo.save(t)
             self.assertEqual(t.revision, 1)
             loaded = repo.get("task-roundtrip")
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.id, "task-roundtrip")
-            self.assertEqual(loaded.schema_version, 3)
+            self.assertEqual(loaded.schema_version, 4)
             self.assertEqual(
                 loaded.pipeline.nodes[0].session_id,
                 "session-persisted",
+            )
+            self.assertEqual(
+                loaded.gate_retry_states["n1"].current_round,
+                2,
             )
 
     def test_runtime_registry_not_in_task_json(self):

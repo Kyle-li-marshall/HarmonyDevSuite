@@ -147,6 +147,30 @@ quick gate 支持：
 - `non_empty_file`
 - `json_valid`
 
+Agent 节点默认启用门禁自动修复，总轮数为 3（包含首次执行）。需要覆盖时使用：
+
+```yaml
+gates:
+  auto_fix:
+    max_rounds: 5
+  quick:
+    - type: json_valid
+      path: ${outputs.result}
+```
+
+`max_rounds` 范围为 1..10，设为 1 即不重试。门禁失败后，仅当 Adapter
+支持 `session_continue` 且该节点已有 session 时，Engine 才把 required
+输出、quick/model 结果和当前输出信息写入
+`attempts/<remediation-round>/gate-attempts/<gate-round>/gate-feedback.json`，
+并向同一 session 发送固定消息
+`根据以下门禁失败信息继续修复并完成任务：\n<gate-feedback.json 内容>`。
+修复执行成功后重新运行全部门禁，直到通过或达到上限；达到上限返回
+`gate_auto_fix_exhausted`。
+
+Command 节点、不支持 continue、缺少 session、Agent 非零退出或超时不会进入
+该循环。门禁自动修复是节点内部局部循环，使用独立的
+`task.json.gate_retry_states`，不改变跨节点 remediation 轮次。
+
 每个节点目录至少保留 `prompt.md` 或 `command.sh`、`stdout.log`、
 `stderr.log`、`events.jsonl`、`outputs/` 以及 `gates/` 下的前置条件、
 执行、quick 和 model 结果。无法解析为结构化事件的输出只进入 stdout。

@@ -394,6 +394,19 @@ class WorkflowCompiler:
                 errors.append(
                     f"node {node_id}: enabled model gate requires prompt"
                 )
+        auto_fix = gates.get("auto_fix") or {}
+        if not isinstance(auto_fix, Mapping):
+            errors.append(f"node {node_id}: gates.auto_fix must be an object")
+        else:
+            max_rounds = auto_fix.get("max_rounds", 3)
+            if isinstance(max_rounds, bool) or not isinstance(max_rounds, int):
+                errors.append(
+                    f"node {node_id}: gates.auto_fix.max_rounds must be an integer"
+                )
+            elif not 1 <= max_rounds <= 10:
+                errors.append(
+                    f"node {node_id}: gates.auto_fix.max_rounds must be in range 1..10"
+                )
 
     @staticmethod
     def _remediation_outcome_keys() -> tuple[str, ...]:

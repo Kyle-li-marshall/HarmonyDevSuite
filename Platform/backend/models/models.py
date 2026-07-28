@@ -133,6 +133,16 @@ class RemediationState(BaseModel):
     feedback_path: Optional[str] = None
 
 
+class GateRetryState(BaseModel):
+    """Persisted state for one node's gate-driven session continuation."""
+
+    current_round: int = Field(default=1, ge=1, le=10)
+    max_rounds: int = Field(default=3, ge=1, le=10)
+    status: str = "running"  # running | succeeded | exhausted | failed
+    last_error: Optional[str] = None
+    feedback_path: Optional[str] = None
+
+
 class PipelineNode(BaseModel):
     id: str
     name: str
@@ -240,12 +250,14 @@ class TaskExecution(ReportLanguageModel):
     ended_at: Optional[datetime] = None
     # Schema versioning for forward-compatible task.json reads. Legacy JSON
     # written before step 5 has neither field; pydantic defaults cover that.
-    schema_version: int = 3
+    schema_version: int = 4
     revision: int = 0
     # Persisted runtime state for remediation edges keyed by controller node id
     # (the node carrying the `remediation` block). Old tasks have none; the
     # empty dict default keeps them loadable.
     remediation_states: Dict[str, RemediationState] = Field(default_factory=dict)
+    # Gate auto-fix state is keyed by node id and persists only execution facts.
+    gate_retry_states: Dict[str, GateRetryState] = Field(default_factory=dict)
 
     @field_validator("schema_version", mode="before")
     @classmethod
