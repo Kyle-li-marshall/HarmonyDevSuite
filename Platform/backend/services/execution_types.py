@@ -22,3 +22,4 @@ class NodeRunResult:
     exit_code: Optional[int]
     output_paths: Mapping[str, str]
     error: Optional[str]
+    session_id: Optional[str] = None

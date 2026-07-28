@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
@@ -58,6 +59,7 @@ class AgentExecutor:
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        session_id: Optional[str] = None,
     ) -> NodeRunResult:
         started_at = datetime.now()
         try:
@@ -86,6 +88,7 @@ class AgentExecutor:
                 skill=loaded_skill,
                 mcp_configs=tuple(mcp_configs),
                 options=dict(options or {}),
+                session_id=session_id,
             )
             invocation = adapter.prepare(request)
         except (AgentAdapterError, OSError, ValueError) as exc:
@@ -101,6 +104,7 @@ class AgentExecutor:
         process = None
         stdout_task = None
         stderr_task = None
+        extracted_sid: Optional[str] = None
         status = NodeRunStatus.FAILED
         exit_code = None
         error = None
@@ -124,6 +128,7 @@ class AgentExecutor:
                 process.stdin.close()
 
             async def _read_stdout():
+                nonlocal extracted_sid
                 while True:
                     line_bytes = await process.stdout.readline()
                     if not line_bytes:
@@ -134,6 +139,14 @@ class AgentExecutor:
                         await _call(on_event, event)
                     else:
                         await _call(on_stdout, line)
+                    if extracted_sid is None:
+                        try:
+                            data = json.loads(line)
+                            sid = data.get("sessionID")
+                            if sid:
+                                extracted_sid = sid
+                        except (json.JSONDecodeError, ValueError):
+                            pass
 
             async def _read_stderr():
                 while True:
@@ -196,6 +209,38 @@ class AgentExecutor:
             exit_code,
             dict(output_paths),
             error,
+            session_id=extracted_sid,
+        )
+
+    async def continue_session(
+        self,
+        agent_adapter_name: str,
+        session_id: str,
+        message: str,
+        *,
+        task_id: str,
+        node_id: str,
+        working_dir: Optional[str] = None,
+        timeout: Optional[float] = None,
+        on_stdout: Optional[LineCallback] = None,
+        on_stderr: Optional[LineCallback] = None,
+        on_event: Optional[EventCallback] = None,
+    ) -> NodeRunResult:
+        """Continue an agent session with a follow-up message."""
+        return await self.execute(
+            agent_adapter_name,
+            None,
+            message,
+            {},
+            {},
+            task_id=task_id,
+            node_id=node_id,
+            working_dir=working_dir,
+            timeout=timeout,
+            on_stdout=on_stdout,
+            on_stderr=on_stderr,
+            on_event=on_event,
+            session_id=session_id,
         )
 
     async def _spawn(

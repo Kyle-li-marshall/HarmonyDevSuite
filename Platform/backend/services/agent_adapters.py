@@ -34,6 +34,7 @@ class AgentRequest:
     skill: Optional[LoadedSkill]
     mcp_configs: tuple[Mapping[str, Any], ...]
     options: Mapping[str, Any]
+    session_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,8 @@ class OpenCodeAdapter(AgentAdapter):
             str(request.working_dir),
             "--dangerously-skip-permissions",
         ]
+        if request.session_id:
+            command.extend(["--session", request.session_id])
         model = request.options.get("model")
         if model:
             command.extend(["--model", str(model)])
