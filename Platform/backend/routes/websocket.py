@@ -79,6 +79,9 @@ async def task_ws(
                         await asyncio.sleep(0)
     try:
         while True:
-            data = await websocket.receive_text()
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=30)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
     except WebSocketDisconnect:
         ps.unregister_ws(task_id, websocket)
