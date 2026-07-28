@@ -99,8 +99,8 @@ class AgentExecutor:
             )
 
         process = None
-        stdout = b""
-        stderr = b""
+        stdout_task = None
+        stderr_task = None
         status = NodeRunStatus.FAILED
         exit_code = None
         error = None
@@ -117,14 +117,39 @@ class AgentExecutor:
                 stderr=asyncio.subprocess.PIPE,
                 **adapter._process_group_kwargs(),
             )
-            communicate = process.communicate(invocation.stdin.encode("utf-8"))
+            if invocation.stdin:
+                process.stdin.write(invocation.stdin.encode("utf-8"))
+                await process.stdin.drain()
+            if process.stdin:
+                process.stdin.close()
+
+            async def _read_stdout():
+                while True:
+                    line_bytes = await process.stdout.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    event = adapter.parse_event(line)
+                    if event is not None:
+                        await _call(on_event, event)
+                    else:
+                        await _call(on_stdout, line)
+
+            async def _read_stderr():
+                while True:
+                    line_bytes = await process.stderr.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    await _call(on_stderr, line)
+
+            stdout_task = asyncio.create_task(_read_stdout())
+            stderr_task = asyncio.create_task(_read_stderr())
             if timeout is None:
-                stdout, stderr = await communicate
+                await process.wait()
             else:
-                stdout, stderr = await asyncio.wait_for(
-                    communicate,
-                    timeout=max(timeout, 0),
-                )
+                await asyncio.wait_for(process.wait(), timeout=max(timeout, 0))
+            await asyncio.gather(stdout_task, stderr_task)
             exit_code = process.returncode
             status = (
                 NodeRunStatus.SUCCEEDED
@@ -136,12 +161,20 @@ class AgentExecutor:
         except asyncio.TimeoutError:
             status = NodeRunStatus.TIMED_OUT
             error = f"Agent timed out after {timeout}s"
+            if stdout_task:
+                stdout_task.cancel()
+            if stderr_task:
+                stderr_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
         except asyncio.CancelledError:
             status = NodeRunStatus.CANCELLED
             error = "Agent execution cancelled"
+            if stdout_task:
+                stdout_task.cancel()
+            if stderr_task:
+                stderr_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
@@ -156,17 +189,6 @@ class AgentExecutor:
                     process.pid,
                     status.value,
                 )
-
-        stdout_text = stdout.decode("utf-8", errors="replace")
-        stderr_text = stderr.decode("utf-8", errors="replace")
-        for line in stdout_text.splitlines():
-            event = adapter.parse_event(line)
-            if event is not None:
-                await _call(on_event, event)
-            else:
-                await _call(on_stdout, line)
-        for line in stderr_text.splitlines():
-            await _call(on_stderr, line)
         return NodeRunResult(
             status,
             started_at,
