@@ -5,7 +5,7 @@
 
 | Group | Scenario | Status | Nodes | Skills | Source |
 | --- | --- | --- | ---: | --- | --- |
-| d2c | `d2c-figma-to-arkui` — Figma to ArkUI | enabled | 5 | `arkui-build-fix`, `arkui-visual-fix`, `react-jsx-fix`, `react-to-arkui`, `workflow-generalist` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-arkui.yaml` |
+| d2c | `d2c-figma-to-arkui` — Figma to ArkUI | enabled | 6 | `figma-fetch-react`, `react-preview-setup`, `react-to-arkui`, `ui-reconstruction-score` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-arkui.yaml` |
 | d2c | `d2c-figma-to-composeui` — Figma to ComposeUI | enabled | 4 | `workflow-generalist` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-composeui.yaml` |
 | dfx | `dfx-appfreeze` — AppFreeze问题分析 | enabled | 1 | `appfreeze-analysis` | `Platform/backend/config/scenarios/dfx/dfx-appfreeze.yaml` |
 | dfx | `dfx-arkts-oom` — ArkTS OOM问题分析 | enabled | 1 | `jsleak-analysis` | `Platform/backend/config/scenarios/dfx/dfx-arkts-oom.yaml` |

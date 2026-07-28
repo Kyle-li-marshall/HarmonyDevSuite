@@ -1,7 +1,6 @@
 """Step 8 acceptance tests for persistent/runtime ownership boundaries."""
 from __future__ import annotations
 
-import asyncio
 import sys
 import tempfile
 import threading
@@ -17,7 +16,6 @@ from models.models import (
 )
 from services.file_task_repository import FileTaskRepository, StaleSnapshotError
 from services.task_runtime_registry import TaskRuntimeRegistry
-from datetime import datetime
 
 
 def _task(tid="task-repo-aaaa"):
@@ -34,11 +32,17 @@ class TestFileTaskRepository(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = FileTaskRepository(Path(tmp) / "data")
             t = _task("task-roundtrip")
+            t.pipeline.nodes[0].session_id = "session-persisted"
             repo.save(t)
             self.assertEqual(t.revision, 1)
             loaded = repo.get("task-roundtrip")
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.id, "task-roundtrip")
+            self.assertEqual(loaded.schema_version, 3)
+            self.assertEqual(
+                loaded.pipeline.nodes[0].session_id,
+                "session-persisted",
+            )
 
     def test_runtime_registry_not_in_task_json(self):
         with tempfile.TemporaryDirectory() as tmp:

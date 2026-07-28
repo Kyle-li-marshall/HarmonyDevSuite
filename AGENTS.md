@@ -286,8 +286,9 @@ Skill 的结构化过程事件采用 JSONL，至少可包含 `type`、`phase`、
 - Agent 非零退出、超时、输入缺失、判定文件缺失或未知 verdict 都不回退，分别归为 `failed`/`blocked`/`failed(remediation_decision_invalid)`。
 - `back_to` 必须是判定节点的祖先；依赖图仍必须无环；`remediation` 不加入 `depends_on`。
 - 修复区域为 `back_to` 到判定节点路径上的所有节点；首版禁止重叠区域，且区域中除判定节点外不允许直接输出到区域外节点，避免其他分支消费上一轮旧产物。
-- `${remediation.feedback}` 引用由 Engine 注入上一轮判定节点 attempt 目录下的 result.json 路径，只允许在 remediation 区域内的节点上使用。
+- `${remediation.feedback}` 引用由 Engine 注入上一轮判定节点 attempt 目录下的 `remediation-feedback.json` 路径，只允许在对应 remediation 区域内的节点上使用。反馈文档包含判定节点的已解析输入、声明输出、decision、verdict 和 outcome，不假设判定输出名为 `result`。
 - 每轮 attempt 文件落盘到 `nodes/<id>/attempts/<N>/`，节点根目录的 `prompt.md`、`stdout.log`、`outputs/` 作为当前轮投影；`task.json` 中 `remediation_states[controller_id]` 是唯一持久化的轮次事实，前端不得在节点上各自保存一份。
+- Agent 节点的 `session_id` 是 `task.json` 中的节点级持久化事实。第二轮起，若 Adapter 声明 `session_continue` 且节点已有 session，Engine 必须续跑该 session，只发送由上一轮反馈文档生成的固定续跑 Prompt；不支持续跑或缺少 session 时才重新执行完整 YAML Prompt。session 提取和续跑命令属于 Adapter 协议，YAML 和 Engine 不解析具体 Agent 输出格式。
 - 平台公共层、Router、Repository、TaskSupervisor 不得按 controller/back_to 节点 ID 分支；新增 remediation 流程只需写 YAML，不需要改 Engine、Compiler 或前端代码。
 
 ## 8. 如何新增流程
@@ -392,7 +393,7 @@ scenario:
 ### 8.3 新增 AgentAdapter
 
 - 在 `agent_adapters.py` 的统一协议下实现，不新增 Agent 专用业务 Executor。
-- 明确声明 `skill`、`mcp`、`structured_events` 等 capability。
+- 明确声明 `skill`、`mcp`、`structured_events`、`session_continue` 等 capability。
 - 只负责 Agent 命令、工作目录、任务权限、Skill/MCP 注入、模型参数、秘密引用和事件解析。
 - 所有真实秘密通过 `SecretResolver` 获取，不得进入命令日志、Prompt、事件或 task.json。
 - 通过成功、非零退出、超时、取消、进程树清理、Skill/MCP 注入和事件解析契约测试。

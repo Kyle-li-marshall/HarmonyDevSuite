@@ -25,6 +25,7 @@ from services.skill_manager import SkillManager
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_compiler import WorkflowValidationError
 from services.workflow_engine import (
+    REMEDIATION_CONTINUE_PROMPT,
     WorkflowEngine,
     WorkflowExecutionResult,
     WorkflowNodeStatus,
@@ -797,7 +798,9 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                 called.append(kwargs["task_id"])
                 callback = kwargs["on_status"]
                 node_id = task.pipeline.nodes[0].id
+                self.assertEqual(kwargs["node_session_ids"], {})
                 await callback(node_id, WorkflowNodeStatus.RUNNING, None)
+                await kwargs["on_session"](node_id, "session-persisted")
                 await callback(node_id, WorkflowNodeStatus.SUCCEEDED, None)
                 return WorkflowExecutionResult(
                     {node_id: WorkflowNodeStatus.SUCCEEDED},
@@ -816,6 +819,10 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                 container.workflow_engine.execute = original_execute
             self.assertEqual(called, [task.id])
             self.assertEqual(task.status, TaskStatus.COMPLETED)
+            self.assertEqual(
+                container.task_repository.require(task.id).pipeline.nodes[0].session_id,
+                "session-persisted",
+            )
 
     async def test_missing_skill_preflight_keeps_task_and_nodes_not_running(self):
         from application import ApplicationContainer
@@ -879,13 +886,16 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
             )
             task.pipeline.nodes[0].status = NodeStatus.SUCCEEDED
             task.pipeline.nodes[1].status = NodeStatus.FAILED
+            task.pipeline.nodes[1].session_id = "session-resume"
             task.pipeline.nodes[2].status = NodeStatus.SKIPPED
             task.status = TaskStatus.FAILED
             container.pipeline_service.save_task(task)
             captured = []
+            captured_sessions = []
 
             async def execute(workflow, **kwargs):
                 captured.append(list(kwargs["completed_node_ids"]))
+                captured_sessions.append(dict(kwargs["node_session_ids"]))
                 return WorkflowExecutionResult(
                     {
                         node["id"]: WorkflowNodeStatus.SUCCEEDED
@@ -905,6 +915,10 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
             finally:
                 container.workflow_engine.execute = original_execute
             self.assertEqual([["analyze"]], captured)
+            self.assertEqual(
+                [{"migrate": "session-resume"}],
+                captured_sessions,
+            )
             self.assertEqual(TaskStatus.COMPLETED, task.status)
             self.assertFalse(
                 hasattr(container.pipeline_service, "_run_pipeline_e2e")
@@ -951,6 +965,87 @@ class _VerdictAgentExecutor:
             0,
             dict(output_paths),
             None,
+        )
+
+
+class _ContinuableVerdictAgentExecutor:
+    def __init__(self, verdict_sequence):
+        self.verdict_sequence = list(verdict_sequence)
+        self.initial_calls = []
+        self.continue_calls = []
+
+    def supports_capability(self, _adapter, capability):
+        return capability == "session_continue"
+
+    async def _complete(
+        self,
+        node_id,
+        output_paths,
+        *,
+        session_id,
+        on_session=None,
+    ):
+        if on_session:
+            callback_result = on_session(session_id)
+            if inspect.isawaitable(callback_result):
+                await callback_result
+        for name, raw_path in output_paths.items():
+            path = Path(raw_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name == "result" and node_id == "validate":
+                value = {"verdict": self.verdict_sequence.pop(0)}
+            else:
+                value = {"status": "ok", "node": node_id}
+            path.write_text(json.dumps(value), encoding="utf-8")
+        now = datetime.now()
+        return NodeRunResult(
+            NodeRunStatus.SUCCEEDED,
+            now,
+            now,
+            0,
+            dict(output_paths),
+            None,
+            session_id=session_id,
+        )
+
+    async def execute(
+        self,
+        _adapter,
+        _skill,
+        prompt,
+        _inputs,
+        output_paths,
+        *,
+        node_id,
+        on_session=None,
+        **_kwargs,
+    ):
+        session_id = f"session-{node_id}"
+        self.initial_calls.append((node_id, prompt))
+        return await self._complete(
+            node_id,
+            output_paths,
+            session_id=session_id,
+            on_session=on_session,
+        )
+
+    async def continue_session(
+        self,
+        _adapter,
+        session_id,
+        message,
+        *,
+        node_id,
+        output_paths,
+        on_session=None,
+        **_kwargs,
+    ):
+        self.continue_calls.append((node_id, session_id, message))
+        return await self._complete(
+            node_id,
+            output_paths,
+            session_id=session_id,
+            on_session=on_session,
         )
 
 
@@ -1128,6 +1223,150 @@ class TestWorkflowEngineRemediation(unittest.IsolatedAsyncioTestCase):
                 attempt = task_dir / "nodes/validate/attempts" / round_n
                 self.assertTrue((attempt / "outputs/result.json").is_file())
                 self.assertTrue((attempt / "prompt.md").is_file())
+
+    async def test_continuable_agents_reuse_per_node_sessions_with_feedback_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_dir = Path(tmp)
+            executor = _ContinuableVerdictAgentExecutor(
+                ["NEEDS_FIX", "PASSED"]
+            )
+            persisted_sessions = []
+            engine = WorkflowEngine(
+                compiler=WorkflowCompiler(),
+                agent_executor=executor,
+                command_runner=_FakeCommandRunner(),
+            )
+            result = await engine.execute(
+                _remediation_workflow(max_rounds=3),
+                task_id="t",
+                task_dir=task_dir,
+                workflow_inputs={},
+                on_session=lambda node_id, session_id: persisted_sessions.append(
+                    (node_id, session_id)
+                ),
+            )
+
+            self.assertTrue(result.succeeded)
+            self.assertEqual(
+                result.node_session_ids,
+                {
+                    "migrate": "session-migrate",
+                    "validate": "session-validate",
+                },
+            )
+            self.assertCountEqual(
+                persisted_sessions,
+                [
+                    ("migrate", "session-migrate"),
+                    ("validate", "session-validate"),
+                ],
+            )
+            self.assertEqual(
+                [(node_id, session_id) for node_id, session_id, _ in executor.continue_calls],
+                [
+                    ("migrate", "session-migrate"),
+                    ("validate", "session-validate"),
+                ],
+            )
+
+            feedback_path = (
+                task_dir
+                / "nodes"
+                / "validate"
+                / "attempts"
+                / "1"
+                / "remediation-feedback.json"
+            )
+            feedback = json.loads(feedback_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                feedback["inputs"]["migrate_result"]["content"],
+                {"status": "ok", "node": "migrate"},
+            )
+            self.assertEqual(
+                feedback["outputs"]["result"]["content"],
+                {"verdict": "NEEDS_FIX"},
+            )
+            self.assertEqual(feedback["verdict"], "NEEDS_FIX")
+
+            expected_prefix = REMEDIATION_CONTINUE_PROMPT.split(
+                "{feedback}",
+                1,
+            )[0]
+            for node_id, _session_id, message in executor.continue_calls:
+                self.assertTrue(message.startswith(expected_prefix))
+                self.assertIn('"NEEDS_FIX"', message)
+                self.assertIn('"status": "ok"', message)
+                self.assertEqual(
+                    (
+                        task_dir
+                        / "nodes"
+                        / node_id
+                        / "attempts"
+                        / "2"
+                        / "prompt.md"
+                    ).read_text(encoding="utf-8"),
+                    message,
+                )
+
+    async def test_interrupted_remediation_restores_round_feedback_and_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_dir = Path(tmp)
+            feedback_path = (
+                task_dir
+                / "nodes"
+                / "validate"
+                / "attempts"
+                / "1"
+                / "remediation-feedback.json"
+            )
+            feedback_path.parent.mkdir(parents=True)
+            feedback_path.write_text(
+                '{"verdict":"NEEDS_FIX","inputs":{"metric":84}}',
+                encoding="utf-8",
+            )
+            executor = _ContinuableVerdictAgentExecutor(["PASSED"])
+            engine = WorkflowEngine(
+                compiler=WorkflowCompiler(),
+                agent_executor=executor,
+                command_runner=_FakeCommandRunner(),
+            )
+            result = await engine.execute(
+                _remediation_workflow(max_rounds=3),
+                task_id="t",
+                task_dir=task_dir,
+                workflow_inputs={},
+                node_session_ids={
+                    "migrate": "session-migrate",
+                    "validate": "session-validate",
+                },
+                initial_remediation_states={
+                    "validate": {
+                        "back_to": "migrate",
+                        "current_round": 2,
+                        "max_rounds": 3,
+                        "status": "running",
+                        "last_verdict": "NEEDS_FIX",
+                        "feedback_path": str(feedback_path),
+                    }
+                },
+            )
+
+            self.assertTrue(result.succeeded)
+            self.assertEqual(executor.initial_calls, [])
+            self.assertEqual(
+                [
+                    (node_id, session_id)
+                    for node_id, session_id, _message in executor.continue_calls
+                ],
+                [
+                    ("migrate", "session-migrate"),
+                    ("validate", "session-validate"),
+                ],
+            )
+            self.assertEqual(
+                result.remediation_states["validate"].current_round,
+                2,
+            )
 
 
 if __name__ == "__main__":

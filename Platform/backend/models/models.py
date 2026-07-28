@@ -148,6 +148,9 @@ class PipelineNode(BaseModel):
     gates: Dict[str, Any] = Field(default_factory=dict)
     timeout: Optional[float] = None
     remediation: Optional[Dict[str, Any]] = None
+    # Agent conversation identity is a persisted execution fact. It is kept
+    # per node because remediation may continue several independent agents.
+    session_id: Optional[str] = None
     execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
     depends_on: List[str] = Field(default_factory=list)  # Node IDs this node depends on; empty = serial (backward compatible)
     status: NodeStatus = NodeStatus.PENDING
@@ -237,7 +240,7 @@ class TaskExecution(ReportLanguageModel):
     ended_at: Optional[datetime] = None
     # Schema versioning for forward-compatible task.json reads. Legacy JSON
     # written before step 5 has neither field; pydantic defaults cover that.
-    schema_version: int = 2
+    schema_version: int = 3
     revision: int = 0
     # Persisted runtime state for remediation edges keyed by controller node id
     # (the node carrying the `remediation` block). Old tasks have none; the

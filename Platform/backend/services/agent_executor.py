@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
@@ -20,6 +19,7 @@ from utils.task_supervisor import TaskSupervisor
 
 LineCallback = Callable[[str], Optional[Awaitable[None]]]
 EventCallback = Callable[[dict[str, Any]], Optional[Awaitable[None]]]
+SessionCallback = Callable[[str], Optional[Awaitable[None]]]
 
 
 async def _call(callback, value) -> None:
@@ -41,6 +41,14 @@ class AgentExecutor:
         self._skills = skill_manager
         self._supervisor = task_supervisor
 
+    def supports_capability(
+        self,
+        agent_adapter_name: str,
+        capability: str,
+    ) -> bool:
+        adapter = self._registry.get(agent_adapter_name)
+        return capability in adapter.capabilities
+
     async def execute(
         self,
         agent_adapter_name: str,
@@ -59,6 +67,7 @@ class AgentExecutor:
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        on_session: Optional[SessionCallback] = None,
         session_id: Optional[str] = None,
     ) -> NodeRunResult:
         started_at = datetime.now()
@@ -70,7 +79,10 @@ class AgentExecutor:
                     f"Adapter {agent_adapter_name} lacks capabilities: "
                     f"{', '.join(sorted(missing))}"
                 )
-            if session_id is not None and "session" not in adapter.capabilities:
+            if (
+                session_id is not None
+                and "session_continue" not in adapter.capabilities
+            ):
                 raise AgentCapabilityError(
                     f"Adapter {agent_adapter_name} does not support session continuation"
                 )
@@ -144,13 +156,9 @@ class AgentExecutor:
                     else:
                         await _call(on_stdout, line)
                     if extracted_sid is None:
-                        try:
-                            data = json.loads(line)
-                            sid = data.get("sessionID")
-                            if sid:
-                                extracted_sid = sid
-                        except (json.JSONDecodeError, ValueError):
-                            pass
+                        extracted_sid = adapter.parse_session_id(line)
+                        if extracted_sid is not None:
+                            await _call(on_session, extracted_sid)
 
             async def _read_stderr():
                 while True:
@@ -213,7 +221,7 @@ class AgentExecutor:
             exit_code,
             dict(output_paths),
             error,
-            session_id=extracted_sid,
+            session_id=extracted_sid or session_id,
         )
 
     async def continue_session(
@@ -226,9 +234,12 @@ class AgentExecutor:
         node_id: str,
         working_dir: Optional[str] = None,
         timeout: Optional[float] = None,
+        output_paths: Optional[Mapping[str, str]] = None,
+        options: Optional[Mapping[str, Any]] = None,
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        on_session: Optional[SessionCallback] = None,
     ) -> NodeRunResult:
         """Continue an agent session with a follow-up message."""
         return await self.execute(
@@ -236,14 +247,17 @@ class AgentExecutor:
             None,
             message,
             {},
-            {},
+            output_paths or {},
             task_id=task_id,
             node_id=node_id,
             working_dir=working_dir,
             timeout=timeout,
+            required_capabilities=("session_continue",),
+            options=options,
             on_stdout=on_stdout,
             on_stderr=on_stderr,
             on_event=on_event,
+            on_session=on_session,
             session_id=session_id,
         )
 

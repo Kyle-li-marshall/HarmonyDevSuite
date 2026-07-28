@@ -27,10 +27,10 @@ from models.models import (
     TaskSummary,
 )
 from services.file_task_repository import (
-    CorruptCanonicalError,
-    FileTaskRepository,
-    StaleSnapshotError,
+    CorruptCanonicalError as CorruptCanonicalError,
 )
+from services.file_task_repository import FileTaskRepository
+from services.file_task_repository import StaleSnapshotError as StaleSnapshotError
 from services.task_runtime_registry import TaskRuntimeRegistry
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
@@ -372,6 +372,24 @@ class PipelineService:
                 },
             )
 
+        async def on_session(node_id: str, session_id: str) -> None:
+            node = next(
+                (item for item in task.pipeline.nodes if item.id == node_id),
+                None,
+            )
+            if node is None or node.session_id == session_id:
+                return
+            node.session_id = session_id
+            await self._persist_task_async(task)
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "node_session_changed",
+                    "task_id": task_id,
+                    "node_id": node_id,
+                },
+            )
+
         async def on_remediation(state: Mapping[str, Any]) -> None:
             controller_id = str(state.get("controller_node_id") or "")
             if not controller_id:
@@ -424,6 +442,16 @@ class PipelineService:
                 on_stderr=on_stderr,
                 on_event=on_event,
                 on_remediation=on_remediation,
+                node_session_ids={
+                    node.id: node.session_id
+                    for node in task.pipeline.nodes
+                    if node.session_id
+                },
+                initial_remediation_states={
+                    controller_id: state.model_dump(mode="python")
+                    for controller_id, state in task.remediation_states.items()
+                },
+                on_session=on_session,
             )
             if any(
                 status == WorkflowNodeStatus.CANCELLED
