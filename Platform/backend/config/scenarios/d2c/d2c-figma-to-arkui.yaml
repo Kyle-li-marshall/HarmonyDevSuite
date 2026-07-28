@@ -264,7 +264,7 @@ scenario:
         - skill
         - structured_events
       prompt: |
-        Node objective: 先在壳工程里采集实现截图（参考工程内的 CAPTURE_GUIDE.md），再用 ui-reconstruction-score skill 对比参考图与实现截图。
+        Node objective: 先在壳工程里采集实现截图（参考工程内的 CAPTURE_GUIDE.md，修改配置保证采集宽高像素一致的截图），再用 ui-reconstruction-score skill 对比参考图与实现截图。
 
         Upstream inputs:
 
@@ -326,7 +326,7 @@ scenario:
           type: json
           required: true
       type: command
-      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/evaluate_fidelity.py" --input "${inputs.fidelity_score_result}" --output "${outputs.result} --threshold 90.0"'
+      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/evaluate_fidelity.py" --input "${inputs.fidelity_score_result}" --output "${outputs.result}"  --threshold 90.0'
       prompt: 读评估评分判断是否回边
       remediation:
         back_to: ui-generate
