@@ -326,7 +326,7 @@ scenario:
           type: json
           required: true
       type: command
-      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/evaluate_fidelity.py" --input "${inputs.fidelity_score_result}" --output "${outputs.result}"'
+      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/evaluate_fidelity.py" --input "${inputs.fidelity_score_result}" --output "${outputs.result} --threshold 90.0"'
       prompt: 读评估评分判断是否回边
       remediation:
         back_to: ui-generate
