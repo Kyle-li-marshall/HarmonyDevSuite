@@ -553,6 +553,84 @@ class _GateFixAgentExecutor:
         )
 
 
+class _ProcessCrashRecoveryExecutor:
+    def __init__(self, *, recover=True, has_session=True, supports_continue=True):
+        self.recover = recover
+        self.has_session = has_session
+        self.supports_continue = supports_continue
+        self.execute_calls = []
+        self.continue_calls = []
+
+    def supports_capability(self, _adapter, capability):
+        return capability == "session_continue" and self.supports_continue
+
+    async def execute(
+        self,
+        _adapter,
+        _skill,
+        _prompt,
+        _inputs,
+        output_paths,
+        *,
+        node_id,
+        on_session=None,
+        **_kwargs,
+    ):
+        self.execute_calls.append(node_id)
+        sid = f"session-{node_id}" if self.has_session else None
+        if sid and on_session:
+            cb = on_session(sid)
+            if inspect.isawaitable(cb):
+                await cb
+        now = datetime.now()
+        return NodeRunResult(
+            NodeRunStatus.FAILED,
+            now,
+            now,
+            1,
+            dict(output_paths),
+            "Agent exited with code 1",
+            session_id=sid,
+        )
+
+    async def continue_session(
+        self,
+        _adapter,
+        session_id,
+        message,
+        *,
+        node_id,
+        output_paths,
+        on_session=None,
+        **_kwargs,
+    ):
+        self.continue_calls.append((node_id, session_id, message))
+        now = datetime.now()
+        if self.recover:
+            for raw_path in output_paths.values():
+                path = Path(raw_path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"status":"recovered"}', encoding="utf-8")
+            return NodeRunResult(
+                NodeRunStatus.SUCCEEDED,
+                now,
+                now,
+                0,
+                dict(output_paths),
+                None,
+                session_id=session_id,
+            )
+        return NodeRunResult(
+            NodeRunStatus.FAILED,
+            now,
+            now,
+            1,
+            dict(output_paths),
+            "Agent exited with code 1",
+            session_id=session_id,
+        )
+
+
 class _FakeCommandRunner:
     async def execute(self, _command, *, output_paths, on_stdout=None, **_kwargs):
         if on_stdout:
@@ -642,6 +720,83 @@ class TestWorkflowEngine(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((root / "task/nodes/first/gates/quick.json").is_file())
             self.assertTrue((root / "task/nodes/first/gates/model.json").is_file())
             self.assertTrue((root / "task/nodes/report/command.sh").is_file())
+
+    async def test_agent_process_crash_recovers_via_continue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = {"inputs": {}, "nodes": [_agent_node("crash")]}
+            executor = _ProcessCrashRecoveryExecutor(recover=True)
+            engine = WorkflowEngine(
+                WorkflowCompiler(), executor, _FakeCommandRunner()
+            )
+            result = await engine.execute(
+                workflow,
+                task_id="task-test",
+                task_dir=root / "task",
+                workflow_inputs={},
+            )
+            self.assertEqual(
+                result.statuses["crash"], WorkflowNodeStatus.SUCCEEDED
+            )
+            self.assertEqual(len(executor.continue_calls), 1)
+            self.assertEqual(executor.continue_calls[0][2], "继续执行")
+
+    async def test_agent_process_crash_continue_failure_fails_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = {"inputs": {}, "nodes": [_agent_node("crash")]}
+            executor = _ProcessCrashRecoveryExecutor(recover=False)
+            engine = WorkflowEngine(
+                WorkflowCompiler(), executor, _FakeCommandRunner()
+            )
+            result = await engine.execute(
+                workflow,
+                task_id="task-test",
+                task_dir=root / "task",
+                workflow_inputs={},
+            )
+            self.assertEqual(
+                result.statuses["crash"], WorkflowNodeStatus.FAILED
+            )
+            self.assertEqual(len(executor.continue_calls), 1)
+
+    async def test_agent_process_crash_without_continue_support_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = {"inputs": {}, "nodes": [_agent_node("crash")]}
+            executor = _ProcessCrashRecoveryExecutor(supports_continue=False)
+            engine = WorkflowEngine(
+                WorkflowCompiler(), executor, _FakeCommandRunner()
+            )
+            result = await engine.execute(
+                workflow,
+                task_id="task-test",
+                task_dir=root / "task",
+                workflow_inputs={},
+            )
+            self.assertEqual(
+                result.statuses["crash"], WorkflowNodeStatus.FAILED
+            )
+            self.assertEqual(len(executor.continue_calls), 0)
+
+    async def test_agent_process_crash_without_session_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = {"inputs": {}, "nodes": [_agent_node("crash")]}
+            executor = _ProcessCrashRecoveryExecutor(has_session=False)
+            engine = WorkflowEngine(
+                WorkflowCompiler(), executor, _FakeCommandRunner()
+            )
+            result = await engine.execute(
+                workflow,
+                task_id="task-test",
+                task_dir=root / "task",
+                workflow_inputs={},
+            )
+            self.assertEqual(
+                result.statuses["crash"], WorkflowNodeStatus.FAILED
+            )
+            self.assertEqual(len(executor.continue_calls), 0)
 
     async def test_missing_input_blocks_only_branch_and_skips_downstream(self):
         with tempfile.TemporaryDirectory() as tmp:

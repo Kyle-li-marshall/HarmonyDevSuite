@@ -18,6 +18,7 @@ from services.workflow_compiler import REFERENCE_RE, WorkflowCompiler
 REMEDIATION_CONTINUE_PROMPT = "根据以下内容继续完成任务：\n{feedback}"
 GATE_AUTO_FIX_PROMPT = "根据以下门禁失败信息继续修复并完成任务：\n{feedback}"
 REMEDIATION_FEEDBACK_MAX_BYTES = 1024 * 1024
+AGENT_PROCESS_RECOVERY_PROMPT = "继续执行"
 
 
 class WorkflowNodeStatus(str, Enum):
@@ -760,7 +761,55 @@ class WorkflowEngine:
         if result.status == NodeRunStatus.CANCELLED:
             return WorkflowNodeStatus.CANCELLED, result.error
         if result.status != NodeRunStatus.SUCCEEDED:
-            return WorkflowNodeStatus.FAILED, result.error or result.status.value
+            # agent 子进程异常退出时，支持 session_continue 且已有 session 则续跑一次恢复
+            if (
+                node["type"] == "agent"
+                and adapter
+                and result.session_id
+                and result.status
+                in (NodeRunStatus.FAILED, NodeRunStatus.TIMED_OUT)
+                and self._supports_session_continue(adapter)
+            ):
+                recovery = await self._agent_executor.continue_session(
+                    adapter,
+                    result.session_id,
+                    AGENT_PROCESS_RECOVERY_PROMPT,
+                    task_id=task_id,
+                    node_id=node_id,
+                    working_dir=str(working_dir),
+                    timeout=self._timeout(node),
+                    output_paths=local_outputs,
+                    options=(node["agent"] or {}).get("options") or {},
+                    on_stdout=stdout,
+                    on_stderr=stderr,
+                    on_event=event,
+                    on_session=persist_session,
+                )
+                if recovery.session_id:
+                    await persist_session(recovery.session_id)
+                self._write_json(
+                    gates_dir / "execution.json",
+                    {
+                        "passed": recovery.status == NodeRunStatus.SUCCEEDED,
+                        "status": recovery.status.value,
+                        "exit_code": recovery.exit_code,
+                        "error": recovery.error,
+                        "recovered_from": result.status.value,
+                    },
+                )
+                if recovery.status == NodeRunStatus.CANCELLED:
+                    return WorkflowNodeStatus.CANCELLED, recovery.error
+                if recovery.status != NodeRunStatus.SUCCEEDED:
+                    return (
+                        WorkflowNodeStatus.FAILED,
+                        recovery.error or recovery.status.value,
+                    )
+                result = recovery
+            else:
+                return (
+                    WorkflowNodeStatus.FAILED,
+                    result.error or result.status.value,
+                )
 
         gate_round = (
             gate_retry_state.current_round

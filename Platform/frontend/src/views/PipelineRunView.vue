@@ -99,8 +99,8 @@ const {
 const sidebarCollapsed = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
-  if (liveStatus.value !== 'failed' && liveStatus.value !== 'cancelled') return false
-  const resumable = new Set(['failed', 'pending', 'in_progress'])
+  if (liveStatus.value !== 'failed' && liveStatus.value !== 'cancelled' && liveStatus.value !== 'interrupted') return false
+  const resumable = new Set(['failed', 'pending', 'in_progress', 'cancelled'])
   return !!task.value?.pipeline.nodes.some(node => resumable.has(node.status))
 })
 interface SkillFile {
