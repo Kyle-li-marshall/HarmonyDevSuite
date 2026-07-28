@@ -1,0 +1,12 @@
+[package]
+  cjc-version = "1.0.0"
+  name = "logic_coder_eval_simple"
+  description = "logic-coder eval fixture"
+  version = "1.0.0"
+  target-dir = ""
+  src-dir = ""
+  output-type = "executable"
+  compile-option = "-Woff unused -Woff package-import"
+  override-compile-option = ""
+  link-option = ""
+  package-configuration = {}
