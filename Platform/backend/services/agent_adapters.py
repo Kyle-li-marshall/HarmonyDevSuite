@@ -269,7 +269,7 @@ class AgentAdapter:
 class OpenCodeAdapter(AgentAdapter):
     name = "opencode"
     display_name = "OpenCode"
-    capabilities = frozenset({"skill", "mcp", "structured_events"})
+    capabilities = frozenset({"skill", "mcp", "structured_events", "session"})
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
         executable = self._require_executable("opencode")

@@ -70,6 +70,10 @@ class AgentExecutor:
                     f"Adapter {agent_adapter_name} lacks capabilities: "
                     f"{', '.join(sorted(missing))}"
                 )
+            if session_id is not None and "session" not in adapter.capabilities:
+                raise AgentCapabilityError(
+                    f"Adapter {agent_adapter_name} does not support session continuation"
+                )
             loaded_skill = None
             if skill:
                 if "skill" not in adapter.capabilities:
