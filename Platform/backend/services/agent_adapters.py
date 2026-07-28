@@ -225,6 +225,10 @@ class AgentAdapter:
             return value
         return None
 
+    def parse_session_id(self, line: str) -> Optional[str]:
+        """Extract a resumable session id from adapter-specific output."""
+        return None
+
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)
         if not executable:
@@ -269,7 +273,9 @@ class AgentAdapter:
 class OpenCodeAdapter(AgentAdapter):
     name = "opencode"
     display_name = "OpenCode"
-    capabilities = frozenset({"skill", "mcp", "structured_events", "session"})
+    capabilities = frozenset(
+        {"skill", "mcp", "structured_events", "session_continue"}
+    )
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
         executable = self._require_executable("opencode")
@@ -297,6 +303,18 @@ class OpenCodeAdapter(AgentAdapter):
 
     def executable_name(self) -> str:
         return "opencode"
+
+    def parse_session_id(self, line: str) -> Optional[str]:
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(value, Mapping):
+            return None
+        session_id = value.get("sessionID")
+        if not isinstance(session_id, str) or not session_id.strip():
+            return None
+        return session_id.strip()
 
     def prepare_server(self, request: AgentServerRequest) -> AgentInvocation:
         command = [self._require_executable("opencode"), "serve"]

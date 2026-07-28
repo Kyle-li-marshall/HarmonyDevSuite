@@ -15,6 +15,10 @@ from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 from services.execution_types import NodeRunStatus
 from services.workflow_compiler import REFERENCE_RE, WorkflowCompiler
 
+REMEDIATION_CONTINUE_PROMPT = "根据以下内容继续完成任务：\n{feedback}"
+GATE_AUTO_FIX_PROMPT = "根据以下门禁失败信息继续修复并完成任务：\n{feedback}"
+REMEDIATION_FEEDBACK_MAX_BYTES = 1024 * 1024
+
 
 class WorkflowNodeStatus(str, Enum):
     PENDING = "pending"
@@ -44,6 +48,7 @@ class RemediationRuntimeState:
     last_verdict: Optional[str] = None
     feedback_path: Optional[str] = None
     outcome: Optional[RemediationOutcome] = None
+    region: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass
@@ -54,10 +59,24 @@ class RemediationEvaluation:
 
 
 @dataclass
+class GateRetryRuntimeState:
+    node_id: str
+    current_round: int
+    max_rounds: int
+    status: str = "running"
+    last_error: Optional[str] = None
+    feedback_path: Optional[str] = None
+
+
+@dataclass
 class WorkflowExecutionResult:
     statuses: Mapping[str, WorkflowNodeStatus]
     errors: Mapping[str, str]
     remediation_states: Mapping[str, RemediationRuntimeState] = field(default_factory=dict)
+    node_session_ids: Mapping[str, str] = field(default_factory=dict)
+    gate_retry_states: Mapping[str, GateRetryRuntimeState] = field(
+        default_factory=dict
+    )
 
     @property
     def succeeded(self) -> bool:
@@ -74,6 +93,14 @@ StatusCallback = Callable[
 LineCallback = Callable[[str, str], Optional[Awaitable[None]]]
 EventCallback = Callable[[str, Mapping[str, Any]], Optional[Awaitable[None]]]
 RemediationCallback = Callable[
+    [Mapping[str, Any]],
+    Optional[Awaitable[None]],
+]
+SessionCallback = Callable[
+    [str, str],
+    Optional[Awaitable[None]],
+]
+GateRetryCallback = Callable[
     [Mapping[str, Any]],
     Optional[Awaitable[None]],
 ]
@@ -155,6 +182,15 @@ class WorkflowEngine:
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
         on_remediation: Optional[RemediationCallback] = None,
+        node_session_ids: Optional[Mapping[str, str]] = None,
+        initial_remediation_states: Optional[
+            Mapping[str, Mapping[str, Any]]
+        ] = None,
+        initial_gate_retry_states: Optional[
+            Mapping[str, Mapping[str, Any]]
+        ] = None,
+        on_session: Optional[SessionCallback] = None,
+        on_gate_retry: Optional[GateRetryCallback] = None,
     ) -> WorkflowExecutionResult:
         self._compiler.compile_or_raise(
             workflow,
@@ -179,6 +215,11 @@ class WorkflowEngine:
             completed_node_ids=reusable,
         )
         errors: Dict[str, str] = {}
+        sessions = {
+            str(node_id): str(session_id)
+            for node_id, session_id in (node_session_ids or {}).items()
+            if node_id in node_map and session_id
+        }
         remediation_states: Dict[str, RemediationRuntimeState] = {}
         for node_id, node in node_map.items():
             remediation = node.get("remediation")
@@ -191,7 +232,82 @@ class WorkflowEngine:
                 back_to=back_to,
                 current_round=1,
                 max_rounds=max_rounds,
+                region=frozenset(
+                    WorkflowCompiler._remediation_region(
+                        node_id,
+                        back_to,
+                        node_map,
+                    )
+                    or ()
+                ),
             )
+            restored = (initial_remediation_states or {}).get(node_id)
+            if (
+                isinstance(restored, Mapping)
+                and restored.get("status") == "running"
+            ):
+                try:
+                    restored_round = int(restored.get("current_round") or 1)
+                except (TypeError, ValueError):
+                    restored_round = 1
+                restored_feedback = self._restored_feedback_path(
+                    restored.get("feedback_path"),
+                    Path(task_dir).resolve(),
+                )
+                if (
+                    1 < restored_round <= max_rounds
+                    and restored_feedback is not None
+                ):
+                    state = remediation_states[node_id]
+                    state.current_round = restored_round
+                    state.feedback_path = restored_feedback
+                    state.last_verdict = (
+                        str(restored["last_verdict"])
+                        if restored.get("last_verdict") is not None
+                        else None
+                    )
+                    for member_id in state.region:
+                        if statuses.get(member_id) == WorkflowNodeStatus.SKIPPED:
+                            continue
+                        statuses[member_id] = (
+                            WorkflowNodeStatus.READY
+                            if member_id == state.back_to
+                            else WorkflowNodeStatus.PENDING
+                        )
+        gate_retry_states: Dict[str, GateRetryRuntimeState] = {}
+        for node_id, node in node_map.items():
+            restored = (initial_gate_retry_states or {}).get(node_id)
+            if (
+                node.get("type") != "agent"
+                or not isinstance(restored, Mapping)
+                or restored.get("status") != "running"
+            ):
+                continue
+            max_rounds = self._gate_auto_fix_max_rounds(node)
+            try:
+                restored_round = int(restored.get("current_round") or 1)
+            except (TypeError, ValueError):
+                restored_round = 1
+            restored_feedback = self._restored_feedback_path(
+                restored.get("feedback_path"),
+                Path(task_dir).resolve(),
+            )
+            if (
+                1 < restored_round <= max_rounds
+                and restored_feedback is not None
+            ):
+                gate_retry_states[node_id] = GateRetryRuntimeState(
+                    node_id=node_id,
+                    current_round=restored_round,
+                    max_rounds=max_rounds,
+                    status="running",
+                    last_error=(
+                        str(restored["last_error"])
+                        if restored.get("last_error") is not None
+                        else None
+                    ),
+                    feedback_path=restored_feedback,
+                )
 
         for node_id, status in statuses.items():
             await _notify(on_status, node_id, status, None)
@@ -225,13 +341,17 @@ class WorkflowEngine:
                         on_stdout=on_stdout,
                         on_stderr=on_stderr,
                         on_event=on_event,
-                    attempt_round=self._attempt_round_for(
-                        node["id"],
-                        node_map,
-                        remediation_states,
-                    ),
-                    remediation_states=remediation_states,
-                )
+                        session_ids=sessions,
+                        on_session=on_session,
+                        gate_retry_states=gate_retry_states,
+                        on_gate_retry=on_gate_retry,
+                        attempt_round=self._attempt_round_for(
+                            node["id"],
+                            node_map,
+                            remediation_states,
+                        ),
+                        remediation_states=remediation_states,
+                    )
                     for node in ready
                 ],
                 return_exceptions=True,
@@ -285,6 +405,8 @@ class WorkflowEngine:
             dict(statuses),
             dict(errors),
             {k: v for k, v in remediation_states.items()},
+            dict(sessions),
+            {k: v for k, v in gate_retry_states.items()},
         )
 
     def _verified_completed_nodes(
@@ -412,6 +534,10 @@ class WorkflowEngine:
         on_stdout: Optional[LineCallback],
         on_stderr: Optional[LineCallback],
         on_event: Optional[EventCallback],
+        session_ids: Dict[str, str],
+        on_session: Optional[SessionCallback],
+        gate_retry_states: Dict[str, GateRetryRuntimeState],
+        on_gate_retry: Optional[GateRetryCallback],
         attempt_round: int = 1,
         remediation_states: Optional[Mapping[str, RemediationRuntimeState]] = None,
     ) -> tuple[WorkflowNodeStatus, Optional[str]]:
@@ -449,7 +575,12 @@ class WorkflowEngine:
         )
 
         local_outputs = outputs[node_id]
-        self._clear_declared_outputs(local_outputs)
+        gate_retry_state = gate_retry_states.get(node_id)
+        if gate_retry_state is not None and gate_retry_state.status != "running":
+            gate_retry_state.current_round = 1
+            gate_retry_state.status = "running"
+            gate_retry_state.last_error = None
+            gate_retry_state.feedback_path = None
         remediation_feedback_path = self._remediation_feedback_for_node(
             node_id, remediation_states or {}
         )
@@ -463,14 +594,61 @@ class WorkflowEngine:
             "outputs": local_outputs,
             "remediation": {"feedback": remediation_feedback_path},
         }
+        adapter: Optional[str] = None
+        continued_session_id: Optional[str] = None
+        restored_gate_retry = False
         try:
-            prompt = self._render(str(node.get("prompt") or ""), variables)
-        except ValueError as exc:
+            if node["type"] == "agent":
+                agent = node["agent"]
+                adapter = self._render(str(agent["adapter"]), variables)
+                candidate_session_id = session_ids.get(node_id)
+                if (
+                    gate_retry_state is not None
+                    and gate_retry_state.feedback_path
+                    and candidate_session_id
+                    and self._supports_session_continue(adapter)
+                ):
+                    feedback = Path(gate_retry_state.feedback_path).read_text(
+                        encoding="utf-8"
+                    )
+                    prompt = GATE_AUTO_FIX_PROMPT.format(
+                        feedback=feedback
+                    )
+                    continued_session_id = candidate_session_id
+                    restored_gate_retry = True
+                elif (
+                    attempt_round > 1
+                    and remediation_feedback_path
+                    and candidate_session_id
+                    and self._supports_session_continue(adapter)
+                ):
+                    feedback = Path(remediation_feedback_path).read_text(
+                        encoding="utf-8"
+                    )
+                    prompt = REMEDIATION_CONTINUE_PROMPT.format(
+                        feedback=feedback
+                    )
+                    continued_session_id = candidate_session_id
+                else:
+                    prompt = self._render(
+                        str(node.get("prompt") or ""),
+                        variables,
+                    )
+            else:
+                prompt = self._render(str(node.get("prompt") or ""), variables)
+        except (OSError, ValueError) as exc:
             self._write_json(
                 gates_dir / "preconditions.json",
                 {"passed": False, "error": str(exc)},
             )
             return WorkflowNodeStatus.BLOCKED, str(exc)
+        if not restored_gate_retry:
+            if gate_retry_state is not None:
+                gate_retry_state.current_round = 1
+                gate_retry_state.status = "running"
+                gate_retry_state.last_error = None
+                gate_retry_state.feedback_path = None
+            self._clear_declared_outputs(local_outputs)
         (node_dir / "prompt.md").write_text(prompt, encoding="utf-8")
 
         async def stdout(line: str) -> None:
@@ -490,29 +668,53 @@ class WorkflowEngine:
             )
             await _notify(on_event, node_id, payload)
 
+        async def persist_session(session_id: str) -> None:
+            normalized = str(session_id or "").strip()
+            if not normalized or session_ids.get(node_id) == normalized:
+                return
+            session_ids[node_id] = normalized
+            await _notify(on_session, node_id, normalized)
+
         await _notify(on_status, node_id, WorkflowNodeStatus.RUNNING, None)
         working_dir = self._working_directory(workflow_inputs, task_dir)
         try:
             if node["type"] == "agent":
                 agent = node["agent"]
-                adapter = self._render(str(agent["adapter"]), variables)
-                result = await self._agent_executor.execute(
-                    adapter,
-                    agent.get("skill"),
-                    prompt,
-                    resolved_inputs,
-                    local_outputs,
-                    task_id=task_id,
-                    node_id=node_id,
-                    working_dir=str(working_dir),
-                    timeout=self._timeout(node),
-                    required_capabilities=agent.get("requires") or (),
-                    mcp_configs=agent.get("mcp") or (),
-                    options=agent.get("options") or {},
-                    on_stdout=stdout,
-                    on_stderr=stderr,
-                    on_event=event,
-                )
+                if continued_session_id is not None:
+                    result = await self._agent_executor.continue_session(
+                        adapter,
+                        continued_session_id,
+                        prompt,
+                        task_id=task_id,
+                        node_id=node_id,
+                        working_dir=str(working_dir),
+                        timeout=self._timeout(node),
+                        output_paths=local_outputs,
+                        options=agent.get("options") or {},
+                        on_stdout=stdout,
+                        on_stderr=stderr,
+                        on_event=event,
+                        on_session=persist_session,
+                    )
+                else:
+                    result = await self._agent_executor.execute(
+                        adapter,
+                        agent.get("skill"),
+                        prompt,
+                        resolved_inputs,
+                        local_outputs,
+                        task_id=task_id,
+                        node_id=node_id,
+                        working_dir=str(working_dir),
+                        timeout=self._timeout(node),
+                        required_capabilities=agent.get("requires") or (),
+                        mcp_configs=agent.get("mcp") or (),
+                        options=agent.get("options") or {},
+                        on_stdout=stdout,
+                        on_stderr=stderr,
+                        on_event=event,
+                        on_session=persist_session,
+                    )
             else:
                 command = self._render(str(node["command"]), variables)
                 (node_dir / "command.sh").write_text(
@@ -543,6 +745,8 @@ class WorkflowEngine:
             )
             return WorkflowNodeStatus.FAILED, error
 
+        if result.session_id:
+            await persist_session(result.session_id)
         execution_passed = result.status == NodeRunStatus.SUCCEEDED
         self._write_json(
             gates_dir / "execution.json",
@@ -558,21 +762,166 @@ class WorkflowEngine:
         if result.status != NodeRunStatus.SUCCEEDED:
             return WorkflowNodeStatus.FAILED, result.error or result.status.value
 
-        gate_error = await self._evaluate_gates(
-            node,
-            task_id=task_id,
-            node_dir=node_dir,
-            workflow_inputs=workflow_inputs,
-            resolved_inputs=resolved_inputs,
-            outputs=outputs,
-            variables=variables,
-            on_stdout=stdout,
-            on_stderr=stderr,
+        gate_round = (
+            gate_retry_state.current_round
+            if restored_gate_retry and gate_retry_state is not None
+            else 1
         )
-        self._snapshot_attempt(node_dir, attempt_round)
-        if gate_error:
-            return WorkflowNodeStatus.FAILED, gate_error
-        return WorkflowNodeStatus.SUCCEEDED, None
+        max_gate_rounds = self._gate_auto_fix_max_rounds(node)
+        while True:
+            gate_error = await self._evaluate_gates(
+                node,
+                task_id=task_id,
+                node_dir=node_dir,
+                workflow_inputs=workflow_inputs,
+                resolved_inputs=resolved_inputs,
+                outputs=outputs,
+                variables=variables,
+                on_stdout=stdout,
+                on_stderr=stderr,
+            )
+            if not gate_error:
+                if gate_retry_state is not None:
+                    gate_retry_state.status = "succeeded"
+                    gate_retry_state.last_error = None
+                    await self._notify_gate_retry(
+                        gate_retry_state,
+                        on_gate_retry,
+                    )
+                self._snapshot_attempt(node_dir, attempt_round)
+                return WorkflowNodeStatus.SUCCEEDED, None
+
+            session_id = session_ids.get(node_id)
+            can_continue = bool(
+                node["type"] == "agent"
+                and adapter
+                and session_id
+                and self._supports_session_continue(adapter)
+            )
+            if not can_continue or max_gate_rounds <= 1:
+                if gate_retry_state is not None:
+                    gate_retry_state.status = "failed"
+                    gate_retry_state.last_error = gate_error
+                    await self._notify_gate_retry(
+                        gate_retry_state,
+                        on_gate_retry,
+                    )
+                self._snapshot_attempt(node_dir, attempt_round)
+                return WorkflowNodeStatus.FAILED, gate_error
+
+            feedback_path = self._write_gate_failure_feedback(
+                node=node,
+                node_dir=node_dir,
+                output_paths=local_outputs,
+                remediation_round=attempt_round,
+                gate_round=gate_round,
+                error=gate_error,
+            )
+            if gate_round >= max_gate_rounds:
+                if gate_retry_state is None:
+                    gate_retry_state = GateRetryRuntimeState(
+                        node_id=node_id,
+                        current_round=gate_round,
+                        max_rounds=max_gate_rounds,
+                    )
+                    gate_retry_states[node_id] = gate_retry_state
+                gate_retry_state.status = "exhausted"
+                gate_retry_state.last_error = gate_error
+                gate_retry_state.feedback_path = feedback_path
+                await self._notify_gate_retry(
+                    gate_retry_state,
+                    on_gate_retry,
+                )
+                self._snapshot_attempt(node_dir, attempt_round)
+                return WorkflowNodeStatus.FAILED, (
+                    f"gate_auto_fix_exhausted: {gate_error}"
+                )
+
+            if gate_retry_state is None:
+                gate_retry_state = GateRetryRuntimeState(
+                    node_id=node_id,
+                    current_round=gate_round + 1,
+                    max_rounds=max_gate_rounds,
+                )
+                gate_retry_states[node_id] = gate_retry_state
+            else:
+                gate_retry_state.current_round = gate_round + 1
+                gate_retry_state.max_rounds = max_gate_rounds
+            gate_retry_state.status = "running"
+            gate_retry_state.last_error = gate_error
+            gate_retry_state.feedback_path = feedback_path
+            await self._notify_gate_retry(
+                gate_retry_state,
+                on_gate_retry,
+            )
+
+            feedback = Path(feedback_path).read_text(encoding="utf-8")
+            prompt = GATE_AUTO_FIX_PROMPT.format(feedback=feedback)
+            (node_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+            try:
+                result = await self._agent_executor.continue_session(
+                    adapter,
+                    session_id,
+                    prompt,
+                    task_id=task_id,
+                    node_id=node_id,
+                    working_dir=str(working_dir),
+                    timeout=self._timeout(node),
+                    output_paths=local_outputs,
+                    options=agent.get("options") or {},
+                    on_stdout=stdout,
+                    on_stderr=stderr,
+                    on_event=event,
+                    on_session=persist_session,
+                )
+            except asyncio.CancelledError:
+                self._write_json(
+                    gates_dir / "execution.json",
+                    {"passed": False, "status": "cancelled"},
+                )
+                return WorkflowNodeStatus.CANCELLED, "node execution cancelled"
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                self._write_json(
+                    gates_dir / "execution.json",
+                    {
+                        "passed": False,
+                        "status": "failed",
+                        "error": error,
+                    },
+                )
+                gate_retry_state.status = "failed"
+                gate_retry_state.last_error = error
+                await self._notify_gate_retry(
+                    gate_retry_state,
+                    on_gate_retry,
+                )
+                return WorkflowNodeStatus.FAILED, error
+
+            if result.session_id:
+                await persist_session(result.session_id)
+            execution_passed = result.status == NodeRunStatus.SUCCEEDED
+            self._write_json(
+                gates_dir / "execution.json",
+                {
+                    "passed": execution_passed,
+                    "status": result.status.value,
+                    "exit_code": result.exit_code,
+                    "error": result.error,
+                },
+            )
+            if result.status == NodeRunStatus.CANCELLED:
+                return WorkflowNodeStatus.CANCELLED, result.error
+            if result.status != NodeRunStatus.SUCCEEDED:
+                error = result.error or result.status.value
+                gate_retry_state.status = "failed"
+                gate_retry_state.last_error = error
+                await self._notify_gate_retry(
+                    gate_retry_state,
+                    on_gate_retry,
+                )
+                return WorkflowNodeStatus.FAILED, error
+            gate_round += 1
 
     @staticmethod
     def _attempt_round_for(
@@ -599,9 +948,119 @@ class WorkflowEngine:
         remediation_states: Mapping[str, RemediationRuntimeState],
     ) -> str:
         for state in remediation_states.values():
-            if state.feedback_path:
+            if state.feedback_path and node_id in state.region:
                 return state.feedback_path
         return ""
+
+    def _supports_session_continue(self, adapter: str) -> bool:
+        supports = getattr(
+            self._agent_executor,
+            "supports_capability",
+            None,
+        )
+        return bool(
+            callable(supports)
+            and supports(adapter, "session_continue")
+        )
+
+    @staticmethod
+    def _gate_auto_fix_max_rounds(node: Mapping[str, Any]) -> int:
+        auto_fix = ((node.get("gates") or {}).get("auto_fix") or {})
+        return int(auto_fix.get("max_rounds", 3))
+
+    @staticmethod
+    async def _notify_gate_retry(
+        state: GateRetryRuntimeState,
+        callback: Optional[GateRetryCallback],
+    ) -> None:
+        await _notify(
+            callback,
+            {
+                "node_id": state.node_id,
+                "round": state.current_round,
+                "max_rounds": state.max_rounds,
+                "status": state.status,
+                "error": state.last_error,
+                "feedback_path": state.feedback_path,
+            },
+        )
+
+    def _write_gate_failure_feedback(
+        self,
+        *,
+        node: Mapping[str, Any],
+        node_dir: Path,
+        output_paths: Mapping[str, str],
+        remediation_round: int,
+        gate_round: int,
+        error: str,
+    ) -> str:
+        attempt_dir = (
+            node_dir
+            / "attempts"
+            / str(remediation_round)
+            / "gate-attempts"
+            / str(gate_round)
+        )
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        prompt_path = node_dir / "prompt.md"
+        if prompt_path.is_file():
+            shutil.copy2(prompt_path, attempt_dir / "prompt.md")
+        for name in ("outputs", "gates"):
+            source = node_dir / name
+            if not source.exists():
+                continue
+            destination = attempt_dir / name
+            if destination.exists():
+                shutil.rmtree(destination)
+            shutil.copytree(source, destination)
+
+        outputs = {
+            str(name): self._feedback_artifact(
+                output_paths.get(str(name)),
+                spec,
+            )
+            for name, spec in (node.get("outputs") or {}).items()
+        }
+        feedback_path = attempt_dir / "gate-feedback.json"
+        self._write_json(
+            feedback_path,
+            {
+                "schema_version": 1,
+                "node_id": str(node["id"]),
+                "remediation_round": remediation_round,
+                "gate_round": gate_round,
+                "error": error,
+                "execution": self._read_json_object(
+                    node_dir / "gates" / "execution.json"
+                ),
+                "quick": self._read_json_object(
+                    node_dir / "gates" / "quick.json"
+                ),
+                "model": self._read_json_object(
+                    node_dir / "gates" / "model.json"
+                ),
+                "outputs": outputs,
+            },
+        )
+        return str(feedback_path.resolve())
+
+    @staticmethod
+    def _restored_feedback_path(
+        raw_path: Any,
+        task_dir: Path,
+    ) -> Optional[str]:
+        if not raw_path:
+            return None
+        path = Path(str(raw_path)).expanduser()
+        if not path.is_absolute():
+            path = task_dir / path
+        try:
+            resolved = path.resolve()
+            resolved.relative_to(task_dir)
+        except (OSError, ValueError):
+            return None
+        return str(resolved) if resolved.is_file() else None
 
     @staticmethod
     def _snapshot_attempt(node_dir: Path, attempt_round: int) -> None:
@@ -657,7 +1116,6 @@ class WorkflowEngine:
         on_remediation: Optional[RemediationCallback],
     ) -> None:
         controller = node_map[controller_id]
-        remediation = controller.get("remediation") or {}
         state = remediation_states[controller_id]
         evaluation = self._evaluate_remediation(
             controller_id,
@@ -682,8 +1140,13 @@ class WorkflowEngine:
         elif evaluation.outcome == RemediationOutcome.REMEDIATE:
             if state.current_round < state.max_rounds:
                 state.status = "running"
-                state.feedback_path = self._controller_feedback_path(
-                    controller_id, task_dir, state.current_round
+                state.feedback_path = self._write_remediation_feedback(
+                    controller_id=controller_id,
+                    controller=controller,
+                    task_dir=task_dir,
+                    output_paths=outputs.get(controller_id, {}),
+                    attempt_round=state.current_round,
+                    evaluation=evaluation,
                 )
                 self._reset_remediation_region(
                     controller_id=controller_id,
@@ -814,16 +1277,100 @@ class WorkflowEngine:
                 return None
         return current
 
-    @staticmethod
-    def _controller_feedback_path(
+    def _write_remediation_feedback(
+        self,
+        *,
         controller_id: str,
+        controller: Mapping[str, Any],
         task_dir: Path,
+        output_paths: Mapping[str, str],
         attempt_round: int,
+        evaluation: RemediationEvaluation,
     ) -> str:
-        relative = (
-            f"nodes/{controller_id}/attempts/{attempt_round}/outputs/result.json"
+        attempt_dir = (
+            task_dir
+            / "nodes"
+            / controller_id
+            / "attempts"
+            / str(attempt_round)
         )
-        return str((task_dir / relative).resolve())
+        preconditions = self._read_json_object(
+            attempt_dir / "gates" / "preconditions.json"
+        )
+        resolved_inputs = preconditions.get("inputs")
+        if not isinstance(resolved_inputs, Mapping):
+            resolved_inputs = {}
+
+        inputs = {
+            str(name): self._feedback_artifact(
+                resolved_inputs.get(name),
+                spec,
+            )
+            for name, spec in (controller.get("inputs") or {}).items()
+        }
+        outputs = {
+            str(name): self._feedback_artifact(
+                output_paths.get(str(name)),
+                spec,
+            )
+            for name, spec in (controller.get("outputs") or {}).items()
+        }
+        path = attempt_dir / "remediation-feedback.json"
+        self._write_json(
+            path,
+            {
+                "schema_version": 1,
+                "controller_node_id": controller_id,
+                "round": attempt_round,
+                "decision": dict(
+                    (controller.get("remediation") or {}).get("decision") or {}
+                ),
+                "inputs": inputs,
+                "outputs": outputs,
+                "verdict": evaluation.verdict,
+                "outcome": evaluation.outcome.value,
+                "error": evaluation.error,
+            },
+        )
+        return str(path.resolve())
+
+    @staticmethod
+    def _feedback_artifact(
+        raw_path: Any,
+        spec: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        path_text = str(raw_path or "")
+        artifact: dict[str, Any] = {
+            "path": path_text,
+            "type": str(spec.get("type") or "any"),
+            "required": bool(spec.get("required", True)),
+        }
+        if not path_text:
+            return artifact
+        path = Path(path_text)
+        if not path.is_file():
+            return artifact
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            artifact["content_error"] = str(exc)
+            return artifact
+        if size > REMEDIATION_FEEDBACK_MAX_BYTES:
+            artifact["content_omitted"] = (
+                f"file exceeds {REMEDIATION_FEEDBACK_MAX_BYTES} bytes"
+            )
+            return artifact
+        artifact_type = artifact["type"]
+        try:
+            if artifact_type == "json":
+                artifact["content"] = json.loads(
+                    path.read_text(encoding="utf-8")
+                )
+            elif artifact_type == "text":
+                artifact["content"] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            artifact["content_error"] = str(exc)
+        return artifact
 
     @staticmethod
     def _reset_remediation_region(
@@ -1039,6 +1586,7 @@ class WorkflowEngine:
             return None
         model_prompt = self._render(str(model_gate.get("prompt") or ""), variables)
         verdict_path = gates_dir / "model-verdict.json"
+        verdict_path.unlink(missing_ok=True)
         model_prompt = (
             f"{model_prompt}\n\n"
             "Write a JSON object with boolean field `passed` and string field "

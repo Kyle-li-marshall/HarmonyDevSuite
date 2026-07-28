@@ -134,7 +134,7 @@ AgentExecutor + CommandRunner
 
 | 数据 | 唯一 owner | 生命周期 |
 | --- | --- | --- |
-| 任务/节点状态、revision、输入输出路径 | `FileTaskRepository` / `task.json` | 跨进程重启 |
+| 任务/节点状态、revision、输入输出路径、Agent session、门禁修复轮次 | `FileTaskRepository` / `task.json` | 跨进程重启 |
 | Prompt、stdout/stderr、事件、结果、输出和门禁 | `TaskDirectoryService` 管理的任务目录 | 随任务保留 |
 | asyncio Task、Popen/PID、端口、设备流、缓冲和订阅者 | `TaskRuntimeRegistry` | 当前进程 |
 | 创建、取消、等待、异常收集和优雅关闭 | `TaskSupervisor` | 当前执行周期 |
@@ -241,6 +241,8 @@ includes:
 
 quick gate 当前支持 `file_exists`、`directory_exists`、`glob`、`non_empty_file` 和 `json_valid`。门禁结果写入节点 `gates/`，失败时下游不得启动。
 
+Agent 节点门禁失败时，如果 Adapter 声明 `session_continue` 且节点已返回 session，Engine 使用同一 session 自动修复并重新执行门禁。总轮数由 `gates.auto_fix.max_rounds` 配置，包含首次执行，默认 3、范围 1..10，设为 1 等价于关闭自动修复。每轮失败证据写入 `nodes/<id>/attempts/<remediation-round>/gate-attempts/<gate-round>/gate-feedback.json`，并通过固定续跑 Prompt 交给 Agent；`task.json.gate_retry_states[node_id]` 是唯一持久化轮次事实。Command 节点、缺少 continue capability/session、Agent 非零退出和超时不进入门禁自动修复。门禁自动修复属于单节点局部循环，与 7.4 的跨节点 remediation 状态和轮次相互独立。
+
 Skill 的结构化过程事件采用 JSONL，至少可包含 `type`、`phase`、`message`、`round`、`progress` 和相关文件。Adapter 解析成功的事件写入 `events.jsonl`；未知或普通文本保留在 stdout，前端不得解释具体 Skill 的业务语义。
 
 ### 7.4 remediation 回边
@@ -286,8 +288,9 @@ Skill 的结构化过程事件采用 JSONL，至少可包含 `type`、`phase`、
 - Agent 非零退出、超时、输入缺失、判定文件缺失或未知 verdict 都不回退，分别归为 `failed`/`blocked`/`failed(remediation_decision_invalid)`。
 - `back_to` 必须是判定节点的祖先；依赖图仍必须无环；`remediation` 不加入 `depends_on`。
 - 修复区域为 `back_to` 到判定节点路径上的所有节点；首版禁止重叠区域，且区域中除判定节点外不允许直接输出到区域外节点，避免其他分支消费上一轮旧产物。
-- `${remediation.feedback}` 引用由 Engine 注入上一轮判定节点 attempt 目录下的 result.json 路径，只允许在 remediation 区域内的节点上使用。
+- `${remediation.feedback}` 引用由 Engine 注入上一轮判定节点 attempt 目录下的 `remediation-feedback.json` 路径，只允许在对应 remediation 区域内的节点上使用。反馈文档包含判定节点的已解析输入、声明输出、decision、verdict 和 outcome，不假设判定输出名为 `result`。
 - 每轮 attempt 文件落盘到 `nodes/<id>/attempts/<N>/`，节点根目录的 `prompt.md`、`stdout.log`、`outputs/` 作为当前轮投影；`task.json` 中 `remediation_states[controller_id]` 是唯一持久化的轮次事实，前端不得在节点上各自保存一份。
+- Agent 节点的 `session_id` 是 `task.json` 中的节点级持久化事实。第二轮起，若 Adapter 声明 `session_continue` 且节点已有 session，Engine 必须续跑该 session，只发送由上一轮反馈文档生成的固定续跑 Prompt；不支持续跑或缺少 session 时才重新执行完整 YAML Prompt。session 提取和续跑命令属于 Adapter 协议，YAML 和 Engine 不解析具体 Agent 输出格式。
 - 平台公共层、Router、Repository、TaskSupervisor 不得按 controller/back_to 节点 ID 分支；新增 remediation 流程只需写 YAML，不需要改 Engine、Compiler 或前端代码。
 
 ## 8. 如何新增流程
@@ -392,7 +395,7 @@ scenario:
 ### 8.3 新增 AgentAdapter
 
 - 在 `agent_adapters.py` 的统一协议下实现，不新增 Agent 专用业务 Executor。
-- 明确声明 `skill`、`mcp`、`structured_events` 等 capability。
+- 明确声明 `skill`、`mcp`、`structured_events`、`session_continue` 等 capability。
 - 只负责 Agent 命令、工作目录、任务权限、Skill/MCP 注入、模型参数、秘密引用和事件解析。
 - 所有真实秘密通过 `SecretResolver` 获取，不得进入命令日志、Prompt、事件或 task.json。
 - 通过成功、非零退出、超时、取消、进程树清理、Skill/MCP 注入和事件解析契约测试。

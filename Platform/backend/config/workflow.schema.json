@@ -181,6 +181,18 @@
       ],
       "additionalProperties": false
     },
+    "gateAutoFix": {
+      "type": "object",
+      "properties": {
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 3
+        }
+      },
+      "additionalProperties": false
+    },
     "gates": {
       "type": "object",
       "properties": {
@@ -192,6 +204,9 @@
         },
         "model": {
           "$ref": "#/$defs/modelGate"
+        },
+        "auto_fix": {
+          "$ref": "#/$defs/gateAutoFix"
         }
       },
       "additionalProperties": false

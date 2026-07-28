@@ -106,6 +106,37 @@ nodes:
 Command 来自受代码评审保护的仓库静态 YAML。它与 Agent 节点一样受
 TaskSupervisor 取消、超时、日志、输出范围和门禁约束。
 
+## Remediation 回边与 Agent 续跑
+
+`remediation` 仍由判定节点声明，普通依赖图保持 DAG。判定命中
+`remediate` 后，Engine 将判定节点当轮的已解析输入、声明输出、
+`decision`、`verdict` 和 `outcome` 写入：
+
+```text
+nodes/<controller-id>/attempts/<round>/remediation-feedback.json
+```
+
+该文件是下一轮唯一的回边反馈文档，不假设判定输出名称为 `result`，也不按
+`verify`、`validate` 等节点 ID 分支。JSON/text 输入输出在单文件不超过
+1 MiB 时内嵌真实内容；其他类型保留路径和声明类型，避免无界复制。
+
+Agent 的会话续跑由 Adapter capability `session_continue` 决定，不在 YAML
+增加 Agent 品牌分支。每个节点的 `session_id` 独立持久化到 `task.json`：
+
+- 第一轮仍使用 YAML 完整 Prompt 和 Skill；
+- 第二轮起，若该节点已有 session 且 Adapter 支持 `session_continue`，
+  Engine 续跑该 session，仅发送固定消息
+  `根据以下内容继续完成任务：\n<remediation-feedback.json 内容>`；
+- Adapter 不支持续跑或第一轮未返回 session 时，仍按 YAML 完整 Prompt
+  启动新会话，并通过 `${remediation.feedback}` 获取反馈文档路径；
+- session id 的提取属于 Adapter 协议，Engine 和场景 YAML 不解析 Agent
+  输出格式。
+
+任务在 remediation 运行中被中断时，恢复入口同时向 Engine 提供
+`remediation_states` 与各节点 `session_id`。Engine 只恢复状态为
+`running`、轮次合法且反馈文件仍位于任务目录内的回边；其他状态不会猜测
+续跑，以免复用错误上下文。
+
 ## 门禁与过程记录
 
 quick gate 支持：
@@ -115,6 +146,30 @@ quick gate 支持：
 - `glob`
 - `non_empty_file`
 - `json_valid`
+
+Agent 节点默认启用门禁自动修复，总轮数为 3（包含首次执行）。需要覆盖时使用：
+
+```yaml
+gates:
+  auto_fix:
+    max_rounds: 5
+  quick:
+    - type: json_valid
+      path: ${outputs.result}
+```
+
+`max_rounds` 范围为 1..10，设为 1 即不重试。门禁失败后，仅当 Adapter
+支持 `session_continue` 且该节点已有 session 时，Engine 才把 required
+输出、quick/model 结果和当前输出信息写入
+`attempts/<remediation-round>/gate-attempts/<gate-round>/gate-feedback.json`，
+并向同一 session 发送固定消息
+`根据以下门禁失败信息继续修复并完成任务：\n<gate-feedback.json 内容>`。
+修复执行成功后重新运行全部门禁，直到通过或达到上限；达到上限返回
+`gate_auto_fix_exhausted`。
+
+Command 节点、不支持 continue、缺少 session、Agent 非零退出或超时不会进入
+该循环。门禁自动修复是节点内部局部循环，使用独立的
+`task.json.gate_retry_states`，不改变跨节点 remediation 轮次。
 
 每个节点目录至少保留 `prompt.md` 或 `command.sh`、`stdout.log`、
 `stderr.log`、`events.jsonl`、`outputs/` 以及 `gates/` 下的前置条件、

@@ -157,6 +157,39 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Skill not found", missing.error)
             self.assertEqual(supervisor.list_managed(), [])
 
+    async def test_session_id_is_parsed_by_adapter_and_reported_immediately(self):
+        class SessionScriptAdapter(ScriptAdapter):
+            capabilities = frozenset({"session_continue"})
+
+            def parse_session_id(self, line: str):
+                return "session-123" if '"sessionID"' in line else None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = SkillManager(Path(tmp) / "missing-skills")
+            supervisor = TaskSupervisor()
+            adapter = SessionScriptAdapter(
+                "print('{\"sessionID\":\"session-123\"}')"
+            )
+            executor = AgentExecutor(
+                AgentAdapterRegistry((adapter,)),
+                skills,
+                supervisor,
+            )
+            sessions = []
+            result = await executor.execute(
+                "script",
+                None,
+                "perform task",
+                {"working_dir": tmp},
+                {},
+                task_id="agent-session",
+                node_id="agent",
+                on_session=sessions.append,
+            )
+            self.assertEqual(result.status, NodeRunStatus.SUCCEEDED)
+            self.assertEqual(result.session_id, "session-123")
+            self.assertEqual(sessions, ["session-123"])
+
 
 class AgentAdapterContractTests(unittest.TestCase):
     def test_default_adapters_build_isolated_invocations(self):
@@ -205,6 +238,31 @@ class AgentAdapterContractTests(unittest.TestCase):
             self.assertIn("demo-mcp", config_text)
             self.assertNotIn("secret-value", config_text)
             self.assertNotIn("mcp", DevEcoCoderAdapter.capabilities)
+
+    def test_opencode_declares_and_prepares_session_continuation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = OpenCodeAdapter(
+                executable_resolver=lambda _name: "/bin/opencode"
+            )
+            request = AgentRequest(
+                prompt="continue",
+                working_dir=root,
+                skill=None,
+                mcp_configs=(),
+                options={},
+                session_id="session-123",
+            )
+            invocation = adapter.prepare(request)
+            self.assertIn("session_continue", adapter.capabilities)
+            self.assertEqual(
+                invocation.command[-2:],
+                ("--session", "session-123"),
+            )
+            self.assertEqual(
+                adapter.parse_session_id('{"sessionID":"session-456"}'),
+                "session-456",
+            )
 
     def test_vibe_server_is_prepared_by_agent_adapter(self):
         with tempfile.TemporaryDirectory() as tmp:

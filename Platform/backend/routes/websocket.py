@@ -46,6 +46,10 @@ async def task_ws(
                 controller_id: state.model_dump(exclude_none=True)
                 for controller_id, state in task.remediation_states.items()
             } if task.remediation_states else {},
+            "gate_retry_states": {
+                node_id: state.model_dump(exclude_none=True)
+                for node_id, state in task.gate_retry_states.items()
+            } if task.gate_retry_states else {},
             "processes": process_data,
         })
         # Replay buffered stdout for running tasks only.
