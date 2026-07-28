@@ -38,10 +38,7 @@ async def task_ws(
                     "id": n.id,
                     "name": n.name,
                     "status": n.status.value,
-                    "remediation": (
-                        n.remediation.model_dump(exclude_none=True)
-                        if n.remediation else None
-                    ),
+                    "remediation": n.remediation if n.remediation else None,
                 }
                 for n in task.pipeline.nodes
             ],
