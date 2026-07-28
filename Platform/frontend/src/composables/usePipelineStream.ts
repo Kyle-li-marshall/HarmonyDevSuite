@@ -97,6 +97,7 @@ export function usePipelineStream(
     socket.onmessage = (event) => {
       if (ws.value !== socket) return
       const msg: WsMessage = JSON.parse(event.data)
+      if (msg.type === 'heartbeat') return
       messages.value.push(msg)
       if (msg.type === 'init' && msg.status) {
         taskStatus.value = msg.status

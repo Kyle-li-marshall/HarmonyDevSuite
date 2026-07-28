@@ -38,10 +38,7 @@ async def task_ws(
                     "id": n.id,
                     "name": n.name,
                     "status": n.status.value,
-                    "remediation": (
-                        n.remediation.model_dump(exclude_none=True)
-                        if n.remediation else None
-                    ),
+                    "remediation": n.remediation if n.remediation else None,
                 }
                 for n in task.pipeline.nodes
             ],
@@ -79,6 +76,9 @@ async def task_ws(
                         await asyncio.sleep(0)
     try:
         while True:
-            data = await websocket.receive_text()
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=30)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
     except WebSocketDisconnect:
         ps.unregister_ws(task_id, websocket)

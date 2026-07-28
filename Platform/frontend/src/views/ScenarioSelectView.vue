@@ -1381,7 +1381,16 @@ async function submitTask() {
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
     startTask(res.data.id).catch(e => console.error('Failed to start task:', e))
   } catch (e: any) {
-    ElMessage.error(e.response?.data?.detail || t('scenarios.createFailed'))
+    const detail = e.response?.data?.detail
+    if (detail && typeof detail === 'string' && detail.length > 80) {
+      ElMessageBox.alert(
+        detail.replace(/; ?/g, '\n').replace(/; /g, '\n'),
+        t('scenarios.createFailed'),
+        { type: 'error', customClass: 'task-error-dialog' },
+      )
+    } else {
+      ElMessage.error(detail || t('scenarios.createFailed'))
+    }
   }
 }
 </script>

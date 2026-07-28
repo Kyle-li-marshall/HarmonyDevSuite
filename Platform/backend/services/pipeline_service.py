@@ -232,6 +232,7 @@ class PipelineService:
             "command",
             "gates",
             "timeout",
+            "remediation",
         }
         return {
             "inputs": dict(task.pipeline.inputs),

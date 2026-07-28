@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
@@ -58,6 +59,7 @@ class AgentExecutor:
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        session_id: Optional[str] = None,
     ) -> NodeRunResult:
         started_at = datetime.now()
         try:
@@ -67,6 +69,10 @@ class AgentExecutor:
                 raise AgentCapabilityError(
                     f"Adapter {agent_adapter_name} lacks capabilities: "
                     f"{', '.join(sorted(missing))}"
+                )
+            if session_id is not None and "session" not in adapter.capabilities:
+                raise AgentCapabilityError(
+                    f"Adapter {agent_adapter_name} does not support session continuation"
                 )
             loaded_skill = None
             if skill:
@@ -86,6 +92,7 @@ class AgentExecutor:
                 skill=loaded_skill,
                 mcp_configs=tuple(mcp_configs),
                 options=dict(options or {}),
+                session_id=session_id,
             )
             invocation = adapter.prepare(request)
         except (AgentAdapterError, OSError, ValueError) as exc:
@@ -99,8 +106,9 @@ class AgentExecutor:
             )
 
         process = None
-        stdout = b""
-        stderr = b""
+        stdout_task = None
+        stderr_task = None
+        extracted_sid: Optional[str] = None
         status = NodeRunStatus.FAILED
         exit_code = None
         error = None
@@ -117,14 +125,48 @@ class AgentExecutor:
                 stderr=asyncio.subprocess.PIPE,
                 **adapter._process_group_kwargs(),
             )
-            communicate = process.communicate(invocation.stdin.encode("utf-8"))
+            if invocation.stdin:
+                process.stdin.write(invocation.stdin.encode("utf-8"))
+                await process.stdin.drain()
+            if process.stdin:
+                process.stdin.close()
+
+            async def _read_stdout():
+                nonlocal extracted_sid
+                while True:
+                    line_bytes = await process.stdout.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    event = adapter.parse_event(line)
+                    if event is not None:
+                        await _call(on_event, event)
+                    else:
+                        await _call(on_stdout, line)
+                    if extracted_sid is None:
+                        try:
+                            data = json.loads(line)
+                            sid = data.get("sessionID")
+                            if sid:
+                                extracted_sid = sid
+                        except (json.JSONDecodeError, ValueError):
+                            pass
+
+            async def _read_stderr():
+                while True:
+                    line_bytes = await process.stderr.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    await _call(on_stderr, line)
+
+            stdout_task = asyncio.create_task(_read_stdout())
+            stderr_task = asyncio.create_task(_read_stderr())
             if timeout is None:
-                stdout, stderr = await communicate
+                await process.wait()
             else:
-                stdout, stderr = await asyncio.wait_for(
-                    communicate,
-                    timeout=max(timeout, 0),
-                )
+                await asyncio.wait_for(process.wait(), timeout=max(timeout, 0))
+            await asyncio.gather(stdout_task, stderr_task)
             exit_code = process.returncode
             status = (
                 NodeRunStatus.SUCCEEDED
@@ -136,12 +178,20 @@ class AgentExecutor:
         except asyncio.TimeoutError:
             status = NodeRunStatus.TIMED_OUT
             error = f"Agent timed out after {timeout}s"
+            if stdout_task:
+                stdout_task.cancel()
+            if stderr_task:
+                stderr_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
         except asyncio.CancelledError:
             status = NodeRunStatus.CANCELLED
             error = "Agent execution cancelled"
+            if stdout_task:
+                stdout_task.cancel()
+            if stderr_task:
+                stderr_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
@@ -156,17 +206,6 @@ class AgentExecutor:
                     process.pid,
                     status.value,
                 )
-
-        stdout_text = stdout.decode("utf-8", errors="replace")
-        stderr_text = stderr.decode("utf-8", errors="replace")
-        for line in stdout_text.splitlines():
-            event = adapter.parse_event(line)
-            if event is not None:
-                await _call(on_event, event)
-            else:
-                await _call(on_stdout, line)
-        for line in stderr_text.splitlines():
-            await _call(on_stderr, line)
         return NodeRunResult(
             status,
             started_at,
@@ -174,6 +213,38 @@ class AgentExecutor:
             exit_code,
             dict(output_paths),
             error,
+            session_id=extracted_sid,
+        )
+
+    async def continue_session(
+        self,
+        agent_adapter_name: str,
+        session_id: str,
+        message: str,
+        *,
+        task_id: str,
+        node_id: str,
+        working_dir: Optional[str] = None,
+        timeout: Optional[float] = None,
+        on_stdout: Optional[LineCallback] = None,
+        on_stderr: Optional[LineCallback] = None,
+        on_event: Optional[EventCallback] = None,
+    ) -> NodeRunResult:
+        """Continue an agent session with a follow-up message."""
+        return await self.execute(
+            agent_adapter_name,
+            None,
+            message,
+            {},
+            {},
+            task_id=task_id,
+            node_id=node_id,
+            working_dir=working_dir,
+            timeout=timeout,
+            on_stdout=on_stdout,
+            on_stderr=on_stderr,
+            on_event=on_event,
+            session_id=session_id,
         )
 
     async def _spawn(

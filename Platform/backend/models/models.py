@@ -102,6 +102,7 @@ class RemediationDecision(BaseModel):
     remediate: List[str] = Field(default_factory=list)
     blocked: List[str] = Field(default_factory=list)
     failed: List[str] = Field(default_factory=list)
+    outcomes: Dict[str, List[str]] = Field(default_factory=dict)
 
 
 class RemediationConfig(BaseModel):
@@ -142,12 +143,12 @@ class PipelineNode(BaseModel):
     inputs: Dict[str, Any] = Field(default_factory=dict)
     outputs: Dict[str, Any] = Field(default_factory=dict)
     prompt: str = ""
-    agent: Dict[str, Any] = Field(default_factory=dict)
+    agent: Optional[Dict[str, Any]] = None
     command: Optional[str] = None
     gates: Dict[str, Any] = Field(default_factory=dict)
     timeout: Optional[float] = None
+    remediation: Optional[Dict[str, Any]] = None
     execution_mode: Optional[str] = None  # "direct" = bypass E2E skill process, trigger via API (e.g. AutoTestAgent)
-    remediation: Optional[RemediationConfig] = None
     depends_on: List[str] = Field(default_factory=list)  # Node IDs this node depends on; empty = serial (backward compatible)
     status: NodeStatus = NodeStatus.PENDING
     started_at: Optional[datetime] = None
