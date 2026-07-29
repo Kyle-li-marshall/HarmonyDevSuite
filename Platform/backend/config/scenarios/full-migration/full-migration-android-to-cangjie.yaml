@@ -284,7 +284,9 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-integration-test
         requires:
+        - skill
         - structured_events
       prompt: 'Node objective:
 
