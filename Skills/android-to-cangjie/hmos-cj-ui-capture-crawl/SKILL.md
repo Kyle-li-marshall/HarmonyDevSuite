@@ -1,5 +1,5 @@
 ---
-name: hmos-ui-capture-crawl
+name: hmos-cj-ui-capture-crawl
 description: "Atomic capability — full-app source-side page traversal (Android or iOS). Connects to a live source app — an Android device/emulator over ADB, or an iOS device/simulator over WebDriverAgent (WDA) — and BFS-crawls all reachable pages of one app, saving per-page snapshots (screenshot.png + view.xml + meta.json, with scroll supplements) plus an index.json and report.html. Deterministic, zero-model (no GLM, no GLM_API_KEY). Captures the source side ONLY (Android via `package` / iOS via `bundle_id`); it does not touch the HarmonyOS side. Use it as the page-exploration / page-enumeration step of a batch Android/iOS→HarmonyOS UI conversion pipeline, or standalone whenever you need to enumerate every page of an Android or iOS app into page_NNNN_* snapshot directories. Not for HarmonyOS-side capture and not for targeted navigation to specific named pages."
 ---
 

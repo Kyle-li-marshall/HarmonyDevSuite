@@ -192,6 +192,8 @@ class WorkflowEngine:
         ] = None,
         on_session: Optional[SessionCallback] = None,
         on_gate_retry: Optional[GateRetryCallback] = None,
+        scenario_id: Optional[str] = None,
+        runtime_config: Optional[Mapping[str, Any]] = None,
     ) -> WorkflowExecutionResult:
         self._compiler.compile_or_raise(
             workflow,
@@ -719,6 +721,8 @@ class WorkflowEngine:
                         on_stderr=stderr,
                         on_event=event,
                         on_session=persist_session,
+                        scenario_id=scenario_id,
+                        runtime_config=runtime_config,
                     )
                 else:
                     result = await self._agent_executor.execute(
@@ -738,6 +742,8 @@ class WorkflowEngine:
                         on_stderr=stderr,
                         on_event=event,
                         on_session=persist_session,
+                        scenario_id=scenario_id,
+                        runtime_config=runtime_config,
                     )
             else:
                 command = self._render(str(node["command"]), variables)
@@ -807,6 +813,8 @@ class WorkflowEngine:
                     on_stderr=stderr,
                     on_event=event,
                     on_session=persist_session,
+                    scenario_id=scenario_id,
+                    runtime_config=runtime_config,
                 )
                 if recovery.session_id:
                     await persist_session(recovery.session_id)
@@ -945,6 +953,8 @@ class WorkflowEngine:
                     on_stderr=stderr,
                     on_event=event,
                     on_session=persist_session,
+                    scenario_id=scenario_id,
+                    runtime_config=runtime_config,
                 )
             except asyncio.CancelledError:
                 self._write_json(
@@ -1693,6 +1703,8 @@ class WorkflowEngine:
             ),
             on_stdout=on_stdout,
             on_stderr=on_stderr,
+            scenario_id=scenario_id,
+            runtime_config=runtime_config,
         )
         if result.status != NodeRunStatus.SUCCEEDED:
             error = result.error or "model gate execution failed"

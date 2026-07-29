@@ -417,6 +417,26 @@ export interface EnvironmentConfig {
       token: string
       token_configured?: boolean
     }
+    // Cangjie (仓颉) full-migration scenario config. Secret fields carry only a
+    // *_configured flag (never the value), per SEC-03.
+    cangjie?: {
+      deveco_home: string
+      deveco_cangjie_path: string
+      cangjie_stdx_path: string
+      context7_api_key: string
+      context7_api_key_configured?: boolean
+      autotest_api_key: string
+      autotest_api_key_configured?: boolean
+      hometrans_tool_path: string
+      plugin_root: string
+      device_sn: string
+      glm_api_key: string
+      glm_api_key_configured?: boolean
+      glm_base_url: string
+      glm_model_name: string
+      adb_path: string
+      gradle_java_home: string
+    }
   }
   autotest: {
     agent_mode: 'single' | 'layered' | string

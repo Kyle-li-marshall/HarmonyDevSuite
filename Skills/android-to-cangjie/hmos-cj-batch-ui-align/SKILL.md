@@ -1,5 +1,5 @@
 ---
-name: hmos-batch-ui-align
+name: hmos-cj-batch-ui-align
 description: 批量将多个 Android Activity 或 iOS 页面 UI 快照转换为 HarmonyOS Cangjie UI页面。当用户想要将 Android/iOS UI 页面批量迁移到 HarmonyOS 仓颉、将多个 Activity/UIViewController 界面移植为仓颉代码，或对一个页面快照目录（page_NNNN_ScreenName）执行 Android 或 iOS 到鸿蒙的 UI 转换时使用。触发短语包括"把安卓页面迁移到鸿蒙仓颉页面"、"Android UI 转鸿蒙仓颉页面"、"把 iOS 页面迁移到鸿蒙仓颉页面"、"iOS UI 转鸿蒙仓颉页面"、"批量转仓颉"、"hmos-batch-ui-align"，或任何提供了 Android/iOS 项目路径 + 鸿蒙项目路径 + 页面快照目录的请求。
 ---
 

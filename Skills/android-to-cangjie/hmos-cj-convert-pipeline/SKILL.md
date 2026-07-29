@@ -1,5 +1,5 @@
 ---
-name: hmos-convert-pipeline
+name: hmos-cj-convert-pipeline
 description: "Run the Android/iOS-to-HarmonyOS conversion pipeline — all agents in sequence with progress, duration, and defect tracking. Auto-detects whether the source project is Android (Kotlin/Java) or iOS (Swift). Includes Stage 3c for auto-generating test cases from requirement docs and the source project. Trigger phrases include 'full Android-to-HarmonyOS pipeline', 'full iOS-to-HarmonyOS pipeline', 'run the conversion pipeline end-to-end', 'hmos-convert-pipeline', 'HarmonyOS conversion', or any request to convert an Android or iOS project to HarmonyOS with all stages (logic → build → review → fix → rebuild → test case generation → self-test loop)."
 argument-hint: <android_dir|ios_dir> <harmony_dir> <spec_file> [assets_output] [test_case] [pre_test_case] [max_rounds_review] [max_rounds_test] [skip_test] [skip_test_case_gen] [signed=true|false]
 ---

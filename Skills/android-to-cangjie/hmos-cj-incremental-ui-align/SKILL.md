@@ -1,5 +1,5 @@
 ---
-name: hmos-incremental-ui-align
+name: hmos-cj-incremental-ui-align
 description: "Automated HarmonyOS UI alignment pipeline against an Android or iOS source app (Cangjie). Takes a natural language task description, automatically navigates to the target pages on both the source device (Android via ADB, or iOS via WDA) and the HarmonyOS device, captures view trees and screenshots, then aligns HarmonyOS Cangjie code to match the source. Use this skill whenever the user wants to align a HarmonyOS page with its Android/iOS counterpart, fix visual differences between Android/iOS and HarmonyOS, add missing HarmonyOS pages based on the source app, or describes a page path like '首页-设置-关于' that needs UI alignment. Also trigger on phrases like 'UI对齐', '页面对齐', '和安卓对齐', '和iOS对齐', '鸿蒙页面修复','UI增量开发'，'align HarmonyOS with Android/iOS', or any request involving comparing and fixing HarmonyOS UI to match the Android/iOS source."
 ---
 

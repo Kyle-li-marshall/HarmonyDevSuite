@@ -1,5 +1,5 @@
 ---
-name: hmos-fix-build-errors
+name: hmos-cj-fix-build-errors
 description: Build a HarmonyOS Cangjie project via CLI and automatically fix compile errors in a loop until the build succeeds.
 argument-hint: <harmony_project_dir> [--unsigned]
 allowed-tools: Agent, Read, Write, Edit, Glob, Grep, Bash

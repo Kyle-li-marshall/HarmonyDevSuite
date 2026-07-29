@@ -1,5 +1,5 @@
 ---
-name: hmos-ui-capture-targeted
+name: hmos-cj-ui-capture-targeted
 description: "Atomic capability — targeted dual-device UI capture. Given a STRUCTURED list of base pages (each with a navigation prompt for the source device and HarmonyOS), it navigates to each named page on both a source device (Android via ADB, or iOS via WDA) and a HarmonyOS (HDC) device, captures the view tree + screenshot (with auto-scroll for long pages), and then discovers and captures the page's interactive sub-states (tabs, popups, dropdowns, expand/collapse). Navigation is model-driven via the GLM phone-agent on all three platforms (needs GLM_API_KEY; iOS uses phone_agent's IOSPhoneAgent over WDA); capture is deterministic on all platforms (page_capture.py --device adb|hdc|wda). This is a building block invoked by hmos-incremental-ui-align during its capture phase. It does NOT parse free-form user requests — the caller must supply the structured page list (the host owns request parsing). For full-app source-only BFS enumeration use hmos-ui-capture-crawl instead."
 ---
 

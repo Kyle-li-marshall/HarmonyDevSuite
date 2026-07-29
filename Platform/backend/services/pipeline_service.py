@@ -35,6 +35,7 @@ from services.file_task_repository import StaleSnapshotError as StaleSnapshotErr
 from services.task_runtime_registry import TaskRuntimeRegistry
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
+from services.environment_config_service import get_platform_config
 from utils.task_supervisor import CANCELLED, KILLED, TaskSupervisor
 
 logger = logging.getLogger(__name__)
@@ -522,6 +523,8 @@ class PipelineService:
                 },
                 on_session=on_session,
                 on_gate_retry=on_gate_retry,
+                scenario_id=task.scenario_id,
+                runtime_config=get_platform_config(),
             )
             if any(
                 status == WorkflowNodeStatus.CANCELLED

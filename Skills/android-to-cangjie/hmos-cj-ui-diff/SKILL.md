@@ -1,5 +1,5 @@
 ---
-name: hmos-ui-diff
+name: hmos-cj-ui-diff
 description: "Atomic capability — dual-side UI diff analysis. Given a task directory of captured page pairs (android_page_* or ios_page_* as the source side, and hmos_page_*), it writes a structured component analysis for each source page and each HarmonyOS page (reading the HarmonyOS Cangjie .cj source when a page was not captured), then produces a per-page comparison table using the source platform (Android or iOS) as ground truth. Output is per-page UI_Analysis*.md plus UI_comparison.md (the diff table that drives downstream fixes). All reasoning is done by the main Agent; scripts are not involved. Targets HarmonyOS Cangjie. This is a building block invoked by hmos-incremental-ui-align after its capture phase. Use when you already have captured dual-side page snapshots and need the structured source↔HarmonyOS diff."
 ---
 

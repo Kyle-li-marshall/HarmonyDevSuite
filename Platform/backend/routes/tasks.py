@@ -1683,6 +1683,7 @@ def _prepare_vibe_server(
     *,
     pure: bool,
     cors: tuple[str, ...] = (),
+    scenario_id: Optional[str] = None,
 ):
     if agent_type == CodingAgentType.JIUWENSWARM:
         raise HTTPException(
@@ -1695,6 +1696,7 @@ def _prepare_vibe_server(
         adapter.name,
         runtime_config,
         suite_root=_Path(__file__).resolve().parents[3],
+        scenario_id=scenario_id,
     )
     env.pop("OPENCODE_SERVER_PASSWORD", None)
     env.pop("OPENCODE_SERVER_USERNAME", None)
@@ -1760,6 +1762,7 @@ async def start_vibe_coding(
         actual_port,
         _Path(target),
         pure=True,
+        scenario_id=task.scenario_id,
     )
 
     proc = None

@@ -23,6 +23,12 @@ _RUNTIME_SECRET_SPECS = [
     # (path_components, literal_field, ref_field, default_env_var)
     (("ui_visual_alignment", "multimodal_model"), "api_key", "api_key_env", "UI_VISUAL_MODEL_API_KEY"),
     (("figma",), "token", "token_env", "FIGMA_ACCESS_TOKEN"),
+    # Cangjie migration secrets (SEC-03: never store literal keys in runtime.yaml;
+    # resolve from .env via *_env references). Used by agent_adapters when running
+    # the full-migration-android-to-cangjie scenario.
+    (("cangjie",), "context7_api_key", "context7_api_key_env", "CANGJIE_CONTEXT7_API_KEY"),
+    (("cangjie",), "autotest_api_key", "autotest_api_key_env", "CANGJIE_AUTOTEST_API_KEY"),
+    (("cangjie",), "glm_api_key", "glm_api_key_env", "CANGJIE_GLM_API_KEY"),
 ]
 _AUTOTEST_SECRET_SPECS = [
     (("execute_model",), "api_key", "api_key_env", "AUTOTEST_EXECUTE_MODEL_API_KEY"),
@@ -117,6 +123,26 @@ DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
     },
     "figma": {
         "token_env": "FIGMA_ACCESS_TOKEN",
+    },
+    "cangjie": {
+        # Cangjie (仓颉) full-migration scenario config. Secret fields use *_env
+        # references (resolved from .env at runtime per SEC-03); path fields are
+        # local and carry no secret value, so they stay literal.
+        "deveco_home": "",
+        "deveco_cangjie_path": "",
+        "cangjie_stdx_path": "",
+        "context7_api_key_env": "CANGJIE_CONTEXT7_API_KEY",
+        "autotest_api_key_env": "CANGJIE_AUTOTEST_API_KEY",
+        "hometrans_tool_path": "",
+        # Leave blank to use the platform's bundled SubAgents/hometrans-cj.
+        "plugin_root": "",
+        "device_sn": "",
+        # UI migration env (batch-ui-align / incremental-ui-align phone-agent).
+        "glm_api_key_env": "CANGJIE_GLM_API_KEY",
+        "glm_base_url": "",
+        "glm_model_name": "",
+        "adb_path": "",
+        "gradle_java_home": "",
     },
 }
 

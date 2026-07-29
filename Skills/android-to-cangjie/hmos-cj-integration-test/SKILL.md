@@ -1,5 +1,5 @@
 ---
-name: hmos-integration-test
+name: hmos-cj-integration-test
 description: "Run on-device self-test for a HarmonyOS app. Parse test_case.md, install the HAP, execute AutoTest, and produce a verification report. Optionally enters a test-and-fix loop. Supports auto-generating test_case.md from requirement docs and the source project code (Android/Kotlin/Java or iOS/Swift). Triggers on phrases like '跑自测', '运行自测', '执行自测', '自动测试', '设备测试', '跑用例', '跑自动化测试', 'self test', 'run autotest'."
 allowed-tools:
   - Read

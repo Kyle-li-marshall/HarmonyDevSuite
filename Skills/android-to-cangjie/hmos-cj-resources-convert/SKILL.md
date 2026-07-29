@@ -1,5 +1,5 @@
 ---
-name: hmos-resources-convert
+name: hmos-cj-resources-convert
 description: 将源端平台（Android 或 iOS）项目资源转换为鸿蒙项目资源。当用户想要迁移、转换或传输资源文件（字符串、颜色、尺寸、图片、drawable、图标等）从 Android 或 iOS 项目到鸿蒙项目时使用此 skill。当用户提到 Android→鸿蒙或 iOS→鸿蒙迁移涉及资源文件、限定符目录（如 drawable-hdpi、values-zh、Assets.xcassets、.lproj）或资源格式转换（XML/JSON→JSON）时也触发。即使是部分提及"Android 资源转鸿蒙"、"iOS 资源转鸿蒙"、"Assets.xcassets 转鸿蒙"、"迁移 Android res"、"迁移 iOS Assets"都应触发此 skill。
 ---
 
