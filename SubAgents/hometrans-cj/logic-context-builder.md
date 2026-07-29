@@ -61,7 +61,7 @@ query targets`, proven API mappings, `forbidden paths`, and advisory
 orchestrator, not here.
 
 **UI page files are forbidden as targets.** When the migration flow includes a
-UI migration stage (e.g. `hmos-batch-ui-align`), files under
+UI migration stage (e.g. `hmos-cj-batch-ui-align`), files under
 `entry/src/main/cangjie/pages/` and `entry/src/main/cangjie/components/` are
 owned by that UI stage. Every `target_cj_file` you write into the plan MUST
 point to `viewmodel/*.cj`, `model/*.cj`, or other business-logic files — never

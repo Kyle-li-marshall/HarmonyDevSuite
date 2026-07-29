@@ -152,7 +152,7 @@ old_string.
 
 ## UI Page Files — Do Not Modify
 
-When the migration flow includes a UI migration stage (e.g. `hmos-batch-ui-align`),
+When the migration flow includes a UI migration stage (e.g. `hmos-cj-batch-ui-align`),
 the following Cangjie files are produced by that UI stage and are **owned by it**:
 - `entry/src/main/cangjie/pages/*.cj` (page components)
 - `entry/src/main/cangjie/components/*.cj` (shared UI components)
