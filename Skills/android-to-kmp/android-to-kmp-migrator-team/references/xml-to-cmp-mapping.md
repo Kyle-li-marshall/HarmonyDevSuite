@@ -12,7 +12,7 @@ Use this guide after the Android analysis contract has combined XML with runtime
 
 ## Build the skeleton first
 
-Read every `uiContract.criticalLayoutContracts` item before writing leaf UI. Implement and compile the screen skeleton first: viewport anchors, fixed regions, bounded remaining-space content, overlays, sibling constraints, collapse behavior and scroll owners. Then fill state-driven content.
+Read `uiContract.layoutClosure`, every screen root and attachment tree, all state machines/navigation, and every `criticalLayoutContracts` item before writing leaf UI. Implement and compile each screen/surface skeleton first. Walk nodes top down and map every `layout.rawAttrs` property deliberately; do not fall back to Material defaults when the contract provides size, spacing, color, typography, background, image, elevation, indicator or semantics. Then apply state effects and event behavior.
 
 - Map `viewport_anchor` to a real anchored slot or alignment whose content is excluded/reserved correctly; never emit it as an ordinary child of a scrolling `Column`.
 - Map `overlay` with `Box`, popup/layer APIs or an equivalent custom layout; preserve z-order and hit targets.
@@ -21,6 +21,14 @@ Read every `uiContract.criticalLayoutContracts` item before writing leaf UI. Imp
 - Implement every source-backed state/data/orientation variant. A single hardcoded channel/item/layout branch is incomplete.
 
 Record one `implementation_ledger.json.layoutMappings` entry per contract with target file/symbol/source set, actual mechanism, state handling, scroll handling and gate evidence. A mechanism name without matching code does not satisfy the mapping.
+
+Record one `implementation_ledger.json.uiNodeMappings` entry per node. `mappedAttrs` must exactly
+cover the contract node's `layout.rawAttrs` keys. `resourceMappings` must exactly cover the
+node-linked, non-structural in-scope resources, using one
+`{"resourceId": "...", "targetRefs": ["real composeResources file", "generated resource accessor"]}`
+entry per resource. The owning node target is the consumer symbol. A registry/helper that only
+registers the resource id is not a target ref. Layout XML itself is structural input
+(`compose_structure`), not a copied runtime resource.
 
 ## State and semantics
 
@@ -38,8 +46,53 @@ Use one state-driven render path for loading, content, empty, error and transien
 
 Put cross-platform strings, images, colors and fonts in Compose Multiplatform Resources and use generated resource accessors from common code. Convert compatible vector/raster assets rather than replacing them with glyphs. Platform-only resources need an explicit adapter in `androidMain`, `ohosMain` or the corresponding platform source set.
 
+The `dependency-resolver` owns this resource conversion as an on-demand Subagent. Derive only the
+active slice's transitive resource closure and return the result through its normal role output and
+the existing ledger mappings; do not add another manifest. Use this decision order:
+
+| Source need | Default route |
+|---|---|
+| Existing target asset or design token | Reuse it and cite the real symbol/file |
+| Standalone Android `<vector>` | Normalize external references, copy as XML, build, then consume `Res.drawable.*` |
+| PNG/JPEG/WebP/bitmap | Copy the appropriate source asset/qualifiers into `composeResources/drawable` |
+| `shape`/`selector`/`ripple`/`layer-list`/`inset`/`animated-vector` | Recreate the state, shape, layer or animation in Compose, or use a format verified on every required target |
+| String/color/dimension/font | Move to the matching Compose Resource kind and generated accessor |
+| Raw file or audio | Put it under `composeResources/files`; use `Res.readBytes` only for bounded content or `Res.getUri`/a platform playback boundary for large media |
+| Icon dependency | Use only after the exact version exposes KLIB/variants for every required target |
+| SVG | Do not generate it by default; use only when the selected decoder/path is verified on every required target, because SVG decoding is not available on Android through the common raw-resource API |
+
+Treat Android drawable XML by root type, not extension:
+
+- Copy a standalone `<vector>` into `composeResources/drawable` only after every attribute value
+  beginning with `@` or `?` has been resolved. Inline fixed colors/dimensions. Remove theme tint
+  such as `android:tint="?attr/..."` and apply dynamic color at the `Icon`/`Image` call through
+  Compose `tint` or `ColorFilter`.
+- When a multi-color vector varies by theme and cannot use one tint, emit light/dark qualified
+  vectors with literal values or draw it with Compose; do not leave Android theme references.
+- Rewrite `shape`, `selector`, `ripple`, `layer-list`, `inset` and `animated-vector` as Compose
+  shape/state/layer/animation semantics, or use a verified cross-platform raster/vector format.
+  Do not copy them as if `painterResource` accepted arbitrary Android drawable XML.
+- Build after conversion to generate `Res.drawable.*`, then inspect the source XML again. Packaging
+  success alone does not prove a dormant or unconsumed vector can be decoded at runtime.
+
+Generated resource accessors are the application API:
+
+- In the resource-owning Gradle module, use generated `Res.<kind>.<name>` directly.
+- For cross-module use, set `compose.resources { publicResClass = true }` in the owning module or
+  expose a public wrapper from that module.
+- Never use production `@OptIn(InternalResourceApi::class)`, construct `DrawableResource` or
+  `ResourceItem` directly, or hand-author paths that imitate generated accessors. Generated sources
+  under `build/` may use internal APIs; application sources must not.
+- A compile error around `ImageVector.Builder`/`path` is evidence to inspect imports, Compose
+  version and classpath. It is not proof that OHOS lacks vector support and does not authorize an
+  internal-resource workaround.
+
+Keep list/grid/pager/tab content driven by the contracted binding or typed capability. A
+hardcoded fixed collection may be useful in a preview, but it is not the migrated production
+content provider.
+
 Do not import Android `R`, Context, Drawable, View or lifecycle APIs into common source sets. When an API differs by platform, keep CMP rendering shared and isolate only the platform capability.
 
 ## Evidence
 
-Compare all contracted states against baseline screenshots under the same viewport, density, font scale, locale and theme. Static mapping cannot prove custom drawing, remote images, animations or runtime measurement; retain device evidence requirements for those cases.
+Verify contracted states through source-backed structure, semantics, interactions and runtime checks. Pixel-level comparison belongs to the standalone `kmp-ui-visual-aligner-node` capability.

@@ -35,6 +35,9 @@ Dependency resolver rules:
 - `ohosArm64=yes` is enough for the default benchmark target because `ohosArm64` is required and `ohosX64` is optional unless requested.
 - If `ohosX64=no`, do not force simulator/x64 builds or let template `ohosX64()` declarations fail the migration unless the user explicitly requested x64 support.
 - If x64 support is requested, every HarmonyOS-reachable dependency must have `ohosX64=yes` or a documented blocker/adapter.
+- When SQLDelight native driver is selected for `ohosArm64`, read its indexed cookbook and apply
+  the required consumer linker configuration. Do not infer that `-lsqlite3` means the adapted
+  SQLiter KLIB is missing SQLite, and do not create a dummy archive or manual library search path.
 
 | Capability | Gradle coordinate | Version | ohosArm64 | ohosX64 | Metadata source |
 |---|---|---:|:---:|:---:|---|

@@ -6,7 +6,7 @@ Use the three canonical facts defined in `migration_contract.json`, `implementat
 
 - Validate `migration_contract.json` with the shared semantic validator.
 - Cover every selected feature with source-backed UI, behavior, data, resource, navigation, dependency or platform evidence, or record it as unknown/blocked.
-- Resolve dynamic UI children such as pager pages, adapters, ViewHolders and item templates inside `uiContract.renderTree` and acceptance items.
+- Resolve dynamic UI surfaces such as pager pages, adapters, ViewHolders and item templates as screen attachments with recursive roots and typed acceptance subjects.
 - Inspect XML together with runtime View mutations and record high-risk structure in `criticalLayoutContracts`.
 - Link every critical layout contract to source evidence and acceptance items in both directions.
 - Keep unknown runtime behavior explicit; do not turn it into an implementation assumption.
@@ -28,7 +28,7 @@ Use the three canonical facts defined in `migration_contract.json`, `implementat
 - For every critical layout contract, execute a `ui-structure` or `ui-runtime` check and write one `layoutResults` entry.
 - Reject final PASS when any critical layout result is missing, failed, blocked, based only on ledger prose, or backed only by compilation.
 - Check visible data variants and field-to-renderer consumption, not only component presence.
-- Treat screenshots as optional extended evidence. Without them, report no pixel-parity claim.
+- Do not mix screenshot or pixel-diff evidence into the canonical migration result; route visual comparison requests to `kmp-ui-visual-aligner-node`.
 
 ## Routing
 

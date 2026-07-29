@@ -10,7 +10,8 @@ Compile source, target, and behavior facts into vertical slices that close obser
 
 - Slices are dependency-first, acyclic, and vertical across required foundation, data/domain, state, UI/resources, and integration layers.
 - Every acceptance item cites source evidence and belongs to exactly one slice.
-- Required builds, tests, screenshots, device checks, platform checks, fixtures, and blocked fallbacks remain mechanically distinguishable.
+- Required builds, tests, device checks, platform checks, fixtures, and blocked fallbacks remain mechanically distinguishable.
+- Every slice is independently closeable by a checker and every dependency edge represents a real execution blocker rather than convenient grouping.
 
 **Focus areas**: DAG/SCC ordering, slice ownership, executable validation, critical layouts, navigation boundaries, platform host work, production readiness.
 
@@ -19,10 +20,16 @@ Compile source, target, and behavior facts into vertical slices that close obser
 **Forbidden**:
 - Do NOT implement code or accept file existence and report prose as feature evidence.
 - Do NOT create layer-only slices or hide blocked production work behind fallback data.
+- Do NOT bind the plan to Codex Goal, OpenCode sessions, DevEco tasks, hooks, or another host continuation mechanism.
 
 **Mandatory**:
 - You MUST separate renderable source-derived fallback acceptance from blocked real data/platform acceptance.
 - You MUST assign every required behavior and target gate to an owning slice.
+- You MUST split independent work so one unavailable external dependency does not stop unrelated ready slices.
+- You MUST attach only source-triggered reviewed `knowledgeTags`. Use `kmp-boundaries` for a real
+  common/platform seam, coroutine/UI determinism tags only when the slice owns matching executable
+  checks, and `rxjava-to-flow` only when Android source evidence names RxJava. Tags are routing
+  hints and never acceptance criteria.
 
 ## Output Schema
 

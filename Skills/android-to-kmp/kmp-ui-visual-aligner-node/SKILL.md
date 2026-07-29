@@ -7,7 +7,7 @@ description: Single orchestration node for Android-to-KMP UI visual alignment. U
 
 ## Purpose
 
-Run one standalone UI visual alignment node before full migration validation. The node is intentionally narrow and debuggable:
+Run one standalone UI visual alignment node independently of canonical migration validation. The node is intentionally narrow and debuggable:
 
 1. Add or repair a deterministic KMP/Android Compose preview screenshot path.
 2. Inspect the Android source project, when available, to extract source-backed UI structure, resources, and initial state.
@@ -15,7 +15,7 @@ Run one standalone UI visual alignment node before full migration validation. Th
 4. Compare KMP screenshots against user-supplied Android reference screenshots.
 5. Apply targeted, source-backed UI fixes and rerun the node until aligned, blocked, or the loop limit is reached.
 
-This node does not replace full validation. It is a pre-validation visual repair loop for screens where the user can supply Android screenshots manually.
+This node does not replace or change the canonical migration verdict. It is an independent visual repair loop for screens where the user can supply Android screenshots manually.
 
 ## Inputs
 

@@ -1,13 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://a2c.local/schemas/android-to-kmp-validation-result-v2.json",
+  "$id": "https://a2c.local/schemas/android-to-kmp-validation-result-v3.json",
   "title": "Android to KMP Validation Result",
   "type": "object",
   "required": [
     "schemaVersion",
+    "contractSchemaVersion",
+    "ledgerSchemaVersion",
     "contractRef",
     "ledgerRef",
     "finalStatus",
+    "dimensionResults",
+    "codeAudits",
+    "behaviorAudits",
     "acceptedDifferences",
     "layoutResults",
     "platformCapabilityResults",
@@ -15,8 +20,131 @@
     "acceptanceResults"
   ],
   "properties": {
-    "schemaVersion": { "const": "2.0" },
+    "schemaVersion": { "const": "3.0" },
+    "contractSchemaVersion": { "const": "3.0" },
+    "ledgerSchemaVersion": { "const": "3.1" },
     "finalStatus": { "enum": ["PASS", "PARTIAL", "FAIL", "BLOCKED"] },
+    "dimensionResults": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["dimension", "required", "status", "evidenceIds"],
+        "properties": {
+          "dimension": {
+            "enum": [
+              "compile",
+              "package",
+              "install",
+              "runtime",
+              "ui-structure",
+              "behavior",
+              "data",
+              "navigation"
+            ]
+          },
+          "required": { "type": "boolean" },
+          "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_REQUIRED"] },
+          "evidenceIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "codeAudits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "nodeId",
+          "status",
+          "targetFile",
+          "targetSymbol",
+          "verifiedProperties",
+          "evidenceIds"
+        ],
+        "properties": {
+          "nodeId": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
+          "targetFile": { "type": "string", "minLength": 1 },
+          "targetSymbol": { "type": "string", "minLength": 1 },
+          "verifiedProperties": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "behaviorAudits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "behaviorId",
+          "status",
+          "targetFiles",
+          "targetSymbols",
+          "verifiedTrigger",
+          "verifiedExecution",
+          "verifiedInputNames",
+          "verifiedCallEdgeIds",
+          "verifiedDataFlowIds",
+          "verifiedOutcomeIds",
+          "verifiedEffectIds",
+          "evidenceIds"
+        ],
+        "properties": {
+          "behaviorId": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
+          "targetFiles": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "targetSymbols": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifiedTrigger": { "type": "boolean" },
+          "verifiedExecution": { "type": "boolean" },
+          "verifiedInputNames": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifiedCallEdgeIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifiedDataFlowIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifiedOutcomeIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verifiedEffectIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "acceptedDifferences": {
       "type": "array",
       "items": {
@@ -96,17 +224,81 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "acceptanceIds", "kind", "executed", "logPath"],
+        "required": [
+          "id",
+          "acceptanceIds",
+          "acceptanceCheckIds",
+          "kind",
+          "command",
+          "cwd",
+          "target",
+          "executionPhase",
+          "executed",
+          "exitCode",
+          "logPath",
+          "logSha256"
+        ],
         "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "acceptanceIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "acceptanceCheckIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "kind": {
+            "enum": [
+              "static-code",
+              "unit-test",
+              "integration-test",
+              "build",
+              "package",
+              "install",
+              "runtime",
+              "ui-structure",
+              "ui-runtime",
+              "network-smoke",
+              "window-insets",
+              "window-fullscreen-transition"
+            ]
+          },
+          "command": { "type": "string", "minLength": 1 },
+          "cwd": { "type": "string", "minLength": 1 },
+          "target": { "type": "string", "minLength": 1 },
+          "executionPhase": {
+            "enum": ["compile", "package", "install", "runtime"]
+          },
+          "executed": { "type": "boolean" },
+          "exitCode": { "type": ["integer", "null"] },
+          "logPath": { "type": "string", "minLength": 1 },
+          "logSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "behaviorContractIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "layoutContractIds": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-        }
+        },
+        "additionalProperties": false
       }
     },
     "acceptanceResults": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["acceptanceId", "status", "evidenceIds", "ownerSlice"]
+        "required": ["acceptanceId", "status", "evidenceIds", "ownerSlice"],
+        "properties": {
+          "acceptanceId": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
+          "evidenceIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "ownerSlice": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
       }
     }
   },

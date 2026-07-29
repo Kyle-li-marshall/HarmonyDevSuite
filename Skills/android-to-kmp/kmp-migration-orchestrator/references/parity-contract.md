@@ -10,7 +10,9 @@ For complex XML/View screens, record `criticalLayoutContracts` for anchors, over
 
 ## Logic parity
 
-Use `behaviorContracts` plus behavior acceptance items to cover triggers, inputs, branches, mutations, side effects, async/lifecycle behavior, error handling and expected results.
+Use `behaviorContracts` plus behavior acceptance items to cover triggers, inputs, branches, mutations, side effects, observed execution mode, any source-backed execution details, lifecycle behavior, error handling and expected results.
+
+Every stable call-edge, data-flow, outcome and effect id must map to target code and reappear in the independent behavior audit.
 
 ## Cross-phase closure
 
@@ -19,4 +21,4 @@ Use `behaviorContracts` plus behavior acceptance items to cover triggers, inputs
 - Validation writes executed evidence and per-acceptance results to `validation_result.json`; critical UI relations additionally use `layoutResults`.
 - Required Harmony capabilities additionally close through `platformCapabilityDecisions`, route-matching `platformImplementations`, and runtime-backed `platformCapabilityResults`. A common boundary without its production actual is incomplete.
 
-Compilation, report text and component presence do not prove parity. Runtime screenshots are optional unless requested; pixel parity remains not evaluated when comparable images are unavailable.
+Compilation, report text and component presence do not prove structural or behavioral parity. Pixel parity is outside the canonical migration contract and is evaluated independently by `kmp-ui-visual-aligner-node`.

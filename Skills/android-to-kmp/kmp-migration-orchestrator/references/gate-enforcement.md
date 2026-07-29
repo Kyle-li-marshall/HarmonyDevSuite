@@ -6,9 +6,13 @@ Gate only `migration_contract.json`, `implementation_ledger.json`, and `validati
 
 - Cite Android path plus symbol/line for source facts.
 - Cite target path plus symbol/source set for implementation facts.
-- Record exact executed commands, exit codes and raw logs.
+- Require exact equality between contract, ledger and result acceptance-id sets.
+- Bind each PASS check to the exact typed contract clause through `acceptanceCheckIds` and cover every required target.
+- Record exact executed commands, cwd, target, phase, exit codes, raw logs and log SHA-256.
 - Do not accept file existence, JSON validity, a role verdict, or compile success as behavior/UI proof.
 - Keep validation read-only and independent from implementation claims.
+
+Run commands through `run_validation_check.py` from `KMP shared contracts`. Do not hand-write successful check objects. A compile dimension may PASS only when every executable required target in `targetCapabilities.executionMatrix` has a successful check with the exact contracted compile command.
 
 ## Critical layout enforcement
 
@@ -43,6 +47,6 @@ For every required `platformCapabilityDecisions` item:
 
 Compilation and HAP assembly alone do not prove a platform capability works.
 
-## Visual evidence boundary
+## Visual capability boundary
 
-Comparable screenshots and pixel scoring are opt-in. The default gate can PASS structural/behavioral UI fidelity using source-to-target topology plus executed checks, but must record pixel parity as not evaluated.
+Canonical migration gates cover source-backed structure, state, interaction and runtime behavior. Screenshot capture and pixel comparison belong to the standalone `kmp-ui-visual-aligner-node` capability and neither block nor upgrade the migration verdict.

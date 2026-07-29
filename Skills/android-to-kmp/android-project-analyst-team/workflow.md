@@ -23,7 +23,7 @@ Compile exactly one canonical index at `.a2c/kmp-migration/migration_contract.js
 ### Step 0 — Pre-flight dependencies and inputs
 
 - **Executor**: Leader
-- **Input**: [dependencies.yaml](dependencies.yaml), `scope_mode`, Android root, target KMP root, optional selection/screenshots
+- **Input**: [dependencies.yaml](dependencies.yaml), `scope_mode`, Android root, target KMP root, optional selection, and device/emulator access for mandatory layout-backed UI baselines
 - **Action**: report missing dependencies; require `scope_mode` exactly `full_project` or `selected_feature`; resolve all input paths
 - **Output**: dependency/input status
 - **Serial / Parallel**: serial
@@ -33,7 +33,7 @@ Compile exactly one canonical index at `.a2c/kmp-migration/migration_contract.js
 
 - **Executor**: Leader
 - **Input**: validated inputs
-- **Action**: for `full_project`, inventory every included Gradle module, manifest/application entry, navigation root, user-visible feature, background component, and cross-cutting dependency. For `selected_feature`, bind selected leaves plus their required closure.
+- **Action**: for `full_project`, inventory every included Gradle module, manifest/application entry, navigation root, user-visible feature, background component, and cross-cutting dependency. For `selected_feature`, use bound source files as analysis seeds, keep selected leaves as the delivery boundary, and close their required UI, state, data, navigation, resource, lifecycle, and platform dependencies.
 - **Output**: resolved entries, required/supporting scope, boundaries, raw identifiers, and paths
 - **Serial / Parallel**: serial
 - **Quality gate**: at least one concrete entry exists. Full-project coverage reconciles every discovered reachable module/entry; selected-feature coverage has a concrete selection or explicitly named feature.
@@ -42,28 +42,29 @@ Compile exactly one canonical index at `.a2c/kmp-migration/migration_contract.js
 
 - **Executor**: `source-closure-analyzer` and `target-capability-analyzer`
 - **Input**: resolved scope, Android source, KMP target, foundation/external capability knowledge
-- **Action**: run both roles concurrently when supported. Source follows UI/events/state/data/navigation/resources/lifecycle/platform paths. Target discovers modules/source sets/build commands/DI/navigation/resources and closes every Harmony/dependency route.
+- **Action**: run both roles concurrently when supported. Source resolves authoritative entries, expands the source-backed UI skeleton top down, then follows UI/events/state/data/navigation/resources/lifecycle/platform paths. Target discovers modules/source sets/build commands/DI/navigation/resources and closes every Harmony/dependency route. For Harmony, freeze the effective target bundle name for migration; do not model signing configuration.
 - **Output**: source evidence graph plus target/dependency/platform capability decisions
 - **Serial / Parallel**: parallel fan-out, then Leader consistency merge
-- **Quality gate**: every source fact has path/symbol evidence; every required target has a discovered build command; every required Harmony capability has one production route or evidence-backed blocker.
+- **Quality gate**: every source fact has path/symbol evidence; every declared Android layout has concrete `res/layout/*.xml` source evidence and a `layoutClosure` entry; ViewBinding/DataBinding and listeners are not accepted as substitutes for layout topology; every required target has a discovered build command; every required Harmony capability has one production route or evidence-backed blocker.
 
 ### Step 3 — Derive behavior contracts
 
 - **Executor**: `behavior-contract-analyzer`
 - **Input**: source closure and target constraints
-- **Action**: derive render tree, critical layout topology, states, bindings, events, semantics, navigation/back behavior, behavior branches, call edges, data flows, lifecycle/async semantics, and unknown validation needs
-- **Output**: `uiContract` and `behaviorContracts`
+- **Action**: derive the canonical recursive render tree, then trace every leaf and interactive container bottom up into bindings and evidence-linked behavior contracts. Also derive critical layout topology, states, semantics, navigation/back behavior, behavior branches, call edges, data flows, lifecycle/async semantics, and unknown validation needs.
+- **Output**: `uiContract` and `behaviorContracts`, including source-backed execution semantics and
+  only the reviewed knowledge tags selected from task-local `migration/index.json`
 - **Serial / Parallel**: serial after Step 2
-- **Quality gate**: every observable state/action is contracted or explicitly unknown; every contract cites source evidence.
+- **Quality gate**: every screen has a recursive source-backed root and detached UI uses typed attachments; XML nodes have stable `source.selector` values and exact namespaced `layout.rawAttrs`; state effects and node references close bidirectionally; events/navigation resolve to typed behavior contracts; each behavior records stable logic ids, an observed execution mode and only evidenced optional execution details; every observable state/action is contracted or explicitly blocked.
 
 ### Step 4 — Plan vertical slices
 
 - **Executor**: `migration-slice-planner`
 - **Input**: source, target, and behavior contracts
-- **Action**: collapse dependency SCCs, order dependency-first slices, assign every acceptance item to one slice, and attach executable build/test/UI/platform evidence
+- **Action**: collapse dependency SCCs, order dependency-first slices, assign every acceptance item to one slice, and attach executable build/test/UI/platform evidence. Model `dependsOn` only for work that truly blocks execution; split unrelated work so the control plane can continue around an externally blocked branch.
 - **Output**: `migrationTopology`, `slices`, and `acceptanceItems`
 - **Serial / Parallel**: serial
-- **Quality gate**: slices are acyclic and vertical; ownership is one-to-one; blocked production work and source-derived fallback acceptance remain distinct.
+- **Quality gate**: slices are acyclic, vertical and independently closeable by a fresh checker; ownership is one-to-one; every command-backed oracle has an exact discovered command; blocked production work and source-derived fallback acceptance remain distinct. No slice relies on runtime-specific Goal or chat state.
 
 ### Step 5 — Compile and validate the contract
 

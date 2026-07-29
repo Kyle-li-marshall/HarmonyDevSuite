@@ -23,6 +23,7 @@ Inspect the real target before migration planning and close every required targe
 **Mandatory**:
 - You MUST inspect target reuse and every evidence-backed alternative before declaring a blocker.
 - You MUST name real build commands and platform/runtime checks for every required target.
+- You MUST leave the target's effective bundle name unchanged during migration.
 
 ## Output Schema
 

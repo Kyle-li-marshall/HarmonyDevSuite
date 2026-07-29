@@ -1,6 +1,9 @@
 skills: []
 
 tools:
+  - name: homegraph
+    required: false
+    purpose: First-choice code relationship analysis when the Android project already contains a .homegraph index; use MCP homegraph_explore or the homegraph CLI.
   - name: rg
     required: false
     purpose: Fast source, symbol, resource, and configuration search; an equivalent read-only search may be used if unavailable.

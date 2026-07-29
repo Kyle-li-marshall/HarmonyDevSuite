@@ -10,6 +10,10 @@ Do not rely on template defaults, cached generated files, or manual edits in `ha
 
 When `harmonyApp` exists, HarmonyOS package validation includes HAP packaging. A successful `publish*BinariesToHarmonyApp` proves native artifacts were copied into the HarmonyOS app; it does not by itself prove a `.hap` package can be assembled.
 
+Preserve the effective target bundle name during migration. Do not copy Android `applicationId`
+into `app.json5` or a product override. Signing configuration and release identity management are
+outside this migration workflow.
+
 ## Generation Rules
 
 During Phase 2 generation:

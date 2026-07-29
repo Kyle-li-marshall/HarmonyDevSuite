@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "authority": "advisory",
+  "basePath": "migration",
+  "entries": [
+    {
+      "id": "flow-delivery",
+      "file": "flow-delivery.md",
+      "appliesWhen": "The source behavior uses Flow, StateFlow, SharedFlow, Channel, callbacks converted to streams, or observable one-shot effects."
+    },
+    {
+      "id": "coroutine-lifecycle",
+      "file": "coroutine-lifecycle.md",
+      "appliesWhen": "The source behavior starts, owns, cancels, or outlives coroutine work."
+    },
+    {
+      "id": "retry-backpressure",
+      "file": "retry-backpressure.md",
+      "appliesWhen": "The source behavior retries, throttles, buffers, conflates, drops, or applies backpressure."
+    },
+    {
+      "id": "kmp-boundaries",
+      "file": "kmp-boundaries.md",
+      "appliesWhen": "The slice crosses common and platform source sets or requires a platform capability binding."
+    },
+    {
+      "id": "coroutine-test-determinism",
+      "file": "coroutine-test-determinism.md",
+      "appliesWhen": "The slice validates suspend, Flow, delayed, lifecycle-owned, or dispatcher-sensitive behavior."
+    },
+    {
+      "id": "ui-screenshot-determinism",
+      "file": "ui-screenshot-determinism.md",
+      "appliesWhen": "The slice has UI runtime, screenshot, animation, clock, image, or asynchronous rendering evidence."
+    },
+    {
+      "id": "rxjava-to-flow",
+      "file": "rxjava-to-flow.md",
+      "appliesWhen": "The Android source contains RxJava types or operators that are migrated to coroutines or Flow."
+    }
+  ]
+}
