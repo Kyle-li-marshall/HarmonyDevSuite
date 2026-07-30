@@ -1917,7 +1917,7 @@ async function submitTask() {
           <span class="text-[11px] text-[var(--text-muted)]">{{ selectedNodeIds.size }}/{{ selectedScenario?.pipeline.nodes.length }}</span>
         </div>
         <el-table ref="nodeTableRef" :data="selectedScenario?.pipeline.nodes || []" max-height="280" size="small" border row-key="id" @row-click="(row: any) => toggleNode(row.id)" @selection-change="onTableSelectionChange" class="node-table">
-          <el-table-column type="selection" width="40" :selectable="(row: any) => !(isUiFidelityScenario && row.id === 'figma-baseline')" />
+          <el-table-column type="selection" width="40" />
           <el-table-column type="index" :label="t('scenarios.nodeIndex')" width="55" align="center" />
           <el-table-column prop="name" :label="t('scenarios.nodeName')" min-width="120" show-overflow-tooltip>
             <template #default="{ row }">
