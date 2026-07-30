@@ -26,8 +26,40 @@ async def _emit(callback: Optional[LineCallback], text: str) -> None:
 
 
 class CommandRunner:
-    def __init__(self, task_supervisor: TaskSupervisor) -> None:
+    def __init__(
+        self,
+        task_supervisor: TaskSupervisor,
+        secret_resolver=None,
+    ) -> None:
         self._supervisor = task_supervisor
+        self._secrets = secret_resolver
+
+    def _build_env(self, extra: Optional[Mapping[str, str]]) -> dict[str, str]:
+        """Build the subprocess environment, injecting secrets from ``.env``.
+
+        Mirrors AgentAdapter._base_env: process environment wins, then
+        secrets resolved via SecretResolver (root ``.env``) are added for
+        any key not already set. This keeps command nodes able to reach
+        tokens (e.g. FIGMA_ACCESS_TOKEN) configured only in ``.env``.
+        """
+        env = os.environ.copy()
+        if self._secrets is not None:
+            # Reload .env each time so secrets saved via the config API
+            # (which writes through a different SecretResolver instance)
+            # are picked up without restarting the backend process.
+            self._secrets.reload()
+            for key in self._secrets.known_keys():
+                if key in env and env[key]:
+                    continue
+                resolved = self._secrets.resolve(key)
+                if resolved:
+                    env[key] = resolved
+        if extra:
+            env.update({str(k): str(v) for k, v in extra.items()})
+        # Force Python subprocesses to stream stdout/stderr line-by-line
+        # instead of block-buffering when writing to a pipe.
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        return env
 
     async def execute(
         self,
@@ -59,9 +91,7 @@ class CommandRunner:
                 dict(output_paths or {}),
                 f"Command working directory not found: {working_dir}",
             )
-        merged_env = os.environ.copy()
-        if env:
-            merged_env.update({str(key): str(value) for key, value in env.items()})
+        merged_env = self._build_env(env)
         process_group = (
             {
                 "creationflags": getattr(
@@ -84,14 +114,41 @@ class CommandRunner:
                 stderr=asyncio.subprocess.PIPE,
                 **process_group,
             )
-            communicate = process.communicate()
-            if timeout is None:
-                stdout, stderr = await communicate
-            else:
-                stdout, stderr = await asyncio.wait_for(
-                    communicate,
-                    timeout=max(timeout, 0),
-                )
+
+            async def _read_stdout():
+                nonlocal stdout
+                while True:
+                    line_bytes = await process.stdout.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    stdout += line_bytes
+                    await _emit(on_stdout, line)
+
+            async def _read_stderr():
+                nonlocal stderr
+                while True:
+                    line_bytes = await process.stderr.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
+                    stderr += line_bytes
+                    await _emit(on_stderr, line)
+
+            stdout_task = asyncio.create_task(_read_stdout())
+            stderr_task = asyncio.create_task(_read_stderr())
+            try:
+                if timeout is None:
+                    await process.wait()
+                else:
+                    await asyncio.wait_for(process.wait(), timeout=max(timeout, 0))
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                # Cancel readers before terminating so they unblock promptly.
+                stdout_task.cancel()
+                stderr_task.cancel()
+                await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+                raise
+            await asyncio.gather(stdout_task, stderr_task)
             exit_code = process.returncode
             status = (
                 NodeRunStatus.SUCCEEDED
@@ -122,10 +179,6 @@ class CommandRunner:
                     process.pid,
                     status.value,
                 )
-        stdout_text = stdout.decode("utf-8", errors="replace")
-        stderr_text = stderr.decode("utf-8", errors="replace")
-        await _emit(on_stdout, stdout_text)
-        await _emit(on_stderr, stderr_text)
         return NodeRunResult(
             status,
             started_at,

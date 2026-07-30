@@ -121,9 +121,11 @@ export function usePipelineStream(
       }
       if (msg.type === 'task_completed' && msg.status) {
         taskStatus.value = msg.status
+        processes.value = []
       }
       if (msg.type === 'task_failed') {
         taskStatus.value = 'failed'
+        processes.value = []
         for (const id of Object.keys(nodeStatuses.value)) {
           if (nodeStatuses.value[id] === 'in_progress') {
             nodeStatuses.value[id] = 'failed'
@@ -154,6 +156,7 @@ export function usePipelineStream(
       }
       if (msg.type === 'task_cancelled') {
         taskStatus.value = 'cancelled'
+        processes.value = []
         for (const id of Object.keys(nodeStatuses.value)) {
           if (nodeStatuses.value[id] === 'in_progress' || nodeStatuses.value[id] === 'pending') {
             nodeStatuses.value[id] = 'cancelled'

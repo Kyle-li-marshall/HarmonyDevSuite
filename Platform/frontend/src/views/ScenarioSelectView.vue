@@ -221,8 +221,6 @@ const usesGenericWorkflowForm = computed(
 
 // Figma input mode: 'url' (figma url + token) or 'manual' (screenshot + layout tree)
 const figmaInputMode = ref<'url' | 'manual'>('url')
-// Whether the Figma token is already configured in the environment config page.
-const figmaTokenConfiguredInEnv = ref(false)
 
 // Sample JSON for Harmony Inspector View Tree (shown in label tooltip)
 const inspectorTreeSampleJson = `{
@@ -1154,8 +1152,6 @@ onMounted(async () => {
     groups.value = scenarioRes.data
     const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
-    const figmaTokenConfigured = configRes?.data?.platform?.figma?.token_configured
-    figmaTokenConfiguredInEnv.value = !!figmaTokenConfigured
     const selectId = route.query.select as string
     if (selectId) {
       for (const g of groups.value) {
@@ -1540,18 +1536,10 @@ async function submitTask() {
             </el-radio-group>
           </el-form-item>
 
-          <!-- 模式1: Figma URL + Token -->
+          <!-- 模式1: Figma URL -->
           <template v-if="figmaInputMode === 'url'">
             <el-form-item :label="t('scenarios.figmaUrl')" required>
               <el-input v-model="form.figma_url" :placeholder="t('scenarios.figmaUrlPlaceholder')" />
-            </el-form-item>
-            <el-form-item :label="t('scenarios.figmaToken')">
-              <el-input
-                v-model="form.figma_token"
-                :placeholder="figmaTokenConfiguredInEnv ? t('scenarios.figmaTokenPlaceholderConfigured') : t('scenarios.figmaTokenPlaceholder')"
-                show-password
-              />
-              <p v-if="figmaTokenConfiguredInEnv" class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.figmaTokenHintConfigured') }}</p>
             </el-form-item>
           </template>
 

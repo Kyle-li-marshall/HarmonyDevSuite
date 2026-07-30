@@ -133,7 +133,10 @@ class ApplicationContainer:
             settings.config_dir,
             self.scenario_catalog,
         )
-        self.command_runner = CommandRunner(self.task_supervisor)
+        self.command_runner = CommandRunner(
+            self.task_supervisor,
+            secret_resolver=self.secret_resolver,
+        )
         self.agent_status_service = AgentStatusService(self.task_supervisor)
         self.agent_executor = AgentExecutor(
             self.agent_adapter_registry,

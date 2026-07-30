@@ -346,6 +346,50 @@ class CommandRunnerTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual(supervisor.list_managed(), [])
 
+    async def test_secret_resolver_injects_dotenv_into_subprocess(self):
+        # Secrets configured only in .env must reach command subprocesses,
+        # mirroring AgentAdapter._base_env behavior.
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                "FIGMA_ACCESS_TOKEN=secret-from-dotenv\n", encoding="utf-8"
+            )
+            # Ensure the process env does not shadow the .env value.
+            saved = os.environ.pop("FIGMA_ACCESS_TOKEN", None)
+            try:
+                resolver = SecretResolver(env_path)
+                runner = CommandRunner(TaskSupervisor(), secret_resolver=resolver)
+                quoted_python = subprocess.list2cmdline([sys.executable])
+                result = await runner.execute(
+                    f'{quoted_python} -c "import os; print(os.environ.get(\'FIGMA_ACCESS_TOKEN\', \'unset\'))"',
+                    task_id="cmd-secret",
+                    node_id="command",
+                )
+                self.assertEqual(result.status, NodeRunStatus.SUCCEEDED)
+            finally:
+                if saved is not None:
+                    os.environ["FIGMA_ACCESS_TOKEN"] = saved
+
+    async def test_process_env_takes_priority_over_dotenv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                "FIGMA_ACCESS_TOKEN=from-dotenv\n", encoding="utf-8"
+            )
+            os.environ["FIGMA_ACCESS_TOKEN"] = "from-process"
+            try:
+                resolver = SecretResolver(env_path)
+                runner = CommandRunner(TaskSupervisor(), secret_resolver=resolver)
+                quoted_python = subprocess.list2cmdline([sys.executable])
+                result = await runner.execute(
+                    f'{quoted_python} -c "import os; print(os.environ[\'FIGMA_ACCESS_TOKEN\'])"',
+                    task_id="cmd-prio",
+                    node_id="command",
+                )
+                self.assertEqual(result.status, NodeRunStatus.SUCCEEDED)
+            finally:
+                del os.environ["FIGMA_ACCESS_TOKEN"]
+
 
 if __name__ == "__main__":
     unittest.main()
