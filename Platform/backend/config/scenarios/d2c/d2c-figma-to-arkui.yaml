@@ -105,7 +105,7 @@ scenario:
           enabled: false
     - id: react-preview
       name: React预览
-      description: Clone React 模板工程，接入 Figma 导出的 JSX 代码和资源
+      description: Clone React 模板工程，接入 Figma 导出的 JSX 代码和资源，采集手机模式截图与架构格式布局树
       depends_on:
       - figma-fetch
       inputs:
@@ -117,6 +117,10 @@ scenario:
           path: ${nodes.figma-fetch.outputs.cache}
           type: directory
           required: true
+        metadata:
+          path: ${nodes.figma-fetch.outputs.metadata}
+          type: json
+          required: true
       outputs:
         result:
           path: nodes/react-preview/outputs/result.json
@@ -124,6 +128,18 @@ scenario:
           required: true
         jsx:
           path: workspace/react-preview/src/figma/FigmaComponent.jsx
+          type: file
+          required: true
+        screenshot:
+          path: nodes/react-preview/outputs/page-screenshot-mobile.png
+          type: file
+          required: true
+        layout_tree:
+          path: nodes/react-preview/outputs/layout-tree-arch-mobile.json
+          type: json
+          required: true
+        layout_viewer:
+          path: nodes/react-preview/outputs/layout-viewer.html
           type: file
           required: true
       type: agent
@@ -134,7 +150,7 @@ scenario:
         - skill
         - structured_events
       prompt: |
-        Node objective: 使用 react-preview-setup skill，clone React 模板工程并接入 jsx 代码。
+        Node objective: 使用 react-preview-setup skill，clone React 模板工程，接入 jsx 代码和资源，采集手机模式截图与布局树。
 
         Authorized target: ${workflow.inputs.task_dir}/workspace
 
@@ -142,8 +158,10 @@ scenario:
 
         - jsx: ${inputs.jsx}
         - cache: ${inputs.cache}
+        - metadata: ${inputs.metadata}
 
-        将工程路径和接入信息写入 ${outputs.result}
+        将工程路径、接入信息、编译结果和采集产出路径写入 ${outputs.result}。
+        采集产出复制到 ${outputs.screenshot}、${outputs.layout_tree}、${outputs.layout_viewer}。
       gates:
         quick:
         - type: file_exists
@@ -152,6 +170,14 @@ scenario:
           path: ${outputs.result}
         - type: file_exists
           path: ${outputs.jsx}
+        - type: file_exists
+          path: ${outputs.screenshot}
+        - type: file_exists
+          path: ${outputs.layout_tree}
+        - type: json_valid
+          path: ${outputs.layout_tree}
+        - type: file_exists
+          path: ${outputs.layout_viewer}
         model:
           enabled: false
     - id: harmony-shell

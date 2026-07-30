@@ -1,16 +1,19 @@
 ---
 name: react-preview-setup
-description: Clone React 预览模板工程，接入 Figma 导出的 JSX 代码和资源目录。
+description: Clone React 预览模板工程，接入 Figma 导出的 JSX 代码和资源目录，采集手机模式截图与架构格式布局树。
 ---
 
 # React Preview Setup
 
-Clone React 预览模板工程，把 Figma 导出的 JSX 代码和 `.figma-to-code/` 资源接入工程。
+Clone React 预览模板工程，把 Figma 导出的 JSX 代码和 `.figma-to-code/` 资源接入工程，启动 dev server 并用 Playwright 采集与 Figma 设计稿同尺寸的截图和布局树。
+
+模板工程自带纯透传壳（`App.jsx` 只渲染 `FigmaComponent`，根容器尺寸从 `public/figma-meta.json` 动态读取）、采集脚本（`scripts/capture.cjs`，viewport 尺寸从 `figma-meta.json` 动态读取）和布局树查看器（`layout-viewer.html`，加载同目录的截图和布局树 JSON）。
 
 ## 输入
 
 - jsx 文件路径（上游 figma-fetch 节点产出）
 - `.figma-to-code/` 资源目录路径（上游 figma-fetch 节点产出）
+- Figma 元信息 JSON 路径（上游 figma-fetch 节点产出，含画布尺寸）
 
 ## 工作流
 
@@ -42,7 +45,13 @@ export default FigmaComponent
 
 把上游产出的 `.figma-to-code/` 目录复制（或软链接）到 React 工程根目录下。jsx 文件里的图片引用是相对路径 `.figma-to-code/cache/assets/...`，必须在工程根目录下保留这个目录结构。
 
-### 4. 编译验证
+### 4. 接入 Figma 元信息
+
+把上游产出的 Figma 元信息 JSON 复制到 React 工程的 `public/figma-meta.json`。`App.jsx` 从中读取画布尺寸（`documents[0].document.absoluteBoundingBox.width/height`），保证根容器与 Figma 设计稿尺寸一致；`capture.cjs` 也从该文件读取 viewport 尺寸，保证截图与设计稿同分辨率。
+
+若文件缺失或读取失败，回退默认 393×852。
+
+### 5. 编译验证
 
 在 React 工程根目录执行：
 
@@ -53,9 +62,38 @@ npm run build
 
 编译失败时，检查 jsx 语法错误、资源路径错误、import/export 错误，做最小修复后重新编译。最多 3 轮。
 
-### 5. 写结果
+### 6. 采集截图与布局树
 
-将工程路径、接入信息和编译结果写入 `${outputs.result}`：
+在 React 工程根目录，后台启动 dev server 并采集：
+
+```bash
+npm run dev
+```
+
+等待 dev server 就绪（默认 http://localhost:5173/，端口被占时自动递增），在另一个进程执行采集：
+
+```bash
+npm run capture -- http://localhost:5173/
+```
+
+`capture.cjs` 会用 Playwright 以手机模式访问 dev server，优先使用系统 Chrome/Edge，回退到 Playwright Chromium。产出两个文件到工程根目录：
+
+- `page-screenshot-mobile.png`：整页截图，CSS 像素分辨率，与布局树坐标一致
+- `layout-tree-arch-mobile.json`：架构格式布局树，含 type/bounds/样式/文本/图片 src 的嵌套树
+
+采集完成后关闭 dev server，释放端口和进程。
+
+若 `npm run capture` 报找不到浏览器，执行 `npx playwright install chromium` 安装后重试。
+
+### 7. 复制产出与写结果
+
+把工程根目录的采集产出复制到节点 outputs 声明路径：
+
+- `page-screenshot-mobile.png` → `${outputs.screenshot}`
+- `layout-tree-arch-mobile.json` → `${outputs.layout_tree}`
+- `layout-viewer.html` → `${outputs.layout_viewer}`
+
+将工程路径、接入信息、编译结果和采集产出路径写入 `${outputs.result}`：
 
 ```json
 {
@@ -63,7 +101,11 @@ npm run build
   "jsx_path": "<接入后的 jsx 路径>",
   "cache_dir": "<接入后的 .figma-to-code 路径>",
   "build_passed": true,
-  "build_dir": "<dist 目录路径>"
+  "build_dir": "<dist 目录路径>",
+  "preview_url": "<dev server URL>",
+  "screenshot": "<截图路径>",
+  "layout_tree": "<布局树路径>",
+  "layout_viewer": "<布局树查看器路径>"
 }
 ```
 
@@ -73,3 +115,5 @@ npm run build
 - `.figma-to-code/` 目录必须保留在工程根目录下，保证 jsx 里的相对资源路径有效
 - 编译失败时只做局部最小修复，不重写整个 jsx 文件
 - 禁止为了通过编译删除真实内容、替换为占位块或简化 UI 结构
+- dev server 和采集进程必须由当前调用等待或取消，不能脱离父调用存活
+- 采集依赖 `public/figma-meta.json` 提供画布尺寸，缺失时回退默认尺寸并记录 warning
