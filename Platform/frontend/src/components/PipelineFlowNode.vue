@@ -32,9 +32,13 @@ const emit = defineEmits<{
 function statusText(status: NodeStatus): string {
   const map: Record<string, string> = {
     completed: t('pipeline.completed'),
+    succeeded: t('pipeline.completed'),
     in_progress: t('pipeline.running'),
+    ready: t('pipeline.running'),
     failed: t('pipeline.failed'),
+    blocked: t('pipeline.failed'),
     skipped: t('pipeline.cancelled'),
+    cancelled: t('pipeline.cancelled'),
     pending: t('pipeline.created'),
     created: t('pipeline.created'),
   }
@@ -44,8 +48,11 @@ function statusText(status: NodeStatus): string {
 function getStatusColor(status: NodeStatus): string {
   const map: Record<string, string> = {
     in_progress: 'var(--accent-blue)',
+    ready: 'var(--accent-blue)',
     completed: 'var(--accent-green)',
+    succeeded: 'var(--accent-green)',
     failed: 'var(--accent-red)',
+    blocked: 'var(--accent-red)',
     skipped: 'var(--text-muted)',
     pending: 'var(--text-muted)',
     created: 'var(--accent-orange)',
@@ -56,8 +63,11 @@ function getStatusColor(status: NodeStatus): string {
 function getStatusIcon(status: NodeStatus) {
   const map: Record<string, any> = {
     completed: Check,
+    succeeded: Check,
     failed: CloseBold,
+    blocked: CloseBold,
     in_progress: Loading,
+    ready: Loading,
     skipped: Minus,
     pending: Minus,
     created: Minus,

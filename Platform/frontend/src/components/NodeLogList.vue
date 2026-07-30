@@ -40,9 +40,11 @@ function getStatus(node: PipelineNode): NodeStatus {
 
 function dotColor(status: NodeStatus): string {
   const map: Record<string, string> = {
-    in_progress: 'var(--accent-cyan)', completed: 'var(--accent-green)',
-    failed: 'var(--accent-red)', skipped: 'var(--text-muted)',
-    pending: 'var(--text-muted)', created: 'var(--accent-orange)',
+    in_progress: 'var(--accent-cyan)', ready: 'var(--accent-cyan)',
+    completed: 'var(--accent-green)', succeeded: 'var(--accent-green)',
+    failed: 'var(--accent-red)', blocked: 'var(--accent-red)',
+    skipped: 'var(--text-muted)', pending: 'var(--text-muted)',
+    created: 'var(--accent-orange)',
   }
   return map[status] || 'var(--text-muted)'
 }
@@ -54,7 +56,8 @@ function formatDuration(seconds: number | null): string {
 }
 
 function hasStdout(nodeId: string): boolean {
-  return props.nodeStatuses[nodeId] === 'in_progress' || props.nodeStatuses[nodeId] === 'completed'
+  const s = props.nodeStatuses[nodeId]
+  return s === 'in_progress' || s === 'completed' || s === 'succeeded' || s === 'ready'
 }
 
 function getDuration(node: PipelineNode): number | null {
