@@ -111,7 +111,10 @@ const { t } = useI18n()
 .header-actions button:hover { background:var(--bg-hover); }
 .header-actions .icon-button { width:30px; padding:0; font-size:17px; }
 .header-actions .primary { border-color:var(--accent-blue); background:var(--accent-blue); color:#fff; }
+.header-actions .primary:hover { background:var(--accent-blue-hover); border-color:var(--accent-blue-hover); }
+.header-actions .primary:active { background:var(--accent-blue-active); border-color:var(--accent-blue-active); }
 .header-actions .danger { border-color:rgba(239,68,68,.4); color:var(--accent-red); }
+.header-actions .danger:hover { background:rgba(245,63,63,.1); border-color:var(--accent-red); }
 .header-actions button:disabled { cursor:not-allowed; opacity:.55; }
 @media (max-width: 800px) { .task-id { display:none; } .task-header { padding:0 12px; } }
 </style>
