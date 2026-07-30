@@ -18,7 +18,7 @@
 | e2e-test | `e2e-test-execution` — 测试执行 | enabled | 3 | `autotest-agent`, `workflow-generalist` | `Platform/backend/config/scenarios/e2e-test/e2e-test-execution.yaml` |
 | evaluation | `eval-functional-completeness` — 功能完备度评测 | disabled: 尚未完成浏览器端到端验收 | 4 | `android-source-analysis`, `workflow-generalist` | `Platform/backend/config/scenarios/evaluation/eval-functional-completeness.yaml` |
 | evaluation | `eval-quality` — 专项质量评测 | disabled: 尚未完成浏览器端到端验收 | 4 | `autotest-agent`, `workflow-generalist` | `Platform/backend/config/scenarios/evaluation/eval-quality.yaml` |
-| evaluation | `eval-ui-fidelity` — 页面还原度评测 | enabled | 3 | `fidelity-analysis`, `workflow-generalist` | `Platform/backend/config/scenarios/evaluation/eval-ui-fidelity.yaml` |
+| evaluation | `eval-ui-fidelity` — 页面还原度评测 | enabled | 2 | `figma-fetch-react` | `Platform/backend/config/scenarios/evaluation/eval-ui-fidelity.yaml` |
 | evaluation | `full-migration-android-to-kmp-benchmark` — 安卓转KMP Bench评测 | enabled | 7 | `android-project-analyst-team`, `android-to-kmp-migrator-team`, `kmp-test-validator-team`, `workflow-generalist` | `Platform/backend/config/scenarios/evaluation/full-migration-android-to-kmp-benchmark.yaml` |
 | evaluation | `kmp-ui-visual-align-debug` — KMP UI视觉对齐调试 | disabled: 尚未完成浏览器端到端验收 | 1 | `kmp-ui-visual-aligner-node` | `Platform/backend/config/scenarios/evaluation/kmp-ui-visual-align-debug.yaml` |
 | full-migration | `full-migration-android-to-arkts` — 安卓转ArkTS | enabled | 5 | `hmos-batch-ui-align`, `hmos-convert-pipeline`, `hmos-fix-build-errors`, `hmos-spec-generate` | `Platform/backend/config/scenarios/full-migration/full-migration-android-to-arkts.yaml` |

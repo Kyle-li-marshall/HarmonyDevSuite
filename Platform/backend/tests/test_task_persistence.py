@@ -272,7 +272,7 @@ class TestStep5Persistence(unittest.TestCase):
                 with self.subTest(sid=sid):
                     ext = Path(tmp) / f"ext-{sid}"
                     ext.mkdir()
-                    req = self._req(sid=sid, custom_prompt=f"WORKSPACE_PATH:{ext}")
+                    req = self._req(sid=sid, custom_prompt=f"FIGMA_SCREENSHOT:{ext}/figma.png")
                     s = self._scenario(sid)
                     task = svc.create_task(req, _MockScenario(s))
                     td = svc._task_dir(task.id)

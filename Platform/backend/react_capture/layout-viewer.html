@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>布局树查看器</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #1e1e2e; color: #cdd6f4; height: 100vh; overflow: hidden; }
+  .header { background: #181825; padding: 12px 20px; border-bottom: 1px solid #313244; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .header .dot { width: 10px; height: 10px; border-radius: 50%; background: #89b4fa; }
+  .header .sub { color: #6c7086; font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .container { display: flex; height: calc(100vh - 45px); }
+  .left-pane { flex: 1; overflow: auto; position: relative; background: #313244; display: flex; justify-content: center; align-items: flex-start; padding: 16px; }
+  .img-wrapper { position: relative; display: inline-block; line-height: 0; }
+  #screenshot { max-width: 100%; max-height: 100%; display: block; image-rendering: -webkit-optimize-contrast; }
+  #overlay { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .overlay-box { position: absolute; border: 2px dashed #fab387; background: rgba(250, 179, 135, 0.12); box-sizing: border-box; }
+  .overlay-label { position: absolute; background: #fab387; color: #1e1e2e; font-size: 11px; padding: 1px 6px; border-radius: 3px; white-space: nowrap; font-weight: 600; transform: translateY(-100%); top: -1px; left: -1px; font-family: monospace; }
+  .right-pane { width: 460px; border-left: 1px solid #313244; display: flex; flex-direction: column; background: #181825; flex-shrink: 0; }
+  .right-header { padding: 10px 16px; border-bottom: 1px solid #313244; font-size: 13px; font-weight: 600; color: #89b4fa; display: flex; justify-content: space-between; align-items: center; }
+  .right-header .count { color: #6c7086; font-weight: 400; }
+  .breadcrumb { padding: 6px 16px; background: #11111b; border-bottom: 1px solid #313244; font-size: 11px; color: #6c7086; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 30px; }
+  .breadcrumb .crumb { cursor: pointer; color: #89b4fa; }
+  .breadcrumb .crumb:hover { text-decoration: underline; }
+  .breadcrumb .sep { color: #45475a; }
+  .breadcrumb .empty { color: #45475a; }
+
+  .split { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .tree-section { flex: 1; overflow: hidden; display: flex; flex-direction: column; min-height: 120px; }
+  .tree-section-header { padding: 6px 16px; background: #11111b; border-top: 1px solid #313244; border-bottom: 1px solid #313244; font-size: 11px; font-weight: 600; color: #89b4fa; display: flex; justify-content: space-between; align-items: center; }
+  .tree-section-header .hint { color: #45475a; font-weight: 400; }
+  #tree { flex: 1; overflow: auto; padding: 4px 0; font-size: 12px; font-family: "Cascadia Code", "Fira Code", Consolas, monospace; }
+  .tree-node { padding: 3px 8px 3px 0; cursor: pointer; white-space: nowrap; display: flex; align-items: center; border-left: 2px solid transparent; transition: background 0.1s; line-height: 1.6; }
+  .tree-node:hover { background: #313244; }
+  .tree-node.selected { background: rgba(250, 179, 135, 0.15); border-left-color: #fab387; }
+  .tree-node .toggle { width: 14px; display: inline-block; text-align: center; color: #6c7086; user-select: none; flex-shrink: 0; cursor: pointer; }
+  .tree-node .toggle:hover { color: #cdd6f4; }
+  .tree-node .leaf { width: 14px; display: inline-block; text-align: center; color: #45475a; flex-shrink: 0; }
+  .tree-node .tag { color: #f9e2af; }
+  .tree-node .size { color: #f38ba8; margin-left: 6px; }
+  .tree-node .pos { color: #6c7086; }
+  .tree-node .style-info { color: #cba6f7; }
+  .tree-node .nid { color: #45475a; }
+
+  .props-section { border-top: 2px solid #313244; display: flex; flex-direction: column; max-height: 45%; overflow: hidden; }
+  .props-section-header { padding: 6px 16px; background: #11111b; border-bottom: 1px solid #313244; font-size: 11px; font-weight: 600; color: #fab387; display: flex; justify-content: space-between; align-items: center; }
+  .props-section-header .hint { color: #45475a; font-weight: 400; }
+  #props { flex: 1; overflow: auto; padding: 0; }
+  .props-empty { padding: 16px; color: #45475a; font-size: 12px; text-align: center; }
+  .props-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .props-table tr { border-bottom: 1px solid #11111b; }
+  .props-table tr:hover { background: #1e1e2e; }
+  .props-table td { padding: 4px 12px; vertical-align: top; word-break: break-all; }
+  .props-table .pk { color: #89b4fa; font-weight: 500; white-space: nowrap; width: 40%; font-family: "Cascadia Code", "Fira Code", Consolas, monospace; }
+  .props-table .pv { color: #cdd6f4; }
+  .props-table .pv.color-val { display: flex; align-items: center; gap: 6px; }
+  .color-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #45475a; flex-shrink: 0; }
+  .props-group td { padding-top: 8px; padding-bottom: 2px; font-weight: 600; color: #fab387; background: #11111b; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+</style>
+</head>
+<body>
+<div class="header">
+  <span class="dot"></span>布局树查看器
+  <span class="sub">点击图片定位节点 / 点击树节点高亮图片</span>
+</div>
+<div class="container">
+  <div class="left-pane">
+    <div class="img-wrapper">
+      <img id="screenshot" src="./page-screenshot-mobile.png" alt="screenshot" />
+      <div id="overlay"></div>
+    </div>
+  </div>
+  <div class="right-pane">
+    <div class="right-header">
+      <span>布局树</span>
+      <span class="count" id="nodeCount">loading…</span>
+    </div>
+    <div class="breadcrumb" id="breadcrumb"><span class="empty">未选中节点</span></div>
+    <div class="split">
+      <div class="tree-section">
+        <div id="tree"></div>
+      </div>
+      <div class="props-section">
+        <div class="props-section-header">
+          <span>节点属性</span>
+          <span class="hint" id="propsHint">未选中</span>
+        </div>
+        <div id="props"><div class="props-empty">点击树节点或图片查看属性</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const img = document.getElementById('screenshot');
+  const overlay = document.getElementById('overlay');
+  const treeEl = document.getElementById('tree');
+  const breadcrumbEl = document.getElementById('breadcrumb');
+  const nodeCountEl = document.getElementById('nodeCount');
+  const propsEl = document.getElementById('props');
+  const propsHintEl = document.getElementById('propsHint');
+
+  let flat = [];
+  const nodeMap = {};
+  const childrenMap = {};
+  const collapsed = new Set();
+  let selectedId = null;
+  let naturalW = 0;
+  let naturalH = 0;
+  // 保存原始 arch 树，用于属性面板展示原始 attributes
+  let archRoot = null;
+  const archNodeMap = {};
+
+  // 把 arch 嵌套格式（attributes + children）扁平化为 viewer 期望的数组
+  function flattenArch(node, parentId, out) {
+    const a = node.attributes || {};
+    const id = parseInt(a.id) || out.length;
+    archNodeMap[id] = a; // 保存原始 attributes
+    let x = 0, y = 0, w = 0, h = 0;
+    const m = (a.bounds || '').match(/\[([\d.]+),([\d.]+)\]\[([\d.]+),([\d.]+)\]/);
+    if (m) {
+      x = parseFloat(m[1]); y = parseFloat(m[2]);
+      w = parseFloat(m[3]) - x; h = parseFloat(m[4]) - y;
+    } else {
+      w = parseFloat(a.width) || 0; h = parseFloat(a.height) || 0;
+    }
+    const type = a.type || 'div';
+    out.push({
+      id, parentId,
+      tag: type,
+      className: '',
+      rect: { x, y, width: w, height: h, top: y, left: x, bottom: y + h, right: x + w },
+      style: { display: 'block', position: 'static', flexDirection: '', alignItems: '', justifyContent: '', overflow: '', zIndex: parseInt(a.zIndex) || 0 },
+    });
+    for (const child of (node.children || [])) {
+      flattenArch(child, id, out);
+    }
+  }
+
+  function buildMaps() {
+    for (const key of Object.keys(nodeMap)) delete nodeMap[key];
+    for (const key of Object.keys(childrenMap)) delete childrenMap[key];
+    for (const n of flat) {
+      nodeMap[n.id] = n;
+      const pid = n.parentId === null ? 'root' : n.parentId;
+      if (!childrenMap[pid]) childrenMap[pid] = [];
+      childrenMap[pid].push(n);
+    }
+  }
+
+  function getChildren(id) {
+    return childrenMap[id] || (id === null ? childrenMap['root'] : []) || [];
+  }
+
+  function renderTree() {
+    treeEl.innerHTML = '';
+    const roots = childrenMap['root'] || [];
+    for (const r of roots) renderNode(r, 0);
+    nodeCountEl.textContent = flat.length + ' nodes';
+  }
+
+  function renderNode(node, depth) {
+    const div = document.createElement('div');
+    div.className = 'tree-node' + (selectedId === node.id ? ' selected' : '');
+    div.dataset.id = node.id;
+    div.style.paddingLeft = (depth * 16 + 4) + 'px';
+
+    const children = getChildren(node.id);
+    const hasChildren = children.length > 0;
+    const isCollapsed = collapsed.has(node.id);
+
+    if (hasChildren) {
+      const toggle = document.createElement('span');
+      toggle.className = 'toggle';
+      toggle.textContent = isCollapsed ? '\u25B6' : '\u25BC';
+      toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (collapsed.has(node.id)) collapsed.delete(node.id);
+        else collapsed.add(node.id);
+        renderTree();
+      });
+      div.appendChild(toggle);
+    } else {
+      const leaf = document.createElement('span');
+      leaf.className = 'leaf';
+      leaf.textContent = '\u00B7';
+      div.appendChild(leaf);
+    }
+
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = node.tag;
+    div.appendChild(tag);
+
+    const nid = document.createElement('span');
+    nid.className = 'nid';
+    nid.textContent = ' #' + node.id;
+    div.appendChild(nid);
+
+    const r = node.rect;
+    const size = document.createElement('span');
+    size.className = 'size';
+    size.textContent = ' ' + r.width + '\u00D7' + r.height;
+    div.appendChild(size);
+
+    const pos = document.createElement('span');
+    pos.className = 'pos';
+    pos.textContent = ' @(' + r.x + ',' + r.y + ')';
+    div.appendChild(pos);
+
+    div.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectNode(node.id);
+    });
+
+    treeEl.appendChild(div);
+
+    if (hasChildren && !isCollapsed) {
+      for (const child of children) renderNode(child, depth + 1);
+    }
+  }
+
+  function selectNode(id) {
+    selectedId = id;
+    renderTree();
+    drawOverlay(id);
+    renderBreadcrumb(id);
+    renderProps(id);
+    const el = treeEl.querySelector('[data-id="' + id + '"]');
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function drawOverlay(id) {
+    overlay.innerHTML = '';
+    if (id === null || id === undefined) return;
+    const node = nodeMap[id];
+    if (!node) return;
+    const r = node.rect;
+    const rect = img.getBoundingClientRect();
+    if (naturalW === 0 || rect.width === 0) return;
+    const scaleX = rect.width / naturalW;
+    const scaleY = rect.height / naturalH;
+    const box = document.createElement('div');
+    box.className = 'overlay-box';
+    box.style.left = (r.x * scaleX) + 'px';
+    box.style.top = (r.y * scaleY) + 'px';
+    box.style.width = Math.max(r.width * scaleX, 2) + 'px';
+    box.style.height = Math.max(r.height * scaleY, 2) + 'px';
+    const label = document.createElement('div');
+    label.className = 'overlay-label';
+    label.textContent = node.tag + ' #' + id;
+    box.appendChild(label);
+    overlay.appendChild(box);
+  }
+
+  function renderBreadcrumb(id) {
+    breadcrumbEl.innerHTML = '';
+    if (id === null || id === undefined) {
+      breadcrumbEl.innerHTML = '<span class="empty">未选中节点</span>';
+      return;
+    }
+    const chain = [];
+    let cur = id;
+    let guard = 0;
+    while (cur !== null && cur !== undefined && nodeMap[cur] && guard++ < 200) {
+      chain.unshift(nodeMap[cur]);
+      cur = nodeMap[cur].parentId;
+    }
+    for (let i = 0; i < chain.length; i++) {
+      const n = chain[i];
+      const span = document.createElement('span');
+      span.className = 'crumb';
+      span.textContent = n.tag + ' #' + n.id;
+      span.addEventListener('click', () => selectNode(n.id));
+      breadcrumbEl.appendChild(span);
+      if (i < chain.length - 1) {
+        const sep = document.createElement('span');
+        sep.className = 'sep';
+        sep.textContent = ' \u203A';
+        breadcrumbEl.appendChild(sep);
+      }
+    }
+  }
+
+  // 渲染属性表格
+  function renderProps(id) {
+    if (id === null || id === undefined) {
+      propsEl.innerHTML = '<div class="props-empty">点击树节点或图片查看属性</div>';
+      propsHintEl.textContent = '未选中';
+      return;
+    }
+    const a = archNodeMap[id];
+    const node = nodeMap[id];
+    if (!a && !node) {
+      propsEl.innerHTML = '<div class="props-empty">无属性数据</div>';
+      propsHintEl.textContent = '未选中';
+      return;
+    }
+    propsHintEl.textContent = node.tag + ' #' + id;
+
+    const rows = [];
+    // 如果有 arch attributes，直接展示所有字段
+    if (a) {
+      rows.push({ group: '基本信息' });
+      rows.push({ k: 'type', v: a.type || '' });
+      rows.push({ k: 'id', v: a.id || '' });
+
+      rows.push({ group: '尺寸与位置' });
+      rows.push({ k: 'bounds', v: a.bounds || '' });
+      rows.push({ k: 'width', v: a.width || '' });
+      rows.push({ k: 'height', v: a.height || '' });
+
+      rows.push({ group: '外观' });
+      rows.push({ k: 'opacity', v: a.opacity !== undefined ? a.opacity : 1 });
+      rows.push({ k: 'visible', v: a.visible || 'true' });
+      rows.push({ k: 'zIndex', v: a.zIndex !== undefined ? a.zIndex : 0 });
+      rows.push({ k: 'backgroundColor', v: a.backgroundColor || '#00000000', isColor: true });
+      rows.push({ k: 'blur', v: a.blur !== undefined ? a.blur : 0 });
+
+      rows.push({ group: '边框' });
+      rows.push({ k: 'borderColor', v: a.borderColor || '#FF000000', isColor: true });
+      rows.push({ k: 'borderWidth', v: a.borderWidth || '0.00px' });
+      const br = a.borderRadius || {};
+      rows.push({ k: 'borderRadius.topLeft', v: br.topLeft || '0.00px' });
+      rows.push({ k: 'borderRadius.topRight', v: br.topRight || '0.00px' });
+      rows.push({ k: 'borderRadius.bottomLeft', v: br.bottomLeft || '0.00px' });
+      rows.push({ k: 'borderRadius.bottomRight', v: br.bottomRight || '0.00px' });
+      rows.push({ k: 'borderStyle', v: a.borderStyle || 'BorderStyle.Solid' });
+
+      rows.push({ group: '间距' });
+      rows.push({ k: 'margin', v: a.margin || '0.00px' });
+      rows.push({ k: 'padding', v: a.padding || '0.00px' });
+
+      // 文本属性
+      if (a.text !== undefined) {
+        rows.push({ group: '文本' });
+        rows.push({ k: 'text', v: a.text });
+        rows.push({ k: 'fontColor', v: a.fontColor || '#00000000', isColor: true });
+        rows.push({ k: 'fontSize', v: a.fontSize || '0.00fp' });
+        rows.push({ k: 'fontStyle', v: a.fontStyle || 'FontStyle.Normal' });
+        rows.push({ k: 'fontWeight', v: a.fontWeight || 'FontWeight.Regular' });
+        rows.push({ k: 'fontFamily', v: a.fontFamily || '' });
+        rows.push({ k: 'lineHeight', v: a.lineHeight || '0.00px' });
+        rows.push({ k: 'letterSpacing', v: a.letterSpacing || '0.00px' });
+        rows.push({ k: 'textAlign', v: a.textAlign || 'TextAlign.Start' });
+        rows.push({ k: 'maxLines', v: a.maxLines || '4294967295' });
+        rows.push({ k: 'textOverflow', v: a.textOverflow || 'TextOverflow.Clip' });
+      }
+
+      // 图片属性
+      if (a.src !== undefined) {
+        rows.push({ group: '图片' });
+        rows.push({ k: 'src', v: a.src });
+        rows.push({ k: 'alt', v: a.alt || '' });
+      }
+    } else {
+      // fallback: 从 flat node 展示
+      const r = node.rect;
+      rows.push({ group: '基本信息' });
+      rows.push({ k: 'tag', v: node.tag });
+      rows.push({ k: 'id', v: String(node.id) });
+      rows.push({ group: '尺寸与位置' });
+      rows.push({ k: 'x', v: r.x });
+      rows.push({ k: 'y', v: r.y });
+      rows.push({ k: 'width', v: r.width });
+      rows.push({ k: 'height', v: r.height });
+    }
+
+    // 构建 HTML 表格
+    let html = '<table class="props-table">';
+    for (const row of rows) {
+      if (row.group) {
+        html += '<tr class="props-group"><td colspan="2">' + row.group + '</td></tr>';
+      } else {
+        const isColor = row.isColor && isColorValue(row.v);
+        html += '<tr><td class="pk">' + escapeHtml(row.k) + '</td>';
+        if (isColor) {
+          html += '<td class="pv color-val"><span class="color-swatch" style="background:' + escapeHtml(row.v) + '"></span>' + escapeHtml(row.v) + '</td>';
+        } else {
+          html += '<td class="pv">' + escapeHtml(String(row.v)) + '</td>';
+        }
+        html += '</tr>';
+      }
+    }
+    html += '</table>';
+    propsEl.innerHTML = html;
+  }
+
+  function isColorValue(v) {
+    if (typeof v !== 'string') return false;
+    return v.startsWith('#') || v.startsWith('rgb(') || v.startsWith('rgba(');
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // Click on screenshot: find smallest-area node containing the point
+  img.addEventListener('click', (e) => {
+    const rect = img.getBoundingClientRect();
+    if (naturalW === 0) return;
+    const scaleX = naturalW / rect.width;
+    const scaleY = naturalH / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
+
+    let best = null;
+    let bestArea = Infinity;
+    for (const n of flat) {
+      const r = n.rect;
+      if (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height) {
+        const area = r.width * r.height;
+        // 用 <= 确保面积相同时选更深层节点（后遍历到的）
+        if (area > 0 && area <= bestArea) {
+          bestArea = area;
+          best = n;
+        }
+      }
+    }
+    if (best) {
+      let cur = best.parentId;
+      let guard = 0;
+      while (cur !== null && cur !== undefined && guard++ < 200) {
+        collapsed.delete(cur);
+        cur = nodeMap[cur] ? nodeMap[cur].parentId : null;
+      }
+      selectNode(best.id);
+    }
+  });
+
+  function syncOverlay() {
+    overlay.style.width = img.offsetWidth + 'px';
+    overlay.style.height = img.offsetHeight + 'px';
+    if (selectedId !== null) drawOverlay(selectedId);
+  }
+
+  img.addEventListener('load', () => {
+    naturalW = img.naturalWidth;
+    naturalH = img.naturalHeight;
+    syncOverlay();
+  });
+
+  window.addEventListener('resize', syncOverlay);
+
+  // Load arch data
+  treeEl.innerHTML = '<div style="padding:16px;color:#6c7086">loading…</div>';
+  fetch('./layout-tree-arch-mobile.json')
+    .then(r => r.json())
+    .then(data => {
+      archRoot = data;
+      flat = [];
+      flattenArch(data, null, flat);
+      buildMaps();
+      renderTree();
+      if (naturalW > 0) syncOverlay();
+    })
+    .catch(err => {
+      treeEl.innerHTML = '<div style="padding:16px;color:#f38ba8">Failed to load: ' + err + '</div>';
+    });
+})();
+</script>
+</body>
+</html>

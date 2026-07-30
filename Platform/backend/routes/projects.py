@@ -237,8 +237,8 @@ async def _bg_reanalyze(pid: str, project_path: str):
 
 
 @router.get("/browse")
-async def browse_dirs(path: str = ""):
-    """Browse local directories for folder picker."""
+async def browse_dirs(path: str = "", include_files: bool = False):
+    """Browse local directories (and optionally files) for picker."""
     if not path:
         # Return drive list on Windows
         import string
@@ -262,6 +262,8 @@ async def browse_dirs(path: str = ""):
             full = os.path.join(p, entry)
             if os.path.isdir(full):
                 items.append({"name": entry, "path": full, "is_dir": True})
+            elif include_files:
+                items.append({"name": entry, "path": full, "is_dir": False})
     except PermissionError:
         raise HTTPException(status_code=403, detail=f"无权限访问: {path}")
 

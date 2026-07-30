@@ -3,7 +3,8 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { QuestionFilled, ArrowUp, FolderOpened } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import { QuestionFilled, ArrowUp, FolderOpened, Document } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
 import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
 import type { DeviceInfo } from '../api'
@@ -63,10 +64,6 @@ const selectedFeatureKeys = ref<string[]>([])
 const defaultExpandedFeatureKeys = ref<string[]>([])
 const featureTreeFileInput = ref<HTMLInputElement | null>(null)
 const batchTestCaseFileInput = ref<HTMLInputElement | null>(null)
-const figmaScreenshotFileInput = ref<HTMLInputElement | null>(null)
-const figmaLayoutTreeFileInput = ref<HTMLInputElement | null>(null)
-const harmonyScreenshotFileInput = ref<HTMLInputElement | null>(null)
-const harmonyInspectorTreeFileInput = ref<HTMLInputElement | null>(null)
 const heapSnapshotFileInput = ref<HTMLInputElement | null>(null)
 const nativeOomFileInput = ref<HTMLInputElement | null>(null)
 const jsCrashFileInput = ref<HTMLInputElement | null>(null)
@@ -79,7 +76,10 @@ const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap' | 'fidelity'>('heap_snapshot')
+// File-picker mode: list files too and select a file path instead of a directory
+const filePickerMode = ref(false)
+const fidelityFileField = ref<'figma_screenshot' | 'figma_layout_tree' | 'harmony_screenshot' | 'harmony_inspector_tree'>('figma_screenshot')
 const deviceList = ref<DeviceInfo[]>([])
 const deviceLoading = ref(false)
 // Whether the HarmonyOS Emulator CLI is available (for surfacing setup hints).
@@ -733,35 +733,6 @@ async function onFeatureTreeFileChange(event: Event) {
   }
 }
 
-// Unified file picker for eval-ui-fidelity scenario fields
-// Uploads the file to the backend and stores the returned absolute path
-async function onFidelityFileChange(event: Event, target: 'figma_screenshot' | 'harmony_screenshot' | 'figma_layout_tree' | 'harmony_inspector_tree') {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-
-  // If Electron file.path is available, use it directly (no upload needed)
-  if ((file as any).path) {
-    form.value[target] = (file as any).path
-    ElMessage.success(t('scenarios.imported', { name: file.name }))
-    return
-  }
-
-  // Browser mode: upload to backend and get the stored file path
-  try {
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await api.post('/upload/fidelity', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })
-    form.value[target] = res.data.path
-    ElMessage.success(t('scenarios.imported', { name: file.name }))
-  } catch (e: any) {
-    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
-  }
-}
-
 async function onHeapSnapshotFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -787,6 +758,16 @@ async function onHeapSnapshotFileChange(event: Event) {
 
 async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap') {
   folderPickerTarget.value = target
+  filePickerMode.value = false
+  await browseTo('')
+  folderPickerVisible.value = true
+}
+
+// Open the picker in file mode for eval-ui-fidelity file fields (no upload)
+async function openFidelityFilePicker(field: 'figma_screenshot' | 'figma_layout_tree' | 'harmony_screenshot' | 'harmony_inspector_tree') {
+  folderPickerTarget.value = 'fidelity'
+  filePickerMode.value = true
+  fidelityFileField.value = field
   await browseTo('')
   folderPickerVisible.value = true
 }
@@ -794,7 +775,7 @@ async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_cra
 async function browseTo(path: string) {
   browseLoading.value = true
   try {
-    const res = await api.get('/projects/browse', { params: { path } })
+    const res = await api.get('/projects/browse', { params: { path, include_files: filePickerMode.value } })
     browsePath.value = res.data.current || ''
     browseItems.value = res.data.items || []
     browseParent.value = res.data.parent || ''
@@ -829,11 +810,23 @@ function selectAndCloseFolder() {
     form.value.source_code_path = path
   } else if (folderPickerTarget.value === 'sourcemap') {
     form.value.sourcemap_path = path
+  } else if (folderPickerTarget.value === 'fidelity') {
+    ;(form.value as any)[fidelityFileField.value] = path
   } else {
     form.value.js_crash_log_path = path
   }
-  ElMessage.success(t('scenarios.imported', { name: path.split('/').pop() || path }))
+  ElMessage.success(t('scenarios.imported', { name: path.split('/').pop() || path.split('\\').pop() || path }))
   folderPickerVisible.value = false
+  filePickerMode.value = false
+}
+
+// In file-picker mode: clicking a file selects it; clicking a dir navigates into it
+function onBrowseItemClick(item: { name: string; path: string; is_dir: boolean }) {
+  if (filePickerMode.value && !item.is_dir) {
+    browsePath.value = item.path
+    return
+  }
+  browseTo(item.path)
 }
 
 async function onNativeOomFileChange(event: Event) {
@@ -1026,25 +1019,6 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  const uiFidelityPrompt = isUiFidelityScenario.value
-    ? [
-        'UI_FIDELITY_INPUT:',
-        `FIGMA_INPUT_MODE: ${figmaInputMode.value}`,
-        figmaInputMode.value === 'url'
-          ? [
-              `FIGMA_URL: ${form.value.figma_url}`,
-              form.value.figma_token ? `FIGMA_TOKEN: ${form.value.figma_token}` : '',
-            ].filter(Boolean).join('\n')
-          : [
-              `FIGMA_SCREENSHOT: ${form.value.figma_screenshot}`,
-              form.value.figma_layout_tree ? `FIGMA_LAYOUT_TREE: ${form.value.figma_layout_tree}` : '',
-            ].filter(Boolean).join('\n'),
-        `HARMONY_SCREENSHOT: ${form.value.harmony_screenshot}`,
-        form.value.harmony_inspector_tree ? `HARMONY_INSPECTOR_TREE: ${form.value.harmony_inspector_tree}` : '',
-        form.value.workspace_path ? `WORKSPACE_PATH: ${form.value.workspace_path}` : '',
-        '',
-      ].filter(Boolean).join('\n') + '\n'
-    : ''
   // D2C Figma-to-ArkUI 场景：仅需 Figma URL + Token（Token 可在配置页配置）+ 空间站路径（可选）+ 手机设备（可选）
   const d2cFigmaToArkuiPrompt = isD2cFigmaToArkuiScenario.value
     ? [
@@ -1108,7 +1082,7 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${uiFidelityPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1147,21 +1121,14 @@ watch(showFeatureTreePicker, (visible) => {
 })
 
 // Auto-sync figma-baseline node selection when figmaInputMode changes (eval-ui-fidelity scenario)
-watch(figmaInputMode, (mode) => {
+watch(figmaInputMode, () => {
   if (!isUiFidelityScenario.value || !selectedScenario.value) return
   const table = nodeTableRef.value
   if (!table) return
-  const node = selectedScenario.value.pipeline.nodes.find((n: any) => n.id === 'figma-baseline')
-  if (!node) return
-  if (mode === 'url') {
-    // Auto-select figma-baseline (needed to fetch via API)
-    if (!selectedNodeIds.value.has('figma-baseline')) {
-      table.toggleRowSelection(node, true)
-    }
-  } else {
-    // Auto-deselect figma-baseline (manual mode — no API fetch needed)
-    if (selectedNodeIds.value.has('figma-baseline')) {
-      table.toggleRowSelection(node, false)
+  // 两种模式都选 figma-baseline：url 模式调 CLI，manual 模式做文件复制（command 节点秒完成）
+  for (const n of selectedScenario.value.pipeline.nodes) {
+    if (!selectedNodeIds.value.has(n.id)) {
+      table.toggleRowSelection(n, true)
     }
   }
 })
@@ -1331,8 +1298,14 @@ async function submitTask() {
     if (figmaInputMode.value === 'manual' && !form.value.figma_screenshot) {
       ElMessage.warning(t('scenarios.figmaScreenshotRequired')); return
     }
+    if (figmaInputMode.value === 'manual' && !form.value.figma_layout_tree) {
+      ElMessage.warning(t('scenarios.figmaLayoutTreeRequired')); return
+    }
     if (!form.value.harmony_screenshot) {
       ElMessage.warning(t('scenarios.harmonyScreenshotRequired')); return
+    }
+    if (!form.value.harmony_inspector_tree) {
+      ElMessage.warning(t('scenarios.harmonyInspectorTreeRequired')); return
     }
   }
   if (isD2cFigmaToArkuiScenario.value && !form.value.figma_url) {
@@ -1374,7 +1347,15 @@ async function submitTask() {
             selectedScenario.value.pipeline?.inputs || {},
             workflowInputValues.value,
           )
-        : undefined,
+        : isUiFidelityScenario.value
+          ? {
+              figma_url: form.value.figma_url || '',
+              figma_screenshot: form.value.figma_screenshot || '',
+              figma_layout_tree: form.value.figma_layout_tree || '',
+              harmony_screenshot: form.value.harmony_screenshot || '',
+              harmony_inspector_tree: form.value.harmony_inspector_tree || '',
+            }
+          : undefined,
     }, locale.value))
     showDialog.value = false
     ElMessage.success(t('scenarios.taskCreated'))
@@ -1579,7 +1560,7 @@ async function submitTask() {
             <el-form-item :label="t('scenarios.figmaScreenshot')" required>
               <div class="w-full flex gap-2 items-center">
                 <el-input v-model="form.figma_screenshot" class="flex-1" :placeholder="t('scenarios.figmaScreenshotPlaceholder')" />
-                <el-button size="small" @click="figmaScreenshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+                <el-button size="small" @click="openFidelityFilePicker('figma_screenshot')">{{ t('scenarios.selectFile') }}</el-button>
               </div>
             </el-form-item>
             <el-form-item>
@@ -1596,7 +1577,7 @@ async function submitTask() {
               </template>
               <div class="w-full flex gap-2 items-center">
                 <el-input v-model="form.figma_layout_tree" class="flex-1" :placeholder="t('scenarios.figmaLayoutTreePlaceholder')" />
-                <el-button size="small" @click="figmaLayoutTreeFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+                <el-button size="small" @click="openFidelityFilePicker('figma_layout_tree')">{{ t('scenarios.selectFile') }}</el-button>
               </div>
             </el-form-item>
           </template>
@@ -1605,7 +1586,7 @@ async function submitTask() {
           <el-form-item :label="t('scenarios.harmonyScreenshot')" required>
             <div class="w-full flex gap-2 items-center">
               <el-input v-model="form.harmony_screenshot" class="flex-1" :placeholder="t('scenarios.harmonyScreenshotPlaceholder')" />
-              <el-button size="small" @click="harmonyScreenshotFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFidelityFilePicker('harmony_screenshot')">{{ t('scenarios.selectFile') }}</el-button>
             </div>
           </el-form-item>
 
@@ -1624,20 +1605,9 @@ async function submitTask() {
             </template>
             <div class="w-full flex gap-2 items-center">
               <el-input v-model="form.harmony_inspector_tree" class="flex-1" :placeholder="t('scenarios.harmonyInspectorTreePlaceholder')" />
-              <el-button size="small" @click="harmonyInspectorTreeFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFidelityFilePicker('harmony_inspector_tree')">{{ t('scenarios.selectFile') }}</el-button>
             </div>
           </el-form-item>
-
-          <!-- 空间站路径（可选） -->
-          <el-form-item :label="t('scenarios.workspacePath')">
-            <el-input v-model="form.workspace_path" :placeholder="t('scenarios.workspacePathPlaceholder')" />
-          </el-form-item>
-
-          <!-- Hidden file inputs for eval-ui-fidelity -->
-          <input ref="figmaScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'figma_screenshot')" />
-          <input ref="figmaLayoutTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'figma_layout_tree')" />
-          <input ref="harmonyScreenshotFileInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_screenshot')" />
-          <input ref="harmonyInspectorTreeFileInput" type="file" accept=".json,.txt" class="hidden" @change="(e: Event) => onFidelityFileChange(e, 'harmony_inspector_tree')" />
         </template>
         <template v-else-if="isD2cFigmaToArkuiScenario" style="display:none">
           <!-- d2c-figma-to-arkui now uses generic WorkflowInputForm (figma_url only).
@@ -2032,9 +2002,10 @@ async function submitTask() {
     <!-- Folder Picker Dialog -->
     <el-dialog
       v-model="folderPickerVisible"
-      :title="t('scenarios.selectDirectory')"
+      :title="filePickerMode ? t('scenarios.selectFile') : t('scenarios.selectDirectory')"
       width="600px"
       class="!rounded-xl"
+      @closed="filePickerMode = false"
     >
       <div v-loading="browseLoading" class="folder-picker">
         <div class="flex items-center gap-2 mb-3 px-1">
@@ -2055,9 +2026,12 @@ async function submitTask() {
             :key="item.path"
             class="flex items-center gap-2 px-3 py-2 cursor-pointer transition-colors border-b border-[var(--border-light)] last:border-0"
             :class="browsePath === item.path ? 'bg-blue-50 dark:bg-blue-950' : 'hover:bg-[var(--bg-hover)]'"
-            @click="browseTo(item.path)"
+            @click="onBrowseItemClick(item)"
           >
-            <el-icon class="text-blue-400"><FolderOpened /></el-icon>
+            <el-icon :class="item.is_dir ? 'text-blue-400' : 'text-[var(--text-muted)]'">
+              <FolderOpened v-if="item.is_dir" />
+              <Document v-else />
+            </el-icon>
             <span class="text-[13px] text-[var(--text-primary)] flex-1">{{ item.name }}</span>
             <span
               v-if="browsePath === item.path"
@@ -2071,7 +2045,9 @@ async function submitTask() {
       </div>
       <template #footer>
         <el-button @click="folderPickerVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :disabled="!browsePath" @click="selectAndCloseFolder">{{ t('scenarios.selectDirectory') }}</el-button>
+        <el-button type="primary" :disabled="!browsePath" @click="selectAndCloseFolder">
+          {{ filePickerMode ? t('scenarios.selectFile') : t('scenarios.selectDirectory') }}
+        </el-button>
       </template>
     </el-dialog>
   </div>

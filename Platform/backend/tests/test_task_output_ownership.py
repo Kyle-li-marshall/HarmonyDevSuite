@@ -59,7 +59,7 @@ class TestOutputOwnership(unittest.TestCase):
             ext = Path(tmp) / "ext-fid"
             ext.mkdir()
             req3 = _req(sid="eval-ui-fidelity",
-                        custom_prompt=f"WORKSPACE_PATH:{ext}")
+                        custom_prompt=f"FIGMA_SCREENSHOT:{ext}/figma.png")
             s = _scenario("eval-ui-fidelity")
             task3 = svc.create_task(req3, _mock_ss(s))
             self.assertFalse((ext / task3.id).exists())
