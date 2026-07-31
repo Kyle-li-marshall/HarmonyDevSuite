@@ -263,6 +263,7 @@ export default {
     failed: '已失败',
     cancelled: '已取消',
     created: '已创建',
+    interrupted: '已中断',
     taskCancelled: '任务已取消',
     taskNotFound: '任务未找到',
     agentProcess: '代理进程',

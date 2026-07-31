@@ -231,8 +231,8 @@ class TestStep5Persistence(unittest.TestCase):
                     svc.load_all_tasks()
                     loaded = svc._tasks[tid]
                     self.assertEqual(loaded.status, TaskStatus.INTERRUPTED)
-                    self.assertEqual(loaded.pipeline.nodes[0].status, NodeStatus.IN_PROGRESS,
-                                     "node state must not be faked as failed/completed")
+                    self.assertEqual(loaded.pipeline.nodes[0].status, NodeStatus.INTERRUPTED,
+                                     "in-progress node must be marked interrupted, not faked as failed/completed")
 
     # ── static create_task / fidelity ────────────────────────────────
 

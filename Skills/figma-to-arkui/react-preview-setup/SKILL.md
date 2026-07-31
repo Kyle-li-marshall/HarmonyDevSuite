@@ -49,6 +49,8 @@ export default FigmaComponent
 
 把上游产出的 Figma 元信息 JSON 复制到 React 工程的 `public/figma-meta.json`。`App.jsx` 从中读取画布尺寸（`documents[0].document.absoluteBoundingBox.width/height`），保证根容器与 Figma 设计稿尺寸一致；`capture.cjs` 也从该文件读取 viewport 尺寸，保证截图与设计稿同分辨率。
 
+**禁止读取该文件内容（如 `Get-Content -Raw`、`cat` 等）。该文件体积可达数 MB，直接读取会把整个内容塞进 LLM 上下文导致 stream 请求挂死。只允许用文件复制命令（`Copy-Item`/`cp`）搬运，运行时由 `App.jsx` 和 `capture.cjs` 自行解析。**
+
 若文件缺失或读取失败，回退默认 393×852。
 
 ### 5. 编译验证

@@ -35,7 +35,7 @@ class SPAStaticFiles(StaticFiles):
                 raise
             return await super().get_response("index.html", scope)
 
-from models.models import TaskStatus
+from models.models import NodeStatus, TaskStatus
 from services.pipeline_service import PipelineService
 from services.agent_adapters import AgentAdapterRegistry
 from services.agent_executor import AgentExecutor
@@ -181,6 +181,11 @@ async def graceful_shutdown(
             continue
         task.status = TaskStatus.INTERRUPTED
         task.ended_at = datetime.now()
+        for node in repository.directory_service.iter_nodes(task):
+            if node.status == NodeStatus.IN_PROGRESS:
+                node.status = NodeStatus.INTERRUPTED
+                node.ended_at = datetime.now()
+                node.error_message = "Interrupted by service shutdown"
 
     cancellation = None
     try:

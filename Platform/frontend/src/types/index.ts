@@ -169,6 +169,7 @@ export type NodeStatus =
   | 'blocked'
   | 'skipped'
   | 'cancelled'
+  | 'interrupted'
 
 export interface TaskExecution {
   id: string

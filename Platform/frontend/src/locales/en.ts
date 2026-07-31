@@ -263,6 +263,7 @@ export default {
     failed: 'Failed',
     cancelled: 'Cancelled',
     created: 'Created',
+    interrupted: 'Interrupted',
     taskCancelled: 'Task cancelled',
     taskNotFound: 'Task not found',
     agentProcess: 'Agent Process',

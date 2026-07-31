@@ -39,6 +39,7 @@ function statusText(status: NodeStatus): string {
     blocked: t('pipeline.failed'),
     skipped: t('pipeline.cancelled'),
     cancelled: t('pipeline.cancelled'),
+    interrupted: t('pipeline.interrupted'),
     pending: t('pipeline.created'),
     created: t('pipeline.created'),
   }
@@ -56,6 +57,7 @@ function getStatusColor(status: NodeStatus): string {
     skipped: 'var(--text-muted)',
     pending: 'var(--text-muted)',
     created: 'var(--accent-orange)',
+    interrupted: 'var(--accent-orange)',
   }
   return map[status] || 'var(--text-muted)'
 }
@@ -71,6 +73,7 @@ function getStatusIcon(status: NodeStatus) {
     skipped: Minus,
     pending: Minus,
     created: Minus,
+    interrupted: CloseBold,
   }
   return map[status] || Minus
 }

@@ -22,6 +22,7 @@ class NodeStatus(str, Enum):
     BLOCKED = "blocked"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
 
 
 class TaskStatus(str, Enum):

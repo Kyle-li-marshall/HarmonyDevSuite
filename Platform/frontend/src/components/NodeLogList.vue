@@ -45,6 +45,7 @@ function dotColor(status: NodeStatus): string {
     failed: 'var(--accent-red)', blocked: 'var(--accent-red)',
     skipped: 'var(--text-muted)', pending: 'var(--text-muted)',
     created: 'var(--accent-orange)',
+    interrupted: 'var(--accent-orange)',
   }
   return map[status] || 'var(--text-muted)'
 }

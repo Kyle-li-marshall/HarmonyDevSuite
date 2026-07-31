@@ -911,4 +911,9 @@ class PipelineService:
             return
         task.status = TaskStatus.INTERRUPTED
         task.ended_at = datetime.now()
+        for node in self._task_repository.directory_service.iter_nodes(task):
+            if node.status == NodeStatus.IN_PROGRESS:
+                node.status = NodeStatus.INTERRUPTED
+                node.ended_at = datetime.now()
+                node.error_message = "Interrupted by service restart"
         self._persist_task(task)
