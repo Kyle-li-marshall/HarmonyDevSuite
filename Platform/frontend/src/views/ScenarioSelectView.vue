@@ -154,6 +154,14 @@ function nodeName(node: any): string {
 }
 
 function nodeDesc(node: any): string {
+  // 对于 agent 节点，如果用户选择了 skill，优先显示 skill 描述
+  if (node?.type === 'agent' && node?.id) {
+    const skillName = workflowInputValues.value[node.id + '_skill'] as string
+    if (skillName) {
+      const skill = availableSkills.value.find(s => s.name === skillName)
+      if (skill?.description) return skill.description
+    }
+  }
   if (node?.description) return node.description
   if (!node?.id) return ''
   return t(`nodeData.${node.id}.description`)
