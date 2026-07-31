@@ -105,6 +105,7 @@ function statusLabel(status: string): string {
     completed: '已完成',
     failed: '失败',
     cancelled: '已取消',
+    interrupted: '已中断',
   }
   return labels[status] || status
 }

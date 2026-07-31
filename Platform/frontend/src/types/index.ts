@@ -193,7 +193,7 @@ export interface TaskExecution {
   ended_at: string | null
 }
 
-export type TaskStatus = 'created' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
+export type TaskStatus = 'created' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface TaskSummary {
   id: string

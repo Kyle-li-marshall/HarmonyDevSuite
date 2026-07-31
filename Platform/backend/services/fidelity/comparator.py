@@ -54,7 +54,9 @@ def _collect_visual_data(tree):
     遍历布局树，收集有 visual_coverage 属性的节点的 bbox、覆盖度、类型、是否有子节点。
 
     Returns:
-        (bboxes, coverages, node_types, has_children)
+        (bboxes, coverages, node_types, has_children, root_size)
+        root_size 为根节点在布局树坐标系下的 (width, height)，用于绘图时把
+        布局树坐标缩放到截图像素坐标（Figma 截图常为 2x，布局树为 1x）。
     """
     bboxes, coverages, node_types, has_children = [], [], [], []
     import re
@@ -65,6 +67,7 @@ def _collect_visual_data(tree):
     # Figma 绝对坐标需减去根节点偏移，转成截图局部坐标
     # 支持两种根节点格式：position（清洗后）和 absoluteBoundingBox（原始 API）
     offset = None
+    root_w = root_h = None
     root_pos = tree.get("position") if isinstance(tree, dict) else None
     if root_pos and "x" in root_pos and "y" in root_pos:
         offset = (root_pos["x"], root_pos["y"])
@@ -72,6 +75,29 @@ def _collect_visual_data(tree):
         root_abbox = tree.get("absoluteBoundingBox") or {}
         if root_abbox.get("x") is not None and root_abbox.get("y") is not None:
             offset = (root_abbox["x"], root_abbox["y"])
+    # 根节点尺寸（布局树坐标系）：用于把 bbox 缩放到截图像素坐标
+    # Figma: position+size / absoluteBoundingBox；鸿蒙: root bounds 字符串
+    if isinstance(tree, dict):
+        root_size_obj = tree.get("size") or {}
+        root_w = root_size_obj.get("width")
+        root_h = root_size_obj.get("height")
+        if root_w is None and "absoluteBoundingBox" in tree:
+            root_abbox = tree.get("absoluteBoundingBox") or {}
+            root_w = root_abbox.get("width")
+            root_h = root_abbox.get("height")
+    if (root_w is None or root_h is None) and isinstance(tree, dict):
+        attrs = tree.get("attributes") or tree
+        bounds_str = attrs.get("bounds", "") if isinstance(attrs, dict) else ""
+        if isinstance(bounds_str, str) and bounds_str:
+            m = bounds_re.match(bounds_str)
+            if m:
+                root_w = float(m.group(3)) - float(m.group(1))
+                root_h = float(m.group(4)) - float(m.group(2))
+    root_size = (
+        (float(root_w), float(root_h))
+        if root_w and root_h and root_w > 0 and root_h > 0
+        else None
+    )
 
     def _walk(node):
         attrs = node.get("attributes", {}) or node
@@ -119,7 +145,7 @@ def _collect_visual_data(tree):
             _walk(child)
 
     _walk(tree)
-    return bboxes, coverages, node_types, has_children
+    return bboxes, coverages, node_types, has_children, root_size
 
 
 def _load_cjk_font(size):
@@ -704,6 +730,7 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
                     figma_img, fvis[0], fvis[1],
                     str(vis_dir / "ref_coverage.png"),
                     node_types=fvis[2], has_children=fvis[3],
+                    root_size=fvis[4],
                 )
         # 保留 raw 路树（用于交互组件容器上溯时查找被过滤掉的透明容器父级）
         import copy as _copy
@@ -721,6 +748,7 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
                     harmony_img, hvis[0], hvis[1],
                     str(vis_dir / "cand_coverage.png"),
                     node_types=hvis[2], has_children=hvis[3],
+                    root_size=hvis[4],
                 )
         hroot = filter_by_role(hroot, _fm)
 

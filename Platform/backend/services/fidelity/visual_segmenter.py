@@ -270,6 +270,7 @@ def debug_visualize_coverage(
     out_path: str,
     node_types: list[str] | None = None,
     has_children: list[bool] | None = None,
+    root_size: tuple[float, float] | None = None,
 ) -> None:
     """调试用：在截图上画 bbox 边框，按角色上色，保存到 out_path。
 
@@ -278,6 +279,11 @@ def debug_visualize_coverage(
       黄色 = visual_container（视觉容器：有背景的卡片区块）
       绿色 = transparent（透明布局容器：纯布局包装）
       灰色 = noise（噪音：覆盖度过低的叶子）
+
+    root_size 为根节点在布局树坐标系下的 (width, height)。当截图分辨率与
+    布局树坐标系不一致时（典型：Figma 截图为 2x，布局树为 1x），需传入
+    root_size 以把 bbox 从布局树坐标缩放到截图像素坐标，否则所有框会
+    聚集在左上角。若 bbox 已是截图像素坐标（如鸿蒙 bounds），传 None 跳过缩放。
     """
     from pathlib import Path
 
@@ -285,15 +291,25 @@ def debug_visualize_coverage(
 
     img = _load_rgb(screenshot_path)
     draw = ImageDraw.Draw(img)
-    w = img.size[0]
+    w, h = img.size
     # 根据图宽动态计算线宽，图越大线越粗（1080px → 约6px）
     lw = max(4, w // 120)
     if node_types is None:
         node_types = [""] * len(bboxes)
     if has_children is None:
         has_children = [False] * len(bboxes)
+    # 布局树坐标 → 截图像素坐标的缩放因子（两者分辨率不一致时必需）
+    scale_x = scale_y = 1.0
+    if root_size and root_size[0] > 0 and root_size[1] > 0:
+        scale_x = w / root_size[0]
+        scale_y = h / root_size[1]
     for bbox, cov, nt, hc in zip(bboxes, coverages, node_types, has_children):
         x1, y1, x2, y2 = bbox
+        if scale_x != 1.0 or scale_y != 1.0:
+            x1 *= scale_x
+            x2 *= scale_x
+            y1 *= scale_y
+            y2 *= scale_y
         role = classify_node_role(nt, cov, hc, bbox)
         color = {
             "visual_leaf": (255, 0, 0),        # 红
