@@ -240,13 +240,14 @@ class WorkflowCompiler:
         skill = agent.get("skill")
         if skill is not None and not isinstance(skill, str):
             errors.append(f"node {node_id}: agent.skill must be a string")
-        elif (
-            isinstance(skill, str)
-            and skill
-            and self._skills is not None
-            and not self._skills.is_available(skill)
-        ):
-            errors.append(f"node {node_id}: Skill not found: {skill}")
+        elif isinstance(skill, str) and skill:
+            resolved_skill = self._resolve_agent_skill(skill, workflow_inputs)
+            if (
+                resolved_skill is not None
+                and self._skills is not None
+                and not self._skills.is_available(resolved_skill)
+            ):
+                errors.append(f"node {node_id}: Skill not found: {resolved_skill}")
         requirements = agent.get("requires") or []
         if not isinstance(requirements, list):
             errors.append(f"node {node_id}: agent.requires must be a list")
@@ -281,6 +282,30 @@ class WorkflowCompiler:
         if workflow_inputs is None:
             return None
         match = REFERENCE_RE.fullmatch(adapter)
+        if not match:
+            return None
+        parts = match.group(1).split(".")
+        if len(parts) != 3 or parts[:2] != ["workflow", "inputs"]:
+            return None
+        value = workflow_inputs.get(parts[2])
+        return str(value) if value not in (None, "") else None
+
+    @staticmethod
+    def _resolve_agent_skill(
+        skill: str,
+        workflow_inputs: Optional[Mapping[str, Any]],
+    ) -> Optional[str]:
+        """Resolve a ``${workflow.inputs.<name>}`` reference in agent.skill.
+
+        Returns the raw string when it is a literal skill name, the resolved
+        value when a reference can be looked up, or ``None`` when the
+        reference cannot be resolved yet (e.g. during catalog load).
+        """
+        if "${" not in skill:
+            return skill
+        if workflow_inputs is None:
+            return None
+        match = REFERENCE_RE.fullmatch(skill)
         if not match:
             return None
         parts = match.group(1).split(".")

@@ -40,6 +40,27 @@ scenario:
       task_dir:
         type: directory
         required: true
+      feature-extract-android_skill:
+        type: text
+        required: true
+        default: android-source-analysis
+        ui:
+          component: skill-select
+          label: 安卓功能提取 Skill
+      feature-extract-harmony_skill:
+        type: text
+        required: true
+        default: android-source-analysis
+        ui:
+          component: skill-select
+          label: 鸿蒙功能提取 Skill
+      compare_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: 对比分析 Skill
     nodes:
     - id: feature-extract-android
       name: 安卓功能提取
@@ -54,7 +75,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-source-analysis
+        skill: ${workflow.inputs.feature-extract-android_skill}
         requires:
         - skill
         - structured_events
@@ -98,7 +119,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-source-analysis
+        skill: ${workflow.inputs.feature-extract-harmony_skill}
         requires:
         - skill
         - structured_events
@@ -146,7 +167,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.compare_skill}
         requires:
         - skill
         - structured_events

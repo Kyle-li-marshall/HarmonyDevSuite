@@ -214,9 +214,17 @@ class TestScenarioCatalog(unittest.TestCase):
                     skill = node["agent"].get("skill")
                     self.assertTrue(skill, f"{scenario['id']}/{node['id']}")
                     self.assertNotIn("skill", node)
+                    # skill can be a literal name or a
+                    # ${workflow.inputs.<name>} reference; resolve the
+                    # latter from the declared default before checking.
+                    resolved_skill = skill
+                    if skill.startswith("${workflow.inputs.") and skill.endswith("}"):
+                        input_name = skill[len("${workflow.inputs."):-1]
+                        input_spec = scenario["pipeline"]["inputs"].get(input_name, {})
+                        resolved_skill = input_spec.get("default", "")
                     self.assertTrue(
-                        skill_manager.is_available(skill),
-                        f"unresolvable skill {skill!r} in "
+                        resolved_skill and skill_manager.is_available(resolved_skill),
+                        f"unresolvable skill {resolved_skill!r} (from {skill!r}) in "
                         f"{scenario['id']}/{node['id']}",
                     )
                 else:

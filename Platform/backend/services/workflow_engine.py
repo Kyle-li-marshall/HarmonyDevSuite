@@ -639,6 +639,8 @@ class WorkflowEngine:
             if node["type"] == "agent":
                 agent = node["agent"]
                 adapter = self._render(str(agent["adapter"]), variables)
+                raw_skill = agent.get("skill")
+                skill = self._render(str(raw_skill), variables) if raw_skill else None
                 candidate_session_id = session_ids.get(node_id)
                 if (
                     gate_retry_state is not None
@@ -771,7 +773,7 @@ class WorkflowEngine:
                 else:
                     result = await self._agent_executor.execute(
                         adapter,
-                        agent.get("skill"),
+                        skill,
                         prompt,
                         resolved_inputs,
                         local_outputs,

@@ -99,10 +99,39 @@ class SkillManager:
         logger.info("SkillManager: loaded %d skills", len(self._skills))
 
     def resolve(self, skill_name: str) -> Optional[LoadedSkill]:
-        """Resolve a loaded Skill by its exact directory name."""
+        """Resolve a loaded Skill by name or from a local path.
+
+        When *skill_name* is not found in the pre-loaded catalog but looks
+        like an absolute or ``~``-prefixed path, attempt to load a
+        ``SKILL.md`` from that directory on the fly.  This allows users to
+        point to ad-hoc skills outside ``Skills/`` without registering them.
+        """
         if not self._loaded:
             self.load()
-        return self._skills.get(skill_name)
+        skill = self._skills.get(skill_name)
+        if skill is not None:
+            return skill
+        return self._resolve_external_path(skill_name)
+
+    def _resolve_external_path(self, skill_name: str) -> Optional[LoadedSkill]:
+        """Load a Skill from an arbitrary local path outside Skills/."""
+        if not skill_name or skill_name.startswith("${"):
+            return None
+        path = Path(skill_name).expanduser()
+        if not path.is_absolute():
+            return None
+        skill_file = path / "SKILL.md"
+        if not skill_file.is_file():
+            return None
+        try:
+            instructions = skill_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+        return LoadedSkill(
+            name=path.name,
+            path=path,
+            instructions=instructions,
+        )
 
     def require(self, skill_name: str) -> LoadedSkill:
         """Resolve a Skill or fail with a stable catalog error."""
@@ -126,7 +155,9 @@ class SkillManager:
     def is_available(self, skill_name: str) -> bool:
         if not self._loaded:
             self.load()
-        return skill_name in self._skills
+        if skill_name in self._skills:
+            return True
+        return self._resolve_external_path(skill_name) is not None
 
     @staticmethod
     def _load_companion_agents(

@@ -6,7 +6,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { QuestionFilled, ArrowUp, FolderOpened, Document } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph } from '../api'
+import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph, getSkills } from '../api'
 import type { DeviceInfo } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
@@ -48,6 +48,22 @@ const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
+const availableSkills = ref<Array<{ name: string; description: string }>>([])
+
+async function loadSkills() {
+  try {
+    const res = await getSkills()
+    const skills: Array<{ name: string; description: string }> = []
+    for (const cat of Object.values(res.data.categories || {})) {
+      for (const skill of (cat as any).skills || []) {
+        skills.push({ name: skill.name, description: skill.description || '' })
+      }
+    }
+    availableSkills.value = skills
+  } catch {
+    availableSkills.value = []
+  }
+}
 const promptDialogVisible = ref(false)
 const currentPromptItem = ref<PromptPreviewItem | null>(null)
 const e2ePrompt = ref('')
@@ -77,7 +93,8 @@ const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap' | 'fidelity'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap' | 'fidelity' | 'skill'>('heap_snapshot')
+const skillPickerNodeId = ref<string | null>(null)
 // File-picker mode: list files too and select a file path instead of a directory
 const filePickerMode = ref(false)
 const fidelityFileField = ref<'figma_screenshot' | 'figma_layout_tree' | 'harmony_screenshot' | 'harmony_inspector_tree'>('figma_screenshot')
@@ -443,8 +460,8 @@ function getPromptItem(nodeId: string): PromptPreviewItem | undefined {
 
 function openPromptDialog(nodeId: string) {
   const node = selectedScenario.value?.pipeline.nodes.find((n: any) => n.id === nodeId)
-  // 没有 skill 的节点禁用提示词详情
-  if (!node?.skill) return
+  // 没有 agent.skill 的节点禁用提示词详情
+  if (!node?.agent?.skill) return
   const item = getPromptItem(nodeId)
   if (item) {
     currentPromptItem.value = item
@@ -456,7 +473,14 @@ function openPromptDialog(nodeId: string) {
 }
 
 function canOpenPrompt(row: any): boolean {
-  return Boolean(row.skill)
+  return row.type === 'agent' && Boolean(row.agent?.skill)
+}
+
+function updateNodeSkill(nodeId: string, skillName: string) {
+  workflowInputValues.value = {
+    ...workflowInputValues.value,
+    [`${nodeId}_skill`]: skillName,
+  }
 }
 
 const allNodesSelected = computed(() => {
@@ -762,6 +786,14 @@ async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_cra
   folderPickerVisible.value = true
 }
 
+async function openSkillFolderPicker(nodeId: string) {
+  folderPickerTarget.value = 'skill'
+  skillPickerNodeId.value = nodeId
+  filePickerMode.value = false
+  await browseTo('')
+  folderPickerVisible.value = true
+}
+
 // Open the picker in file mode for eval-ui-fidelity file fields (no upload)
 async function openFidelityFilePicker(field: 'figma_screenshot' | 'figma_layout_tree' | 'harmony_screenshot' | 'harmony_inspector_tree') {
   folderPickerTarget.value = 'fidelity'
@@ -811,6 +843,11 @@ function selectAndCloseFolder() {
     form.value.sourcemap_path = path
   } else if (folderPickerTarget.value === 'fidelity') {
     ;(form.value as any)[fidelityFileField.value] = path
+  } else if (folderPickerTarget.value === 'skill') {
+    if (skillPickerNodeId.value) {
+      updateNodeSkill(skillPickerNodeId.value, path)
+    }
+    skillPickerNodeId.value = null
   } else {
     form.value.js_crash_log_path = path
   }
@@ -1097,6 +1134,7 @@ function doFetchPromptPreview() {
     scenario,
     selectedAgent.value,
     agentStatuses.value,
+    workflowInputValues.value,
   )
   promptPreviewItems.value = preview.items
   agentAvailable.value = preview.agentAvailable
@@ -1111,7 +1149,7 @@ function resetE2ePrompt() {
   doFetchPromptPreview()
 }
 
-watch([form, selectedAgent, selectedNodeIds], () => {
+watch([form, selectedAgent, selectedNodeIds, workflowInputValues], () => {
   if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
 }, { deep: true })
 
@@ -1161,6 +1199,7 @@ onMounted(async () => {
       }
     }
     loadDevices()
+    loadSkills()
   } catch (e) { console.error(e) }
   finally { loading.value = false }
 })
@@ -1319,6 +1358,13 @@ async function submitTask() {
     const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
     const isAllSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
+    const pipelineInputs = selectedScenario.value.pipeline?.inputs || {}
+    const skillInputs: Record<string, unknown> = {}
+    for (const [name, spec] of Object.entries(pipelineInputs)) {
+      if ((spec as any)?.ui?.component === 'skill-select' && workflowInputValues.value[name]) {
+        skillInputs[name] = workflowInputValues.value[name]
+      }
+    }
     const genericPrompt = usesGenericWorkflowForm.value
       ? String(workflowInputValues.value.custom_prompt ?? '').trim()
       : ''
@@ -1340,20 +1386,23 @@ async function submitTask() {
       coding_agent_type: requestedAgent,
       custom_prompt: customPrompt || undefined,
       selected_nodes,
-      workflow_inputs: usesGenericWorkflowForm.value
-        ? normalizeWorkflowInputValues(
-            selectedScenario.value.pipeline?.inputs || {},
-            workflowInputValues.value,
-          )
-        : isUiFidelityScenario.value
-          ? {
-              figma_url: form.value.figma_url || '',
-              figma_screenshot: form.value.figma_screenshot || '',
-              figma_layout_tree: form.value.figma_layout_tree || '',
-              harmony_screenshot: form.value.harmony_screenshot || '',
-              harmony_inspector_tree: form.value.harmony_inspector_tree || '',
-            }
-          : undefined,
+      workflow_inputs: {
+        ...(usesGenericWorkflowForm.value
+          ? normalizeWorkflowInputValues(
+              pipelineInputs,
+              workflowInputValues.value,
+            )
+          : isUiFidelityScenario.value
+            ? {
+                figma_url: form.value.figma_url || '',
+                figma_screenshot: form.value.figma_screenshot || '',
+                figma_layout_tree: form.value.figma_layout_tree || '',
+                harmony_screenshot: form.value.harmony_screenshot || '',
+                harmony_inspector_tree: form.value.harmony_inspector_tree || '',
+              }
+            : {}),
+        ...skillInputs,
+      },
     }, locale.value))
     assertTaskAgentSelection(requestedAgent, res.data)
     showDialog.value = false
@@ -1907,9 +1956,33 @@ async function submitTask() {
               <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
+          <el-table-column label="Skill" width="280">
             <template #default="{ row }">
-              <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
+              <div v-if="row.type === 'agent' && row.agent?.skill" class="flex items-center gap-1">
+                <el-select
+                  :model-value="(workflowInputValues[row.id + '_skill'] as string) || ''"
+                  size="small"
+                  filterable
+                  placeholder="选择 Skill"
+                  class="flex-1"
+                  @update:model-value="(v: string) => updateNodeSkill(row.id, v)"
+                  @click.stop
+                >
+                  <el-option
+                    v-for="skill in availableSkills"
+                    :key="skill.name"
+                    :label="skill.name"
+                    :value="skill.name"
+                  >
+                    <span class="text-[12px]">{{ skill.name }}</span>
+                    <span class="text-[10px] text-[var(--text-muted)] ml-1 truncate">{{ skill.description }}</span>
+                  </el-option>
+                </el-select>
+                <el-button size="small" text @click.stop="openSkillFolderPicker(row.id)" title="浏览本地 Skill 目录">
+                  <el-icon><FolderOpened /></el-icon>
+                </el-button>
+              </div>
+              <span v-else class="text-[11px] text-[var(--text-muted)]">—</span>
             </template>
           </el-table-column>
           <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>

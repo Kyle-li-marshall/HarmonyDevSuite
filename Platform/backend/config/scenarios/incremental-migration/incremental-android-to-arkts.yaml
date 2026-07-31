@@ -133,6 +133,41 @@ scenario:
       task_dir:
         type: directory
         required: true
+      ui-migrate_skill:
+        type: text
+        required: true
+        default: hmos-batch-ui-align
+        ui:
+          component: skill-select
+          label: UI与资源增量迁移 Skill
+      ui-align_skill:
+        type: text
+        required: true
+        default: hmos-incremental-ui-align
+        ui:
+          component: skill-select
+          label: 双端视觉对齐 Skill
+      spec-generate_skill:
+        type: text
+        required: true
+        default: hmos-spec-generate
+        ui:
+          component: skill-select
+          label: 增量迁移SPEC生成 Skill
+      testcase-generate_skill:
+        type: text
+        required: true
+        default: hmos-test-case-generation
+        ui:
+          component: skill-select
+          label: 测试用例生成与验证 Skill
+      migrate_skill:
+        type: text
+        required: true
+        default: hmos-convert-pipeline
+        ui:
+          component: skill-select
+          label: 增量逻辑迁移、审查与真机修复闭环 Skill
     nodes:
     - id: ui-migrate
       name: UI与资源增量迁移
@@ -163,7 +198,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-batch-ui-align
+        skill: ${workflow.inputs.ui-migrate_skill}
         requires:
         - skill
         - structured_events
@@ -216,7 +251,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-incremental-ui-align
+        skill: ${workflow.inputs.ui-align_skill}
         requires:
         - skill
         - structured_events
@@ -270,7 +305,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-spec-generate
+        skill: ${workflow.inputs.spec-generate_skill}
         requires:
         - skill
         - structured_events
@@ -361,7 +396,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-test-case-generation
+        skill: ${workflow.inputs.testcase-generate_skill}
         requires:
         - skill
         - structured_events
@@ -425,7 +460,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-convert-pipeline
+        skill: ${workflow.inputs.migrate_skill}
         requires:
         - skill
         - structured_events

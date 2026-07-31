@@ -38,6 +38,20 @@ scenario:
       task_dir:
         type: directory
         required: true
+      feature-checklist-gen_skill:
+        type: text
+        required: true
+        default: feature-checklist-gen
+        ui:
+          component: skill-select
+          label: 功能清单生成 Skill
+      testcase-gen_skill:
+        type: text
+        required: true
+        default: testcase-gen
+        ui:
+          component: skill-select
+          label: 测试用例生成 Skill
     nodes:
     - id: feature-checklist-gen
       name: 功能清单生成
@@ -56,7 +70,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: feature-checklist-gen
+        skill: ${workflow.inputs.feature-checklist-gen_skill}
         requires:
         - skill
         - structured_events
@@ -108,7 +122,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: testcase-gen
+        skill: ${workflow.inputs.testcase-gen_skill}
         requires:
         - skill
         - structured_events

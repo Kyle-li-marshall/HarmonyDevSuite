@@ -38,6 +38,55 @@ scenario:
       task_dir:
         type: directory
         required: true
+      benchmark-prepare_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: Bench环境准备 Skill
+      scope-bind_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: Bench范围绑定 Skill
+      diff-analyze_skill:
+        type: text
+        required: true
+        default: android-project-analyst-team
+        ui:
+          component: skill-select
+          label: 差异分析 Skill
+      incremental-migrate_skill:
+        type: text
+        required: true
+        default: android-to-kmp-migrator-team
+        ui:
+          component: skill-select
+          label: 增量迁移实现 Skill
+      validate_skill:
+        type: text
+        required: true
+        default: kmp-test-validator-team
+        ui:
+          component: skill-select
+          label: 代码验证 Skill
+      benchmark-artifact-normalize_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: Bench证据归档 Skill
+      benchmark-score_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: Benchmark评分 Skill
     nodes:
     - id: benchmark-prepare
       name: Bench环境准备
@@ -52,7 +101,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.benchmark-prepare_skill}
         requires:
         - skill
         - structured_events
@@ -96,7 +145,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.scope-bind_skill}
         requires:
         - skill
         - structured_events
@@ -144,7 +193,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-project-analyst-team
+        skill: ${workflow.inputs.diff-analyze_skill}
         requires:
         - skill
         - structured_events
@@ -192,7 +241,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-to-kmp-migrator-team
+        skill: ${workflow.inputs.incremental-migrate_skill}
         requires:
         - skill
         - structured_events
@@ -240,7 +289,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: kmp-test-validator-team
+        skill: ${workflow.inputs.validate_skill}
         requires:
         - skill
         - structured_events
@@ -288,7 +337,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.benchmark-artifact-normalize_skill}
         requires:
         - skill
         - structured_events
@@ -336,7 +385,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.benchmark-score_skill}
         requires:
         - skill
         - structured_events

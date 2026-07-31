@@ -37,6 +37,13 @@ scenario:
       task_dir:
         type: directory
         required: true
+      native-oom_skill:
+        type: text
+        required: true
+        default: nativeleak-analysis
+        ui:
+          component: skill-select
+          label: Native OOM诊断分析 Skill
     nodes:
     - id: native-oom
       name: Native OOM诊断分析
@@ -51,7 +58,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: nativeleak-analysis
+        skill: ${workflow.inputs.native-oom_skill}
         requires:
         - skill
         - structured_events

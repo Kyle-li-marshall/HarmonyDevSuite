@@ -38,6 +38,48 @@ scenario:
       task_dir:
         type: directory
         required: true
+      scope-bind_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: 功能范围选择与源码绑定 Skill
+      diff-analyze_skill:
+        type: text
+        required: true
+        default: android-project-analyst-team
+        ui:
+          component: skill-select
+          label: 差异分析 Skill
+      incremental-migrate_skill:
+        type: text
+        required: true
+        default: android-to-kmp-migrator-team
+        ui:
+          component: skill-select
+          label: 增量迁移实现 Skill
+      validate_skill:
+        type: text
+        required: true
+        default: kmp-test-validator-team
+        ui:
+          component: skill-select
+          label: 代码验证 Skill
+      test-design_skill:
+        type: text
+        required: true
+        default: testcase-gen
+        ui:
+          component: skill-select
+          label: 测试用例生成 Skill
+      test-execution_skill:
+        type: text
+        required: true
+        default: autotest-agent
+        ui:
+          component: skill-select
+          label: 自动化测试执行 Skill
     nodes:
     - id: scope-bind
       name: 功能范围选择与源码绑定
@@ -52,7 +94,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.scope-bind_skill}
         requires:
         - skill
         - structured_events
@@ -96,7 +138,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-project-analyst-team
+        skill: ${workflow.inputs.diff-analyze_skill}
         requires:
         - skill
         - structured_events
@@ -148,7 +190,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-to-kmp-migrator-team
+        skill: ${workflow.inputs.incremental-migrate_skill}
         requires:
         - skill
         - structured_events
@@ -198,7 +240,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: kmp-test-validator-team
+        skill: ${workflow.inputs.validate_skill}
         requires:
         - skill
         - structured_events
@@ -266,7 +308,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: testcase-gen
+        skill: ${workflow.inputs.test-design_skill}
         requires:
         - skill
         - structured_events
@@ -323,7 +365,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: autotest-agent
+        skill: ${workflow.inputs.test-execution_skill}
         requires:
         - skill
         - structured_events
