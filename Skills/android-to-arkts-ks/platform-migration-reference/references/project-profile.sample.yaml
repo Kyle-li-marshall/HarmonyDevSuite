@@ -1,0 +1,69 @@
+version: 1
+
+# ═══════════════════════════════════════
+# 项目级配置（首次接入后跨任务复用）
+# ═══════════════════════════════════════
+# ★ 标记为必填项，其余均有默认值，可按需修改
+# 首次使用时，AI 检测到本文件不存在会启动交互式引导，只需回答几个问题即可自动生成
+
+# 如何确定 target_harmony_api：
+# 1. 打开鸿蒙工程的 build-profile.json5
+# 2. 找到 targetSdkVersion 字段，如 "6.0.2(22)" 或 "5.0.0(12)"
+# 3. 括号中的数字即为 API 版本号（如 22 → API 22，12 → API 12）
+# 4. 若无法确定，运行 ls <sdk_home>/default/openharmony/ets/api/ 查看最大 @since 值
+# 5. 将此值填入 target_harmony_api，格式为 "API <数字>"
+project:
+  name: ""                            # 项目名（可选）
+  organization: ""                    # 组织名（可选）
+  default_scenario: "android-migration"
+  target_harmony_api: ""               # ★ 必填：从鸿蒙工程 build-profile.json5 的 targetSdkVersion 提取（如 "API 12"），见下方注释
+  development_os: "macos"
+
+repositories:
+  android:
+    enabled: true
+    repo_name: ""
+    path: ""                          # ★ 必填：Android 仓库绝对路径
+  harmony:
+    enabled: true
+    repo_name: ""
+    path: ""                          # ★ 必填：HarmonyOS 仓库绝对路径
+
+# build_defaults 中的 sdk_home / node_bin / hvigor_wrapper
+# 首次执行时 AI 会自动检测并回填，无需手动填写
+build_defaults:
+  deveco_home: "/Applications/DevEco-Studio.app"
+  sdk_home: ""                       # AI 自动检测
+  node_bin: ""                       # AI 自动检测
+  hvigor_wrapper: ""                  # AI 自动检测
+  build_product: "default"
+  build_task: "assembleHap"
+  ohpm_registries:
+    - "https://ohpm.openharmony.cn/ohpm"
+
+project_conventions:
+  android_entry_keywords: []
+  harmony_entry_keywords: []
+  shared_module_keywords: []
+  excluded_paths: []
+  notes: []
+
+# migration_plan：工程级迁移编排（由 AI 自动生成，用户确认后生效）
+# 仅当用户请求"迁移整个工程"时生成；单模块迁移不需要此节
+migration_plan:
+  status: "not-planned"              # not-planned / planned / in-progress / completed
+  modules: []                         # 有序模块列表（迁移顺序），每项含 name/path/depends_on
+  # 示例：
+  # modules:
+  #   - name: "annotations"
+  #     path: "libs/annotations"
+  #     depends_on: []
+  #   - name: "editor"
+  #     path: "libs/editor"
+  #     depends_on: ["annotations"]
+
+adapters:
+  confirmation_gate: "default"
+  validation_adapter:
+    type: "manual"
+    notes: "Replace with device/log/analytics/automation adapter when available."

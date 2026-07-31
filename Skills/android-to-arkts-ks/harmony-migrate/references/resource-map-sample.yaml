@@ -1,0 +1,151 @@
+# resource-map.yaml — 由 AI 在 C1 需求确认阶段自动生成，人工可微调
+# 位置: $HARMONY_REPO/.harmony_migrate/<模块名>/resource-map.yaml
+# 模板: references/resource-map-sample.yaml
+# 用途: Phase 2 生码时按 role 取 hm_ref 引用资源，禁止凭名称猜用途
+
+resources:
+  # ── 背景图 (role=background) ──
+  # 示例: 全屏背景图，objectFit=Cover 铺满
+  bg_main.png:
+    android_path: drawable-nodpi/bg_main.png
+    dimensions: 750x1334
+    role: background
+    hm_ref: $r('app.media.bg_main')
+    hm_path: resources/base/media/bg_main.png
+    referenced_in:
+      - layout/activity_main.xml#ImageView@bg (android:background=@drawable/bg_main)
+      - Java/MainActivity.java#onCreate() (代码设置)
+    note: 主页面背景图
+
+  # ── 子页面背景 (role=page_background) ──
+  # 示例: 子页面专属背景，较小尺寸
+  bg_sub_page.jpg:
+    android_path: drawable-nodpi/bg_sub_page.jpg
+    dimensions: 315x606
+    role: page_background
+    hm_ref: $r('app.media.bg_sub_page')
+    hm_path: resources/base/media/bg_sub_page.jpg
+    referenced_in:
+      - layout/activity_sub.xml (android:background=@drawable/bg_sub_page)
+    note: 子页面背景图
+
+  # ── 天气状态图标 (role=weather_icon) ──
+  # 示例: 通过状态码映射的天气图标
+  icon_100.png:
+    android_path: mipmap-xhdpi/icon_100.png
+    dimensions: 128x128
+    role: weather_icon
+    hm_ref: $r('app.media.icon_100')
+    hm_path: resources/base/media/icon_100.png
+    referenced_in:
+      - Java/IconUtils.java#getWeatherIcon() (switch(code)→R.mipmap.icon_XXX)
+    mapping_key: "100"
+    note: 晴(白天)
+
+  # ── UI 功能图标 (role=ui_icon) ──
+  # 示例: 按钮/导航图标，固定尺寸，不做背景
+  icon_return.png:
+    android_path: mipmap-xhdpi/icon_return.png
+    dimensions: 48x48
+    role: ui_icon
+    hm_ref: $r('app.media.icon_return')
+    hm_path: resources/base/media/icon_return.png
+    referenced_in:
+      - layout/activity_main.xml (app:navigationIcon=@mipmap/icon_return)
+    note: ⚠️ 导航返回按钮图标，48x48，勿用于背景铺满
+
+  # ── 详情图标 (role=detail_icon) ──
+  # 示例: 详情页小图标
+  icon_detail.png:
+    android_path: mipmap-xhdpi/icon_detail.png
+    dimensions: 32x32
+    role: detail_icon
+    hm_ref: $r('app.media.icon_detail')
+    hm_path: resources/base/media/icon_detail.png
+    referenced_in:
+      - layout/item_detail.xml (android:src=@mipmap/icon_detail)
+    note: 详情页小图标
+
+  # ── Logo (role=logo) ──
+  # 示例: 应用Logo/品牌文字图
+  icon_logo.png:
+    android_path: mipmap-xhdpi/icon_logo.png
+    dimensions: 178x177
+    role: logo
+    hm_ref: $r('app.media.icon_logo')
+    hm_path: resources/base/media/icon_logo.png
+    referenced_in:
+      - layout/activity_about.xml (android:src=@mipmap/icon_logo)
+    note: 应用Logo
+
+  # ── Shape XML (role=shape) ──
+  # 示例: 不迁移文件，用 ArkUI 样式属性替代
+  shape_round_8.xml:
+    android_path: drawable/shape_round_8.xml
+    role: shape
+    hm_ref: 不迁移
+    hm_equivalent: borderRadius: 8, backgroundColor: '#FFFFFF'
+    referenced_in:
+      - layout/item_list.xml (android:background=@drawable/shape_round_8)
+    note: 圆角白色背景 → HM: borderRadius+backgroundColor
+
+  # ── Selector XML (role=selector) ──
+  # 示例: 不迁移文件，用 stateStyles 替代
+  selector_btn.xml:
+    android_path: drawable/selector_btn.xml
+    role: selector
+    hm_ref: 不迁移
+    hm_equivalent: stateStyles({ pressed: { opacity: 0.7 }, normal: { opacity: 1.0 } })
+    referenced_in:
+      - layout/activity_main.xml#Button (android:background=@drawable/selector_btn)
+    note: 按压状态按钮背景 → HM: stateStyles
+
+  # ── 启动图标 (role=launcher) ──
+  # 示例: 由 DevEco 项目配置管理，不手动迁移
+  ic_launcher.png:
+    android_path: mipmap-xhdpi/ic_launcher.png
+    role: launcher
+    hm_ref: (由 DevEco Studio 项目配置管理)
+    referenced_in:
+      - AndroidManifest.xml (android:icon=@mipmap/ic_launcher)
+    note: 启动图标，HM由DevEco项目配置管理
+
+  # ── 字符串资源 (role=string) ──
+  app_name:
+    android_path: values/strings.xml
+    role: string
+    hm_ref: $r('app.string.app_name')
+    hm_path: resources/base/element/string.json
+    referenced_in:
+      - AndroidManifest.xml (android:label=@string/app_name)
+      - layout/activity_main.xml
+    note: 应用名称字符串
+
+  # ── 颜色资源 (role=color) ──
+  colorPrimary:
+    android_path: values/colors.xml
+    role: color
+    hm_ref: $r('app.color.colorPrimary')
+    hm_path: resources/base/element/color.json
+    referenced_in:
+      - values/styles.xml (主题色引用)
+      - layout/activity_main.xml (android:background=@color/colorPrimary)
+    note: 主题色
+
+# ── 角色分类汇总 ──
+role_summary:
+  background:      []
+  page_background: []
+  weather_icon:    []
+  ui_icon:         []
+  detail_icon:     []
+  logo:            []
+  shape:           []
+  selector:        []
+  launcher:        []
+  string:          []
+  color:           []
+
+# ── 不可迁移资源 ──
+# 文件名不合规(含点号/特殊字符)或无引用的资源
+excluded: {}
