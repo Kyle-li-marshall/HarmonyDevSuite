@@ -3673,8 +3673,13 @@ class SkillStructureTests(unittest.TestCase):
         visual_nodes = by_id["kmp-ui-visual-align-debug"]["pipeline"]["nodes"]
         self.assertEqual(1, len(visual_nodes))
         self.assertEqual(
-            "kmp-ui-visual-aligner-node",
+            "${workflow.inputs.ui-visual-align_skill}",
             visual_nodes[0]["agent"]["skill"],
+        )
+        visual_inputs = by_id["kmp-ui-visual-align-debug"]["pipeline"]["inputs"]
+        self.assertEqual(
+            "kmp-ui-visual-aligner-node",
+            visual_inputs["ui-visual-align_skill"]["default"],
         )
 
     def test_v2_team_skills_have_one_authoritative_role_set(self):

@@ -37,6 +37,55 @@ scenario:
       task_dir:
         type: directory
         required: true
+      ui-migrate_skill:
+        type: text
+        required: true
+        default: hmos-cj-batch-ui-align
+        ui:
+          component: skill-select
+          label: UI页面迁移 Skill
+      spec-generate_skill:
+        type: text
+        required: true
+        default: hmos-cj-spec-generate
+        ui:
+          component: skill-select
+          label: 需求规格生成 Skill
+      logic-dev_skill:
+        type: text
+        required: true
+        default: hmos-cj-convert-pipeline
+        ui:
+          component: skill-select
+          label: 逻辑上下文构建 Skill
+      logic-coding_skill:
+        type: text
+        required: true
+        default: hmos-cj-convert-pipeline
+        ui:
+          component: skill-select
+          label: 逻辑编码 Skill
+      build_skill:
+        type: text
+        required: true
+        default: hmos-cj-fix-build-errors
+        ui:
+          component: skill-select
+          label: 编译构建 Skill
+      review-loop_skill:
+        type: text
+        required: true
+        default: hmos-cj-integration-test
+        ui:
+          component: skill-select
+          label: 代码审查循环 Skill
+      test-loop_skill:
+        type: text
+        required: true
+        default: hmos-cj-convert-pipeline
+        ui:
+          component: skill-select
+          label: 自测执行 Skill
     nodes:
     - id: ui-migrate
       name: UI页面迁移
@@ -51,7 +100,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-batch-ui-align
+        skill: ${workflow.inputs.ui-migrate_skill}
         requires:
         - skill
         - structured_events
@@ -92,7 +141,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-spec-generate
+        skill: ${workflow.inputs.spec-generate_skill}
         requires:
         - skill
         - structured_events
@@ -136,7 +185,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-convert-pipeline
+        skill: ${workflow.inputs.logic-dev_skill}
         requires:
         - skill
         - structured_events
@@ -184,7 +233,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-convert-pipeline
+        skill: ${workflow.inputs.logic-coding_skill}
         requires:
         - skill
         - structured_events
@@ -232,7 +281,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-fix-build-errors
+        skill: ${workflow.inputs.build_skill}
         requires:
         - skill
         - structured_events
@@ -284,7 +333,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-integration-test
+        skill: ${workflow.inputs.review-loop_skill}
         requires:
         - skill
         - structured_events
@@ -332,7 +381,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: hmos-cj-convert-pipeline
+        skill: ${workflow.inputs.test-loop_skill}
         requires:
         - skill
         - structured_events

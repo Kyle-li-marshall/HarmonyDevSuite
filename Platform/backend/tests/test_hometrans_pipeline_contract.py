@@ -24,15 +24,22 @@ EXPECTED_NODE_IDS = [
     "migrate",
     "report",
 ]
-EXPECTED_SKILLS = [
-    "hmos-batch-ui-align",
-    "hmos-incremental-ui-align",
-    "hmos-spec-generate",
+EXPECTED_SKILL_REFS = [
+    "${workflow.inputs.ui-migrate_skill}",
+    "${workflow.inputs.ui-align_skill}",
+    "${workflow.inputs.spec-generate_skill}",
     None,
-    "hmos-test-case-generation",
-    "hmos-convert-pipeline",
+    "${workflow.inputs.testcase-generate_skill}",
+    "${workflow.inputs.migrate_skill}",
     None,
 ]
+EXPECTED_SKILL_DEFAULTS = {
+    "ui-migrate_skill": "hmos-batch-ui-align",
+    "ui-align_skill": "hmos-incremental-ui-align",
+    "spec-generate_skill": "hmos-spec-generate",
+    "testcase-generate_skill": "hmos-test-case-generation",
+    "migrate_skill": "hmos-convert-pipeline",
+}
 
 
 def scenario_by_id(scenario_id: str) -> dict:
@@ -74,9 +81,14 @@ class HomeTransPipelineContractTests(unittest.TestCase):
         nodes = workflow["nodes"]
         self.assertEqual(EXPECTED_NODE_IDS, [node["id"] for node in nodes])
         self.assertEqual(
-            EXPECTED_SKILLS,
+            EXPECTED_SKILL_REFS,
             [node.get("agent", {}).get("skill") for node in nodes],
         )
+        for input_name, expected_default in EXPECTED_SKILL_DEFAULTS.items():
+            self.assertEqual(
+                expected_default,
+                inputs[input_name]["default"],
+            )
         for index, node in enumerate(nodes):
             expected_dependencies = [] if index == 0 else [nodes[index - 1]["id"]]
             self.assertEqual(expected_dependencies, node.get("depends_on", []))
@@ -163,6 +175,11 @@ class HomeTransPipelineContractTests(unittest.TestCase):
                 "python_executable": "/usr/bin/python3",
                 "platform_root": str(ROOT),
                 "task_dir": str(task_directory),
+                "ui-migrate_skill": "hmos-batch-ui-align",
+                "ui-align_skill": "hmos-incremental-ui-align",
+                "spec-generate_skill": "hmos-spec-generate",
+                "testcase-generate_skill": "hmos-test-case-generation",
+                "migrate_skill": "hmos-convert-pipeline",
             }
             for adapter in ("opencode", "deveco-coder"):
                 self.assertEqual(

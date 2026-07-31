@@ -17,7 +17,11 @@ const emit = defineEmits<{
   'update:modelValue': [value: Record<string, unknown>]
 }>()
 
-const fields = computed(() => visibleWorkflowInputs(props.inputs))
+const fields = computed(() =>
+  visibleWorkflowInputs(props.inputs).filter(
+    ({ spec }) => spec.ui?.component !== 'skill-select',
+  ),
+)
 
 function update(name: string, value: unknown): void {
   emit('update:modelValue', {

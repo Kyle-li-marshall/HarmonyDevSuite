@@ -41,6 +41,34 @@ scenario:
       task_dir:
         type: directory
         required: true
+      prd-analyze_skill:
+        type: text
+        required: true
+        default: android-project-analyst-team
+        ui:
+          component: skill-select
+          label: PRD分析 Skill
+      design-parse_skill:
+        type: text
+        required: true
+        default: workflow-generalist
+        ui:
+          component: skill-select
+          label: 设计稿解析 Skill
+      feature-gen_skill:
+        type: text
+        required: true
+        default: android-to-kmp-migrator-team
+        ui:
+          component: skill-select
+          label: 功能生成 Skill
+      validate_skill:
+        type: text
+        required: true
+        default: kmp-test-validator-team
+        ui:
+          component: skill-select
+          label: 测试验证 Skill
     nodes:
     - id: prd-analyze
       name: PRD分析
@@ -55,7 +83,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-project-analyst-team
+        skill: ${workflow.inputs.prd-analyze_skill}
         requires:
         - skill
         - structured_events
@@ -99,7 +127,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: workflow-generalist
+        skill: ${workflow.inputs.design-parse_skill}
         requires:
         - skill
         - structured_events
@@ -147,7 +175,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: android-to-kmp-migrator-team
+        skill: ${workflow.inputs.feature-gen_skill}
         requires:
         - skill
         - structured_events
@@ -195,7 +223,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: kmp-test-validator-team
+        skill: ${workflow.inputs.validate_skill}
         requires:
         - skill
         - structured_events

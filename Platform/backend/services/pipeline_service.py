@@ -324,7 +324,7 @@ class PipelineService:
         }
 
     def _workflow_inputs_for_task(self, task: TaskExecution) -> dict:
-        return {
+        merged = {
             **task.workflow_inputs,
             "android_project_path": task.android_project_path,
             "target_project_path": task.target_project_path,
@@ -334,6 +334,12 @@ class PipelineService:
             "platform_root": str(Path(__file__).resolve().parents[3]),
             "task_dir": str(self._task_repository.task_dir(task.id)),
         }
+        # Auto-inject defaults for declared inputs the caller did not supply
+        # (e.g. per-node skill overrides with a default in the YAML).
+        for name, spec in (task.pipeline.inputs or {}).items():
+            if name not in merged and isinstance(spec, dict) and "default" in spec:
+                merged[name] = spec["default"]
+        return merged
 
     def _preflight_declarative_task(self, task: TaskExecution) -> None:
         self._require_declarative_task(task)

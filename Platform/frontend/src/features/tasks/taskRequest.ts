@@ -45,16 +45,27 @@ export function buildStaticPromptPreview(
   scenario: Scenario | null | undefined,
   selectedAgent: CodingAgentType,
   statuses: readonly AgentStatus[],
+  workflowInputValues?: Record<string, unknown>,
 ): StaticPromptPreview {
   const status = statuses.find(item => item.agent_type === selectedAgent)
   return {
-    items: (scenario?.pipeline.nodes ?? []).map(node => ({
-      node_id: node.id,
-      node_name: node.name,
-      skill: node.agent?.skill || node.skill || null,
-      subagent_type: null,
-      prompt: node.prompt || '',
-    })),
+    items: (scenario?.pipeline.nodes ?? []).map(node => {
+      const skillRef = node.agent?.skill || node.skill || null
+      let skill = skillRef
+      if (skillRef) {
+        const match = skillRef.match(/^\$\{workflow\.inputs\.([^}]+)\}$/)
+        if (match) {
+          skill = String(workflowInputValues?.[match[1]] ?? skillRef)
+        }
+      }
+      return {
+        node_id: node.id,
+        node_name: node.name,
+        skill,
+        subagent_type: null,
+        prompt: node.prompt || '',
+      }
+    }),
     agentAvailable: status?.ready ?? false,
     agentPath: status?.path ?? null,
   }
