@@ -59,6 +59,12 @@ class CommandRunner:
         # Force Python subprocesses to stream stdout/stderr line-by-line
         # instead of block-buffering when writing to a pipe.
         env.setdefault("PYTHONUNBUFFERED", "1")
+        # Force UTF-8 for child process stdout/stderr so non-ASCII text
+        # (Chinese errors, structured output) survives the pipe on Windows,
+        # where the default OEM code page (cp936/GBK) would mangle it before
+        # our UTF-8 decoder reads the bytes.
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         return env
 
     async def execute(

@@ -246,6 +246,12 @@ class AgentAdapter:
 
     def _base_env(self, request: AgentRequest) -> dict[str, str]:
         env = os.environ.copy()
+        # Force UTF-8 for child process stdout/stderr so non-ASCII text
+        # (Chinese errors, structured events) survives the pipe on Windows,
+        # where the default OEM code page (cp936/GBK) would mangle it before
+        # our UTF-8 decoder in AgentExecutor reads the bytes.
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         configured_env = request.options.get("env")
         if isinstance(configured_env, Mapping):
             for key, value in configured_env.items():
