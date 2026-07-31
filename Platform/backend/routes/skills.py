@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
 import io
+import yaml
 import zipfile
 import shutil
 
@@ -21,6 +22,30 @@ router = APIRouter(prefix="/api/skills", tags=["skills"])
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
 ROOT_CATEGORY = "__root__"
+
+
+def _extract_skill_description(instructions: str) -> str:
+    """Extract the full description from SKILL.md YAML frontmatter.
+
+    Falls back to the first meaningful content line if no frontmatter or
+    no ``description`` field is present.
+    """
+    lines = instructions.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                try:
+                    frontmatter = yaml.safe_load("\n".join(lines[1:i]))
+                    if isinstance(frontmatter, dict) and frontmatter.get("description"):
+                        return str(frontmatter["description"])
+                except Exception:
+                    pass
+                break
+    for line in lines[:10]:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
+            return stripped
+    return ""
 
 
 def _resolve_skill_asset(category: str, skill_name: str) -> ResolvedAsset:
@@ -55,12 +80,7 @@ async def list_skills(
     for loaded in skill_manager.loaded_skills():
         relative = loaded.path.relative_to(SKILLS_DIR)
         category = ROOT_CATEGORY if len(relative.parts) == 1 else relative.parts[0]
-        description = ""
-        for line in loaded.instructions.splitlines()[:10]:
-            stripped = line.strip()
-            if stripped and not stripped.startswith("---") and not stripped.startswith("#"):
-                description = stripped[:100]
-                break
+        description = _extract_skill_description(loaded.instructions)
         category_entry = categories.setdefault(
             category,
             {
