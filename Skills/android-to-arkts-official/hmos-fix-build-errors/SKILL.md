@@ -49,16 +49,11 @@ Note: `--signed` is a positional-order-independent flag — when `deveco_studio_
    ```
    Create it if missing. Use forward slashes in the path.
 
-4. **Run `ohpm install`** — Install dependencies before first build:
-   ```bash
-   cd "<project-dir>"
-   export PATH="<deveco-path>/tools/ohpm/bin:$PATH"
-   "<deveco-path>/tools/ohpm/bin/ohpm" install
-   ```
+4. **Use `npx --yes devecocli build` as the build entrypoint** — The build-fix loop should call `npx --yes devecocli build` rather than invoking `ohpm` or `hvigorw.js` directly. `npx --yes devecocli build` wraps dependency install (`ohpm install`) and the underlying hvigor build.
 
 5. **Determine Build Mode** — Check if any argument equals `--signed` (it may be `$ARGUMENTS[1]` when the DevEco path is omitted, or `$ARGUMENTS[2]` when it is provided):
    - **If NOT `--signed`** → **Unsigned build mode**. Ensure `build-profile.json5` does NOT have `signingConfigs` or `signingConfig` references in products (remove them if present). Go to Step 1.
-   - **If `--signed`** → **Signed build mode**. Proceed to Step 0.5 to validate signing config.
+   - **If `--signed`** → **Signed build mode**. Proceed to Step 0.5 to validate signing config before the Step 1 build loop invokes `npx --yes devecocli build`.
 
 ---
 
@@ -93,39 +88,30 @@ Execute the following loop. **Maximum 20 iterations** to prevent infinite loops.
 
 ### 1.1 Run CLI Build
 
-**IMPORTANT (Windows)**: On Windows, bash `export PATH` does NOT propagate to Windows native child processes. You **must** use a temporary `.bat` file to set `PATH` and `JAVA_HOME`.
+Use `npx --yes devecocli build` as the build command inside the fix loop. It is the supported wrapper for dependency install and hvigor execution, so the skill should not instruct raw `hvigorw.js` calls.
 
-1. **Write a temporary batch file** (e.g. `<project-dir>/build_temp.bat`):
+1. **Invoke `npx --yes devecocli build` from the project root**:
 
    **For unsigned builds** (no `--signed`):
-   ```bat
-   @echo off
-   set "DEVECO_SDK_HOME=<deveco-path>\sdk"
-   cd /d "<project-dir>"
-   "<deveco-path>\tools\node\node.exe" "<deveco-path>\tools\hvigor\bin\hvigorw.js" assembleHap --mode module -p module=entry --no-daemon
+   ```bash
+   cd "<project-dir>"
+   npx --yes devecocli build
+   ```
+   If the project needs an explicit module target, prefer:
+   ```bash
+   cd "<project-dir>"
+   npx --yes devecocli build --modules entry
    ```
 
    **For signed builds** (`--signed`):
-   ```bat
-   @echo off
-   set "PATH=<deveco-path>\jbr\bin;%PATH%"
-   set "JAVA_HOME=<deveco-path>\jbr"
-   set "DEVECO_SDK_HOME=<deveco-path>\sdk"
-   cd /d "<project-dir>"
-   "<deveco-path>\tools\node\node.exe" "<deveco-path>\tools\hvigor\bin\hvigorw.js" assembleHap --mode module -p module=entry --no-daemon
-   ```
-   Note: Signed builds need `JAVA_HOME` and `jbr\bin` in PATH because the `SignHap` step spawns `java` as a child process.
-
-   Use backslashes (`\`) in paths inside the `.bat` file (Windows convention).
-
-2. **Run the batch file** via `cmd.exe`:
    ```bash
-   cmd.exe //c "<project-dir>/build_temp.bat" 2>&1
+   cd "<project-dir>"
+   npx --yes devecocli build
    ```
+   Run this only after Step 0.5 verifies the signing config in `build-profile.json5`. Preserve any required signed-build environment setup (for example `JAVA_HOME` on Windows) before invoking `npx --yes devecocli build`, but do not bypass the CLI wrapper.
 
-3. **Delete the batch file** after the build completes (success or failure).
+2. **Capture the full output** into a variable.
 
-- Capture the **full output** into a variable.
 - The build command may take 1-3 minutes. Use a timeout of 300000ms (5 minutes).
 
 ### 1.2 Check Build Result
@@ -270,7 +256,7 @@ All code must comply with ArkTS strict mode:
 - **Don't over-fix**: Only fix errors reported by the compiler. Don't proactively refactor unrelated code.
 - **Read before edit**: Always read a file before modifying it. Understand the surrounding context.
 - **One error can cause many**: A single root-cause fix (like adding a missing interface) may resolve multiple reported errors. After fixing root causes, rebuild to see remaining issues.
-- **ohpm errors**: If the build fails because of missing packages, run `ohpm install` again.
+- **ohpm errors**: If the build fails because of missing packages, rerun `npx --yes devecocli build` so it can retry dependency install before you investigate deeper.
 
 ---
 

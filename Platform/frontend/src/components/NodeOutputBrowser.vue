@@ -9,6 +9,11 @@ import {
   createArtifactRawUrl,
   createArtifactUrl,
 } from '../api'
+import {
+  artifactAncestorDirectories,
+  buildArtifactTree,
+  flattenArtifactTree,
+} from '../features/tasks/artifactTree'
 import type { TaskArtifact } from '../types'
 
 
@@ -34,7 +39,7 @@ const previewKind = ref<'markdown' | 'json' | 'text' | 'frame' | 'image'>('text'
 const previewContent = ref('')
 const previewHtml = ref('')
 const previewUrl = ref('')
-const expandedGroups = ref(new Set<string>())
+const expandedDirectories = ref(new Set<string>())
 
 hljs.registerLanguage('json', jsonLanguage)
 const markdown = new MarkdownIt({
@@ -57,33 +62,25 @@ const platformLabels: Record<TaskArtifact['platform'], string> = {
   common: 'Common',
 }
 
-function priority(artifact: TaskArtifact): number {
-  const text = `${artifact.name} ${artifact.path} ${artifact.label}`.toLowerCase()
-  if (['apk', 'aab', 'hap', 'har', 'ipa', 'framework'].includes(artifact.type)) return 0
-  if (/final-report|validation-report|migration-report/.test(text)) return 1
-  if (/scope|feature_tree/.test(text)) return 2
-  return artifact.is_current ? 3 : 4
-}
-
 const groupedArtifacts = computed(() => (
   (['android', 'harmony', 'ios', 'common'] as const)
     .map(platform => {
-      const artifacts = [...props.artifacts]
-        .filter(artifact => artifact.platform === platform)
-        .sort(
-          (left, right) => priority(left) - priority(right)
-            || right.modified_at - left.modified_at,
-        )
-      const key = `${props.nodeId ?? 'none'}:${platform}`
-      const expanded = expandedGroups.value.has(key)
+      const artifacts = props.artifacts.filter(
+        artifact => artifact.platform === platform,
+      )
+      const tree = buildArtifactTree(artifacts, props.nodeId)
+      const expansionPrefix = `${platform}:`
+      const platformExpandedDirectories = new Set(
+        [...expandedDirectories.value]
+          .filter(path => path.startsWith(expansionPrefix))
+          .map(path => path.slice(expansionPrefix.length)),
+      )
       return {
-        key,
+        key: `${props.nodeId ?? 'none'}:${platform}`,
         platform,
         label: platformLabels[platform],
         artifacts,
-        visible: expanded ? artifacts : artifacts.slice(0, 8),
-        hidden: Math.max(0, artifacts.length - 8),
-        expanded,
+        visible: flattenArtifactTree(tree, platformExpandedDirectories),
       }
     })
     .filter(group => group.artifacts.length)
@@ -121,11 +118,40 @@ function sizeLabel(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
-function toggleGroup(key: string): void {
-  const next = new Set(expandedGroups.value)
+function directoryExpansionKey(
+  platform: TaskArtifact['platform'],
+  path: string,
+): string {
+  return `${platform}:${path}`
+}
+
+function isDirectoryExpanded(
+  platform: TaskArtifact['platform'],
+  path: string,
+): boolean {
+  return expandedDirectories.value.has(directoryExpansionKey(platform, path))
+}
+
+function toggleDirectory(
+  platform: TaskArtifact['platform'],
+  path: string,
+): void {
+  const next = new Set(expandedDirectories.value)
+  const key = directoryExpansionKey(platform, path)
   if (next.has(key)) next.delete(key)
   else next.add(key)
-  expandedGroups.value = next
+  expandedDirectories.value = next
+}
+
+function expandSelectedAncestors(path: string | null): void {
+  if (!path) return
+  const artifact = props.artifacts.find(candidate => candidate.path === path)
+  if (!artifact) return
+  const next = new Set(expandedDirectories.value)
+  for (const directory of artifactAncestorDirectories(path, props.nodeId)) {
+    next.add(directoryExpansionKey(artifact.platform, directory))
+  }
+  expandedDirectories.value = next
 }
 
 async function selectArtifact(artifact: TaskArtifact): Promise<void> {
@@ -201,8 +227,17 @@ watch(
     }
     const selected = selectedArtifact.value
     if (selected) loadPreview(selected)
-    else selectArtifact(props.artifacts[0])
+    else {
+      expandSelectedAncestors(props.artifacts[0].path)
+      selectArtifact(props.artifacts[0])
+    }
   },
+  { immediate: true },
+)
+
+watch(
+  () => props.selectedPath,
+  path => expandSelectedAncestors(path),
   { immediate: true },
 )
 </script>
@@ -222,31 +257,41 @@ watch(
       <div v-if="groupedArtifacts.length" class="output-groups">
         <section v-for="group in groupedArtifacts" :key="group.key">
           <h4>{{ group.label }} <span>{{ group.artifacts.length }}</span></h4>
-          <button
-            v-for="artifact in group.visible"
-            :key="artifact.path"
-            type="button"
-            class="output-row"
-            :class="{ active: selectedPath === artifact.path }"
-            @click="selectArtifact(artifact)"
-          >
-            <span class="kind">{{ typeLabel(artifact) }}</span>
-            <span class="output-main">
-              <strong>{{ artifact.name }}</strong>
-              <small>{{ artifact.label }} · {{ artifact.path }}</small>
-            </span>
-            <span>{{ artifact.is_directory ? t('pipelineRun.artifactDirLabel') : sizeLabel(artifact.size) }}</span>
-          </button>
-          <button
-            v-if="group.hidden"
-            type="button"
-            class="show-more"
-            @click="toggleGroup(group.key)"
-          >
-            {{ group.expanded
-              ? t('pipelineRun.artifactCollapse')
-              : t('pipelineRun.artifactShowMore', { count: group.hidden }) }}
-          </button>
+          <template v-for="row in group.visible" :key="row.node.key">
+            <button
+              v-if="row.node.kind === 'directory'"
+              type="button"
+              class="tree-row directory-row"
+              :class="{ expanded: isDirectoryExpanded(group.platform, row.node.path) }"
+              :style="{ paddingLeft: `${10 + row.depth * 16}px` }"
+              :data-tree-path="row.node.path"
+              :aria-expanded="isDirectoryExpanded(group.platform, row.node.path)"
+              @click="toggleDirectory(group.platform, row.node.path)"
+            >
+              <span class="tree-chevron" aria-hidden="true">›</span>
+              <span class="folder-icon" aria-hidden="true" />
+              <span class="tree-main">
+                <strong>{{ row.node.name }}</strong>
+              </span>
+              <span class="tree-count">{{ row.node.fileCount }}</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="tree-row output-row"
+              :class="{ active: selectedPath === row.node.artifact.path }"
+              :style="{ paddingLeft: `${30 + row.depth * 16}px` }"
+              :data-artifact-path="row.node.artifact.path"
+              @click="selectArtifact(row.node.artifact)"
+            >
+              <span class="kind">{{ typeLabel(row.node.artifact) }}</span>
+              <span class="tree-main">
+                <strong>{{ row.node.name }}</strong>
+                <small>{{ row.node.artifact.label }}</small>
+              </span>
+              <span class="tree-size">{{ sizeLabel(row.node.artifact.size) }}</span>
+            </button>
+          </template>
         </section>
       </div>
       <p v-else class="empty">{{ emptyText }}</p>
@@ -303,14 +348,21 @@ watch(
 .node-output-browser { display:grid; grid-template-columns:minmax(280px, 36%) minmax(0, 1fr); min-height:0; height:100%; background:#fff; }
 .output-list { min-width:0; overflow:auto; border-right:1px solid var(--border-subtle); }
 .output-header,.preview-header { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:58px; padding:10px 14px; border-bottom:1px solid var(--border-subtle); background:#fff; }
-.output-header div,.preview-header div,.output-main { min-width:0; display:flex; flex-direction:column; gap:3px; }
-.output-header small,.preview-header small,.output-main small { color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.output-header button,.preview-header a,.show-more { color:var(--accent-blue); font-size:12px; }
+.output-header div,.preview-header div,.tree-main { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.output-header small,.preview-header small,.tree-main small { color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.output-header button,.preview-header a { color:var(--accent-blue); font-size:12px; }
 .output-groups h4 { display:flex; justify-content:space-between; padding:8px 12px; background:#f7f8fa; color:var(--text-secondary); font-size:11px; }
-.output-row { display:grid; width:100%; grid-template-columns:52px minmax(0,1fr) auto; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--border-subtle); text-align:left; font-size:11px; }
-.output-row:hover,.output-row.active { background:#eef5ff; }
-.kind { color:var(--accent-blue); font-family:monospace; }
-.show-more { width:100%; padding:8px; }
+.tree-row { display:grid; width:100%; min-height:40px; align-items:center; gap:8px; padding-top:7px; padding-right:12px; padding-bottom:7px; border-bottom:1px solid var(--border-subtle); text-align:left; font-size:11px; }
+.tree-row:hover,.tree-row.active { background:#eef5ff; }
+.directory-row { grid-template-columns:12px 16px minmax(0,1fr) auto; color:var(--text-secondary); }
+.directory-row strong { color:var(--text-primary); font-weight:600; }
+.tree-chevron { display:inline-block; color:var(--text-muted); font-size:18px; line-height:1; transform-origin:center; transition:transform .15s ease; }
+.directory-row.expanded .tree-chevron { transform:rotate(90deg); }
+.folder-icon { position:relative; width:15px; height:11px; border-radius:2px; background:#8eb8f3; }
+.folder-icon::before { position:absolute; top:-3px; left:1px; width:7px; height:4px; border-radius:2px 2px 0 0; background:#8eb8f3; content:''; }
+.output-row { grid-template-columns:44px minmax(0,1fr) auto; }
+.kind { color:var(--accent-blue); font-family:monospace; font-size:10px; }
+.tree-count,.tree-size { color:var(--text-muted); font-variant-numeric:tabular-nums; }
 .output-preview { min-width:0; overflow:auto; display:flex; flex-direction:column; }
 .preview-header nav { display:flex; gap:10px; flex-shrink:0; }
 .output-preview iframe,.image-stage,.output-preview pre,.markdown-preview { flex:1; min-height:0; border:0; margin:0; padding:18px; overflow:auto; }

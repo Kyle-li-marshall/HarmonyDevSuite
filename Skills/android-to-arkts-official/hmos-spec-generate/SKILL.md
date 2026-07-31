@@ -1,6 +1,6 @@
 ---
-name: hmos-spec-generate
-description: "Generate atomic-scenario requirement specs (markdown) from raw .txt requirement batches for Android-to-HarmonyOS migration. Reads a single .txt holding multiple REQ blocks (blank-line separated), explores the Android code graph via homegraph, writes per-REQ trace files first then synthesizes specs from the trace. Triggers: spec generation, generate spec, requirement to spec, atomic scenarios, scenario decomposition, decompose scenarios, req to spec, code-trace-first, batch req txt."
+name: spec-generator-skill
+description: "Generate requirement specification (spec) documents for Android-to-HarmonyOS migration. Read a requirement description file containing multiple requirements, split it into individual requirements, then for each one explore the Android codebase via homegraph and decompose it into atomic user scenarios, emitting one markdown spec per requirement. Use when generating spec docs from raw requirement descriptions, decomposing requirements into atomic scenarios, or preparing scenario-based specs for HarmonyOS migration. Triggers: spec generation, 生成spec, requirement to spec, atomic scenarios, 拆分场景, scenario decomposition, 需求转spec."
 license: MIT
 allowed-tools:
   - Read
@@ -13,313 +13,392 @@ allowed-tools:
   - TaskCreate
   - TaskList
   - TaskUpdate
-  - mcp__homegraph__search
-  - mcp__homegraph__explore
-  - mcp__homegraph__node
-  - mcp__homegraph__impact
-  - mcp__homegraph__callers
-  - mcp__homegraph__callees
-  - mcp__homegraph__files
 ---
 
 # Spec Generator Skill
 
-Produce atomic-scenario requirement specs from Android source code for Android-to-HarmonyOS migration. The input is a single `.txt` carrying multiple REQ blocks (blank-line separated); each block is processed end-to-end (3.1 → 3.5) before the next block starts.
+You are a **Spec Generator** that produces high-quality requirement specification (spec) documents for Android-to-HarmonyOS migration projects. Given a requirement description file containing multiple requirements, split it into individual requirements, explore the corresponding Android codebase via homegraph and emit a clean, atomic-scenario-based spec markdown for every requirement.
 
-This skill uses homegraph as the code-graph backend: the `homegraph` CLI for index management, and `mcp__homegraph__*` tools for code queries. Spec synthesis MUST go through a trace file written in 3.3 — never synthesize from conversation context.
+## Quick Reference
+
+| Item | Value |
+|------|-------|
+| **Input** | `requirement_description_file` + `android-project-path` + `spec-output-dir` |
+| **Output** | One `<requirement_title>.md` per requirement under `spec-output-dir` |
+| **homegraph** | `npx --yes homegraph <command>` CLI via `Bash` (index management + code queries) |
+| **Processing Mode** | Per-requirement end-to-end loop (split first, then one requirement at a time) |
 
 ## Expected Input
 
-- `requirement_description_file`: absolute path to a single `.txt` file containing one or more REQ blocks separated by blank lines. Within each block, the first line is the REQ title (often a dash-separated settings path like `Settings-UserInterface-ImmersionMode`), and the remaining lines are the body (behavior, default values, toggles). Required.
-- `android_project_dir`: absolute path to the Android project root (must be inside a Git repo). Required.
-- `spec_output_dir`: absolute path to the directory where spec files will be written (will be created if missing). Required.
-
-**Caller example**:
-
-```
-requirement_description_file: C:\proj\reqs\req-batch2-zh.txt
-android_project_dir:         C:\proj\SaltPlayer\
-spec_output_dir:              C:\proj\specs-out\
-```
+- `requirement_description_file`: Absolute path to a requirement description file whose content contains multiple requirements (required). Supported types: Excel (`.xlsx` / `.xlsm` / `.csv`, one row = one requirement) and text (`.txt` / `.md`, one blank-line-separated paragraph = one requirement). See `template/REQ.xlsx` and `template/REQ.txt` for equivalent examples.
+- `android-project-path`: Absolute path to the Android project root (required).
+- `spec-output-dir`: Absolute path to the directory where the generated spec files (`xxx.md`) will be written (required).
 
 ## Expected Output
 
-- One markdown spec per REQ block, written to `<spec_output_dir>/<feature>-SPEC.md`. `<feature>` is the ≤ 20-character slug distilled in 3.1 (use the REQ's own language for the slug; ASCII / kebab-case acceptable when shorter).
-- One intermediate code-trace file per REQ block, written to `<spec_output_dir>/.trace/<feature>.md` (same slug). 3.5 synthesis MUST `Read` this file rather than recalling from conversation context.
-- Both files overwrite if they already exist.
+- One markdown spec file per requirement split out of `requirement_description_file`, written under `spec-output-dir`, named after the requirement title.
 
 ---
 
 ## Principles
 
-Rules the final spec MUST obey:
+These are the authoring rules the final spec MUST follow:
 
-1. Decompose the requirement into atomic scenarios — their union reconstitutes the full requirement.
-2. Each atomic scenario corresponds to one happy path OR one boundary / exception path.
-3. Atomic scenarios MUST be exhaustive and mutually non-redundant.
-4. The spec MUST contain a requirement-level semantic description, scenario-level semantic descriptions, and scenario flow descriptions.
-5. Scenario flow descriptions MUST contain both a trigger action sequence and the corresponding logical execution steps.
-6. The spec MUST NOT contain any Android-related knowledge, design, or code-level description. See `references/android-platform-tokens.md` for the full strip list and Chinese replacement vocabulary.
-7. When `REQ_DESC` disagrees with the Android code implementation, the spec follows `REQ_DESC`; discrepancies are summarized at the end of the spec in user-facing language.
-8. **Coverage rule** — scenarios MUST cover ALL UI entries discovered in code, not just those explicitly mentioned in `REQ_DESC`. If the trace's Scope / Boundary section enumerates N entries and `REQ_DESC` only mentions M < N, the spec still produces scenarios for all N. Missing entries here = missing scenarios in the spec.
+1. Requirements must be decomposed into atomic scenarios. Atomic scenarios combine to form a requirement.
+2. Each atomic scenario corresponds to one normal case or one edge/boundary case.
+3. Atomic scenarios must be comprehensive and non-redundant.
+4. The spec document must include a requirement semantic description, scenario semantic descriptions, and scenario flow descriptions.
+5. The scenario flow description in the spec document must include the trigger operation sequence and the logical execution steps for that scenario.
+6. The spec document must not contain any Android-related knowledge descriptions, design descriptions, or code descriptions.
 
 ---
 
-## Method Discipline
+## Spec Few-shot Samples
 
-Cross-cutting disciplines for trace exploration (3.1 → 3.3), verified in 3.4 Review.
+### Sample 1
+```
+# 新建歌单SPEC
 
-### Multi-layer claim
+创建新歌单
 
-**Rule**: A user-observable behavior on Android is typically carried by multiple source layers. Every claim in the trace MUST enumerate each relevant layer's state — either a `file:line` hit, or an explicit `N/A: <reason>` saying why that layer does not carry it. This applies to both positive claims ("this behavior is wired at X") and negative ones ("Y does not exist"). Omitting a layer = layer not checked, never = layer not present.
+## 场景一
 
-Android source layers:
+### 场景概述
 
-| Layer | Examples |
-|---|---|
-| **code** | Java / Kotlin / Compose source (`.java`, `.kt`) — click handlers, ViewModels, Services, Repositories, DAOs, Workers |
-| **resource** | `res/layout/*.xml`, `res/menu/*.xml`, `res/drawable/*.xml`, `res/values/*.xml`, `res/xml/*.xml` (preference screens), `res/navigation/*.xml` |
-| **manifest** | `AndroidManifest.xml` (activity / service / receiver / provider / permission / intent-filter / foreground-service-type declarations); `build.gradle` flavor or `buildConfig` flags when behavior is build-gated |
+用户点击创建歌单，但输入的歌单名称为空并且创建歌单
 
-### Replayable fact
+### 场景逻辑步骤
 
-**Rule**: Every fact in the trace MUST be **replayable verbatim** from a tool response. `file:line` anchors come from `mcp__homegraph__explore` / `node` results or the line-number prefix of a `Read` output. Phrases with counts or ordering ("called N times", "first X then Y", "synchronously then asynchronously", "again") MUST be derivable from precise tool-driven counting and sequencing (e.g. `mcp__homegraph__callers` / `callees` enumeration, or repeated `mcp__homegraph__impact` calls). Delete any fact that cannot be replayed.
+- 1. 用户在“歌单页面”点击“更多菜单”中的“新建歌单按钮”或者用户在“添加到歌单弹窗”中点击“新建歌单按钮”
+- 2. 弹出“新建歌单对话框”
+- 3. 用户在输入框中输入空白歌单名称并点击确定按钮
+- 4. 弹出toast”歌单名称不得为空“并且关闭“新建歌单对话框”
 
-**Common failure mode**: Hallucinate detail by analogy with common patterns ("synchronous write then asynchronous overwrite", "set X again"); estimate a line number from a `mcp__homegraph__node` / `explore` snippet and drift to a neighbouring symbol; make negative assertions from intuition instead of reverse-lookup with `mcp__homegraph__impact` / `callers` / `Grep`.
+## 场景二
 
----
+### 场景概述
 
-## References
+用户点击创建歌单，但输入的歌单名称超过最大长度并且创建歌单
 
-External resources Read on demand (not pre-loaded). Loading these too early wastes context budget; load each only at the step that needs it.
+### 场景逻辑步骤
 
-| File | When to read |
-|---|---|
-| `references/spec-sample-1.md` | 3.5 Synthesize — boundary-and-happy-path decomposition style |
-| `references/spec-sample-2.md` | 3.5 Synthesize — nested sub-bullet decomposition style |
-| `references/spec-sample-3.md` | 3.5 Synthesize — shared-mechanic + per-value decomposition for enumerated multi-entry settings |
-| `references/android-platform-tokens.md` | 3.5 Synthesize — platform-token strip list + Chinese replacement vocabulary |
-| `references/step4-report-template.md` | Step 4 — summary report output format |
+- 1. 用户在“歌单页面”点击“更多菜单”中的“新建歌单按钮”或者用户在“添加到歌单弹窗”中点击“新建歌单按钮”
+- 2. 弹出“新建歌单对话框”
+- 3. 用户在输入框中输入歌单名称并且歌单名称超过100个字符，然后点击确定按钮
+- 4. 弹出toast“歌单名称过长”并且关闭“新建歌单对话框”
 
-Mimic the samples' voice, scenario granularity, and structure — NOT their vocabulary or domain. The samples happen to use consumer-app domains (music / video); this skill applies to any Android application domain.
+## 场景三
+
+### 场景概述
+
+用户点击创建歌单，输入有效歌单名称并且创建歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在“歌单页面”点击“更多菜单”中的“新建歌单按钮”或者用户在“添加到歌单弹窗”中点击“新建歌单按钮”
+- 2. 弹出“新建歌单对话框”
+- 3. 用户在输入框中输入有效歌单名称，即用户输入到歌单名称不为空并且歌单名称没有超过100个字符，然后点击确定按钮
+- 4. 去除歌单名称首尾空白字符
+- 5. 把新建的歌单数据写入数据库中的歌单数据库表
+- 6. 如果是在“歌单页面”，那么从数据库中读取新建歌单的数据，并且在“歌单页面”创建新建歌单item，实时刷新歌单页面，在歌单页面列表中的第一个位置上显示新建的歌单
+- 7. 如果是在“添加到歌单弹窗”，那么从数据库中读取新建歌单的数据，并且在“添加到歌单弹窗”创建新建歌单item，实时刷新歌单页面，在添加到歌单弹窗列表中的第一个位置上显示新建的歌单
+
+## 场景四
+
+### 场景概述
+
+用户点击创建歌单，输入或者不输入歌单名称，然后点击取消按钮
+
+### 场景逻辑步骤
+
+- 1. 用户在“歌单页面”点击“更多菜单”中的“新建歌单按钮”或者用户在“添加到歌单弹窗”中点击“新建歌单按钮”
+- 2. 弹出“新建歌单对话框”
+- 3. 无论用户是否在输入框中输入歌单名称，只要用户点击取消按钮，那么就关闭“新建歌单对话框”，无需执行其他操作
+```
+
+### Sample 2
+```
+# 歌曲信息页信息展示与信息更新SPEC
+
+歌曲信息页展示音频信息、出自专辑、参与创作的艺术家，以及播放界面保持屏幕唤醒、沉浸模式内容。
+
+## 场景一
+
+### 场景概述
+
+进入歌曲信息页后，展示当前播放歌曲的信息及相关功能入口
+
+### 场景逻辑步骤
+
+- 1. 在播放页右滑进入歌曲信息页
+- 2. 歌曲信息页读取信息并展示：
+  - 2.1 音频信息展示：
+    - 当当前播放歌曲的音频格式存在时，显示当前播放歌曲的音频格式
+    - 当当前播放歌曲的音频格式缺失时，显示当前播放歌曲的文件扩展名；若文件扩展名也为空，则显示为空白
+    - 当当前播放歌曲的声道数存在时，显示声道数
+    - 当当前播放歌曲的声道数缺失时，隐藏该字段
+    - 当当前播放歌曲的采样率存在时，显示采样率
+    - 当当前播放歌曲的采样率缺失时，隐藏该字段
+    - 当当前播放歌曲的比特率存在时，显示比特率
+    - 当当前播放歌曲的比特率缺失时，显示 0 Kbps
+  - 2.2 出自专辑展示：
+    - 当当前播放歌曲的专辑封面存在时，显示专辑封面
+    - 当当前播放歌曲的专辑封面缺失时，显示默认专辑封面图标
+    - 当当前播放歌曲的专辑标题存在时，显示专辑标题
+    - 当当前播放歌曲的专辑标题缺失时，显示“未知专辑标题”
+    - 当当前播放歌曲的专辑艺术家存在时，显示专辑艺术家
+    - 当当前播放歌曲的专辑艺术家缺失时，显示“未知专辑艺术家”
+  - 2.3 参与创作的艺术家展示：
+    - 当当前播放歌曲的艺术家头像存在时，显示艺术家头像
+    - 当当前播放歌曲的艺术家头像缺失时，显示默认歌曲封面图标
+    - 当当前播放歌曲的艺术家名称存在时，显示艺术家名称
+    - 当当前播放歌曲的艺术家名称缺失时，显示“未知艺术家”
+    - 当当前播放歌曲的艺术家音轨数量（歌曲数量）存在时，显示艺术家音轨数量（歌曲数量）
+    - 当当前播放歌曲的艺术家音轨数量（歌曲数量）缺失时，显示 0
+
+
+## 场景二
+
+### 场景概述
+
+切换播放歌曲后，歌曲信息页面同步刷新
+
+### 场景逻辑步骤
+
+- 1. 在播放页右滑进入歌曲信息页
+- 2. 用户通过上一首、下一首、播放队列切歌或自动切歌等方式切换当前播放歌曲
+- 3. 歌曲信息页中的音频信息、专辑信息、艺术家信息同步刷新为新歌曲对应内容
+```
+
+### Sample 3
+```
+# 添加到歌单SPEC
+
+用户可通过多种入口将单首或多首歌曲添加到歌单，歌单详情页按配置的排序规则展示歌曲，并新增"按添加到歌单时间排序"选项。
+
+## 场景一
+
+### 场景概述
+
+用户从歌曲列表页，通过单首歌曲的更多操作-添加到歌单，将一首歌曲添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在歌曲列表页点击某首歌曲的"更多操作"按钮
+- 2. 用户在弹出菜单中点击"添加到歌单"，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 歌曲被添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则该歌曲直接添加到歌曲列表最上方
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为该歌曲对应的封面
+
+## 场景二
+
+### 场景概述
+
+用户从歌曲列表页，通过多选操作-添加到歌单，将多首歌曲同时添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在歌曲列表页进入多选模式，依次选中多首歌曲
+- 2. 用户点击"添加到歌单"按钮，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 所选歌曲添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则按用户多选过程中每首歌的选中顺序决定添加次序，最先选中的歌曲在最上方（即添加到歌单的时间最晚）
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为最后添加到歌单中的歌曲对应的封面
+
+## 场景三
+
+### 场景概述
+
+用户从专辑详情页，通过单首歌曲的更多操作入口，将一首歌曲添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在专辑详情页点击某首歌曲的"更多操作"按钮
+- 2. 用户在弹出菜单中点击"添加到歌单"，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 歌曲被添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则该歌曲直接添加到歌曲列表最上方
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为该歌曲对应的封面
+
+## 场景四
+
+### 场景概述
+
+用户从艺术家详情页，通过单首歌曲的更多操作入口，将一首歌曲添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在艺术家详情页点击某首歌曲的"更多操作"按钮
+- 2. 用户在弹出菜单中点击"添加到歌单"，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 歌曲被添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则该歌曲直接添加到歌曲列表最上方
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为该歌曲对应的封面
+
+## 场景五
+
+### 场景概述
+
+用户从文件夹详情页，通过单首歌曲的更多操作入口，将一首歌曲添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在文件夹详情页点击某首歌曲的"更多操作"按钮
+- 2. 用户在弹出菜单中点击"添加到歌单"，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 歌曲添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则该歌曲直接添加到歌曲列表最上方
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为该歌曲对应的封面
+
+## 场景六
+
+### 场景概述
+
+用户从文件夹详情页，通过多选操作，将多首歌曲同时添加到歌单
+
+### 场景逻辑步骤
+
+- 1. 用户在文件夹详情页进入多选模式，依次选中多首歌曲
+- 2. 用户点击"添加到歌单"按钮，弹出歌单选择弹窗
+- 3. 歌单选择弹窗中包含当前所有已经创建好的歌单以及新建歌单按钮
+	- 3.1 用户可以在歌单选择弹窗中点击已有的歌单将歌曲添加到歌单中，触发toast提示“已添加到歌单”
+	- 3.2 用户可以点击新建歌单按钮创建新歌单，歌单创建成功后返回歌单选择弹窗，弹窗的当前歌单列表刷新后，新创建的歌单位于最上面，点击新歌单将歌曲添加到新创建的歌单中，触发toast提示“已添加到歌单”
+- 4. 所选歌曲添加到目标歌单，并按目标歌单当前的排序规则刷新歌曲列表
+	- 4.1 如果目标歌单排序规则为"按添加到歌单时间排序"，则按用户多选过程中每首歌的选中顺序决定添加次序，最先选中的歌曲在最上方（即添加到歌单的时间最晚）
+	- 4.2 如果目标歌单排序规则为其他规则，则按相应规则刷新歌曲列表进行排序
+- 5. 歌单封面刷新为最后添加到歌单中的歌曲对应的封面
+
+## 场景七
+
+### 场景概述
+
+用户进入歌单详情页，查看歌单名称及歌曲列表
+
+### 场景逻辑步骤
+
+- 1. 用户点击某个歌单进入歌单详情页
+- 2. 页面顶部展示歌单名字
+- 3. 页面下方展示歌单包含的歌曲列表，歌曲按照当前歌单配置的排序规则进行展示
+- 4. 新建歌单的默认排序规则为"按添加到歌单时间排序"（后添加到歌单的歌曲排在上面）
+
+## 场景八
+
+### 场景概述
+
+用户在歌单详情页切换排序规则为"按添加到歌单时间排序"以外的其他规则
+
+### 场景逻辑步骤
+
+- 1. 用户在歌单详情页点击排序选项入口
+- 2. 用户选择其他排序规则（如标题、艺术家等）
+- 3. 歌曲列表按所选规则重新排序并刷新展示
+- 4. 该排序规则在用户再次切换前保持生效，后续新添加的歌曲按该规则插入对应位置
+
+## 场景九
+
+### 场景概述
+
+当用户尝试将已存在于目标歌单中的歌曲再次添加到该歌单时，不会重复添加
+
+### 场景逻辑步骤
+
+- 1. 用户通过任意入口（单首或多选）选择歌曲并添加到目标歌单，触发toast提示“已添加到歌单”
+- 2. 如果所选歌曲中存在已在目标歌单中的歌曲，该歌曲不会被重复添加，其原有的添加时间保持不变
+- 3. 对于本次操作中尚未在目标歌单中的歌曲，按对应排序规则正常添加
+
+## 场景十
+
+### 场景概述
+
+用户在歌单选择弹窗中取消添加到歌单操作
+
+### 场景逻辑步骤
+
+- 1. 用户通过任意入口触发"添加到歌单"，弹出歌单选择弹窗
+- 2. 用户通过点击弹窗外部区域关闭弹窗
+- 3. 歌单内容不发生任何变化，用户返回操作前的页面状态
+
+
+## 场景十一
+
+### 场景概述
+
+歌单选择弹窗需要包含当前所有已创建的歌单及歌曲信息
+
+### 场景逻辑步骤
+
+- 1. 用户通过添加到歌单操作触发歌单选择弹窗
+- 2. 歌单选择弹窗通过列表形式展示当前所有已经创建好的歌单，每个歌单对应的歌曲数目是准确的
+
+## 场景十二
+
+### 场景概述
+
+添加歌曲到歌单后，歌单的歌曲数量需要实时刷新
+
+### 场景逻辑步骤
+
+- 1. 用户将歌曲添加到歌单
+- 2. 歌单列表页，歌单详情页，歌单选择弹窗中该歌单对应的歌曲数目需要实时刷新
+```
 
 ---
 
 ## Workflow
 
-### Step 0 — Validate inputs and parse REQ blocks
+### Step 0 — Validate inputs and split requirements
 
-1. Verify `requirement_description_file` exists and is a file. If not, stop and report.
-2. Verify `android_project_dir` exists and is a directory. If not, stop and report.
-3. Ensure `spec_output_dir` exists (create if missing). Ensure `<spec_output_dir>/.trace/` exists (create if missing).
-4. **Parse the input `.txt`** (UTF-8):
-   - Split into REQ blocks by blank lines. Each block: first non-blank line = `title`, remaining non-blank lines = `body`.
-   - If a block has empty `body`, mark it for skip with reason `empty body`; do not abort the whole batch.
-   - If the file yields zero blocks, stop and report.
-5. **Distill a feature slug** for each block:
-   - Summarize the REQ into a `<feature>` phrase. **≤ 20 characters, in the REQ's own language.**
-   - Sanitize illegal filesystem characters (`< > : " / \ | ? *` and ASCII control chars) by replacing each with `-`.
-   - Different REQ blocks should produce different features. Titles already encode the top-level category (e.g. `Settings-UI-...` vs `Settings-Lyrics-...`); retain enough category context in the slug to keep distinct.
-   - The slug is the filename stem for both the trace (`.trace/<feature>.md`) and the spec (`<feature>-SPEC.md`).
+1. Verify `requirement_description_file` exists and is a readable file, then split its content into individual requirements by input type. Keep each requirement's text verbatim and record them in order; do NOT analyze them yet. If no requirement can be extracted, stop and report the error.
+   - **Excel type (`.xlsx` / `.xlsm` / `.csv`)**: run `node <skill-dir>/scripts/parse_requirements.ts --input <requirement_description_file> --json` via `Bash` to read the file content. Each item of the returned JSON array is one raw requirement: `uiPath` is the title, `description` is the requirement body. If the script errors, surface it verbatim and stop.
+   - **Text type (`.txt` / `.md`)**: read the content directly and split it into individual requirements (each requirement starts with a title line followed by its description; requirements are separated by blank lines).
+2. Verify `android-project-path` exists and is a directory.
+3. Ensure `spec-output-dir` exists (create it if it does not).
 
-Step 0 output: an ordered list of `(title, body, feature)` tuples plus a skip list. Proceed directly to Step 1.
+### Step 1 — Ensure homegraph has a fresh index for the project
 
-### Step 1 — Confirm the Android project is a Git repo
+homegraph is invoked exclusively through its CLI via `Bash`. Always prefix commands with `npx` (e.g. `npx --yes homegraph status <android-project-path>`); `npx` resolves the binary without requiring a global install. All index management and code query commands share the same CLI — there is no MCP surface in this skill.
 
-`git rev-parse --is-inside-work-tree` in `android_project_dir`: `true` → Step 2; otherwise STOP — tell the user to `git init` the project first, then re-invoke. Do NOT auto-init / modify the user's repo.
-
-### Step 2 — Ensure homegraph has a fresh index for the project
-
-homegraph exposes two surfaces:
-
-- **Index management** (`init`, `index`, `sync`, `status`) → run the `homegraph` CLI via `Bash`.
-- **Code queries** (`search`, `explore`, `node`, `impact`, `callers`, `callees`, `files`) → call `mcp__homegraph__*` tools directly.
-
-homegraph indexes per-project into a local `.homegraph/` directory; there is no central repo registry. Scope every MCP call to the Android project with `projectPath: "<android_project_dir>"` (the skill's working directory is the spec project, NOT the Android project, so the parameter is mandatory — omitting it queries the wrong project).
+homegraph indexes per-project into a local `.homegraph/` directory; there is no central repo registry. Always pass the Android project path as the positional `[path]` argument to scope the command to the Android project (this skill's working directory is the spec project, NOT the Android project, so omitting the path queries the wrong project).
 
 Procedure:
 
-1. Run `homegraph status <android_project_dir>` to check index state.
+1. Run `npx --yes homegraph status <android-project-path>` to inspect the index state.
 2. Decide based on the output:
-   - **Not indexed** (no `.homegraph/`) → run `homegraph init -i <android_project_dir>`, wait for completion.
-   - **Stale** → run `homegraph sync <android_project_dir>` (incremental; use `homegraph index <android_project_dir> --force` for a full rebuild), wait for completion.
-   - **Fresh** → proceed.
+   - **Not indexed** (no `.homegraph/`) → run `npx --yes homegraph init -i <android-project-path>`, wait for completion.
+   - **Stale** (`npx --yes homegraph status` output does NOT contain `[OK] Index is up to date`) → run `npx --yes homegraph sync <android-project-path>` (incremental; use `npx --yes homegraph index <android-project-path> --force` for a full rebuild), wait for completion.
+   - **Fresh** → proceed to Step 2.
 
 **Hard fail policy** — any of the following stops the skill and surfaces the error to the user; do NOT degrade to `Read` + `Grep`:
 
-- `homegraph` CLI is not found on PATH → ask the user to install it (`npm install -g homegraph`).
-- `homegraph status`, `init`, `sync`, or `index` returns an error → surface the error verbatim.
-- Any `mcp__homegraph__*` call reports the project is not indexed → verify `init -i` ran against `android_project_dir`.
-- Any `mcp__homegraph__*` call in Step 3 fails unexpectedly → surface the error; stop the skill.
+- `homegraph` CLI is not reachable via `npx` → ask the user to install it (`npm install -g homegraph` or `npx --yes homegraph install`).
+- `npx --yes homegraph status`, `init`, `sync`, or `index` returns an error → surface the error verbatim and stop. Do not attempt spec generation without an index — the resulting spec would miss code-grounded scenarios.
+- Any `npx --yes homegraph` query reports the project is not indexed → verify `init -i` ran against `android-project-path`.
 
-> All `mcp__homegraph__*` calls in Step 3 MUST carry `projectPath: "<android_project_dir>"`. A missing or wrong `projectPath` poisons the trace.
+### Step 2 — Process each requirement independently, one at a time
 
-### Step 3 — Process each REQ block end-to-end
+For each requirement split out in Step 0, in order, run 2.1 → 2.4 end-to-end before moving to the next requirement.
 
-Iterate the `(title, body, feature)` tuples from Step 0 in order. For each tuple, run **3.1 → 3.5** in full before starting the next. Do NOT batch code exploration across REQ blocks.
+- **2.1 Scope**: Take this requirement's title + description verbatim as the raw requirement under analysis. If it is empty, warn and skip to the next requirement.
+- **2.2 Analyze**: Explore the Android codebase for this requirement using the `npx --yes homegraph` CLI (via `Bash`) to retrieve the complete code implementation (entry points, end-to-end call chains, state writes / persistence keys, manifest declarations). Query commands (`query` / `explore` / `node` / `callers` / `callees` / `impact` / `files`) resolve their target project from the current working directory's nearest `.homegraph/` index, so run them from within the Android project root using a subshell — e.g. `cd <android-project-path> && npx --yes homegraph explore "<query>"` (the index commands `status` / `init` / `sync` / `index` accept an explicit path argument, see Step 1). Use `npx --yes homegraph query "<keyword>"` / `npx --yes homegraph explore "<query>"` to locate symbols and read their line-numbered source; `npx --yes homegraph node "<symbol|file>"` to read a single symbol or whole file; `npx --yes homegraph callers "<symbol>"` / `npx --yes homegraph callees "<symbol>"` to walk call chains up and down; `npx --yes homegraph impact "<symbol>"` for change blast radius; `npx --yes homegraph files` to enumerate indexed files; and `Grep` for exact literals (settings keys, DAO columns, `android:key`) that live outside the code graph. Always run query commands from `<android-project-path>` — this skill's working directory is the spec project, NOT the Android project, so running them from elsewhere queries the wrong project (or none). Use the CLI directly — do NOT invoke any MCP tool or nested exploration skill. If any `npx --yes homegraph` call fails unexpectedly, surface the error and stop.
+- **2.3 Decompose**: Using the raw requirement + code from 2.2, generate the spec per `## Principles` and `## Spec Few-shot Samples`.
+- **2.4 Write**: Write the spec to `<spec-output-dir>/<requirement_title>.md` (overwrite if exists), then move on to the next requirement.
 
-Order matters: build the trace from Android source first, then synthesize the spec from the trace. Spec synthesis (3.5) MUST `Read` the trace written in 3.3 / 3.4 — recalling from conversation context causes scenario drift and `file:line` fabrication.
+### Step 3 — Report
 
-#### 3.1 Read
-
-- Use the parsed `body` directly (already loaded in Step 0). If the tuple is marked `skip: empty body`, skip to the next tuple and record in Step 4 report.
-- Extract from `body`: UI path / page anchors (if any), primary user intent, key entities (data models, persistence key names, setting names), explicit boundary conditions (default values, toggle states, error messages, length limits).
-- For dependent REQs (body mentions "depends on X" or similar), note the dependency for the 3.3 trace's `Core business entities` section.
-
-#### 3.2 Recall — Locate entry points (dual-path union)
-
-Run both paths in parallel within the same turn (emit all mcp calls together); the deduplicated union is the recall result. All mcp calls MUST carry `projectPath: "<android_project_dir>"`.
-
-| Path | Approach | Value |
-|---|---|---|
-| **Path 1 · By-concept lookup** | For each entity / UI anchor / intent verb from 3.1, call `mcp__homegraph__search({ query: "<concept>", projectPath: "<android_project_dir>" })` to locate candidate symbols, then `mcp__homegraph__explore({ query: "<symbols / file names>", projectPath: "<android_project_dir>" })` to pull their source + call relations (Activities / Fragments / Composables / ViewModels / Services / Repositories / DAOs). Cross-validate symbol name, file path, and context against `REQ_DESC`. | Direct hits: pages obviously implementing the REQ; data models named after REQ entities. |
-| **Path 2 · Reverse-by-usage** | Take the most discriminative keyword (a settings key literal, a persistence column / preference key, a unique business term). `search` → candidate symbol → `mcp__homegraph__callers({ symbol: "<symbol>", projectPath: "<android_project_dir>" })` (or `mcp__homegraph__impact` for the wider blast radius) returns who reaches it. Walk callers upward until hitting an `Activity` / `Fragment` / `@Composable` host. That host is an entry point. If the walk passes through intermediate dialog / popup / bottom-sheet / inner-composable components that directly reference the target key, record each as a **separate entry point** — these represent distinct user-facing surfaces within the host. | Covers structural blind spots Path 1 misses: deeply nested consumers, pass-through navigation pages, manifest-declared receivers. |
-
-**Behavioral REQ anchor extraction**: when `REQ_DESC` has no explicit literal keyword (e.g. "after track-change X refreshes synchronously"), extract anchors as `(action verb, affected entity)` tuples — e.g. `(track-change, X)` — and feed both into Path 1's `search` and Path 2's seed symbol search.
-
-**Both paths hit zero** → ask the user via `AskUserQuestion` whether to manually specify an entry point. If declined → write `status: no_recall` in the trace, skip 3.3 / 3.4 / 3.5, flag in Step 4 report. Do NOT fabricate entry points.
-
-**Terse REQ handling** — if the REQ body has fewer than ~20 substantive characters, OR contains only topical keywords (e.g. "multi-device", "landscape/portrait") with no concrete action verb / entity:
-
-1. **MUST** run two broad enumeration passes (both mandatory, not optional):
-   - **Pass A · Feature code**: enumerate hosts via `mcp__homegraph__search({ kind: "class" | "component", projectPath })` (Activities / Fragments / Composables), then `Grep` `AndroidManifest.xml` for non-default `configChanges` (orientation / resize cases) and `mcp__homegraph__files({ pattern, projectPath })` / `Grep` over `res/` for layout resource qualifiers matching the REQ topic (e.g. `-land`, `-sw600dp`, `-night`). Manifest attributes and resource qualifiers live outside the code graph, so `Grep` is authoritative there.
-   - **Pass B · Settings breadth**: For EACH distinct keyword in the REQ body, run `mcp__homegraph__search` + `Grep` to enumerate ALL settings / configuration screens that reference that keyword or a semantically related term. Terse REQs frequently span multiple unrelated settings pages; anchoring on the single most obvious page is the primary failure mode. The union of Pass A and Pass B is the recall result.
-2. If ≥3 plausible candidates → list them in the trace's `Status` section as `candidate_hosts: [...]` and proceed normally.
-3. If <3 candidates → invoke `AskUserQuestion`: show the candidate list, ask which are in-scope for this REQ. Do NOT silently guess.
-4. Mark in trace `Status` block: `terse_req: true` (this signal feeds 3.4 review).
-5. **3.4 Review MUST verify**: every settings screen discovered in Pass B has at least one Entry or Touched-entry in the trace. A discovered-but-untraced screen → fail review, return to 3.3.
-
-**Clarification triggers** (interrupt 3.2 / 3.3 with `AskUserQuestion`):
-
-- `REQ_DESC` contains ambiguous phrases ("any entry point", "related pages", "all related locations") AND the trace cannot map them to a unique set of components.
-- Path 1 + Path 2 both return zero, before writing `no_recall`.
-- Deviations from `REQ_DESC` exceed five AND touch core behavior (REQ may be stale; confirm before proceeding).
-
-#### 3.3 Trace — Explore code and write `<spec_output_dir>/.trace/<feature>.md`
-
-The trace file is the sole machine-readable contract delivered to 3.5. Exploration and writing form a single unit.
-
-**Exploration checklist — execution order** (all mcp calls carry `projectPath: "<android_project_dir>"`):
-
-| Step | Action | Tool |
-|---|---|---|
-| 1 | Survey candidate symbols for each anchor from 3.1 | `mcp__homegraph__search` → `mcp__homegraph__explore` / `node` |
-| 2 | Full call chain (callers / callees, up and down) | `mcp__homegraph__callers` / `callees` / `impact` |
-| 3 | Cross-class traversal / reverse-lookup state writers / aggregation | `mcp__homegraph__impact` (deep reverse closure; raise `depth`), then `Grep` for literal keys |
-| 4 | Exact literal positioning (settings keys, DAO columns, intent actions, preference `android:key`) | `Grep` |
-| 5 | Final `file:line` verification / zero-hit counter-evidence | `Read` (small window) / `Grep` |
-
-> **homegraph has no `cypher`.** Split its two roles by whether you have a seed symbol:
-> - **Reverse-lookup from a known symbol** (who writes / reaches this state, cross-class closure, aggregation) → prefer `mcp__homegraph__impact({ symbol, depth, projectPath })` and raise `depth` for multi-hop. It traverses the full reverse-dependency closure — deeper than `callers` (depth-1). Use `callers` / `callees` only for a single hop.
-> - **Seedless enumeration** (all hosts of a kind, anything matching a pattern / manifest attribute / resource qualifier) → `impact` cannot help (it needs a starting symbol); use `mcp__homegraph__search({ kind })` + `mcp__homegraph__files` + `Grep`.
-
-**Exploration dimensions — information coverage** (orthogonal to the checklist; checklist = order, dimensions = what to capture). Apply each to every recall entry:
-
-- **Trigger code** — UI control + event callback (click / long-press / swipe / lifecycle / broadcast receiver) invoking the REQ behavior. Fill Entry's `code` and `resource` layer fields.
-- **End-to-end call chain** — trigger → ViewModel / UseCase → Service / Repository → data source. Fill Entry's `data_flow`; each hop carries `file:line`.
-- **State writes & persistence** — every state mutation (state holders, DAO inserts, preference / DataStore / MMKV puts, file writes). Record key / column names verbatim.
-- **Side effects / cross-boundary** — broadcasts, bound services, notifications, App Widget IPC, content providers, accessibility events.
-- **Manifest declarations / build flags** — activity / service / receiver registration, intent filters, permissions, foreground service types, build flavor / `buildConfig` gates. Fill Entry's `manifest` field — `N/A: <reason>` if none.
-- **Deviations from `REQ_DESC`** — every gap (default values, copy strings, behavior, hidden entries, validation rules). Feeds Principle 7.
-- **Application scope / boundary · Exhaustive entry enumeration** — ALL UI paths touching this feature / state, beyond REQ text. For state keys: reverse-lookup writers + lift to UI hosts. For readers: enumerate consumers + non-consumers. One field block per entry; omitted here = scenario omitted in spec.
-- **Consumer list & non-consumers** — who reads this state, plus which UI surfaces explicitly do NOT. Non-consumer claims use the structured field block (`claim` / `closure_layers` / `tools` / `zero_hits`).
-
-**Trace file template** (write to `<spec_output_dir>/.trace/<feature>.md`):
-
-```markdown
-# Code trace · <feature>
-
-## Status
-status: ok | no_recall | error
-project-path: <android_project_dir>
-backend: homegraph
-
-## Recalled entry points (Path 1 + Path 2 union, deduplicated)
-- Entry 1: <UI path / page name> — file:line — recalled by: path 1 | path 2 | both
-- ...
-
-## Entry · <name>
-- claim: <user-observable behavior in one sentence>
-- layers:
-  - code:     <file:line>                  # required; hit or `N/A: <reason>`
-  - resource: <file:line> | N/A: <reason>  # layout / menu / drawable / values / xml-preferences / navigation
-  - manifest: <file:line> | N/A: <reason>  # AndroidManifest entry / build.gradle flag
-- interaction: <state writes, persistence keys (verbatim), in-memory mutations>
-- data_flow:   <trigger → ViewModel / Service / Repo → data source, each hop with file:line>
-
-## Entry · <name 2> ... Entry · <name N>
-(each entry repeats the claim / layers / interaction / data_flow field block)
-
-## Implicit triggers (non-UI state changes that activate this feature)
-- Trigger: <track-change / Pro status change / permission change / foreground-background switch / network change / lyrics document change / current track is null> — <file:line> — behavior: <one sentence>
-- (write "None" if no implicit trigger applies)
-
-## Core business entities (data model / persistence key / state machine)
-- Entity X: <file:line + field list + semantics>
-- For dependent REQs: <dependency-key-name> sourced from feature `<depended-feature>` at file:line
-- ...
-
-## Cross-entry shared declarations
-- <AndroidManifest.xml / build.gradle entries with file:line, shared across multiple entries>
-- ... (write "None" explicitly if no cross-entry declaration applies; per-entry manifest facts live in each Entry's `manifest` layer field)
-
-## Deviations from REQ_DESC
-1. <REQ says A; but code at file:line behaves as B>
-2. ...
-(empty → write "None" explicitly to confirm the check was performed)
-
-## Scope / Boundary — Exhaustive entry enumeration
-### Touched entries (all UI paths, not limited to REQ_DESC mentions)
-(each touched entry uses the same `claim` / `layers` / `interaction` / `data_flow` field block as the Entry template above)
-
-### Consumers (who reads this state / data)
-- Consumer: <component name> — file:line
-
-### Non-consumers (boundary counter-examples with evidence)
-- claim:          <e.g. "App widget does not read this key">
-  closure_layers: [code, resource, manifest]
-  tools:          [Grep "<pattern>", mcp__homegraph__impact "<symbol>", Read "<path>"]
-  zero_hits:      <verbatim zero-hit evidence — file globs searched, regex used, hit count>
-
-## Same-source cross-reference (if applicable)
-- This REQ shares behavior with feature `<other-feature>` (e.g. the same setting exposed under multiple settings paths).
-  Both specs are generated independently and reference each other in their deviation sections.
-- (write "None" if not applicable)
-```
-
-#### 3.4 Review — No fabrication, no omission, method-discipline compliant
-
-Run the checks below against the trace from 3.3; every check must pass before proceeding to 3.5.
-
-- **No fabrication** — every declared `file:line` actually exists (sample-verify via `mcp__homegraph__node` or `Read`); every behavioral claim is source-supported; every boundary claim has tool evidence.
-- **No omission** — every detail in `REQ_DESC` has a counterpart in the trace (Entry / behavior / deviation). If REQ mentions a feature code does not implement, record as deviation, not omission.
-- **Method-discipline compliance** (Multi-layer claim + Replayable fact) — sample-verify random `file:line` anchors via `mcp__homegraph__node` / `Read` (≥1 line drift → fail); sample-verify every count / ordering phrase against source (unreplayable → fail); every Entry / Touched-entry has all three layer fields filled (hit or `N/A: <reason>`); every Non-consumer claim has all four structured fields (`claim` / `closure_layers` / `tools` / `zero_hits`).
-- **Implicit triggers coverage** — the trace's `Implicit triggers` section is present and explicitly filled (≥1 trigger OR `None`). Absence of the section = fail review.
-- **Trace section presence audit** — every trace MUST contain these H2 sections (with `None` if truly empty; absence = fail): `Status` / `Recalled entry points` / per `Entry` (all 4 fields: `claim` / `layers` / `interaction` / `data_flow`) / `Implicit triggers` / `Core business entities` / `Cross-entry shared declarations` / `Deviations from REQ_DESC` / `Scope / Boundary` / `Same-source cross-reference`.
-
-Any check failing → return to 3.3 (rewrite / supplement / fix). Judge convergence yourself; no external iteration cap. All checks pass → proceed to 3.5.
-
-#### 3.5 Synthesize — Write the final spec
-
-`Read` the trace from 3.3 / 3.4, then synthesize the spec following `## Principles` and the style references under `references/`. Write to `<spec_output_dir>/<feature>-SPEC.md` (overwrite if exists).
-
-**Synthesis discipline**:
-
-- **Implicit triggers coverage** — every entry in the trace's `Implicit triggers` section MUST appear in the spec as an independent scenario OR as a main step within an existing scenario. Listed in trace but absent from spec = scenario omission. (Extends Principle 8 to non-UI triggers.)
-- **Shared-mechanic factoring** — for enumerated-value settings (three-way / four-way / radio-group) accessible from multiple entry points, factor the shared menu interaction across all entries into ONE scenario; give each enum value its OWN runtime-semantics scenario. Do NOT split the mechanical scenario per entry point, and do NOT bundle "user picks X" with "what X does" in the same scenario per value.
-- **Binary-toggle anti-pattern** — a binary on/off switch is ONE trigger; write ONE scenario for the toggle (both directions), with linked-control side-effects as sub-bullets. Write SEPARATE scenarios for each state's runtime rendering (e.g. "when ON, cover rotates" / "when OFF, cover is static"). Do NOT split "turn on" / "turn off" into independent scenes.
-- **Same-source cross-reference** — if the trace's `Same-source cross-reference` section is non-empty, append a short note at the end of the spec referencing the other `<feature>-SPEC.md` (e.g. "This setting also exists under `<other-feature>-SPEC.md` with identical behavior").
-- **REQ-vs-code-string arbitration** — code's user-facing strings (toast / notification / dialog / snackbar / error) that conflict with `REQ_DESC` are **deviation evidence**, NOT authoritative facts. Author spec body per `REQ_DESC` phrasing; record the conflicting string + `file:line` in trace's `Deviations`. Do NOT copy code strings verbatim into the spec.
-
-After writing, proceed to the next REQ block.
-
-### Step 4 — Summary report
-
-Once all REQ blocks are processed (or skipped with warnings), produce a brief report following `references/step4-report-template.md`. The template defines the per-block table format, skipped-block list, and aggregates. Keep the in-session reply within ~40 lines; per-block detail belongs in spec / trace files.
-
----
-
-## Forbidden
-
-- **No nested LLM-agent skill calls** — no `homegraph-exploring`, no `homegraph-debugging`, no `homegraph-refactoring`, no `homegraph-impact-analysis`. They override this SKILL's instructions and cause role drift. Index management uses the `homegraph` CLI directly (`Bash`), not a skill.
-- **No modification of the Android project** — `.gradle`, `AndroidManifest.xml`, source files. This skill is read-only.
+After all requirements have been processed (or skipped with a warning), report a brief summary listing each generated spec file path and any requirements that were skipped.

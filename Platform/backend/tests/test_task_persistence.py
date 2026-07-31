@@ -253,6 +253,7 @@ class TestStep5Persistence(unittest.TestCase):
         from models.models import TaskRequest
         return TaskRequest(scenario_id=sid, android_project_path="/tmp/src",
                            target_project_path=target or f"/tmp/tgt-{uuid4()}",
+                           coding_agent_type="opencode",
                            custom_prompt=custom_prompt)
 
     def test_create_task_assets_inside_task_dir(self):
@@ -264,6 +265,66 @@ class TestStep5Persistence(unittest.TestCase):
             self.assertTrue(str(task.assets_output_path).startswith(str(td)))
             self.assertFalse(Path(req.target_project_path, "test_pipeline_outputs", task.id).exists())
             self.assertTrue((td / "nodes" / "n1" / "outputs").is_dir())
+
+    def test_runtime_requirement_blocks_full_mode_before_task_creation(self):
+        scenario = self._scenario()
+        scenario.pipeline.inputs = {
+            "validation_mode": {
+                "type": "text",
+                "default": "full",
+                "ui": {
+                    "runtime_requirement": {
+                        "capability": "ui-multimodal-model",
+                        "when": "full",
+                    }
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            service = PipelineService(
+                Path(tmp) / "data",
+                runtime_capability_checker=lambda _capability: (
+                    False,
+                    "configure the multimodal model",
+                ),
+            )
+            with self.assertRaisesRegex(
+                ValueError,
+                "configure the multimodal model",
+            ):
+                service.create_task(
+                    self._req(target=f"/tmp/tgt-{uuid4()}"),
+                    _MockScenario(scenario),
+                )
+            self.assertEqual([], service.list_tasks())
+
+    def test_runtime_requirement_does_not_block_codegen_only(self):
+        scenario = self._scenario()
+        scenario.pipeline.inputs = {
+            "validation_mode": {
+                "type": "text",
+                "default": "full",
+                "ui": {
+                    "runtime_requirement": {
+                        "capability": "ui-multimodal-model",
+                        "when": "full",
+                    }
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            service = PipelineService(
+                Path(tmp) / "data",
+                runtime_capability_checker=lambda _capability: (
+                    False,
+                    "configure the multimodal model",
+                ),
+            )
+            request = self._req(target=f"/tmp/tgt-{uuid4()}")
+            request.workflow_inputs["validation_mode"] = "codegen-only"
+            task = service.create_task(request, _MockScenario(scenario))
+
+            self.assertEqual("codegen-only", task.workflow_inputs["validation_mode"])
 
     def test_static_scenarios_do_not_create_adapter_private_workspaces(self):
         with tempfile.TemporaryDirectory() as tmp:

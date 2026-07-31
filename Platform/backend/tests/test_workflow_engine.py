@@ -1135,6 +1135,50 @@ class TestWorkflowEngine(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(rerun.succeeded)
             self.assertEqual(["first", "second"], agent.calls)
 
+    async def test_resume_can_preserve_partial_outputs_for_started_node(self):
+        node = _agent_node("resumed")
+
+        class ResumeAwareAgent(_FakeAgentExecutor):
+            def __init__(self):
+                super().__init__()
+                self.preexisting_output = None
+
+            async def execute(self, *args, **kwargs):
+                output_paths = (
+                    kwargs["output_paths"]
+                    if "output_paths" in kwargs
+                    else args[4]
+                )
+                output_path = Path(output_paths["result"])
+                if output_path.exists():
+                    self.preexisting_output = output_path.read_text(
+                        encoding="utf-8"
+                    )
+                return await super().execute(*args, **kwargs)
+
+        agent = ResumeAwareAgent()
+        engine = WorkflowEngine(
+            WorkflowCompiler(),
+            agent,
+            _FakeCommandRunner(),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            partial = root / "nodes/resumed/outputs/result.json"
+            partial.parent.mkdir(parents=True)
+            partial.write_text('{"status":"partial"}', encoding="utf-8")
+
+            result = await engine.execute(
+                {"nodes": [node]},
+                task_id="task-test",
+                task_dir=root,
+                workflow_inputs={},
+                preserve_output_node_ids=["resumed"],
+            )
+
+            self.assertTrue(result.succeeded, result.errors)
+            self.assertEqual('{"status":"partial"}', agent.preexisting_output)
+
     async def test_selected_subset_starts_dependency_before_selected_node(self):
         first = _agent_node("first")
         second = _agent_node("second", dependencies=["first"])
@@ -1245,6 +1289,7 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                     scenario_id="dfx-jscrash",
                     android_project_path=str(source),
                     target_project_path=str(target),
+                    coding_agent_type="opencode",
                 ),
                 container.scenario_service,
             )
@@ -1315,6 +1360,7 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                     scenario_id="dfx-jscrash",
                     android_project_path=str(source),
                     target_project_path=str(target),
+                    coding_agent_type="opencode",
                 ),
                 container.scenario_service,
             )
@@ -1355,21 +1401,27 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                     scenario_id="full-migration-android-to-kmp-validate-loop",
                     android_project_path=str(source),
                     target_project_path=str(target),
+                    coding_agent_type="opencode",
                 ),
                 container.scenario_service,
             )
             task.pipeline.nodes[0].status = NodeStatus.SUCCEEDED
             task.pipeline.nodes[1].status = NodeStatus.FAILED
             task.pipeline.nodes[1].session_id = "session-resume"
+            task.pipeline.nodes[1].started_at = datetime.now()
             task.pipeline.nodes[2].status = NodeStatus.SKIPPED
             task.status = TaskStatus.FAILED
             container.pipeline_service.save_task(task)
             captured = []
             captured_sessions = []
+            captured_preserved_outputs = []
 
             async def execute(workflow, **kwargs):
                 captured.append(list(kwargs["completed_node_ids"]))
                 captured_sessions.append(dict(kwargs["node_session_ids"]))
+                captured_preserved_outputs.append(
+                    list(kwargs["preserve_output_node_ids"])
+                )
                 return WorkflowExecutionResult(
                     {
                         node["id"]: WorkflowNodeStatus.SUCCEEDED
@@ -1393,6 +1445,7 @@ class TestProductionDeclarativeWiring(unittest.IsolatedAsyncioTestCase):
                 [{"migrate": "session-resume"}],
                 captured_sessions,
             )
+            self.assertEqual([["migrate"]], captured_preserved_outputs)
             self.assertEqual(TaskStatus.COMPLETED, task.status)
             self.assertFalse(
                 hasattr(container.pipeline_service, "_run_pipeline_e2e")

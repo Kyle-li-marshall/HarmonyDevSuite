@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 
@@ -41,6 +43,35 @@ class HomeGraphServiceTests(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         self.assertEqual("ready\n", result.stdout)
         self.assertEqual([], supervisor.list_managed("homegraph-test"))
+
+    def test_homegraph_enablement_uses_selected_agent_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / "mcp_library.json"
+            library.write_text(
+                '{"instances":[{"templateId":"homegraph","enabled":true,'
+                '"agentType":"deveco-code"}]}',
+                encoding="utf-8",
+            )
+
+            enabled = homegraph_service.is_homegraph_enabled_for_task(
+                "full-migration-android-to-kmp-benchmark",
+                "deveco-coder",
+                library_path=library,
+            )
+
+        self.assertTrue(enabled)
+
+    def test_benchmark_prepare_defers_homegraph_until_checkout(self):
+        task = SimpleNamespace(
+            pipeline=SimpleNamespace(
+                nodes=[
+                    SimpleNamespace(execution_mode="benchmark-prepare"),
+                    SimpleNamespace(execution_mode=None),
+                ]
+            )
+        )
+
+        self.assertTrue(homegraph_service.task_has_benchmark_prepare(task))
 
     def test_status_uses_initialized_field_when_command_succeeds(self):
         root = Path("/tmp/android-project")

@@ -52,7 +52,7 @@ The pipeline's sub-agents resolve each setting along the standard chain — **OS
 
 | Variable | config.json fallback | Needed for | Valid when |
 |---|---|---|---|
-| `DEVECO_HOME` *(or `DEVECO_SDK_HOME`)* | `env.DEVECO_HOME` / `env.DEVECO_SDK_HOME` | Stage 2 build + Stage 3a/4b rebuilds | resolves to a valid DevEco install |
+| `DEVECO_HOME` *(or `DEVECO_SDK_HOME`)* | `env.DEVECO_HOME` / `env.DEVECO_SDK_HOME` | Stage 2 build + Stage 3b/4b rebuilds | resolves to a valid DevEco install |
 | `HOMETRANS_MODEL_API_KEY` *(legacy `TEST_API_KEY` still honored as a fallback)* | `autotest.unified_model.api_key` | Stage 4 self-test (only when `SKIP_TEST=false`) | non-empty / not the placeholder |
 | `HOMETRANS_TOOL_PATH` | `env.HOMETRANS_TOOL_PATH` (defaults to `~/.hometrans/tools`) | Stage 4 self-test AutoTest dir | path exists on disk |
 
@@ -62,15 +62,14 @@ For each value, if the env var is unset, fall back to the listed `~/.hometrans/c
 
 ## Progress Tracking
 
-Before any agent runs, create tasks for all pipeline stages listed below so the user sees the full plan immediately. Stages are sequential — each stage depends on the previous one completing first. For the Stage 3 and Stage 4 loops, create one umbrella task per sub-stage (3 / 3a / 3b and 4 / 4a / 4b) covering the full multi-round cycle rather than creating per-round tasks. If `SKIP_TEST == true`, still create Stage 4 / 4a / 4b tasks but mark them as completed immediately with a "Skipped" note.
+Before any agent runs, create tasks for all pipeline stages listed below so the user sees the full plan immediately. Stages are sequential — each stage depends on the previous one completing first. For the Stage 3 and Stage 4 loops, create one umbrella task per sub-stage (3 / 3b and 4 / 4a / 4b) covering the full multi-round cycle rather than creating per-round tasks. If `SKIP_TEST == true`, still create Stage 4 / 4a / 4b tasks but mark them as completed immediately with a "Skipped" note.
 
 | # | subject | activeForm |
 |---|---------|------------|
 | 1 | Logic Development (Context Builder) | Building logic decision contract |
 | 1a | Logic Coding | Converting business logic to ArkTS |
 | 2 | Compilation and Build | Building HarmonyOS project |
-| 3 | Code Review | Reviewing HarmonyOS code quality |
-| 3a | Review Fix | Fixing code review issues |
+| 3 | Code Review + Fix | Reviewing and fixing HarmonyOS code |
 | 3b | Rebuild after Review Fix | Rebuilding after review fixes |
 | 4 | Self-Testing | Running on-device tests |
 | 4a | Self-Test Fix | Fixing self-test failures |
@@ -80,18 +79,18 @@ For each stage: mark `in_progress` before launching the agent, then `completed` 
 
 ### Stage Duration Tracking
 
-For every stage (including each Stage 3 / 3a / 3b review round and each Stage 4 / 4a / 4b test round), capture wall-clock duration:
+For every stage (including each Stage 3 / 3b review round and each Stage 4 / 4a / 4b test round), capture wall-clock duration:
 
 1. Just before marking a stage `in_progress`, record `stage_start_iso` using the current local time (e.g., run `date -Iseconds` via Bash, or capture a timestamp in ISO-8601 `YYYY-MM-DDTHH:MM:SS` form).
 2. Just after the stage's agent returns, record `stage_end_iso` the same way.
 3. Compute `duration_seconds = stage_end_iso - stage_start_iso` and format as `H:MM:SS` (hours, minutes, seconds).
-4. Record `start`, `end`, and `duration` in the manifest's **Duration Summary** table (see format below). For Stage 3 review loop rounds, record one row per execution using labels like `3 - Code Review (Round 1)`, etc. For Stage 4 test loop rounds, use labels like `4 - Self-Testing (Round 1)`, etc.
+4. Record `start`, `end`, and `duration` in the manifest's **Duration Summary** table (see format below). For Stage 3 review loop rounds, record one row per execution using labels like `3 - Code Review + Fix (Round 1)`, etc. For Stage 4 test loop rounds, use labels like `4 - Self-Testing (Round 1)`, etc.
 
 For the Stage 3 review loop:
 - Mark Stage 3 `in_progress` when Round 1 starts, and keep it `in_progress` until the full review loop exits.
-- Mark Stage 3a `in_progress` when the first Stage 3a round starts, and Stage 3b `in_progress` when the first Stage 3b round starts.
-- Append brief per-round summaries into the Stage 3 / 3a / 3b task descriptions.
-- Only mark Stage 3 / 3a / 3b `completed` after the review loop finishes (either `all_passed`, `no_confirmed_defects`, or `max_rounds_reached`).
+- Mark Stage 3b `in_progress` when the first Stage 3b round starts.
+- Append brief per-round summaries into the Stage 3 / 3b task descriptions.
+- Only mark Stage 3 / 3b `completed` after the review loop finishes (either `all_passed`, `no_progress`, or `max_rounds_reached`).
 
 For the Stage 4 test loop:
 - Mark Stage 4 `in_progress` when Round 1 starts, and keep it `in_progress` until the full test loop exits.
@@ -126,8 +125,7 @@ After each **review**, **fix**, or **test** stage completes, read the correspond
 
 | Stage | Report File | What to Extract |
 |-------|-------------|-----------------|
-| **3 — Code Review** | `review-round-N/code-review-report.md` | From the **Overview** section, extract `Total Scenarios` and the verdict breakdown: `PASS`, `PARTIAL`, `FAIL`, `UNABLE TO VERIFY` counts. **Defects found** = count of `FAIL` + `PARTIAL` verdicts. Also note the **Overall Verdict** (`PASS` / `PASS WITH ISSUES` / `NEEDS REWORK`). Record one row per review round. |
-| **3a — Review Fix** | `review-round-N/review-fix-report.md` | From the **Overview** section, extract: `Total Issues in Report`, `Verified (CONFIRMED)`, `False Positives`, `Successfully Fixed`, `Failed to Fix`, `Fix Success Rate`. **Defects fixed** = `Successfully Fixed`. **Defects not fixed** = `Failed to Fix`. Use this to populate the same review round row as Stage 3. |
+| **3 — Code Review** | `review-round-N/code-review-report.md` | From the **Overview** section, extract `Total Scenarios`, the verdict breakdown (`PASS`, `PARTIAL`, `FAIL`, `UNABLE TO VERIFY` counts), `Total Defects Found`, `Successfully Fixed`, `Failed to Fix`, `Fix Success Rate`, and **Overall Verdict** (`PASS` / `PASS WITH ISSUES` / `NEEDS REWORK`). **Defects found** = `Total Defects Found`. **Defects fixed** = `Successfully Fixed`. **Defects not fixed** = `Failed to Fix`. Record one row per review round. |
 | **4 — Self-Testing** | `round-N/self-test-report.md` | From the **测试概览** or **测试总结** section, extract: `总用例数` (total cases), `通过` (passed), `失败` (failed), `通过率` (pass rate). **Defects found** = `失败` count. Record one row per round. |
 | **4a — Self-Test Fix** | `round-N/self-test-fix-report.md` | From the **概览** section, extract: `报告中失败 scenario 总数` (total failed), `白盒确认问题存在` (confirmed), `白盒判定为误报` (false positives), `修复成功` (fixed), `修复失败` (failed to fix). **Defects fixed** = `修复成功`. **Defects not fixed** = `修复失败`. Use this to populate the same round row as Stage 4. |
 
@@ -144,16 +142,16 @@ In `OUTPUT/pipeline-manifest.md`, include a **Defect Summary** table after the D
 
 | Stage | Report File | Defects Found | Defects Fixed | Not Fixed | Details |
 |-------|-------------|---------------|---------------|-----------|---------|
-| 3 Loop - Round 1 | review-round-1/code-review-report.md + review-round-1/review-fix-report.md | X (Y FAIL + Z PARTIAL) | D fixed | E not fixed | Overall: PASS WITH ISSUES; confirmed=B; false positives=C; rebuild=SUCCESS |
-| 3 Loop - Round 2 | review-round-2/code-review-report.md + review-round-2/review-fix-report.md | X (Y FAIL + Z PARTIAL) | D fixed | E not fixed | Overall: PASS; stop=all_passed |
-| 3 Loop - Summary | review-round-*/... | Total found across rounds | Total fixed across rounds | Remaining in final round | Rounds executed: N / MAX_ROUNDS_REVIEW; stop reason: all_passed/no_confirmed_defects/max_rounds_reached |
+| 3 Loop - Round 1 | review-round-1/code-review-report.md | X (Y FAIL + Z PARTIAL) | D fixed | E not fixed | Overall: PASS WITH ISSUES; rebuild=SUCCESS |
+| 3 Loop - Round 2 | review-round-2/code-review-report.md | X (Y FAIL + Z PARTIAL) | D fixed | E not fixed | Overall: PASS; stop=all_passed |
+| 3 Loop - Summary | review-round-*/... | Total found across rounds | Total fixed across rounds | Remaining in final round | Rounds executed: N / MAX_ROUNDS_REVIEW; stop reason: all_passed/no_progress/max_rounds_reached |
 | 4 Loop - Round 1 | round-1/self-test-report.md + round-1/self-test-fix-report.md | X failed / Y total | C | D | Pass rate: ZZ%; confirmed=B; false positives=F; rebuild=SUCCESS |
 | 4 Loop - Round 2 | round-2/self-test-report.md + round-2/self-test-fix-report.md | X failed / Y total | C | D | Pass rate: ZZ%; confirmed=B; false positives=F; rebuild=SUCCESS; stop=all_passed |
 | 4 Loop - Summary | round-*/... | Total found across rounds | Total fixed across rounds | Remaining in final round | Rounds executed: N / MAX_ROUNDS_TEST; stop reason: all_passed/max_rounds_reached |
 ```
 
 For stages that are not review/fix/test (Stages 1–2), no row is needed in this table.
-For the Stage 3 loop, combine review and fix results into one row per round plus one summary row.
+For the Stage 3 loop, `code-reviewer` reviews and fixes in the same pass, so one row per round captures both.
 For the Stage 4 loop, combine test and fix results into one row per round plus one summary row.
 
 ---
@@ -165,15 +163,15 @@ For the Stage 4 loop, combine test and fix results into one row per round plus o
 Several stages below need the **full signed package set** — the entry HAP plus any in-app HSPs (and any feature HAP the build freshly produced) — so the self-tester installs them in one `hdc install -r` transaction (in-app HSPs cannot install standalone). Those stages call this procedure.
 
 **Inputs:**
-- `BUILD_ROOT` — the project root build-fixer compiled (= `HMOS`).
-- `DEST` — a dedicated `package-set/` directory to populate; **must never be the directory build-fixer copied the entry HAP into** (step 1 clears `DEST`).
-- `BUILD_START` — a marker captured **immediately before** launching build-fixer, e.g. `touch "<DEST>/../.build_start_marker"` (or record a timestamp). Used to tell freshly-rebuilt artifacts from stale ones. A touched marker + `find -newer` avoids clock-skew between the agent and the build host.
-- `AUTHORITATIVE_ENTRY` — the entry HAP build-fixer **copied** to this stage's output dir (the `*-signed.hap` it placed). Authoritative **by construction**, regardless of mtime.
+- `BUILD_ROOT` — the project root rebuilt by `hmos-fix-build-errors` (= `HMOS`).
+- `DEST` — a dedicated `package-set/` directory to populate; **must never be the directory where you mirror the authoritative entry HAP** (step 1 clears `DEST`).
+- `BUILD_START` — a marker captured **immediately before** invoking the build stage, e.g. `touch "<DEST>/../.build_start_marker"` (or record a timestamp). Used to tell freshly-rebuilt artifacts from stale ones. A touched marker + `find -newer` avoids clock-skew between the build stage and the host.
+- `AUTHORITATIVE_ENTRY` — the authoritative signed entry HAP resolved directly from `HMOS/entry/build/default/outputs/default/` after `hmos-fix-build-errors` succeeds. Once resolved for the stage, treat it as authoritative regardless of mtime.
 
 **Procedure:**
-1. **Clear/create `DEST`** (remove prior contents, recreate) so stale packages never leak forward. `DEST` is a dedicated `package-set/` subdir, distinct from where build-fixer copied the entry.
-2. **Place the authoritative entry:** copy `AUTHORITATIVE_ENTRY` into `DEST`. Included **unconditionally — the mtime gate does NOT apply to the entry** (an incremental build may leave the build-tree entry UP-TO-DATE; build-fixer's copy still reflects the round's code).
-3. **Discover non-entry outputs** under depth-1 modules `BUILD_ROOT/*/build/default/outputs/default/`, admitting **only files with mtime ≥ `BUILD_START`** (freshly rebuilt this invocation; cross-platform: `find "<dir>" -newer "<marker>"` or compare `stat` mtimes). build-fixer runs **no clean**, so non-entry dirs still hold *prior*-build packages — the mtime gate is the only reliable way to reject those stale artifacts:
+1. **Clear/create `DEST`** (remove prior contents, recreate) so stale packages never leak forward. `DEST` is a dedicated `package-set/` subdir, distinct from the location where you mirror the authoritative entry for this stage.
+2. **Place the authoritative entry:** copy `AUTHORITATIVE_ENTRY` into `DEST`. Included **unconditionally — the mtime gate does NOT apply to the entry** (an incremental build may leave the build-tree entry UP-TO-DATE, but the resolved entry HAP still reflects the current build result).
+3. **Discover non-entry outputs** under depth-1 modules `BUILD_ROOT/*/build/default/outputs/default/`, admitting **only files with mtime ≥ `BUILD_START`** (freshly rebuilt this invocation; cross-platform: `find "<dir>" -newer "<marker>"` or compare `stat` mtimes). Incremental rebuilds run **no clean**, so non-entry dirs still hold *prior*-build packages — the mtime gate is the only reliable way to reject those stale artifacts:
    - **HSPs:** `*-signed.hsp` (the fresh in-app HSPs).
    - **Feature HAPs:** `*-signed.hap` from non-entry modules the build freshly rebuilt; skip any whose basename equals `AUTHORITATIVE_ENTRY`'s.
 4. **Exclude test artifacts:** skip `*ohosTest*` and `*-test-signed.*`.
@@ -218,35 +216,35 @@ Prompt format (applies to both Stage 1 and Stage 1a): ONLY the key-value lines b
 
 ### Stage 2 — Compilation and Build
 
-1. Launch the **build-fixer** agent with `--signed`.
-2. Input: `harmony_project_dir`: `HMOS`, `output_path`: `OUTPUT`.
-3. The agent runs the build-fix loop (up to 20 iterations), writes `build-fix-report.md` into `OUTPUT`.
-4. If the build succeeds, the signed `.hap` is copied to `OUTPUT`. Note its location in the manifest.
-5. **If the build succeeded**, run **Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = OUTPUT/package-set/`, `AUTHORITATIVE_ENTRY =` the `*-signed.hap` build-fixer just copied to `OUTPUT/` (step 4), and `BUILD_START` captured just before launching build-fixer (step 1). Record the inventory in the manifest. (If the build failed there is no fresh entry to collect; collection's ≥1-`.hap` guard fails and Stage 4 Loop Setup's legacy fallback applies. The step-4 entry-HAP copy is retained for the manifest / back-compat.)
-6. After the agent completes, read `OUTPUT/build-fix-commit-info.md` and note the commit ID (may be a real hash or `none`).
+1. Invoke the `hmos-fix-build-errors` skill for a signed build of `HMOS`.
+2. Capture `BUILD_START` just before invoking the skill.
+3. Treat the build stage as a compile/fix gate only — do **not** expect build-stage report or commit-info artifacts.
+4. After a successful build, resolve `AUTHORITATIVE_ENTRY` directly from `HMOS/entry/build/default/outputs/default/` (prefer `entry-default-signed.hap`, else the first `*-signed.hap`) and note it in the manifest.
+5. **If the build succeeded**, run **Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = OUTPUT/package-set/`, the resolved `AUTHORITATIVE_ENTRY`, and the captured `BUILD_START`. Record the inventory in the manifest. (If the build failed there is no fresh entry to collect; collection's ≥1-`.hap` guard fails and Stage 4 Loop Setup's legacy fallback applies.)
+6. Do not read a build-stage commit-info file; `OUTPUT/commit-info.md` from Stage 1a remains the canonical commit handoff for later review stages.
 
-### Stage 3 — Code Review Loop (Review → Fix → Rebuild)
+### Stage 3 — Code Review Loop (Review-and-Fix → Rebuild)
 
-Treat Stage 3 → 3a → 3b as a loop that runs up to `MAX_ROUNDS_REVIEW` times.
+Treat Stage 3 → 3b as a loop that runs up to `MAX_ROUNDS_REVIEW` times. `code-reviewer` performs review and defect fixing in the same pass (no separate `review-fixer` agent).
 
 #### Review Loop Setup
 
 1. **Resolve the initial commit ID for code review** using the following priority:
    - Read `OUTPUT/commit-info.md` (written by Stage 1a) and use its `commit_id` when available.
-   - IMPORTANT: Use `commit-info.md` from Stage 1a, NOT `build-fix-commit-info.md` from Stage 2.
+   - IMPORTANT: Use `commit-info.md` from Stage 1a. The build stage no longer produces a separate commit-info artifact.
    - Store this as `REVIEW_COMMIT_ID`.
 2. Initialize loop state:
    - `review_round = 1`
    - `review_rounds_executed = 0`
    - `review_stop_reason = none`
    - `LAST_GOOD_REVIEW_SET = none` — the package-set dir from the **last review round whose 3b rebuild succeeded** (used at finalization; stays `none` if no review round ever rebuilt).
-3. Mark Stage 3 `in_progress` when Round 1 begins. Keep Stage 3 / 3a / 3b tasks open until the full loop exits.
+3. Mark Stage 3 `in_progress` when Round 1 begins. Keep Stage 3 / 3b tasks open until the full loop exits.
 
-#### Per-Round Stage 3 / 3a / 3b Execution Order
+#### Per-Round Stage 3 / 3b Execution Order
 
-For each `review_round` from `1..MAX_ROUNDS_REVIEW`, set `REVIEW_ROUND_DIR = OUTPUT/review-round-{review_round}` and execute the following three steps in order:
+For each `review_round` from `1..MAX_ROUNDS_REVIEW`, set `REVIEW_ROUND_DIR = OUTPUT/review-round-{review_round}` and execute the following two steps in order:
 
-##### Review Round Step A — Stage 3 Code Review
+##### Review Round Step A — Stage 3 Code Review + Fix
 
 1. Launch the **code-reviewer** agent.
 2. Input:
@@ -254,44 +252,29 @@ For each `review_round` from `1..MAX_ROUNDS_REVIEW`, set `REVIEW_ROUND_DIR = OUT
    - `commit_id`: For Round 1, use `REVIEW_COMMIT_ID`. For Round 2+, review the project holistically (omit `commit_id` or pass `none`) since fixes have modified the codebase beyond the original commit scope.
    - `output_path`: `REVIEW_ROUND_DIR`
    - `test_case_path`: `SPEC`
+   - `android_project_dir`: `ANDROID` (enables reference-based fixing for missing pages / APIs / event handlers)
 3. If a valid `commit_id` is available, the agent will automatically run the **ArkAnalysis** extractor via `npx --yes arkanalysis@latest` to extract commit-scoped code context before reviewing. If it fails (e.g. the package is unpublished or unreachable), the agent falls back to direct git-diff analysis. If no `commit_id` is available, the agent reviews the project holistically without commit-scoped extraction.
-4. The agent writes `REVIEW_ROUND_DIR/code-review-report.md` with per-scenario verdicts.
-5. **Extract defect stats**: Read `REVIEW_ROUND_DIR/code-review-report.md`, extract the verdict breakdown (PASS/PARTIAL/FAIL/UNABLE TO VERIFY counts) and overall verdict.
-6. Compute `review_all_passed`:
-   - `true` if the overall verdict is `PASS` and there are zero `FAIL` or `PARTIAL` verdicts.
-   - `false` otherwise.
+4. The agent reviews every user scenario, fixes every FAIL / PARTIAL / cross-cutting defect it finds, and writes `REVIEW_ROUND_DIR/code-review-report.md` (merged review + fix report) plus `REVIEW_ROUND_DIR/code-review-commit-info.md` (git commit id or `none`).
+5. **Extract defect stats**: Read `REVIEW_ROUND_DIR/code-review-report.md`, extract the verdict breakdown (PASS/PARTIAL/FAIL/UNABLE TO VERIFY counts), `Total Defects Found`, `Successfully Fixed`, `Failed to Fix`, `Fix Success Rate`, and Overall Verdict.
+6. Compute loop-control flags:
+   - `review_all_passed` = `true` if the overall verdict is `PASS` and there are zero `FAIL` or `PARTIAL` verdicts AND zero cross-cutting defects; else `false`.
+   - `review_no_progress` = `true` if `Total Defects Found > 0` AND `Successfully Fixed == 0` (nothing was fixed this round — a next round would repeat); else `false`.
    If the report is missing or malformed, do **not** treat the round as passed.
-7. If `review_all_passed == true`, set `review_stop_reason = all_passed`, skip Stage 3a and 3b for this round, and exit the loop.
-8. Update the Stage 3 task description with a brief round summary (for example: `Round 1: 8 PASS, 2 PARTIAL, 1 FAIL`).
+7. If `review_all_passed == true`, set `review_stop_reason = all_passed`, skip Stage 3b for this round, and exit the loop.
+8. If `review_no_progress == true`, set `review_stop_reason = no_progress`, still run Stage 3b (to leave the tree buildable), then exit the loop after 3b.
+9. Update the Stage 3 task description with a brief round summary (for example: `Round 1: 8 PASS, 2 PARTIAL, 1 FAIL; fixed=2, failed=1`).
 
-##### Review Round Step B — Stage 3a Review Fix
-
-1. Mark Stage 3a `in_progress` when the first Stage 3a round begins.
-2. Launch the **review-fixer** agent.
-3. Input:
-   - `review_report_path`: `REVIEW_ROUND_DIR/code-review-report.md`
-   - `harmony_project_dir`: `HMOS`
-   - `android_project_dir`: `ANDROID`
-   - `output_path`: `REVIEW_ROUND_DIR`
-4. The agent verifies each issue from the code review report, fixes confirmed issues, and writes `REVIEW_ROUND_DIR/review-fix-report.md`.
-5. **Extract defect stats**: Read `REVIEW_ROUND_DIR/review-fix-report.md`, extract total issues, confirmed, false positives, successfully fixed, failed to fix, and fix success rate.
-6. Compute `review_no_confirmed_defects`:
-   - `true` if the fix report exists AND confirmed issues == 0 (all reported issues are false positives).
-   - `false` otherwise.
-7. Update the Stage 3a task description with a brief round summary (for example: `Round 1: confirmed=3, fixed=2, failed=1`).
-
-##### Review Round Step C — Stage 3b Rebuild after Review Fix
+##### Review Round Step B — Stage 3b Rebuild after Review Fix
 
 1. Mark Stage 3b `in_progress` when the first Stage 3b round begins.
-2. Capture `BUILD_START` (touch a marker), then launch the **build-fixer** agent with `--signed`.
-3. Input: `harmony_project_dir`: `HMOS`, `output_path`: `REVIEW_ROUND_DIR`.
-4. The agent writes `REVIEW_ROUND_DIR/build-fix-report.md`.
-5. If the build succeeds, the signed `.hap` is copied to `REVIEW_ROUND_DIR`. Note its location in the manifest. **Then run Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = REVIEW_ROUND_DIR/package-set/`, `AUTHORITATIVE_ENTRY =` the `*-signed.hap` build-fixer copied to `REVIEW_ROUND_DIR/`, and the captured `BUILD_START`; on success set `LAST_GOOD_REVIEW_SET = REVIEW_ROUND_DIR/package-set/`. **If the 3b build failed, do NOT run collection and keep the previous `LAST_GOOD_REVIEW_SET`** (a failed rebuild leaves stale sibling-module outputs on disk; the mtime gate already prevents harvesting them, and skipping collection avoids re-touching `LAST_GOOD_REVIEW_SET` with an entry-less set).
-6. Append one Defect Summary row for this round by combining the parsed Stage 3 and Stage 3a results into a single row labeled `3 Loop - Round {review_round}`.
-7. Update the Stage 3b task description with a brief round summary (for example: `Round 1: build success`).
-8. Increment `review_rounds_executed`.
-9. **Loop stop decision** (after 3b completes):
-    - If `review_no_confirmed_defects == true`, set `review_stop_reason = no_confirmed_defects` and exit the loop. Rationale: all reported issues were judged as false positives by verification, no real defects remain.
+2. Capture `BUILD_START` (touch a marker), then invoke the `hmos-fix-build-errors` skill for a signed rebuild of `HMOS`.
+3. Treat this as a compile/fix gate only — do **not** expect a rebuild report artifact in `REVIEW_ROUND_DIR`.
+4. If the build succeeds, resolve `AUTHORITATIVE_ENTRY` directly from `HMOS/entry/build/default/outputs/default/` (prefer `entry-default-signed.hap`, else the first `*-signed.hap`), note it in the manifest, and **then run Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = REVIEW_ROUND_DIR/package-set/`, the resolved `AUTHORITATIVE_ENTRY`, and the captured `BUILD_START`; on success set `LAST_GOOD_REVIEW_SET = REVIEW_ROUND_DIR/package-set/`. **If the 3b build failed, do NOT run collection and keep the previous `LAST_GOOD_REVIEW_SET`** (a failed rebuild leaves stale sibling-module outputs on disk; the mtime gate already prevents harvesting them, and skipping collection avoids re-touching `LAST_GOOD_REVIEW_SET` with an entry-less set).
+5. Append one Defect Summary row for this round using the parsed Stage 3 stats, labeled `3 Loop - Round {review_round}`.
+6. Update the Stage 3b task description with a brief round summary (for example: `Round 1: build success`).
+7. Increment `review_rounds_executed`.
+8. **Loop stop decision** (after 3b completes):
+    - If `review_stop_reason` was already set to `no_progress` in Step A, exit the loop.
     - Else if `review_round == MAX_ROUNDS_REVIEW`, set `review_stop_reason = max_rounds_reached` and exit the loop.
     - Else continue to the next round.
 
@@ -303,19 +286,14 @@ After the review loop exits:
 2. Add a short review loop summary in the manifest, including:
    - `Configured max rounds: MAX_ROUNDS_REVIEW`
    - `Rounds executed: review_rounds_executed`
-   - `Stop reason: review_stop_reason` — one of: `all_passed` (all scenarios PASS in code review), `no_confirmed_defects` (reported issues all false positives), `max_rounds_reached` (hit the round limit with real defects remaining)
+   - `Stop reason: review_stop_reason` — one of: `all_passed` (all scenarios PASS in code review), `no_progress` (defects found but none could be fixed this round), `max_rounds_reached` (hit the round limit with real defects remaining)
    - `Final round: review-round-{review_rounds_executed}`
 3. Mirror the final review round outputs back to the root `OUTPUT` directory using the canonical filenames for backward compatibility:
    - `OUTPUT/code-review-report.md`
-   - `OUTPUT/review-fix-report.md` (if 3a ran in the final round)
-   - `OUTPUT/build-fix-report.md` (overwrites Stage 2 report, if 3b ran in the final round)
+   - `OUTPUT/code-review-commit-info.md`
    - If the final round's build produced a signed `.hap`, copy it to `OUTPUT` (replaces Stage 2 `.hap` if present).
    - **Mirror the package set:** if `LAST_GOOD_REVIEW_SET != none` (some review round rebuilt successfully), clear-then-copy `LAST_GOOD_REVIEW_SET` → `OUTPUT/package-set/`. **If `LAST_GOOD_REVIEW_SET == none`, leave `OUTPUT/package-set/` (the Stage-2 set) untouched — never clear it.** No self-copy guard is needed: `LAST_GOOD_REVIEW_SET` is always a `review-round-*/package-set/`, never `OUTPUT/package-set/`.
-4. Mark Stage 3 / 3a / 3b `completed` only after the full loop finishes.
-
-### Stage 3a — Review Fix
-
-Stage 3a is executed as **Review Round Step B** inside the Stage 3 loop above. Do not run Stage 3a outside that loop.
+4. Mark Stage 3 / 3b `completed` only after the full loop finishes.
 
 ### Stage 3b — Rebuild after Review Fix
 
@@ -365,8 +343,8 @@ For each `round` from `1..MAX_ROUNDS_TEST`, set `ROUND_DIR = OUTPUT/round-{round
    - `hap_path`: `CURRENT_HAP`
    - `output_path`: `OUTPUT` (still the ROOT)
    - `setup`: `false`
-5. The agent verifies device connectivity, invokes `ht autotest selftest run` to set up the environment (`uv sync`), install the HAP, and run test cases. **Pre-cases are folded into `OUTPUT/testcases.json` by the agent's S4/S5 step during round 1's `setup: true` invocation; they run first in the same batch — no separate pre-case file or parameter is needed downstream.** The agent writes `OUTPUT/self-test-report.md`, `OUTPUT/task/`, and (round 1 only) `OUTPUT/testcases.json` + `OUTPUT/app-metadata.json` + `OUTPUT/_extracted.json`.
-6. After round 1's agent returns, read `OUTPUT/app-metadata.json` and extract `project_root` → `PROJECT_ROOT`. For round 2+, re-read `OUTPUT/app-metadata.json` before invoking the agent; if the previous round's `OUTPUT/round-{round-1}/app-metadata.json` exists (build-fixer may have written one for a relocated project root), the round-dir copy overrides the root copy for this round.
+5. The agent verifies device connectivity, invokes `ht autotest selftest run` to install the HAP and run test cases. **Pre-cases are folded into `OUTPUT/testcases.json` by the agent's S4/S5 step during round 1's `setup: true` invocation; they run first in the same batch — no separate pre-case file or parameter is needed downstream.** The agent writes `OUTPUT/self-test-report.md`, `OUTPUT/task/`, and (round 1 only) `OUTPUT/testcases.json` + `OUTPUT/app-metadata.json` + `OUTPUT/_extracted.json`.
+6. After round 1's agent returns, read `OUTPUT/app-metadata.json` and extract `project_root` → `PROJECT_ROOT`. For round 2+, re-read `OUTPUT/app-metadata.json` before invoking the agent; if the previous round's `OUTPUT/round-{round-1}/app-metadata.json` exists (a previous rebuild step may have written one for a relocated project root), the round-dir copy overrides the root copy for this round.
 7. Snapshot per-round artifacts to `ROUND_DIR` after the agent returns: copy `OUTPUT/self-test-report.md` → `ROUND_DIR/self-test-report.md`, `OUTPUT/task/` → `ROUND_DIR/task/`, and (round 1 only) `OUTPUT/_extracted.json` → `ROUND_DIR/_extracted.json`. Skip any source that is missing.
 8. Read `ROUND_DIR/self-test-report.md` and extract total cases, passed, failed, and pass rate when the report exists.
 9. Compute `round_all_passed` only when the report can be parsed clearly and:
@@ -396,14 +374,13 @@ For each `round` from `1..MAX_ROUNDS_TEST`, set `ROUND_DIR = OUTPUT/round-{round
 ##### Round Step C — Stage 4b Rebuild after Self-Test Fix
 
 1. Mark Stage 4b `in_progress` when the first Stage 4b round begins.
-2. Capture `BUILD_START` (touch a marker), then launch the **build-fixer** agent with `--signed`.
-3. Input: `harmony_project_dir`: `HMOS`, `output_path`: `ROUND_DIR`.
-4. The agent writes `ROUND_DIR/build-fix-report.md`.
-5. ⚠️ **CRITICAL — Update `CURRENT_HAP` for the next round**: If the build succeeds, the signed `.hap` is copied to `ROUND_DIR`. **Run Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = ROUND_DIR/package-set/`, `AUTHORITATIVE_ENTRY =` the `*-signed.hap` build-fixer copied to `ROUND_DIR/` (`entry-default-signed.hap`, else first `ROUND_DIR/*-signed.hap`), and the captured `BUILD_START`; then set `CURRENT_HAP = ROUND_DIR/package-set/` so the next round's Stage 4 self-tester uses the freshly built set. If collection **fails** or yields zero HAPs (e.g. build-fixer placed no entry), **keep the previous `CURRENT_HAP`** (the prior round's full set — fresher than any legacy single-file resolution) and record that this round produced no fresh package set.
-6. Append one Defect Summary row for this round by combining the parsed Stage 4 and Stage 4a results into a single row labeled `4 Loop - Round {round}`.
-7. Update the Stage 4b task description with a brief round summary (for example: `Round 1: build success, hap=...`).
-8. Increment `rounds_executed`.
-9. **Loop stop decision** (after 4b completes):
+2. Capture `BUILD_START` (touch a marker), then invoke the `hmos-fix-build-errors` skill for a signed rebuild of `HMOS`.
+3. Treat this as a compile/fix gate only — do **not** expect rebuild-stage report or commit-info artifacts in `ROUND_DIR`.
+4. ⚠️ **CRITICAL — Update `CURRENT_HAP` for the next round**: If the build succeeds, resolve `AUTHORITATIVE_ENTRY` directly from `HMOS/entry/build/default/outputs/default/` (prefer `entry-default-signed.hap`, else the first `*-signed.hap`), **run Package-Set Collection** with `BUILD_ROOT = HMOS`, `DEST = ROUND_DIR/package-set/`, that resolved `AUTHORITATIVE_ENTRY`, and the captured `BUILD_START`, and then set `CURRENT_HAP = ROUND_DIR/package-set/` so the next round's Stage 4 self-tester uses the freshly built set. If collection **fails** or yields zero HAPs, **keep the previous `CURRENT_HAP`** (the prior round's full set — fresher than any legacy single-file resolution) and record that this round produced no fresh package set.
+5. Append one Defect Summary row for this round by combining the parsed Stage 4 and Stage 4a results into a single row labeled `4 Loop - Round {round}`.
+6. Update the Stage 4b task description with a brief round summary (for example: `Round 1: build success, hap=...`).
+7. Increment `rounds_executed`.
+8. **Loop stop decision** (after 4b completes):
     - If `round_all_passed == true`, set `stop_reason = all_passed` and exit the loop.
     - Else if `round_no_confirmed_defects == true`, set `stop_reason = no_confirmed_defects` and exit the loop. Rationale: all failures were judged as false positives (AutoTest limitations / environment issues) by white-box review, no code was changed, so repeating the test would yield identical results.
     - Else if `round == MAX_ROUNDS_TEST`, set `stop_reason = max_rounds_reached` and exit the loop.
@@ -419,11 +396,9 @@ After the loop exits:
    - `Rounds executed: rounds_executed`
    - `Stop reason: stop_reason` — one of: `all_passed` (all tests green), `no_confirmed_defects` (failures exist but all judged as false positives by white-box review), `max_rounds_reached` (hit the round limit with real defects remaining)
    - `Final round: round-{rounds_executed}`
-3. Mirror the final round's `OUTPUT/round-{rounds_executed}/` Fix/Build artifacts back to `OUTPUT/` root using the canonical filenames (the test report and `task/` are already at `OUTPUT/` root as the latest copies — they do NOT need mirroring):
+3. Mirror the final round's `OUTPUT/round-{rounds_executed}/` Fix artifacts back to `OUTPUT/` root using the canonical filenames (the test report and `task/` are already at `OUTPUT/` root as the latest copies — they do NOT need mirroring):
    - `OUTPUT/self-test-fix-report.md` ← `OUTPUT/round-{rounds_executed}/self-test-fix-report.md` (if present)
-   - `OUTPUT/build-fix-report.md` ← `OUTPUT/round-{rounds_executed}/build-fix-report.md` (if present)
    - `OUTPUT/self-test-fix-commit-info.md` ← `OUTPUT/round-{rounds_executed}/self-test-fix-commit-info.md` (if present)
-   - `OUTPUT/build-fix-commit-info.md` ← `OUTPUT/round-{rounds_executed}/build-fix-commit-info.md` (if present)
    - **Final package set** — branch on the type of `CURRENT_HAP`:
      - **If `CURRENT_HAP` is a directory** (a `package-set/`): mirror `CURRENT_HAP/` → `OUTPUT/package-set/` (clear-then-copy), **but skip entirely when `CURRENT_HAP` already resolves to `OUTPUT/package-set/`** (source == dest — happens when every 4b build failed and `CURRENT_HAP` still holds the Loop-Setup value; a clear-then-copy onto itself would destroy the set). Then, best-effort, copy the single `entry-*.hap` out of the set to `OUTPUT/entry-default-signed.hap` for back-compat (skip if absent).
      - **If `CURRENT_HAP` is a single file** (legacy fallback — no package set was ever produced): copy it to `OUTPUT/entry-default-signed.hap`, skipping when `CURRENT_HAP` is already that path. Do not attempt a directory mirror.
@@ -444,8 +419,7 @@ Stage 4b is executed as **Round Step C** inside the Stage 4 loop above. Do not r
 ## Error Handling
 
 - If a stage **fails**, log the error in the manifest and task, then **continue to the next stage** unless the loop logic says to continue to the next round.
-- Stage 3 uses a bounded Stage 3 → 3a → 3b review loop (up to `MAX_ROUNDS_REVIEW` rounds). Stage 3a addresses issues found by Stage 3, followed by Stage 3b (Rebuild) to ensure compilation. The loop exits when all scenarios pass, all issues are false positives, or `MAX_ROUNDS_REVIEW` is reached.
-- If Stage 3a determines that all reported issues are false positives (`confirmed == 0`), the review loop exits after 3b with `review_stop_reason = no_confirmed_defects`.
+- Stage 3 uses a bounded Stage 3 → 3b review loop (up to `MAX_ROUNDS_REVIEW` rounds). `code-reviewer` reviews and fixes defects in the same pass; Stage 3b (Rebuild) then ensures the fixes still compile. The loop exits when all scenarios pass (`all_passed`), no defect could be fixed this round (`no_progress`), or `MAX_ROUNDS_REVIEW` is reached.
 - Stage 4 uses a bounded Stage 4 → 4a → 4b test loop (up to `MAX_ROUNDS_TEST` rounds). Stage 4a addresses failures found by Stage 4, followed by Stage 4b (Rebuild) to ensure compilation, then the pipeline either continues to the next round or exits the loop based on `all_passed` / `no_confirmed_defects` / `max_rounds_reached`.
 - If Stage 4a determines that all failures are false positives (`confirmed == 0`), the test loop exits after 4b with `stop_reason = no_confirmed_defects` — because no code was changed and repeating the test would yield identical results.
 - If a Stage 4 round fails before producing `round-N/self-test-report.md`, do not call Stage 4a with a missing report; record the round accordingly and continue to Stage 4b.

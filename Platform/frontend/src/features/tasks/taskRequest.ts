@@ -4,6 +4,7 @@ import type {
   CodingAgentType,
   PromptPreviewItem,
   Scenario,
+  TaskExecution,
 } from '../../types'
 
 
@@ -20,6 +21,17 @@ export function withReportLanguage(
   return {
     ...payload,
     report_language: reportLanguageForLocale(locale),
+  }
+}
+
+export function assertTaskAgentSelection(
+  requestedAgent: CodingAgentType,
+  task: Pick<TaskExecution, 'coding_agent_type'>,
+): void {
+  if (task.coding_agent_type !== requestedAgent) {
+    throw new Error(
+      `任务执行器不一致：选择了 ${requestedAgent}，后端返回 ${task.coding_agent_type}`,
+    )
   }
 }
 

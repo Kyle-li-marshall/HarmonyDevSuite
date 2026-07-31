@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -14,6 +17,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from services.agent_adapters import (
     AgentAdapter,
+    AgentAdapterError,
     AgentAdapterRegistry,
     AgentInvocation,
     AgentRequest,
@@ -21,11 +25,12 @@ from services.agent_adapters import (
     DevEcoCoderAdapter,
     JiuwenSwarmAdapter,
     OpenCodeAdapter,
+    build_agent_environment,
 )
 from services.agent_executor import AgentExecutor
 from services.command_runner import CommandRunner
 from services.execution_types import NodeRunStatus
-from services.skill_manager import LoadedSkill, SkillManager
+from services.skill_manager import LoadedCompanionAgent, LoadedSkill, SkillManager
 from utils.secret_resolver import SecretResolver
 from utils.task_supervisor import TaskSupervisor
 
@@ -47,6 +52,32 @@ class ScriptAdapter(AgentAdapter):
         )
 
 
+class BusyChildSessionAdapter(ScriptAdapter):
+    name = "busy-child"
+
+    def __init__(self, script: str):
+        super().__init__(script)
+        self.child_poll_count = 0
+
+    def parse_session_id(self, line: str):
+        if line == "parent-session":
+            return "ses_parent"
+        return None
+
+    def list_subagent_sessions(self, parent_session_id: str):
+        self.child_poll_count += 1
+        return [
+            {
+                "session_id": "ses_child",
+                "parent_session_id": parent_session_id,
+                "title": "Busy child",
+                "agent_name": "worker",
+                "created_at": 1000,
+                "updated_at": self.child_poll_count,
+            }
+        ]
+
+
 def _executor(tmp: str, script: str):
     skills_dir = Path(tmp) / "skills"
     skill_dir = skills_dir / "sample"
@@ -59,6 +90,263 @@ def _executor(tmp: str, script: str):
 
 
 class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_silent_agent_emits_running_heartbeat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            executor, supervisor = _executor(
+                tmp,
+                "import time; time.sleep(0.12)",
+            )
+            stdout = []
+            events = []
+
+            with mock.patch(
+                "services.agent_executor.AGENT_SILENCE_HEARTBEAT_SECONDS",
+                0.03,
+            ):
+                result = await executor.execute(
+                    "script",
+                    None,
+                    "x",
+                    {"working_dir": tmp},
+                    {},
+                    task_id="agent-heartbeat",
+                    node_id="agent",
+                    on_stdout=stdout.append,
+                    on_event=events.append,
+                )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertTrue(any("[RUNNING]" in line for line in stdout))
+            self.assertTrue(
+                any(event.get("type") == "agent_heartbeat" for event in events)
+            )
+            self.assertEqual([], supervisor.list_managed())
+
+    async def test_busy_parent_still_refreshes_running_subagent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_dir = Path(tmp) / "skills"
+            skills_dir.mkdir()
+            adapter = BusyChildSessionAdapter(
+                "import time\n"
+                "print('parent-session', flush=True)\n"
+                "deadline = time.monotonic() + 0.4\n"
+                "while time.monotonic() < deadline:\n"
+                "    print('busy', flush=True)\n"
+                "    time.sleep(0.002)\n"
+            )
+            supervisor = TaskSupervisor()
+            executor = AgentExecutor(
+                AgentAdapterRegistry((adapter,)),
+                SkillManager(skills_dir),
+                supervisor,
+            )
+            events = []
+
+            with mock.patch(
+                "services.agent_executor.AGENT_SILENCE_HEARTBEAT_SECONDS",
+                0.04,
+            ):
+                result = await executor.execute(
+                    "busy-child",
+                    None,
+                    "x",
+                    {"working_dir": tmp},
+                    {},
+                    task_id="busy-parent",
+                    node_id="agent",
+                    on_event=events.append,
+                )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertGreater(adapter.child_poll_count, 0)
+            self.assertTrue(
+                any(event.get("type") == "subagent_running" for event in events)
+            )
+            heartbeat_count = sum(
+                event.get("type") == "agent_heartbeat" for event in events
+            )
+            self.assertGreater(adapter.child_poll_count, heartbeat_count)
+            self.assertEqual([], supervisor.list_managed())
+
+    async def test_protocol_record_larger_than_asyncio_default_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = (
+                "import json;"
+                "print(json.dumps({"
+                "'type':'tool_use',"
+                "'part':{"
+                "'type':'tool',"
+                "'tool':'read',"
+                "'state':{"
+                "'status':'completed',"
+                "'title':'Large metadata',"
+                "'output':'x'*(128*1024)"
+                "}}"
+                "}))"
+            )
+            executor, supervisor = _executor(tmp, script)
+            stdout = []
+            protocol = []
+
+            result = await executor.execute(
+                "script",
+                None,
+                "x",
+                {"working_dir": tmp},
+                {},
+                task_id="agent-large-protocol",
+                node_id="agent",
+                on_stdout=stdout.append,
+                on_protocol=protocol.append,
+            )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertEqual(["✓ read · Large metadata"], stdout)
+            self.assertEqual(1, len(protocol))
+            self.assertGreater(len(protocol[0]), 64 * 1024)
+            self.assertEqual([], supervisor.list_managed())
+
+    async def test_json_protocol_is_separated_from_user_facing_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = json.dumps(
+                {
+                    "type": "tool_use",
+                    "part": {
+                        "type": "tool",
+                        "tool": "bash",
+                        "state": {
+                            "status": "completed",
+                            "title": "Check environment",
+                            "input": {"command": "cat secret-config"},
+                            "output": "private diagnostic",
+                        },
+                    },
+                }
+            )
+            executor, supervisor = _executor(
+                tmp,
+                f"print({raw!r})",
+            )
+            stdout = []
+            protocol = []
+
+            result = await executor.execute(
+                "script",
+                None,
+                "x",
+                {"working_dir": tmp},
+                {},
+                task_id="agent-protocol",
+                node_id="agent",
+                on_stdout=stdout.append,
+                on_protocol=protocol.append,
+            )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertEqual(["✓ bash · Check environment"], stdout)
+            self.assertEqual(1, len(protocol))
+            self.assertEqual(json.loads(raw), json.loads(protocol[0]))
+            self.assertNotIn("secret-config", stdout[0])
+            self.assertEqual([], supervisor.list_managed())
+
+    async def test_platform_environment_is_injected_into_agent_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            captured = {}
+
+            class EnvironmentAdapter(ScriptAdapter):
+                name = "environment"
+
+                def prepare(self, request: AgentRequest) -> AgentInvocation:
+                    captured.update(self._base_env(request))
+                    return super().prepare(request)
+
+            skills_dir = Path(tmp) / "skills"
+            skills_dir.mkdir()
+            supervisor = TaskSupervisor()
+            executor = AgentExecutor(
+                AgentAdapterRegistry((EnvironmentAdapter("print('ok')"),)),
+                SkillManager(skills_dir),
+                supervisor,
+                environment_provider=lambda _adapter: {
+                    "HOMETRANS_MODEL_NAME": "vision-model",
+                    "HOMETRANS_MODEL_API_KEY": "secret",
+                },
+            )
+
+            result = await executor.execute(
+                "environment",
+                None,
+                "x",
+                {"working_dir": tmp},
+                {},
+                task_id="agent-environment",
+                node_id="agent",
+            )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertEqual("vision-model", captured["HOMETRANS_MODEL_NAME"])
+            self.assertEqual("secret", captured["HOMETRANS_MODEL_API_KEY"])
+
+    async def test_declared_paths_become_exact_external_directory_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            working_dir = root / "target"
+            source_dir = root / "android-source"
+            workflow_source_dir = root / "workflow-source"
+            output_file = root / "task-output" / "report.json"
+            skill_dir = root / "skills" / "sample"
+            working_dir.mkdir()
+            source_dir.mkdir()
+            workflow_source_dir.mkdir()
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "sample instructions",
+                encoding="utf-8",
+            )
+            captured = {}
+
+            class PathCaptureAdapter(ScriptAdapter):
+                name = "path-capture"
+
+                def prepare(self, request: AgentRequest) -> AgentInvocation:
+                    captured["roots"] = request.allowed_external_directories
+                    return super().prepare(request)
+
+            supervisor = TaskSupervisor()
+            executor = AgentExecutor(
+                AgentAdapterRegistry((PathCaptureAdapter("print('ok')"),)),
+                SkillManager(root / "skills"),
+                supervisor,
+            )
+
+            result = await executor.execute(
+                "path-capture",
+                "sample",
+                "x",
+                {
+                    "working_dir": str(working_dir),
+                    "source_project": str(source_dir),
+                },
+                {"report": str(output_file)},
+                task_id="agent-path-roots",
+                node_id="agent",
+                working_dir=str(working_dir),
+                authorized_external_paths={
+                    "android_project_path": str(workflow_source_dir)
+                },
+            )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            self.assertEqual(
+                {
+                    source_dir.resolve(),
+                    workflow_source_dir.resolve(),
+                    output_file.parent.resolve(),
+                    skill_dir.resolve(),
+                },
+                set(captured["roots"]),
+            )
+
     async def test_success_collects_events_and_injects_skill(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = (
@@ -87,6 +375,54 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stdout, ["skill-loaded=True"])
             self.assertEqual(events[0]["phase"], "build")
             self.assertEqual(supervisor.list_managed(), [])
+
+    async def test_permission_request_is_reported_and_stops_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            permission_record = json.dumps(
+                {
+                    "type": "permission.asked",
+                    "properties": {
+                        "id": "permission-1",
+                        "sessionID": "session-1",
+                        "permission": "external_directory",
+                        "patterns": ["/outside/project/*"],
+                        "metadata": {},
+                        "always": [],
+                    },
+                }
+            )
+            executor, supervisor = _executor(
+                tmp,
+                (
+                    "import json,time;"
+                    f"print({permission_record!r}, flush=True);"
+                    "time.sleep(60)"
+                ),
+            )
+            stdout = []
+            events = []
+
+            result = await asyncio.wait_for(
+                executor.execute(
+                    "script",
+                    None,
+                    "x",
+                    {"working_dir": tmp},
+                    {},
+                    task_id="agent-permission",
+                    node_id="agent",
+                    on_stdout=stdout.append,
+                    on_event=events.append,
+                ),
+                timeout=5,
+            )
+
+            self.assertEqual(NodeRunStatus.BLOCKED, result.status)
+            self.assertIn("external_directory", result.error or "")
+            self.assertEqual("permission_required", events[0]["type"])
+            self.assertIn("/outside/project/*", events[0]["patterns"])
+            self.assertIn("[PERMISSION REQUIRED]", stdout[0])
+            self.assertEqual([], supervisor.list_managed())
 
     async def test_failure_timeout_cancel_and_preflight_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +528,225 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentAdapterContractTests(unittest.TestCase):
+    def test_opencode_protocol_text_and_noise_are_normalized(self):
+        adapter = OpenCodeAdapter(executable_resolver=lambda name: name)
+        text = adapter.parse_output(
+            json.dumps(
+                {
+                    "type": "text",
+                    "sessionID": "session-private",
+                    "part": {"type": "text", "text": "Starting migration."},
+                }
+            )
+        )
+        step = adapter.parse_output(
+            json.dumps({"type": "step_start", "part": {"type": "step-start"}})
+        )
+
+        self.assertEqual("Starting migration.", text.user_line)
+        self.assertIsNotNone(text.raw_protocol)
+        self.assertIsNone(step.user_line)
+        self.assertIsNotNone(step.raw_protocol)
+
+    def test_subagent_task_protocol_becomes_safe_structured_event(self):
+        adapter = OpenCodeAdapter(executable_resolver=lambda name: name)
+        output = adapter.parse_output(
+            json.dumps(
+                {
+                    "type": "tool_use",
+                    "part": {
+                        "tool": "task",
+                        "state": {
+                            "status": "completed",
+                            "title": "Review migrated code",
+                            "input": {
+                                "subagent_type": "code-reviewer",
+                                "prompt": "private orchestration prompt",
+                            },
+                            "output": (
+                                '<task id="child-session" state="completed">'
+                                "<task_result>Review complete."
+                                " api_key=secret-value</task_result></task>"
+                            ),
+                            "metadata": {"sessionId": "child-session"},
+                            "time": {"start": 1000, "end": 3500},
+                        },
+                    },
+                }
+            )
+        )
+
+        self.assertEqual("✓ task · Review migrated code", output.user_line)
+        self.assertEqual(
+            {
+                "type": "subagent_completed",
+                "phase": "subagent",
+                "message": "Review migrated code",
+                "agent_name": "code-reviewer",
+                "status": "completed",
+                "session_id": "child-session",
+                "duration_seconds": 2.5,
+                "summary": "Review complete. api_key=[REDACTED]",
+            },
+            output.event,
+        )
+        self.assertNotIn("private orchestration prompt", json.dumps(output.event))
+
+    def test_deveco_subagent_conversation_loads_messages_and_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "deveco.db"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                """
+                CREATE TABLE session (
+                    id TEXT PRIMARY KEY,
+                    parent_id TEXT,
+                    title TEXT,
+                    agent TEXT,
+                    model TEXT,
+                    time_created INTEGER,
+                    time_updated INTEGER
+                );
+                CREATE TABLE message (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT,
+                    time_created INTEGER,
+                    data TEXT
+                );
+                CREATE TABLE part (
+                    id TEXT PRIMARY KEY,
+                    message_id TEXT,
+                    session_id TEXT,
+                    time_created INTEGER,
+                    data TEXT
+                );
+                """
+            )
+            connection.execute(
+                "INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "ses_child",
+                    "ses_parent",
+                    "Review code",
+                    "code-reviewer",
+                    json.dumps({"id": "glm-5.2", "providerID": "gencode"}),
+                    1000,
+                    2000,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO message VALUES (?, ?, ?, ?)",
+                (
+                    "msg_user",
+                    "ses_child",
+                    1001,
+                    json.dumps({"role": "user", "agent": "code-reviewer"}),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO part VALUES (?, ?, ?, ?, ?)",
+                (
+                    "part_text",
+                    "msg_user",
+                    "ses_child",
+                    1002,
+                    json.dumps({"type": "text", "text": "Review this page."}),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO message VALUES (?, ?, ?, ?)",
+                (
+                    "msg_agent",
+                    "ses_child",
+                    1003,
+                    json.dumps({"role": "assistant", "agent": "code-reviewer"}),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO part VALUES (?, ?, ?, ?, ?)",
+                (
+                    "part_tool",
+                    "msg_agent",
+                    "ses_child",
+                    1004,
+                    json.dumps(
+                        {
+                            "type": "tool",
+                            "tool": "read",
+                            "state": {
+                                "status": "completed",
+                                "title": "Read source",
+                                "input": {
+                                    "filePath": "/project/Page.ets",
+                                    "api_key": "private-value",
+                                },
+                                "output": "Source inspected.",
+                            },
+                        }
+                    ),
+                ),
+            )
+            connection.commit()
+            connection.close()
+
+            adapter = DevEcoCoderAdapter(
+                executable_resolver=lambda name: name
+            )
+            with mock.patch.object(
+                adapter,
+                "session_database_path",
+                return_value=database,
+            ):
+                conversation = adapter.load_subagent_conversation("ses_child")
+                child_sessions = adapter.list_subagent_sessions("ses_parent")
+
+            self.assertIsNotNone(conversation)
+            self.assertEqual("code-reviewer", conversation["agent_name"])
+            self.assertEqual(2, len(conversation["messages"]))
+            self.assertEqual(
+                "Review this page.",
+                conversation["messages"][0]["parts"][0]["text"],
+            )
+            tool = conversation["messages"][1]["parts"][0]
+            self.assertEqual("read", tool["tool"])
+            self.assertEqual("[REDACTED]", tool["input"]["api_key"])
+            self.assertEqual(
+                [
+                    {
+                        "session_id": "ses_child",
+                        "parent_session_id": "ses_parent",
+                        "title": "Review code",
+                        "agent_name": "code-reviewer",
+                        "created_at": 1000,
+                        "updated_at": 2000,
+                    }
+                ],
+                child_sessions,
+            )
+
+    def test_agent_protocol_redaction_covers_nested_config_and_tokens(self):
+        raw = json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "state": {
+                        "input": {"api_key": "top-secret-value"},
+                        "output": (
+                            'HOMETRANS_MODEL_API_KEY=another-secret\n'
+                            '{"api_key":"sk-exampletoken123456"}'
+                        ),
+                    }
+                },
+            }
+        )
+
+        redacted = OpenCodeAdapter.redact_sensitive_text(raw)
+
+        self.assertNotIn("top-secret-value", redacted)
+        self.assertNotIn("another-secret", redacted)
+        self.assertNotIn("sk-exampletoken123456", redacted)
+        self.assertGreaterEqual(redacted.count("[REDACTED]"), 3)
+
     def test_default_adapters_build_isolated_invocations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -238,6 +793,302 @@ class AgentAdapterContractTests(unittest.TestCase):
             self.assertIn("demo-mcp", config_text)
             self.assertNotIn("secret-value", config_text)
             self.assertNotIn("mcp", DevEcoCoderAdapter.capabilities)
+
+    def test_deveco_preauthorizes_declared_and_trusted_runtime_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            working_dir = root / "target"
+            source_dir = root / "source"
+            skill_dir = root / "suite-skill"
+            runtime_home = root / "home"
+            temp_root = root / "tmp"
+            working_dir.mkdir()
+            source_dir.mkdir()
+            skill_dir.mkdir()
+            request = AgentRequest(
+                prompt="base prompt",
+                working_dir=working_dir,
+                skill=None,
+                mcp_configs=(),
+                options={
+                    "env": {
+                        "OPENCODE_CONFIG_CONTENT": json.dumps(
+                            {"model": "provider/model"}
+                        )
+                    }
+                },
+                allowed_external_directories=(source_dir, skill_dir),
+            )
+
+            with (
+                mock.patch(
+                    "services.agent_adapters.Path.home",
+                    return_value=runtime_home,
+                ),
+                mock.patch(
+                    "services.agent_adapters.tempfile.gettempdir",
+                    return_value=str(temp_root),
+                ),
+            ):
+                invocation = DevEcoCoderAdapter(
+                    executable_resolver=lambda _name: "/bin/deveco"
+                ).prepare(request)
+
+            config = json.loads(invocation.env["DEVECO_CONFIG_CONTENT"])
+            self.assertEqual("provider/model", config["model"])
+            rules = config["permission"]["external_directory"]
+            self.assertEqual("deny", rules["*"])
+            self.assertEqual(
+                "allow",
+                rules[f"{source_dir.resolve()}{os.sep}*"],
+            )
+            self.assertEqual(
+                "allow",
+                rules[f"{skill_dir.resolve()}{os.sep}*"],
+            )
+            self.assertEqual(
+                "allow",
+                rules[
+                    f"{(runtime_home / '.hometrans').resolve()}{os.sep}*"
+                ],
+            )
+            self.assertEqual(
+                "allow",
+                rules[
+                    f"{(runtime_home / '.local/share/deveco/skills').resolve()}"
+                    f"{os.sep}*"
+                ],
+            )
+            self.assertEqual(
+                "allow",
+                rules[f"{(temp_root / 'deveco').resolve()}{os.sep}*"],
+            )
+            self.assertNotIn(
+                f"{(root / 'unrelated').resolve()}{os.sep}*",
+                rules,
+            )
+            self.assertFalse((working_dir / ".deveco/deveco.jsonc").exists())
+
+    def test_opencode_and_deveco_materialize_companion_agents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = root / "skill"
+            skill.mkdir()
+            loaded = LoadedSkill(
+                name="skill",
+                path=skill,
+                instructions="orchestrate workers",
+                companion_agent_root=skill / "agents",
+                companion_agents=(
+                    LoadedCompanionAgent(
+                        name="worker",
+                        instructions="---\nname: worker\n---\n\n# Worker\n",
+                    ),
+                ),
+            )
+            request = AgentRequest(
+                prompt="base prompt",
+                working_dir=root,
+                skill=loaded,
+                mcp_configs=(),
+                options={},
+            )
+            resolver = lambda _name: sys.executable
+
+            open_invocation = OpenCodeAdapter(
+                executable_resolver=resolver
+            ).prepare(request)
+            deveco_invocation = DevEcoCoderAdapter(
+                executable_resolver=resolver
+            ).prepare(request)
+
+            self.assertEqual(
+                loaded.companion_agents[0].instructions,
+                (root / ".opencode/agents/worker.md").read_text(encoding="utf-8"),
+            )
+            self.assertEqual(
+                loaded.companion_agents[0].instructions,
+                (root / ".deveco/agents/worker.md").read_text(encoding="utf-8"),
+            )
+            for invocation in (open_invocation, deveco_invocation):
+                self.assertIn(f"Loaded Skill Directory: {skill.resolve()}", invocation.stdin)
+                self.assertIn("Companion Agents Available: worker", invocation.stdin)
+            self.assertIn("companion_agents", OpenCodeAdapter.capabilities)
+            self.assertIn("companion_agents", DevEcoCoderAdapter.capabilities)
+            self.assertNotIn("companion_agents", JiuwenSwarmAdapter.capabilities)
+
+    def test_deveco_normalizes_legacy_companion_agent_colors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            instructions = (
+                "---\n"
+                "name: worker\n"
+                "color: green\n"
+                "---\n\n"
+                "# Worker\n"
+            )
+            loaded = LoadedSkill(
+                name="skill",
+                path=root / "skill",
+                instructions="orchestrate workers",
+                companion_agent_root=root / "skill/agents",
+                companion_agents=(
+                    LoadedCompanionAgent(
+                        name="worker",
+                        instructions=instructions,
+                    ),
+                ),
+            )
+            request = AgentRequest(
+                prompt="base prompt",
+                working_dir=root,
+                skill=loaded,
+                mcp_configs=(),
+                options={},
+            )
+            target = root / ".deveco/agents/worker.md"
+            target.parent.mkdir(parents=True)
+            target.write_text(instructions, encoding="utf-8")
+
+            DevEcoCoderAdapter(
+                executable_resolver=lambda _name: sys.executable
+            ).prepare(request)
+
+            rendered = target.read_text(encoding="utf-8")
+            self.assertIn('color: "#22C55E"', rendered)
+            self.assertNotIn("color: green", rendered)
+            self.assertEqual(instructions, loaded.companion_agents[0].instructions)
+
+            target.write_text(
+                rendered.replace('color: "#22C55E"', "color: #22C55E"),
+                encoding="utf-8",
+            )
+            DevEcoCoderAdapter(
+                executable_resolver=lambda _name: sys.executable
+            ).prepare(request)
+            self.assertIn(
+                'color: "#22C55E"',
+                target.read_text(encoding="utf-8"),
+            )
+
+    def test_opencode_and_deveco_register_visual_subagent_from_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = AgentRequest(
+                prompt="inspect screenshots",
+                working_dir=root,
+                skill=None,
+                mcp_configs=(),
+                options={
+                    "env": {
+                        "HOMETRANS_MODEL_NAME": "vision-model",
+                        "HOMETRANS_MODEL_BASE_URL": (
+                            "https://example.test/v1"
+                        ),
+                        "HOMETRANS_MODEL_API_KEY": "secret",
+                    }
+                },
+            )
+            resolver = lambda _name: sys.executable
+
+            for adapter in (
+                OpenCodeAdapter(executable_resolver=resolver),
+                DevEcoCoderAdapter(executable_resolver=resolver),
+            ):
+                invocation = adapter.prepare(request)
+                config_env_name = (
+                    "DEVECO_CONFIG_CONTENT"
+                    if isinstance(adapter, DevEcoCoderAdapter)
+                    else "OPENCODE_CONFIG_CONTENT"
+                )
+                config = json.loads(invocation.env[config_env_name])
+                provider = config["provider"]["suite-ui-vision"]
+                self.assertEqual(
+                    "https://example.test/v1",
+                    provider["options"]["baseURL"],
+                )
+                self.assertEqual(
+                    "{env:HARMONY_SUITE_UI_API_KEY}",
+                    provider["options"]["apiKey"],
+                )
+                self.assertNotIn(
+                    "secret",
+                    invocation.env[config_env_name],
+                )
+                self.assertEqual(
+                    "suite-ui-vision/vision-model",
+                    config["agent"]["ui_verification"]["model"],
+                )
+                self.assertEqual(
+                    "secret",
+                    invocation.env["HARMONY_SUITE_UI_API_KEY"],
+                )
+                self.assertIn(
+                    "ui_verification multimodal subagent",
+                    invocation.stdin,
+                )
+                self.assertIn(
+                    "you MUST invoke ui_verification",
+                    invocation.stdin,
+                )
+
+    def test_partial_visual_model_configuration_fails_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request = AgentRequest(
+                prompt="inspect screenshots",
+                working_dir=Path(tmp),
+                skill=None,
+                mcp_configs=(),
+                options={
+                    "env": {
+                        "HOMETRANS_MODEL_NAME": "vision-model",
+                        "HOMETRANS_MODEL_BASE_URL": (
+                            "https://example.test/v1"
+                        ),
+                        "HOMETRANS_MODEL_API_KEY": "",
+                    }
+                },
+            )
+
+            with self.assertRaisesRegex(
+                AgentAdapterError,
+                "multimodal model configuration is incomplete",
+            ):
+                OpenCodeAdapter(
+                    executable_resolver=lambda _name: sys.executable
+                ).prepare(request)
+
+    def test_companion_agent_conflict_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            conflict = root / ".opencode/agents/worker.md"
+            conflict.parent.mkdir(parents=True)
+            conflict.write_text("# User worker\n", encoding="utf-8")
+            loaded = LoadedSkill(
+                name="skill",
+                path=root / "skill",
+                instructions="orchestrate workers",
+                companion_agent_root=root / "skill/agents",
+                companion_agents=(
+                    LoadedCompanionAgent(
+                        name="worker",
+                        instructions="# Suite worker\n",
+                    ),
+                ),
+            )
+            request = AgentRequest(
+                prompt="base prompt",
+                working_dir=root,
+                skill=loaded,
+                mcp_configs=(),
+                options={},
+            )
+
+            with self.assertRaisesRegex(AgentAdapterError, "companion agent conflict"):
+                OpenCodeAdapter(
+                    executable_resolver=lambda _name: sys.executable
+                ).prepare(request)
+            self.assertEqual("# User worker\n", conflict.read_text(encoding="utf-8"))
 
     def test_opencode_declares_and_prepares_session_continuation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -297,6 +1148,58 @@ class AgentAdapterContractTests(unittest.TestCase):
                 self.assertIn("--cors", invocation.command)
                 self.assertEqual({"SAFE": "1"}, invocation.env)
             self.assertFalse((root / ".deveco/deveco.jsonc").exists())
+
+    def test_platform_visual_model_is_exposed_to_hometrans_for_all_agents(self):
+        runtime_config = {
+            "ui_visual_alignment": {
+                "multimodal_model": {
+                    "enabled": True,
+                    "name": "vision-model",
+                    "base_url": "https://example.test/v1",
+                    "api_key": "secret",
+                }
+            }
+        }
+
+        for adapter_name in ("opencode", "deveco-coder"):
+            env = build_agent_environment(adapter_name, runtime_config)
+            self.assertEqual("vision-model", env["HOMETRANS_MODEL_NAME"])
+            self.assertEqual(
+                "https://example.test/v1",
+                env["HOMETRANS_MODEL_BASE_URL"],
+            )
+            self.assertEqual("secret", env["HOMETRANS_MODEL_API_KEY"])
+        self.assertNotIn(
+            "HARMONY_SUITE_UI_API_KEY",
+            build_agent_environment("opencode", runtime_config),
+        )
+        self.assertEqual(
+            "secret",
+            build_agent_environment("deveco-coder", runtime_config)[
+                "HARMONY_SUITE_UI_API_KEY"
+            ],
+        )
+
+    def test_agent_environment_exposes_adb_from_android_home(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            sdk_root = Path(temp_dir) / "android-sdk"
+            platform_tools = sdk_root / "platform-tools"
+            platform_tools.mkdir(parents=True)
+            (platform_tools / "adb").write_text("", encoding="utf-8")
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "ANDROID_HOME": str(sdk_root),
+                    "PATH": "/usr/bin",
+                },
+                clear=False,
+            ):
+                environment = build_agent_environment("deveco-coder", {})
+
+        self.assertEqual(
+            str(platform_tools.resolve()),
+            environment["PATH"].split(os.pathsep)[0],
+        )
 
 
 class CommandRunnerTests(unittest.IsolatedAsyncioTestCase):

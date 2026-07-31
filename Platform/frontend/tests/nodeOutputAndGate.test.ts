@@ -82,6 +82,40 @@ describe('generic node output and gate components', () => {
     expect(wrapper.find('pre').text()).toContain('"passed": true')
   })
 
+  it('shows nested artifacts as collapsible directory rows', async () => {
+    const screenshotArtifact: TaskArtifact = {
+      ...resultArtifact,
+      label: 'Android screenshot',
+      path: 'nodes/analyze/outputs/evidence/snapshots/page_0001/screenshot.png',
+      name: 'screenshot.png',
+      type: 'image',
+      is_text: false,
+    }
+    const wrapper = mount(NodeOutputBrowser, {
+      props: {
+        taskId: 'task-1',
+        nodeId: 'analyze',
+        artifacts: [resultArtifact, screenshotArtifact],
+        loading: false,
+        title: 'Outputs',
+        emptyText: 'No outputs',
+        selectedPath: screenshotArtifact.path,
+      },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-tree-path="outputs"]').attributes('aria-expanded'))
+      .toBe('true')
+    expect(wrapper.get('[data-tree-path="outputs/evidence/snapshots/page_0001"]'))
+      .toBeTruthy()
+    expect(wrapper.get(`[data-artifact-path="${screenshotArtifact.path}"]`).classes())
+      .toContain('active')
+
+    await wrapper.get('[data-tree-path="outputs"]').trigger('click')
+    expect(wrapper.find('[data-tree-path="outputs/evidence"]').exists()).toBe(false)
+  })
+
   it('renders persisted execution gate evidence', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,

@@ -26,6 +26,7 @@ import {
   validateWorkflowInputValues,
 } from '../features/scenarios/workflowForm'
 import {
+  assertTaskAgentSelection,
   buildStaticPromptPreview,
   withReportLanguage,
 } from '../features/tasks/taskRequest'
@@ -1314,6 +1315,7 @@ async function submitTask() {
     ElMessage.warning('请选择要增量迁移的页面或功能'); return
   }
   try {
+    const requestedAgent = selectedAgent.value
     const allIds = selectedScenario.value.pipeline.nodes.map((n: any) => n.id)
     const isAllSelected = allIds.every((id: string) => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
@@ -1335,7 +1337,7 @@ async function submitTask() {
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
-      coding_agent_type: selectedAgent.value,
+      coding_agent_type: requestedAgent,
       custom_prompt: customPrompt || undefined,
       selected_nodes,
       workflow_inputs: usesGenericWorkflowForm.value
@@ -1353,6 +1355,7 @@ async function submitTask() {
             }
           : undefined,
     }, locale.value))
+    assertTaskAgentSelection(requestedAgent, res.data)
     showDialog.value = false
     ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
@@ -1366,7 +1369,7 @@ async function submitTask() {
         { type: 'error', customClass: 'task-error-dialog' },
       )
     } else {
-      ElMessage.error(detail || t('scenarios.createFailed'))
+      ElMessage.error(detail || e.message || t('scenarios.createFailed'))
     }
   }
 }
@@ -1775,7 +1778,7 @@ async function submitTask() {
           </el-form-item>
           </template>
         </template>
-        <el-form-item :label="t('scenarios.agentType')">
+        <el-form-item :label="t('scenarios.agentType')" class="agent-config-item">
           <div class="flex gap-2">
             <div v-for="agent in (selectedScenario?.supported_agents || ['opencode'])" :key="agent"
               :class="['flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-all', selectedAgent === agent ? 'border-[var(--accent-blue)] bg-[var(--bg-active)]' : 'border-[var(--border-card)] hover:border-[#c9cdd4]']"
@@ -1806,14 +1809,6 @@ async function submitTask() {
             <el-button v-else-if="homeGraphInstalled" text size="small" :loading="homeGraphLoading" @click="checkHomeGraph">重新检查</el-button>
           </div>
         </el-form-item>
-        <div v-if="selectedScenario?.id === 'full-migration-android-to-arkts'" class="grid grid-cols-2 gap-4 mt-2">
-          <el-form-item :label="t('scenarios.reviewRounds')">
-            <el-input v-model.number="form.max_rounds_review" type="number" :min="1" />
-          </el-form-item>
-          <el-form-item :label="t('scenarios.testRounds')">
-            <el-input v-model.number="form.max_rounds_test" type="number" :min="1" />
-          </el-form-item>
-        </div>
       </el-form>
 
       <!-- 功能树选择面板（全宽，与执行节点表格同布局） -->
@@ -2044,6 +2039,7 @@ async function submitTask() {
 <style scoped>
 .scenario-config-drawer :deep(.el-drawer__body) { padding: 16px 20px; overflow-y: auto; }
 .scenario-config-drawer :deep(.el-drawer__footer) { border-top: 1px solid var(--border-subtle); padding: 12px 20px; }
+.agent-config-item { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
 .node-table :deep(.el-table__row) { cursor: pointer; }
 .prompt-collapse :deep(.el-collapse-item__header) { height: auto !important; line-height: 1.5 !important; padding: 4px 0 !important; }
 .prompt-collapse :deep(.el-collapse-item__wrap) { border-bottom: none !important; }

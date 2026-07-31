@@ -1,0 +1,29 @@
+tools:
+  hdc_path: ""
+  deveco_path: ""
+
+autotest:
+  hypium_mcp_startup_timeout_seconds: 60
+
+feature_tree:
+  source_path: ""
+
+kmp_benchmark:
+  suite_path: benchmarks/kmp-migration-bench/suite.yaml
+  workspace_root: data/kmp-benchmark-runs
+
+harmony_signing:
+  debug_source: ""
+
+ui_visual_alignment:
+  multimodal_model:
+    enabled: true
+    name: ""
+    base_url: ""
+    api_key: ""
+    provider: openai
+    temperature: 0.1
+    max_tokens: 4096
+
+figma:
+  token: ""

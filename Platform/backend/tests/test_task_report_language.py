@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pydantic import ValidationError
+
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -42,11 +44,20 @@ def sample_scenario() -> Scenario:
 
 
 class TaskLanguageModelTests(unittest.TestCase):
+    def test_request_requires_an_explicit_execution_agent(self):
+        with self.assertRaises(ValidationError):
+            TaskRequest(
+                scenario_id="language-test",
+                android_project_path="/android",
+                target_project_path="/target",
+            )
+
     def test_requests_default_to_chinese_and_normalize_invalid_values(self):
         base = {
             "scenario_id": "language-test",
             "android_project_path": "/android",
             "target_project_path": "/target",
+            "coding_agent_type": "opencode",
         }
 
         self.assertEqual(TaskRequest(**base).report_language, "zh")
@@ -63,9 +74,11 @@ class TaskLanguageModelTests(unittest.TestCase):
                 scenario_id=scenario.id,
                 android_project_path=str(root / "android"),
                 target_project_path=str(root / "target"),
+                coding_agent_type="deveco-coder",
                 report_language="en",
             ), ScenarioStub(scenario))
 
         self.assertEqual(standard.report_language, "en")
+        self.assertEqual(standard.coding_agent_type.value, "deveco-coder")
 if __name__ == "__main__":
     unittest.main()

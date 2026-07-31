@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
@@ -21,6 +22,14 @@ from utils.task_supervisor import TaskSupervisor
 LineCallback = Callable[[str], Optional[Awaitable[None]]]
 EventCallback = Callable[[dict[str, Any]], Optional[Awaitable[None]]]
 SessionCallback = Callable[[str], Optional[Awaitable[None]]]
+EnvironmentProvider = Callable[[str], Mapping[str, str]]
+
+# Coding-agent JSONL records can embed complete tool results. Keep the stream
+# bounded, but allow records substantially larger than asyncio's 64 KiB
+# default so a legitimate tool response does not abort the whole workflow.
+AGENT_STREAM_READER_LIMIT = 8 * 1024 * 1024
+AGENT_SILENCE_HEARTBEAT_SECONDS = 60.0
+PERMISSION_REQUIRED_EVENT = "permission_required"
 
 
 async def _call(callback, value) -> None:
@@ -37,10 +46,12 @@ class AgentExecutor:
         registry: AgentAdapterRegistry,
         skill_manager: SkillManager,
         task_supervisor: TaskSupervisor,
+        environment_provider: Optional[EnvironmentProvider] = None,
     ) -> None:
         self._registry = registry
         self._skills = skill_manager
         self._supervisor = task_supervisor
+        self._environment_provider = environment_provider
 
     def supports_capability(
         self,
@@ -49,6 +60,17 @@ class AgentExecutor:
     ) -> bool:
         adapter = self._registry.get(agent_adapter_name)
         return capability in adapter.capabilities
+
+    async def load_subagent_conversation(
+        self,
+        agent_adapter_name: str,
+        session_id: str,
+    ) -> Optional[dict[str, Any]]:
+        adapter = self._registry.get(agent_adapter_name)
+        return await asyncio.to_thread(
+            adapter.load_subagent_conversation,
+            session_id,
+        )
 
     async def execute(
         self,
@@ -61,6 +83,7 @@ class AgentExecutor:
         task_id: str,
         node_id: str,
         working_dir: Optional[str] = None,
+        authorized_external_paths: Optional[Mapping[str, Any]] = None,
         timeout: Optional[float] = None,
         required_capabilities: Sequence[str] = (),
         mcp_configs: Sequence[Mapping[str, Any]] = (),
@@ -68,6 +91,7 @@ class AgentExecutor:
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        on_protocol: Optional[LineCallback] = None,
         on_session: Optional[SessionCallback] = None,
         session_id: Optional[str] = None,
         scenario_id: Optional[str] = None,
@@ -101,31 +125,49 @@ class AgentExecutor:
             cwd = Path(working_dir or inputs.get("working_dir") or ".").resolve()
             if not cwd.is_dir():
                 raise AgentAdapterError(f"Agent working directory not found: {cwd}")
-            merged_options: dict[str, Any] = dict(options or {})
-            # Inject scenario-aware agent environment (e.g. Cangjie migration
-            # env vars) when a scenario context is provided. Non-Cangjie scenarios
-            # and callers that omit these args are unaffected (build_agent_environment
-            # returns base env with no Cangjie vars when scenario_id is None/unknown).
-            if scenario_id is not None:
-                import os as _os
-                suite_root = Path(_os.environ.get("SUITE_ROOT") or cwd.parents[-1])
-                env = build_agent_environment(
-                    agent_adapter_name,
-                    runtime_config or {},
-                    suite_root=suite_root,
-                    scenario_id=scenario_id,
+            request_options = dict(options or {})
+            provided_env: dict[str, str] = {}
+            if self._environment_provider is not None:
+                provided_env.update(
+                    self._environment_provider(agent_adapter_name) or {}
                 )
-                prior_env = merged_options.get("env")
-                if not isinstance(prior_env, Mapping):
-                    prior_env = {}
-                merged_options["env"] = {**env, **dict(prior_env)}
+            if scenario_id is not None:
+                configured_root = (
+                    provided_env.get("SUITE_ROOT")
+                    or os.environ.get("SUITE_ROOT")
+                )
+                suite_root = (
+                    Path(configured_root).expanduser().resolve()
+                    if configured_root
+                    else Path(__file__).resolve().parents[3]
+                )
+                provided_env.update(
+                    build_agent_environment(
+                        agent_adapter_name,
+                        runtime_config or {},
+                        suite_root=suite_root,
+                        scenario_id=scenario_id,
+                    )
+                )
+            explicit_env = request_options.get("env")
+            if isinstance(explicit_env, Mapping):
+                provided_env.update(explicit_env)
+            if provided_env:
+                request_options["env"] = provided_env
             request = AgentRequest(
                 prompt=prompt,
                 working_dir=cwd,
                 skill=loaded_skill,
                 mcp_configs=tuple(mcp_configs),
-                options=merged_options,
+                options=request_options,
                 session_id=session_id,
+                allowed_external_directories=self._allowed_external_directories(
+                    cwd,
+                    loaded_skill,
+                    inputs,
+                    output_paths,
+                    authorized_external_paths,
+                ),
             )
             invocation = adapter.prepare(request)
         except (AgentAdapterError, OSError, ValueError) as exc:
@@ -141,7 +183,12 @@ class AgentExecutor:
         process = None
         stdout_task = None
         stderr_task = None
+        heartbeat_task = None
+        permission_termination_task = None
+        permission_error: Optional[str] = None
         extracted_sid: Optional[str] = None
+        completed_child_sessions: set[str] = set()
+        observed_child_updates: dict[str, Any] = {}
         status = NodeRunStatus.FAILED
         exit_code = None
         error = None
@@ -156,6 +203,7 @@ class AgentExecutor:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                limit=AGENT_STREAM_READER_LIMIT,
                 **adapter._process_group_kwargs(),
             )
             if invocation.stdin:
@@ -164,44 +212,178 @@ class AgentExecutor:
             if process.stdin:
                 process.stdin.close()
 
+            loop = asyncio.get_running_loop()
+            started_monotonic = loop.time()
+            last_activity = started_monotonic
+            last_heartbeat = started_monotonic
+
             async def _read_stdout():
                 nonlocal extracted_sid
+                nonlocal last_activity
+                nonlocal permission_error
+                nonlocal permission_termination_task
                 while True:
                     line_bytes = await process.stdout.readline()
                     if not line_bytes:
                         break
+                    last_activity = loop.time()
                     line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
-                    event = adapter.parse_event(line)
-                    if event is not None:
-                        await _call(on_event, event)
-                    else:
-                        await _call(on_stdout, line)
+                    output = adapter.parse_output(line)
+                    if output.raw_protocol is not None:
+                        await _call(
+                            on_protocol,
+                            adapter.redact_sensitive_text(output.raw_protocol),
+                        )
+                    if output.event is not None:
+                        child_session_id = str(
+                            output.event.get("session_id") or ""
+                        ).strip()
+                        child_status = str(
+                            output.event.get("status") or ""
+                        ).strip().lower()
+                        if (
+                            child_session_id
+                            and child_status
+                            in {"completed", "success", "failed", "error"}
+                        ):
+                            completed_child_sessions.add(child_session_id)
+                        await _call(on_event, output.event)
+                    if output.user_line is not None:
+                        await _call(
+                            on_stdout,
+                            adapter.redact_sensitive_text(output.user_line),
+                        )
+                    if (
+                        output.event is not None
+                        and output.event.get("type")
+                        == PERMISSION_REQUIRED_EVENT
+                    ):
+                        permission_error = str(
+                            output.event.get("message")
+                            or "Agent requires additional permission"
+                        )
+                        permission_termination_task = asyncio.create_task(
+                            self._terminate(task_id, process)
+                        )
+                        break
                     if extracted_sid is None:
                         extracted_sid = adapter.parse_session_id(line)
                         if extracted_sid is not None:
                             await _call(on_session, extracted_sid)
 
             async def _read_stderr():
+                nonlocal last_activity
                 while True:
                     line_bytes = await process.stderr.readline()
                     if not line_bytes:
                         break
+                    last_activity = loop.time()
                     line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
                     await _call(on_stderr, line)
 
+            async def _monitor_agent_progress():
+                nonlocal last_heartbeat
+                interval = max(float(AGENT_SILENCE_HEARTBEAT_SECONDS), 0.01)
+                while process.returncode is None:
+                    await asyncio.sleep(interval)
+                    if process.returncode is not None:
+                        break
+                    now = loop.time()
+                    elapsed = now - started_monotonic
+                    if extracted_sid:
+                        try:
+                            child_sessions = await asyncio.to_thread(
+                                adapter.list_subagent_sessions,
+                                extracted_sid,
+                            )
+                        except (OSError, ValueError, RuntimeError):
+                            child_sessions = []
+                        now_ms = datetime.now().timestamp() * 1000
+                        for child in child_sessions:
+                            child_session_id = str(
+                                child.get("session_id") or ""
+                            ).strip()
+                            if (
+                                not child_session_id
+                                or child_session_id in completed_child_sessions
+                            ):
+                                continue
+                            updated_at = child.get("updated_at")
+                            if (
+                                observed_child_updates.get(child_session_id)
+                                == updated_at
+                            ):
+                                continue
+                            observed_child_updates[child_session_id] = updated_at
+                            created_at = child.get("created_at")
+                            duration_seconds = None
+                            if isinstance(created_at, (int, float)):
+                                duration_seconds = round(
+                                    max(now_ms - float(created_at), 0.0) / 1000,
+                                    1,
+                                )
+                            title = str(
+                                child.get("title")
+                                or child.get("agent_name")
+                                or "subagent"
+                            )
+                            await _call(
+                                on_event,
+                                {
+                                    "type": "subagent_running",
+                                    "phase": "subagent",
+                                    "message": title,
+                                    "agent_name": str(
+                                        child.get("agent_name") or "subagent"
+                                    ),
+                                    "status": "running",
+                                    "session_id": child_session_id,
+                                    "parent_session_id": extracted_sid,
+                                    "duration_seconds": duration_seconds,
+                                    "summary": None,
+                                },
+                            )
+                    silence = now - last_activity
+                    if silence < interval or now - last_heartbeat < interval:
+                        continue
+                    message = (
+                        "Agent process is still active; waiting for the current "
+                        "tool or subagent to return."
+                    )
+                    await _call(
+                        on_event,
+                        {
+                            "type": "agent_heartbeat",
+                            "phase": "execution",
+                            "message": message,
+                            "elapsed_seconds": round(elapsed, 1),
+                            "silence_seconds": round(silence, 1),
+                        },
+                    )
+                    await _call(on_stdout, f"[RUNNING] {message}")
+                    last_heartbeat = now
+
             stdout_task = asyncio.create_task(_read_stdout())
             stderr_task = asyncio.create_task(_read_stderr())
+            if on_stdout is not None or on_event is not None:
+                heartbeat_task = asyncio.create_task(_monitor_agent_progress())
             if timeout is None:
                 await process.wait()
             else:
                 await asyncio.wait_for(process.wait(), timeout=max(timeout, 0))
             await asyncio.gather(stdout_task, stderr_task)
+            if permission_termination_task is not None:
+                await permission_termination_task
             exit_code = process.returncode
-            status = (
-                NodeRunStatus.SUCCEEDED
-                if exit_code == 0
-                else NodeRunStatus.FAILED
-            )
+            if permission_error is not None:
+                status = NodeRunStatus.BLOCKED
+                error = permission_error
+            else:
+                status = (
+                    NodeRunStatus.SUCCEEDED
+                    if exit_code == 0
+                    else NodeRunStatus.FAILED
+                )
             if status == NodeRunStatus.FAILED:
                 error = f"Agent exited with code {exit_code}"
         except asyncio.TimeoutError:
@@ -229,6 +411,9 @@ class AgentExecutor:
             status = NodeRunStatus.FAILED
             error = f"{type(exc).__name__}: {exc}"
         finally:
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                await asyncio.gather(heartbeat_task, return_exceptions=True)
             if process is not None:
                 self._supervisor.unregister_process(
                     task_id,
@@ -245,6 +430,64 @@ class AgentExecutor:
             session_id=extracted_sid or session_id,
         )
 
+    @staticmethod
+    def _allowed_external_directories(
+        working_dir: Path,
+        skill,
+        inputs: Mapping[str, Any],
+        output_paths: Mapping[str, str],
+        authorized_external_paths: Optional[Mapping[str, Any]] = None,
+    ) -> tuple[Path, ...]:
+        """Collect exact external roots already authorized by workflow inputs."""
+        working_root = working_dir.expanduser().resolve()
+        candidates: list[Path] = []
+
+        def add_path(value: Any, *, output: bool = False) -> None:
+            if isinstance(value, Mapping):
+                for nested in value.values():
+                    add_path(nested, output=output)
+                return
+            if isinstance(value, (list, tuple, set)):
+                for nested in value:
+                    add_path(nested, output=output)
+                return
+            if not isinstance(value, (str, os.PathLike)):
+                return
+            raw = str(value).strip()
+            if not raw:
+                return
+            path = Path(raw).expanduser()
+            if not path.is_absolute():
+                return
+            resolved = path.resolve(strict=False)
+            root = resolved.parent if output or resolved.is_file() else resolved
+            if root == Path(root.anchor):
+                return
+            try:
+                root.relative_to(working_root)
+                return
+            except ValueError:
+                pass
+            candidates.append(root)
+
+        add_path(inputs)
+        add_path(authorized_external_paths or {})
+        add_path(output_paths, output=True)
+        if skill is not None:
+            add_path(skill.path)
+            if skill.companion_agent_root is not None:
+                add_path(skill.companion_agent_root)
+
+        roots: list[Path] = []
+        for candidate in sorted(set(candidates), key=lambda item: (len(item.parts), str(item))):
+            if any(
+                candidate == root or candidate.is_relative_to(root)
+                for root in roots
+            ):
+                continue
+            roots.append(candidate)
+        return tuple(roots)
+
     async def continue_session(
         self,
         agent_adapter_name: str,
@@ -254,12 +497,14 @@ class AgentExecutor:
         task_id: str,
         node_id: str,
         working_dir: Optional[str] = None,
+        authorized_external_paths: Optional[Mapping[str, Any]] = None,
         timeout: Optional[float] = None,
         output_paths: Optional[Mapping[str, str]] = None,
         options: Optional[Mapping[str, Any]] = None,
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
+        on_protocol: Optional[LineCallback] = None,
         on_session: Optional[SessionCallback] = None,
         scenario_id: Optional[str] = None,
         runtime_config: Optional[Mapping[str, Any]] = None,
@@ -274,12 +519,14 @@ class AgentExecutor:
             task_id=task_id,
             node_id=node_id,
             working_dir=working_dir,
+            authorized_external_paths=authorized_external_paths,
             timeout=timeout,
             required_capabilities=("session_continue",),
             options=options,
             on_stdout=on_stdout,
             on_stderr=on_stderr,
             on_event=on_event,
+            on_protocol=on_protocol,
             on_session=on_session,
             session_id=session_id,
             scenario_id=scenario_id,

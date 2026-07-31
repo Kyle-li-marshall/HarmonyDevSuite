@@ -13,9 +13,11 @@ const i18n = createI18n({
       pipelineRun: {
         logOutput: 'Logs',
         events: 'Events',
+        subagents: 'Subagents',
         gates: 'Gates',
         skills: 'Skills',
         artifacts: 'Outputs',
+        executionAgent: 'Execution Agent',
         sidebarCollapse: 'Collapse',
         sidebarExpand: 'Expand',
       },
@@ -37,6 +39,7 @@ describe('TaskWorkspace', () => {
         autoScroll: true,
         showSidebar: false,
         sidebarCollapsed: false,
+        agentName: 'DevEco Code',
       },
       slots: { default: '<div>workspace content</div>' },
       global: { plugins: [i18n] },
@@ -44,7 +47,9 @@ describe('TaskWorkspace', () => {
 
     expect(
       wrapper.findAll('[data-tab]').map(tab => tab.attributes('data-tab')),
-    ).toEqual(['log', 'event', 'gate', 'skill', 'artifact'])
+    ).toEqual(['log', 'event', 'agent', 'gate', 'skill', 'artifact'])
+    expect(wrapper.get('[data-testid="task-agent-badge"]').text())
+      .toBe('Execution Agent · DevEco Code')
     await wrapper.get('[data-tab="gate"]').trigger('click')
     expect(wrapper.emitted('update:activeTab')?.at(-1)).toEqual(['gate'])
     expect(wrapper.text()).toContain('workspace content')

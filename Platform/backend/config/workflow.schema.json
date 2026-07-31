@@ -56,6 +56,12 @@
         "placeholder": {
           "type": "string"
         },
+        "example": {
+          "type": "string"
+        },
+        "example_label": {
+          "type": "string"
+        },
         "component": {
           "type": "string"
         },
@@ -85,6 +91,17 @@
               }
             ]
           }
+        },
+        "runtime_requirement": {
+          "type": "object",
+          "required": ["capability", "when"],
+          "properties": {
+            "capability": {
+              "$ref": "#/$defs/identifier"
+            },
+            "when": {}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

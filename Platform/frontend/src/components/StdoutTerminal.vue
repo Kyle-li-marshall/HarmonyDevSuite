@@ -2,6 +2,7 @@
 import { ref, nextTick, watch, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getStdoutPaged } from '../api'
+import { presentAgentLogLine } from '../features/tasks/agentLogPresentation'
 
 const { t } = useI18n()
 
@@ -30,10 +31,11 @@ const pageSizeOptions = [100, 200, 500, 1000]
 // Use pagination when we have a taskId (both live and completed)
 const usePagination = computed(() => !!props.taskId)
 
-const displayLines = computed(() => {
-  if (usePagination.value) return pagedLines.value
-  return props.lines
-})
+const displayLines = computed(() => (
+  usePagination.value ? pagedLines.value : props.lines
+)
+  .map(presentAgentLogLine)
+  .filter((line): line is string => line !== null && line !== ''))
 
 const displayTotal = computed(() => {
   if (usePagination.value) return totalLines.value
@@ -41,18 +43,44 @@ const displayTotal = computed(() => {
 })
 
 async function fetchPage() {
-  if (!props.taskId || !usePagination.value) return
+  if (!props.taskId || !props.nodeId || !usePagination.value) return
+  const requestedTaskId = props.taskId
+  const requestedNodeId = props.nodeId
+  const requestedPage = currentPage.value
+  const requestedPageSize = pageSize.value
   loadingPage.value = true
   try {
-    const res = await getStdoutPaged(props.taskId, props.nodeId, currentPage.value, pageSize.value)
+    const res = await getStdoutPaged(
+      requestedTaskId,
+      requestedNodeId,
+      requestedPage,
+      requestedPageSize,
+    )
+    if (
+      props.taskId !== requestedTaskId
+      || props.nodeId !== requestedNodeId
+      || currentPage.value !== requestedPage
+      || pageSize.value !== requestedPageSize
+    ) return
     pagedLines.value = res.data.lines || []
     totalLines.value = res.data.total || 0
     totalPages.value = res.data.total_pages || 1
   } catch (e) {
+    if (
+      props.taskId !== requestedTaskId
+      || props.nodeId !== requestedNodeId
+      || currentPage.value !== requestedPage
+      || pageSize.value !== requestedPageSize
+    ) return
     console.error('Failed to fetch page:', e)
     pagedLines.value = []
   } finally {
-    loadingPage.value = false
+    if (
+      props.taskId === requestedTaskId
+      && props.nodeId === requestedNodeId
+      && currentPage.value === requestedPage
+      && pageSize.value === requestedPageSize
+    ) loadingPage.value = false
     nextTick(() => {
       if (!container.value) return
       // In pagination mode: scroll to bottom if autoScroll is on AND we're on the last page (live tail)
@@ -72,9 +100,24 @@ async function fetchPage() {
 
 async function refreshCurrentPage() {
   // Silent refresh: don't show loading spinner, just update data
-  if (!props.taskId || !usePagination.value) return
+  if (!props.taskId || !props.nodeId || !usePagination.value) return
+  const requestedTaskId = props.taskId
+  const requestedNodeId = props.nodeId
+  const requestedPage = currentPage.value
+  const requestedPageSize = pageSize.value
   try {
-    const res = await getStdoutPaged(props.taskId, props.nodeId, currentPage.value, pageSize.value)
+    const res = await getStdoutPaged(
+      requestedTaskId,
+      requestedNodeId,
+      requestedPage,
+      requestedPageSize,
+    )
+    if (
+      props.taskId !== requestedTaskId
+      || props.nodeId !== requestedNodeId
+      || currentPage.value !== requestedPage
+      || pageSize.value !== requestedPageSize
+    ) return
     pagedLines.value = res.data.lines || []
     totalLines.value = res.data.total || 0
     const newTotalPages = res.data.total_pages || 1
@@ -223,17 +266,25 @@ onUnmounted(() => {
 function getLineColor(line: string): string {
   if (line.includes('[ERROR]')) return 'text-[var(--accent-red)]'
   if (line.includes('[WARN]')) return 'text-yellow-400'
-  if (line.includes('completed') || line.includes('success')) return 'text-[var(--accent-green)]'
+  if (line.startsWith('✓ ') || line.includes('completed') || line.includes('success')) return 'text-[var(--accent-green)]'
+  if (line.startsWith('→ ')) return 'text-[#55c2ff]'
   if (line.startsWith('[')) return 'text-white/85'
   return 'text-white/60'
 }
 
 function getLinePrefix(line: string): string {
+  if (line.startsWith('✓ ')) return '✓'
+  if (line.startsWith('→ ')) return '→'
+  if (line.startsWith('✗ ')) return '✗'
   if (line.includes('[ERROR]')) return '✗'
   if (line.includes('[WARN]')) return '⚠'
   if (line.includes('completed') || line.includes('success')) return '✓'
   if (line.includes('===')) return '◆'
   return '·'
+}
+
+function getLineText(line: string): string {
+  return /^[✓→✗] /.test(line) ? line.slice(2) : line
 }
 
 function goFirstPage() { if (currentPage.value > 1) { userNavigated.value = true; currentPage.value = 1 } }
@@ -290,7 +341,7 @@ function goLastPage() {
       <div v-else class="px-4 py-3">
         <div v-for="(line, idx) in displayLines" :key="idx" :class="getLineColor(line)" class="whitespace-pre-wrap break-all flex gap-2">
           <span class="text-white/20 w-5 shrink-0 text-right select-none">{{ getLinePrefix(line) }}</span>
-          <span class="flex-1">{{ line }}</span>
+          <span class="flex-1">{{ getLineText(line) }}</span>
         </div>
       </div>
     </div>

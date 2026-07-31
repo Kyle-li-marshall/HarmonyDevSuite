@@ -1,6 +1,7 @@
 """Step 11 tests: authoritative Skill discovery and loading."""
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -47,6 +48,61 @@ class TestSkillManager(unittest.TestCase):
             sm.load()
             self.assertIn("android-to-kmp", sm.list_all())
             self.assertTrue(sm.is_available("android-to-kmp"))
+
+    def test_loads_declared_companion_agents_from_canonical_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            group = sd / "migration"
+            skill = group / "orchestrator"
+            agents = group / "_bundle" / "agents"
+            skill.mkdir(parents=True)
+            agents.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Orchestrator\n", encoding="utf-8")
+            (agents / "worker.md").write_text(
+                "---\nname: worker\n---\n\n# Worker\n",
+                encoding="utf-8",
+            )
+            (skill / "companion-agents.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "root": "../_bundle/agents",
+                        "agents": ["worker"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("orchestrator")
+
+            self.assertEqual(["worker"], [agent.name for agent in loaded.companion_agents])
+            self.assertIn("# Worker", loaded.companion_agents[0].instructions)
+            self.assertEqual(agents.resolve(), loaded.companion_agent_root)
+
+    def test_companion_agent_manifest_cannot_escape_skills_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "orchestrator"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Orchestrator\n", encoding="utf-8")
+            (skill / "companion-agents.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "root": "../../outside",
+                        "agents": ["worker"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                SkillCatalogError,
+                "companion agent root escapes Skills directory",
+            ):
+                SkillManager(sd).load()
 
     def test_reference_material_is_not_misidentified_as_a_skill(self):
         with tempfile.TemporaryDirectory() as tmp:

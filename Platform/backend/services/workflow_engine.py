@@ -178,6 +178,7 @@ class WorkflowEngine:
         workflow_inputs: Mapping[str, Any],
         selected_node_ids: Optional[List[str]] = None,
         completed_node_ids: Optional[List[str]] = None,
+        preserve_output_node_ids: Optional[List[str]] = None,
         on_status: Optional[StatusCallback] = None,
         on_stdout: Optional[LineCallback] = None,
         on_stderr: Optional[LineCallback] = None,
@@ -217,6 +218,7 @@ class WorkflowEngine:
             selected_node_ids,
             completed_node_ids=reusable,
         )
+        preserve_outputs = set(preserve_output_node_ids or ())
         errors: Dict[str, str] = {}
         sessions = {
             str(node_id): str(session_id)
@@ -368,6 +370,9 @@ class WorkflowEngine:
                         remediation_states=remediation_states,
                         scenario_id=scenario_id,
                         runtime_config=runtime_config,
+                        preserve_existing_outputs=(
+                            node["id"] in preserve_outputs
+                        ),
                     )
                 except asyncio.CancelledError:
                     statuses[node_id] = WorkflowNodeStatus.CANCELLED
@@ -570,6 +575,7 @@ class WorkflowEngine:
         remediation_states: Optional[Mapping[str, RemediationRuntimeState]] = None,
         scenario_id: Optional[str] = None,
         runtime_config: Optional[Mapping[str, Any]] = None,
+        preserve_existing_outputs: bool = False,
     ) -> tuple[WorkflowNodeStatus, Optional[str]]:
         node_id = str(node["id"])
         node_dir = task_dir / "nodes" / node_id
@@ -580,9 +586,11 @@ class WorkflowEngine:
         stdout_path = node_dir / "stdout.log"
         stderr_path = node_dir / "stderr.log"
         events_path = node_dir / "events.jsonl"
+        protocol_path = node_dir / "protocol.jsonl"
         stdout_path.touch(exist_ok=True)
         stderr_path.touch(exist_ok=True)
         events_path.touch(exist_ok=True)
+        protocol_path.touch(exist_ok=True)
 
         try:
             resolved_inputs = self._resolve_inputs(
@@ -678,7 +686,8 @@ class WorkflowEngine:
                 gate_retry_state.status = "running"
                 gate_retry_state.last_error = None
                 gate_retry_state.feedback_path = None
-            self._clear_declared_outputs(local_outputs)
+            if not preserve_existing_outputs:
+                self._clear_declared_outputs(local_outputs)
         (node_dir / "prompt.md").write_text(prompt, encoding="utf-8")
 
         async def stdout(line: str) -> None:
@@ -691,12 +700,41 @@ class WorkflowEngine:
 
         async def event(value: Mapping[str, Any]) -> None:
             payload = dict(value)
+            child_session_id = str(payload.get("session_id") or "").strip()
+            if (
+                adapter
+                and child_session_id
+                and (
+                    payload.get("phase") == "subagent"
+                    or str(payload.get("type") or "").startswith("subagent_")
+                )
+            ):
+                try:
+                    conversation = (
+                        await self._agent_executor.load_subagent_conversation(
+                            adapter,
+                            child_session_id,
+                        )
+                    )
+                except (OSError, ValueError, RuntimeError):
+                    conversation = None
+                if conversation is not None:
+                    conversation_path = (
+                        node_dir / "subagents" / f"{child_session_id}.json"
+                    )
+                    self._write_json(conversation_path, conversation)
+                    payload["conversation_path"] = (
+                        conversation_path.relative_to(task_dir).as_posix()
+                    )
             payload.setdefault("timestamp", datetime.now().astimezone().isoformat())
             self._append_line(
                 events_path,
                 json.dumps(payload, ensure_ascii=False),
             )
             await _notify(on_event, node_id, payload)
+
+        async def protocol(line: str) -> None:
+            self._append_line(protocol_path, line)
 
         async def persist_session(session_id: str) -> None:
             normalized = str(session_id or "").strip()
@@ -718,12 +756,14 @@ class WorkflowEngine:
                         task_id=task_id,
                         node_id=node_id,
                         working_dir=str(working_dir),
+                        authorized_external_paths=workflow_inputs,
                         timeout=self._timeout(node),
                         output_paths=local_outputs,
                         options=agent.get("options") or {},
                         on_stdout=stdout,
                         on_stderr=stderr,
                         on_event=event,
+                        on_protocol=protocol,
                         on_session=persist_session,
                         scenario_id=scenario_id,
                         runtime_config=runtime_config,
@@ -738,6 +778,7 @@ class WorkflowEngine:
                         task_id=task_id,
                         node_id=node_id,
                         working_dir=str(working_dir),
+                        authorized_external_paths=workflow_inputs,
                         timeout=self._timeout(node),
                         required_capabilities=agent.get("requires") or (),
                         mcp_configs=agent.get("mcp") or (),
@@ -745,6 +786,7 @@ class WorkflowEngine:
                         on_stdout=stdout,
                         on_stderr=stderr,
                         on_event=event,
+                        on_protocol=protocol,
                         on_session=persist_session,
                         scenario_id=scenario_id,
                         runtime_config=runtime_config,
@@ -793,6 +835,8 @@ class WorkflowEngine:
         )
         if result.status == NodeRunStatus.CANCELLED:
             return WorkflowNodeStatus.CANCELLED, result.error
+        if result.status == NodeRunStatus.BLOCKED:
+            return WorkflowNodeStatus.BLOCKED, result.error
         if result.status != NodeRunStatus.SUCCEEDED:
             # agent 子进程异常退出时，支持 session_continue 且已有 session 则续跑一次恢复
             if (
@@ -816,6 +860,7 @@ class WorkflowEngine:
                     on_stdout=stdout,
                     on_stderr=stderr,
                     on_event=event,
+                    on_protocol=protocol,
                     on_session=persist_session,
                     scenario_id=scenario_id,
                     runtime_config=runtime_config,
@@ -956,6 +1001,7 @@ class WorkflowEngine:
                     on_stdout=stdout,
                     on_stderr=stderr,
                     on_event=event,
+                    on_protocol=protocol,
                     on_session=persist_session,
                     scenario_id=scenario_id,
                     runtime_config=runtime_config,
@@ -1159,6 +1205,7 @@ class WorkflowEngine:
             "stdout.log",
             "stderr.log",
             "events.jsonl",
+            "protocol.jsonl",
             "command.sh",
         ):
             src = node_dir / name
@@ -1699,6 +1746,7 @@ class WorkflowEngine:
             task_id=task_id,
             node_id=f"{node_id}-model-gate",
             working_dir=str(self._working_directory(workflow_inputs, node_dir)),
+            authorized_external_paths=workflow_inputs,
             timeout=self._optional_float(model_gate.get("timeout")),
             options=(
                 {"model": model_gate["model"]}

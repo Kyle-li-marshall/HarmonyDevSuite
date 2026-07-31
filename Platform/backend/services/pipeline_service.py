@@ -13,7 +13,7 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from models.models import (
     GateRetryState,
@@ -39,6 +39,7 @@ from services.environment_config_service import get_platform_config
 from utils.task_supervisor import CANCELLED, KILLED, TaskSupervisor
 
 logger = logging.getLogger(__name__)
+RuntimeCapabilityChecker = Callable[[str], tuple[bool, str]]
 
 
 class PipelineService:
@@ -57,6 +58,7 @@ class PipelineService:
         runtime_registry: Optional[TaskRuntimeRegistry] = None,
         workflow_compiler: Optional[WorkflowCompiler] = None,
         workflow_engine: Optional[WorkflowEngine] = None,
+        runtime_capability_checker: Optional[RuntimeCapabilityChecker] = None,
         **_removed_legacy_dependencies,
     ) -> None:
         self._data_dir = Path(data_dir)
@@ -79,6 +81,7 @@ class PipelineService:
         self._task_supervisor.set_process_removed_callback(
             self._on_process_removed
         )
+        self._runtime_capability_checker = runtime_capability_checker
 
     async def _on_process_removed(
         self,
@@ -184,6 +187,10 @@ class PipelineService:
             for node in workflow.get("nodes", [])
         ):
             raise ValueError(self.LEGACY_EXECUTION_ERROR)
+        self._validate_runtime_requirements(
+            workflow.get("inputs") or {},
+            request.workflow_inputs,
+        )
 
         selected_set = None
         if request.selected_nodes is not None:
@@ -248,6 +255,42 @@ class PipelineService:
             queues[node.id] = asyncio.Queue()
         return task
 
+    def _validate_runtime_requirements(
+        self,
+        input_specs: Mapping[str, Any],
+        supplied_inputs: Mapping[str, Any],
+    ) -> None:
+        for input_name, spec in input_specs.items():
+            ui = spec.get("ui") if isinstance(spec, Mapping) else None
+            requirement = (
+                ui.get("runtime_requirement")
+                if isinstance(ui, Mapping)
+                else None
+            )
+            if not isinstance(requirement, Mapping):
+                continue
+            actual_value = supplied_inputs.get(
+                input_name,
+                spec.get("default"),
+            )
+            if actual_value != requirement.get("when"):
+                continue
+            capability = str(requirement.get("capability") or "").strip()
+            if not capability:
+                raise ValueError(
+                    f"runtime requirement for input {input_name} has no capability"
+                )
+            if self._runtime_capability_checker is None:
+                raise ValueError(
+                    f"Platform runtime capability is not configured: {capability}"
+                )
+            ready, detail = self._runtime_capability_checker(capability)
+            if not ready:
+                raise ValueError(
+                    detail
+                    or f"Platform runtime capability is not ready: {capability}"
+                )
+
     @staticmethod
     def _declarative_workflow_definition(task: TaskExecution) -> dict:
         allowed = {
@@ -296,6 +339,10 @@ class PipelineService:
         self._require_declarative_task(task)
         if self._workflow_engine is None:
             raise RuntimeError("Declarative WorkflowEngine is not configured")
+        self._validate_runtime_requirements(
+            task.pipeline.inputs,
+            task.workflow_inputs,
+        )
         self._workflow_compiler.compile_or_raise(
             self._declarative_workflow_definition(task),
             selected_node_ids=task.selected_node_ids,
@@ -329,6 +376,7 @@ class PipelineService:
         self,
         task_id: str,
         completed_node_ids: Optional[List[str]] = None,
+        preserve_output_node_ids: Optional[List[str]] = None,
     ) -> None:
         task = self._task_repository.require(task_id)
         node_map = {node.id: node for node in task.pipeline.nodes}
@@ -503,6 +551,7 @@ class PipelineService:
                 workflow_inputs=self._workflow_inputs_for_task(task),
                 selected_node_ids=task.selected_node_ids,
                 completed_node_ids=completed_node_ids,
+                preserve_output_node_ids=preserve_output_node_ids,
                 on_status=on_status,
                 on_stdout=on_stdout,
                 on_stderr=on_stderr,
@@ -599,6 +648,11 @@ class PipelineService:
         ]
         if not pending_nodes:
             raise ValueError("No incomplete node to resume")
+        preserve_output_node_ids = [
+            node.id
+            for node in pending_nodes
+            if node.started_at is not None
+        ]
         for node in pending_nodes:
             self._reset_node_for_resume(task_id, node)
 
@@ -618,6 +672,7 @@ class PipelineService:
             lambda: self._run_declarative_workflow(
                 task_id,
                 completed_node_ids=completed_node_ids,
+                preserve_output_node_ids=preserve_output_node_ids,
             ),
             node_id="pipeline",
             name="declarative-workflow-resume",
@@ -685,7 +740,12 @@ class PipelineService:
         self._require_declarative_task(task)
         task.status = TaskStatus.CANCELLED
         task.ended_at = datetime.now()
-        await self.task_supervisor.cancel(task_id)
+        await self.task_supervisor.cancel(
+            task_id,
+            orphan_command_markers=(
+                str(self._task_repository.task_dir(task_id).resolve()),
+            ),
+        )
         for node in self._task_repository.directory_service.iter_nodes(task):
             if node.status in {
                 NodeStatus.PENDING,

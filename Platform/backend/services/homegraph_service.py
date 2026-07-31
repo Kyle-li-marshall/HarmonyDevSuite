@@ -15,6 +15,43 @@ from utils.task_supervisor import COMPLETED, FAILED, TIMED_OUT, TaskSupervisor
 from utils.which import which
 
 
+MCP_LIBRARY_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_library.json"
+
+
+def is_homegraph_enabled_for_task(
+    scenario_id: str,
+    coding_agent_type: Any,
+    *,
+    library_path: Path = MCP_LIBRARY_FILE,
+) -> bool:
+    """Return whether the selected task agent has an enabled HomeGraph MCP."""
+    if "android-to-kmp" not in (scenario_id or "") and "android-to-arkts" not in (
+        scenario_id or ""
+    ):
+        return False
+    raw_agent_type = getattr(coding_agent_type, "value", coding_agent_type)
+    agent_type = "deveco-code" if str(raw_agent_type) == "deveco-coder" else str(raw_agent_type)
+    try:
+        data = json.loads(library_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return any(
+        item.get("templateId") == "homegraph"
+        and item.get("enabled", True)
+        and item.get("agentType") == agent_type
+        for item in data.get("instances", [])
+    )
+
+
+def task_has_benchmark_prepare(task: Any) -> bool:
+    """Benchmark source paths are placeholders until this node clones the repository."""
+    pipeline = getattr(task, "pipeline", None)
+    return any(
+        getattr(node, "execution_mode", None) == "benchmark-prepare"
+        for node in getattr(pipeline, "nodes", [])
+    )
+
+
 def _clean_output(value: str) -> str:
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value or "")
     return " ".join(value.split())

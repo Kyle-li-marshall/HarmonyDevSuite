@@ -11,7 +11,8 @@
 3. `ui_info` — **单个** `page_NNNN_ActivityName/` 目录绝对路径（含 `meta.json` + `view.xml` + 可能的 `view_scroll_n.xml` / `screenshot.png`）
 4. `harmony_project_dir` — HarmonyOS 项目根
 5. `mappings_dir` — 三份映射表所在目录（skill 自带）
-6. `mvvm_dir` — 13 份 MVVM 装饰器文档所在目录（skill 自带）
+6. `mvvm_dir` — V1 状态管理文档目录（skill 自带 `references/mvvm/`，13 份）
+7. `mvvm_v2_dir` — V2 状态管理文档目录（skill 自带 `references/mvvm-v2/`，14 份）
 
 ## 输出
 
@@ -24,9 +25,26 @@
 
 `ui_info` 已是单个页面目录，无需再筛选。
 
-## Phase 2 — 加载 MVVM 参考
+## Phase 2 — 探测工程范式 + 加载 MVVM 参考
 
-读 `{mvvm_dir}/` 下全部 13 份文档：
+### 2.0 探测目标工程采用 V1 还是 V2（先做，决定后续读哪套文档）
+
+状态管理 V1、V2 **不在同一工程内混用**。以**工程级**粒度判定一次，后续全程沿用：
+
+1. 扫 `{harmony_project_dir}/entry/src/main/ets/` 下已有 `.ets` 的状态管理装饰器：
+   - 命中 `@Component` + `@State`/`@Prop`/`@Link`/`@Provide`/`@Consume`/`@Observed`/`@ObjectLink`/`@Watch` → **V1**
+   - 命中 `@ComponentV2` + `@Local`/`@Param`/`@Once`/`@Event`/`@ObservedV2`/`@Trace`/`@Monitor`/`@Provider`/`@Consumer` → **V2**
+2. 判定：
+   - **空工程 / 0→1 全新转换 / 无任何状态装饰器 → 默认 V2**（新项目优先 V2）
+   - 只有 V1 → **V1**；只有 V2 → **V2**
+   - V1、V2 都有 → 以占多数者为准；新增代码贴合**目标页所在目录**的既有范式，并在转换报告中标注
+3. 输出判定结果（`范式 = V1 | V2`），Phase 4 全程据此选装饰器。
+
+> 详见 `{mvvm_v2_dir}/_范式选择说明.md`。
+
+### 2.1 加载对应范式的 MVVM 文档
+
+**若判定为 V1**，读 `{mvvm_dir}/` 下全部 13 份：
 - `MVVM模式（V1）.md`
 - `@Track装饰器：class对象属性级更新.md`
 - `@State装饰器：组件内状态.md`
@@ -40,6 +58,19 @@
 - `AppStorage：应用全局的UI状态存储.md`
 - `PersistentStorage：持久化存储UI状态.md`
 - `Environment：设备环境查询.md`
+
+**若判定为 V2**，读 `{mvvm_v2_dir}/` 下全部 14 份：
+- `MVVM模式（V2）.md`
+- `@Local装饰器：组件内部状态.md`（组件内状态，对应 V1 `@State`）
+- `@Param装饰器：组件外部输入.md` / `@Once装饰器：初始化同步一次.md`（父子输入，对应 V1 `@Prop`）
+- `@Event装饰器：规范组件输出.md`（子→父回调，配合 `!!` 实现双向，对应 V1 `@Link`）
+- `@Provider装饰器和@Consumer装饰器：跨组件层级双向同步.md`（对应 V1 `@Provide`/`@Consume`）
+- `@ObservedV2装饰器和@Trace装饰器：类属性变化观测.md`（对应 V1 `@Observed`/`@ObjectLink` + `@Track`）
+- `@Monitor装饰器：状态变量修改异步监听.md`（对应 V1 `@Watch`）
+- `@Computed装饰器：计算属性.md` / `@Type装饰器：标记类属性的类型.md`
+- `AppStorageV2：应用全局UI状态存储.md` / `PersistenceV2：持久化存储UI状态.md`
+- `!!语法：双向绑定.md`
+- `状态管理V1向V2迁移与混用指导.md`（仅当遇到既有 V1 工程需局部扩展时参考）
 
 ## Phase 3 — 加载映射参考
 
@@ -80,6 +111,9 @@ dialog/fragment/adapter 等必须从主页面拆出去到 `{harmony_project_dir}
 **架构**：
 - MVVM：page/component 用 viewmodel，viewmodel 用 model
 - 转换前先扫 `{harmony_project_dir}` 找可复用组件/VM/Model；toolbar 等通用组件抽到 components 复用；相关 model/viewmodel 合并复用，不要每页新建一份
+- **按 Phase 2.0 判定的范式选装饰器，全程保持同一套，不混用**：
+  - **V1**：`@Component` 组件；组件内状态 `@State`，父子 `@Prop`(单向)/`@Link`(双向)，跨层级 `@Provide`/`@Consume`；ViewModel/Model 类用 `@Observed` + 属性 `@Track`；副作用监听 `@Watch`
+  - **V2**：`@ComponentV2` 组件；组件内状态 `@Local`，父子输入 `@Param`(+ 可选 `@Once`)、子→父 `@Event`(配合 `!!` 双向绑定)，跨层级 `@Provider`/`@Consumer`；ViewModel/Model 类用 `@ObservedV2` + 属性 `@Trace`；监听 `@Monitor`，计算属性 `@Computed`
 
 **资源**：每个 Android UI 引用的资源（图片/字符串/颜色/尺寸等）必须使用 `{harmony_project_dir}\entry\src\main\resources` 中**同名**的转换后资源。
 
@@ -115,7 +149,10 @@ dialog/fragment/adapter 等必须从主页面拆出去到 `{harmony_project_dir}
 
 列出转换后 HarmonyOS UI 中所有 layout/component/resource reference，对每一个**逐项**走完以下检查（不可省略）：
 
-- **@Track 缺失**：`@Observed` 类中所有在 UI 中使用的属性是否都加了 `@Track`？没有则补
+- **观测装饰器缺失**（按 Phase 2.0 判定的范式分支）：
+  - V1：`@Observed` 类中所有在 UI 中使用的属性是否都加了 `@Track`？没有则补
+  - V2：`@ObservedV2` 类中所有在 UI 中使用的属性是否都加了 `@Trace`？没有则补（`@ObservedV2` 与 `@Trace` 必须配合，单独使用任一个都不生效）
+  - 范式一致性：本页新增/修改的组件与 VM/Model 是否与工程判定范式一致？严禁 V1/V2 装饰器混用（如 `@Component` 里用 `@Local`、`@ComponentV2` 里用 `@State`）
 - **颜色冲突**：fill/background/foreground 颜色是否冲突导致不可见（白底白图）？有则修
 - **颜色设置**：背景/填充/前景色是否与 Android UI 一致（漏设、错设）？有则修
 - **资源引用错用**：资源引用是否与 Android UI 一致；不存在的资源要重新查找正确名

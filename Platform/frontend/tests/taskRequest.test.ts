@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  assertTaskAgentSelection,
   buildStaticPromptPreview,
   reportLanguageForLocale,
   withReportLanguage,
@@ -24,6 +25,18 @@ const scenario = {
 } as Scenario
 
 describe('static task request behavior', () => {
+  it('rejects a response that changes the selected execution agent', () => {
+    expect(() => assertTaskAgentSelection(
+      'deveco-coder',
+      { coding_agent_type: 'opencode' },
+    )).toThrow('选择了 deveco-coder，后端返回 opencode')
+
+    expect(() => assertTaskAgentSelection(
+      'deveco-coder',
+      { coding_agent_type: 'deveco-coder' },
+    )).not.toThrow()
+  })
+
   it('locks report language from the active locale', () => {
     expect(reportLanguageForLocale('en-US')).toBe('en')
     expect(reportLanguageForLocale('zh-CN')).toBe('zh')
@@ -32,6 +45,7 @@ describe('static task request behavior', () => {
         scenario_id: 'static',
         android_project_path: '/source',
         target_project_path: '/target',
+        coding_agent_type: 'deveco-coder',
       }, 'en').report_language,
     ).toBe('en')
   })

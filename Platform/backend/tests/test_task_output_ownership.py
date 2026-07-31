@@ -42,6 +42,7 @@ def _req(sid="test-scenario", target=None, custom_prompt=None):
     from models.models import TaskRequest
     return TaskRequest(scenario_id=sid, android_project_path="/tmp/src",
                        target_project_path=target or f"/tmp/tgt-{uuid4()}",
+                       coding_agent_type="opencode",
                        custom_prompt=custom_prompt)
 
 

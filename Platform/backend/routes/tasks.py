@@ -16,7 +16,10 @@ from services.agent_adapters import (
 from services.test_execution_service import TestExecutionService
 from utils.task_supervisor import TaskSupervisor
 from services.environment_config_service import get_platform_config
-from services.homegraph_service import update_index
+from services.homegraph_service import (
+    is_homegraph_enabled_for_task,
+    update_index,
+)
 from application import (
     get_pipeline_service,
     get_agent_adapter_registry,
@@ -29,7 +32,6 @@ import json
 from pathlib import Path
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
-MCP_LIBRARY_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_library.json"
 TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
 IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv"} | IMAGE_ARTIFACT_SUFFIXES
@@ -601,6 +603,16 @@ def _build_declared_task_artifacts(task: TaskExecution) -> dict:
                         task.started_at.timestamp() if task.started_at else None,
                     )
                 )
+            elif path.is_dir() and _is_inside(path, task_root):
+                items.extend(
+                    _collect_files(
+                        path,
+                        task_root,
+                        node.id,
+                        str(spec.get("label") or output_name),
+                        task.started_at.timestamp() if task.started_at else None,
+                    )
+                )
         node_dir = task_root / "nodes" / node.id
         for name, label in (
             ("prompt.md", "Prompt"),
@@ -1003,19 +1015,9 @@ async def list_tasks(ps: PipelineService = Depends(get_pipeline_service)):
 
 def _task_uses_homegraph(task: TaskExecution) -> bool:
     """Only manage an index when this migration's selected Agent has HomeGraph enabled."""
-    scenario_id = task.scenario_id or ""
-    if "android-to-kmp" not in scenario_id and "android-to-arkts" not in scenario_id:
-        return False
-    agent_type = "deveco-code" if task.coding_agent_type == CodingAgentType.DEVECO_CODER else task.coding_agent_type.value
-    try:
-        data = json.loads(MCP_LIBRARY_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return any(
-        item.get("templateId") == "homegraph"
-        and item.get("enabled", True)
-        and item.get("agentType") == agent_type
-        for item in data.get("instances", [])
+    return is_homegraph_enabled_for_task(
+        task.scenario_id or "",
+        task.coding_agent_type,
     )
 
 

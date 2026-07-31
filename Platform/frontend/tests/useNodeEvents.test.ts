@@ -51,4 +51,53 @@ describe('useNodeEvents', () => {
       raw: 'plain adapter output',
     })
   })
+
+  it('preserves permission details for the task banner', async () => {
+    const messages = ref<WsMessage[]>([])
+    const events = useNodeEvents(messages, ref('migrate'))
+
+    messages.value.push({
+      type: 'node_event',
+      task_id: 'task-1',
+      node_id: 'migrate',
+      event: {
+        type: 'permission_required',
+        phase: 'permission',
+        permission: 'external_directory',
+        patterns: ['/workspace/source/*'],
+        message: 'Directory access is required.',
+      },
+    })
+    await nextTick()
+
+    expect(events.activeEvents.value[0]).toMatchObject({
+      type: 'permission_required',
+      permission: 'external_directory',
+      patterns: ['/workspace/source/*'],
+    })
+  })
+
+  it('preserves safe subagent execution details', () => {
+    const events = useNodeEvents(ref([]), ref('migrate'))
+
+    events.replayJsonLines(
+      'migrate',
+      JSON.stringify({
+        type: 'subagent_completed',
+        phase: 'subagent',
+        agent_name: 'code-reviewer',
+        status: 'completed',
+        session_id: 'child-session',
+        duration_seconds: 12.5,
+        message: 'Review migrated code',
+        summary: 'Review complete.',
+      }),
+    )
+
+    expect(events.activeEvents.value[0]).toMatchObject({
+      agent_name: 'code-reviewer',
+      status: 'completed',
+      summary: 'Review complete.',
+    })
+  })
 })

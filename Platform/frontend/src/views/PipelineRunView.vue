@@ -16,6 +16,11 @@ import { useTaskLifecycle } from '../composables/useTaskLifecycle'
 import { useNodeOutputs } from '../composables/useNodeOutputs'
 import { useTaskLogs } from '../composables/useTaskLogs'
 import { useNodeEvents } from '../composables/useNodeEvents'
+import type { NodeProcessEvent } from '../composables/useNodeEvents'
+import {
+  subagentSessionsFingerprint,
+  useSubagentConversation,
+} from '../composables/useSubagentConversation'
 import type { TaskExecution, NodeStatus, PipelineNode } from '../types'
 import PipelineFlow from '../components/PipelineFlow.vue'
 import StdoutTerminal from '../components/StdoutTerminal.vue'
@@ -27,6 +32,7 @@ import DeviceScreencastPanel from '../components/DeviceScreencastPanel.vue'
 import TaskHeaderActions from '../components/TaskHeaderActions.vue'
 import TaskWorkspace from '../components/TaskWorkspace.vue'
 import type { TaskWorkspaceTab } from '../components/TaskWorkspace.vue'
+import { migrationArtifactFamily } from '../features/tasks/artifactPresentation'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
@@ -96,6 +102,11 @@ const {
   activeEvents,
   replayJsonLines: replayNodeEventLines,
 } = useNodeEvents(messages, activeNodeId)
+const activePermissionRequest = computed(() => (
+  [...activeEvents.value]
+    .reverse()
+    .find(event => event.type === 'permission_required') ?? null
+))
 const sidebarCollapsed = ref(false)
 const hasRunningProcess = computed(() => processes.value.some(p => p.status === 'running'))
 const canResumeFromFailed = computed(() => {
@@ -175,6 +186,7 @@ const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-tes
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
 const isFigmaToArkUIScenario = computed(() => task.value?.scenario_id === 'd2c-figma-to-arkui')
 const isDfxScenario = computed(() => ['dfx-jscrash', 'dfx-arkts-oom', 'dfx-arkts-oom-source', 'dfx-native-oom', 'dfx-cppcrash', 'dfx-appfreeze'].includes(task.value?.scenario_id || ''))
+const artifactFamily = computed(() => migrationArtifactFamily(task.value?.scenario_id))
 const executionFlowHeight = computed(() => {
   const nodes = task.value?.pipeline.nodes || []
   if (nodes.some(node => node.remediation)) return 'clamp(260px, 28vh, 340px)'
@@ -197,7 +209,9 @@ const artifactFileTitle = computed(() => {
     return t('pipelineRun.artifactTitleFidelity')
   }
   if (isDfxScenario.value) return t('pipelineRun.artifactTitleDefault')
-  if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleKmp')
+  if (artifactFamily.value === 'arkts') return t('pipelineRun.artifactTitleArkts')
+  if (artifactFamily.value === 'kmp') return t('pipelineRun.artifactTitleKmp')
+  if (!isTestDesignScenario.value) return t('pipelineRun.artifactTitleDefault')
   const nodeId = activeNodeId.value
   if (nodeId === 'feature-checklist-gen') return t('pipelineRun.artifactTitleChecklist')
   if (nodeId === 'testcase-gen') return t('pipelineRun.artifactTitleTestcase')
@@ -207,7 +221,10 @@ const artifactEmptyText = computed(() => {
   if (isFigmaToArkUIScenario.value) return t('pipelineRun.artifactEmptyFigma')
   if (isFidelityScenario.value) return t('pipelineRun.artifactEmptyFidelity')
   if (isDfxScenario.value) return t('pipelineRun.artifactEmptyDefault')
-  return isTestDesignScenario.value ? t('pipelineRun.artifactEmptyTest') : t('pipelineRun.artifactEmptyKmp')
+  if (isTestDesignScenario.value) return t('pipelineRun.artifactEmptyTest')
+  if (artifactFamily.value === 'arkts') return t('pipelineRun.artifactEmptyArkts')
+  if (artifactFamily.value === 'kmp') return t('pipelineRun.artifactEmptyKmp')
+  return t('pipelineRun.artifactEmptyDefault')
 })
 
 watch(directExecutionReady, (ready) => {
@@ -267,8 +284,17 @@ const activeSubagentName = computed(() => activePipelineNode.value?.subagent_typ
 const activeResourceName = computed(() => activeSkillName.value || activeSubagentName.value || '')
 
 const codingAgentDisplayNames: Record<string, string> = {
-  'deveco-coder': 'deveco code',
+  'opencode': 'OpenCode',
+  'jiuwenswarm': 'JiuwenSwarm',
+  'deveco-coder': 'DevEco Code',
+  'claude': 'Claude',
 }
+
+const taskAgentName = computed(() => {
+  const agentType = task.value?.coding_agent_type
+  if (!agentType) return ''
+  return codingAgentDisplayNames[agentType] || agentType
+})
 
 const activeAgentItems = computed(() => {
   const items: { label: string; value: string }[] = []
@@ -281,6 +307,54 @@ const activeAgentItems = computed(() => {
   if (activePipelineNode.value?.subagent_type) items.push({ label: 'SubAgent', value: activePipelineNode.value.subagent_type })
   return items
 })
+
+const activeSubagentEvents = computed(() => activeEvents.value.filter(
+  event => event.phase === 'subagent' || event.type.startsWith('subagent_'),
+))
+
+const activeSubagentSessions = computed<NodeProcessEvent[]>(() => {
+  const sessions = new Map<string, NodeProcessEvent>()
+  activeSubagentEvents.value.forEach((event, index) => {
+    const key = event.session_id || `${event.agent_name || 'subagent'}-${index}`
+    sessions.set(key, { ...(sessions.get(key) || {}), ...event })
+  })
+  return [...sessions.values()]
+})
+
+const {
+  selectedSessionId: selectedSubagentSessionId,
+  selectedEvent: selectedSubagentEvent,
+  selectedConversation: selectedSubagentConversation,
+  loading: subagentConversationLoading,
+  error: subagentConversationError,
+  selectConversation: selectSubagent,
+} = useSubagentConversation(
+  activeNodeId,
+  activeSubagentSessions,
+  artifactUrl,
+  { loadErrorMessage: t('pipelineRun.subagentConversationLoadFailed') },
+)
+
+function displayConversationValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  return JSON.stringify(value, null, 2)
+}
+
+watch(
+  [
+    activeNodeId,
+    activeBottomTab,
+    () => subagentSessionsFingerprint(activeSubagentSessions.value),
+  ],
+  () => {
+    if (activeBottomTab.value !== 'agent') return
+    const current = activeSubagentSessions.value.find(
+      event => event.session_id === selectedSubagentSessionId.value,
+    )
+    const target = current || activeSubagentSessions.value[0]
+    if (target) void selectSubagent(target, true)
+  },
+)
 
 const activeSkillHtml = computed(() => {
   if (!activeSkillContent.value) return ''
@@ -481,7 +555,7 @@ function artifactUrl(path: string) {
 }
 
 async function replayPersistedNodeEvents() {
-  if (activeBottomTab.value !== 'event' || !activeNodeId.value) return
+  if (!activeNodeId.value) return
   const eventsArtifact = activeArtifacts.value.find(
     artifact => artifact.name === 'events.jsonl'
       || artifact.path.endsWith('/events.jsonl'),
@@ -501,7 +575,9 @@ watch(
   [
     activeBottomTab,
     activeNodeId,
-    () => activeArtifacts.value.map(artifact => artifact.path).join('|'),
+    () => activeArtifacts.value
+      .map(artifact => `${artifact.path}:${artifact.size}:${artifact.modified_at}`)
+      .join('|'),
   ],
   replayPersistedNodeEvents,
 )
@@ -738,10 +814,25 @@ const statusBadgeStyle = computed(() => {
       :unread-logs="unreadLogCount"
       :active-node-id="activeNodeId"
       :show-sidebar="hasScenarioTestControls"
+      :agent-name="taskAgentName"
     >
 
         <!-- Tab content: Log -->
-        <div v-show="activeBottomTab === 'log'" class="flex-1 flex" style="min-height: 0;">
+        <div v-show="activeBottomTab === 'log'" class="flex-1 flex flex-col" style="min-height: 0;">
+          <div
+            v-if="activePermissionRequest"
+            class="mx-3 mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-950"
+            data-testid="permission-required-banner"
+          >
+            <strong>{{ t('pipelineRun.permissionRequired') }}</strong>
+            <p class="mt-1">{{ activePermissionRequest.message }}</p>
+            <code
+              v-for="pattern in activePermissionRequest.patterns || []"
+              :key="pattern"
+              class="mt-1 block break-all text-[11px]"
+            >{{ pattern }}</code>
+            <p class="mt-1 text-amber-800">{{ t('pipelineRun.permissionStopped') }}</p>
+          </div>
           <StdoutTerminal
             :lines="getStdoutForNode(activeNodeId || '')"
             :auto-scroll="autoScroll"
@@ -780,6 +871,158 @@ const statusBadgeStyle = computed(() => {
               <pre v-if="event.raw !== undefined" class="mt-1 whitespace-pre-wrap break-all text-white/50">{{ JSON.stringify(event.raw, null, 2) }}</pre>
             </li>
           </ol>
+        </div>
+
+        <!-- Tab content: nested coding-agent executions -->
+        <div
+          v-show="activeBottomTab === 'agent'"
+          class="flex min-h-0 flex-1 overflow-hidden bg-[#161622]"
+          data-testid="node-subagent-timeline"
+        >
+          <div
+            v-if="!activeSubagentSessions.length"
+            class="h-full flex items-center justify-center text-[12px] text-white/35"
+          >
+            {{ t('pipelineRun.subagentEmpty') }}
+          </div>
+          <template v-else>
+            <aside class="w-[300px] shrink-0 overflow-auto border-r border-white/10 p-3">
+              <button
+                v-for="(event, index) in activeSubagentSessions"
+                :key="event.session_id || `${activeNodeId}-subagent-${index}`"
+                type="button"
+                class="mb-2 w-full rounded-md border px-3 py-3 text-left text-[12px] transition"
+                :class="selectedSubagentSessionId === event.session_id
+                  ? 'border-cyan-400/35 bg-cyan-400/10'
+                  : 'border-white/10 bg-white/[0.025] hover:bg-white/[0.05]'"
+                @click="selectSubagent(event, true)"
+              >
+                <div class="flex items-center gap-2">
+                  <span class="truncate font-mono text-cyan-300">
+                    {{ event.agent_name || 'subagent' }}
+                  </span>
+                  <span
+                    class="ml-auto rounded px-1.5 py-0.5 text-[9px] uppercase"
+                    :class="event.status === 'completed'
+                      ? 'bg-emerald-400/10 text-emerald-300'
+                      : event.status === 'failed'
+                        ? 'bg-red-400/10 text-red-300'
+                        : 'bg-amber-400/10 text-amber-300'"
+                  >
+                    {{ event.status || 'unknown' }}
+                  </span>
+                </div>
+                <div class="mt-2 line-clamp-2 text-white/60">{{ event.message }}</div>
+                <div class="mt-2 flex items-center gap-2 text-[10px] text-white/30">
+                  <span class="truncate font-mono">{{ event.session_id }}</span>
+                  <span v-if="event.duration_seconds != null" class="ml-auto shrink-0">
+                    {{ Number(event.duration_seconds).toFixed(1) }}s
+                  </span>
+                </div>
+              </button>
+            </aside>
+
+            <section class="min-w-0 flex-1 overflow-auto p-5">
+              <div
+                v-if="subagentConversationLoading"
+                class="flex h-full items-center justify-center text-[12px] text-white/40"
+              >
+                {{ t('pipelineRun.subagentConversationLoading') }}
+              </div>
+              <div
+                v-else-if="subagentConversationError"
+                class="rounded-md border border-red-400/20 bg-red-400/5 p-3 text-[12px] text-red-300"
+              >
+                {{ subagentConversationError }}
+              </div>
+              <div v-else-if="selectedSubagentConversation">
+                <header class="mb-5 border-b border-white/10 pb-4">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-[13px] text-cyan-300">
+                      {{ selectedSubagentConversation.agent_name || selectedSubagentEvent?.agent_name }}
+                    </span>
+                    <span class="text-[13px] text-white/70">
+                      {{ selectedSubagentConversation.title || selectedSubagentEvent?.message }}
+                    </span>
+                  </div>
+                  <div class="mt-2 font-mono text-[10px] text-white/30">
+                    {{ selectedSubagentConversation.session_id }}
+                  </div>
+                </header>
+
+                <ol class="mx-auto max-w-[980px] space-y-4">
+                  <li
+                    v-for="message in selectedSubagentConversation.messages"
+                    :key="message.id"
+                    class="flex"
+                    :class="message.role === 'user' ? 'justify-end' : 'justify-start'"
+                  >
+                    <article
+                      class="max-w-[92%] rounded-lg border p-3 text-[12px]"
+                      :class="message.role === 'user'
+                        ? 'border-blue-400/20 bg-blue-400/10 text-blue-50/85'
+                        : 'border-white/10 bg-white/[0.035] text-white/75'"
+                    >
+                      <div class="mb-2 text-[10px] uppercase tracking-wide text-white/35">
+                        {{ message.role === 'user'
+                          ? t('pipelineRun.subagentUser')
+                          : message.agent || t('pipelineRun.subagentAssistant') }}
+                      </div>
+                      <template v-for="(part, partIndex) in message.parts" :key="partIndex">
+                        <div
+                          v-if="part.type === 'text'"
+                          class="whitespace-pre-wrap break-words leading-5"
+                        >{{ part.text }}</div>
+                        <details
+                          v-else-if="part.type === 'reasoning'"
+                          class="mt-2 rounded border border-violet-400/15 bg-violet-400/5"
+                        >
+                          <summary class="cursor-pointer px-3 py-2 text-violet-300">
+                            {{ t('pipelineRun.subagentReasoning') }}
+                          </summary>
+                          <pre class="whitespace-pre-wrap break-words border-t border-violet-400/10 p-3 font-sans leading-5 text-white/60">{{ part.text }}</pre>
+                        </details>
+                        <details
+                          v-else-if="part.type === 'tool'"
+                          class="mt-2 rounded border border-white/10 bg-black/20"
+                        >
+                          <summary class="flex cursor-pointer items-center gap-2 px-3 py-2">
+                            <span class="font-mono text-amber-300">{{ part.tool }}</span>
+                            <span class="truncate text-white/55">{{ part.title }}</span>
+                            <span class="ml-auto text-[9px] uppercase text-white/30">{{ part.status }}</span>
+                          </summary>
+                          <div class="space-y-3 border-t border-white/10 p-3">
+                            <div v-if="part.input !== undefined">
+                              <div class="mb-1 text-[10px] uppercase text-white/30">
+                                {{ t('pipelineRun.subagentToolInput') }}
+                              </div>
+                              <pre class="max-h-[360px] overflow-auto whitespace-pre-wrap break-all text-[11px] text-white/55">{{ displayConversationValue(part.input) }}</pre>
+                            </div>
+                            <div v-if="part.output !== undefined || part.error !== undefined">
+                              <div class="mb-1 text-[10px] uppercase text-white/30">
+                                {{ t('pipelineRun.subagentToolOutput') }}
+                              </div>
+                              <pre class="max-h-[420px] overflow-auto whitespace-pre-wrap break-all text-[11px] text-white/55">{{ displayConversationValue(part.error ?? part.output) }}</pre>
+                            </div>
+                          </div>
+                        </details>
+                      </template>
+                    </article>
+                  </li>
+                </ol>
+              </div>
+              <div
+                v-else
+                class="flex h-full items-center justify-center text-[12px] text-white/40"
+              >
+                <pre
+                  v-if="selectedSubagentEvent?.summary"
+                  class="max-w-[980px] whitespace-pre-wrap break-words rounded-md border border-white/10 bg-white/[0.025] p-4 font-sans leading-5 text-white/65"
+                >{{ selectedSubagentEvent.summary }}</pre>
+                <span v-else>{{ t('pipelineRun.subagentConversationEmpty') }}</span>
+              </div>
+            </section>
+          </template>
         </div>
 
         <div

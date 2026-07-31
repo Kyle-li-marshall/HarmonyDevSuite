@@ -46,6 +46,7 @@ class ScenarioAvailabilityTests(unittest.TestCase):
                         scenario_id="disabled",
                         android_project_path="/tmp/source",
                         target_project_path="/tmp/target",
+                        coding_agent_type="opencode",
                     ),
                     _ScenarioService(scenario),
                 )

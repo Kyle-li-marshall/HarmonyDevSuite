@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,7 @@ import time
 import unittest
 import warnings
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -210,6 +212,118 @@ class TestSupervisorLifecycle(unittest.TestCase):
 
         asyncio.run(run())
 
+    @unittest.skipIf(sys.platform == "win32", "Unix detached-process assertion")
+    def test_detached_descendant_process_group_is_terminated(self):
+        async def run():
+            supervisor = TaskSupervisor()
+            with tempfile.TemporaryDirectory() as tmp:
+                child_pid_file = Path(tmp) / "detached-child.pid"
+                parent_code = (
+                    "import pathlib,subprocess,sys,time;"
+                    "p=subprocess.Popen([sys.executable,'-c',"
+                    "'import time; time.sleep(60)'],start_new_session=True);"
+                    f"pathlib.Path({str(child_pid_file)!r}).write_text(str(p.pid));"
+                    "time.sleep(60)"
+                )
+                parent = subprocess.Popen(
+                    [sys.executable, "-c", parent_code],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                supervisor.register_process("detached-tree", parent, owner="agent")
+                deadline = time.monotonic() + 3
+                while not child_pid_file.exists() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                self.assertTrue(child_pid_file.exists())
+                child_pid = int(child_pid_file.read_text())
+                self.assertNotEqual(os.getpgid(parent.pid), os.getpgid(child_pid))
+
+                await supervisor.cancel("detached-tree", timeout=1)
+                self.assertIsNotNone(parent.poll())
+
+                deadline = time.monotonic() + 2
+                state = ""
+                while time.monotonic() < deadline:
+                    state = subprocess.run(
+                        ["ps", "-o", "stat=", "-p", str(child_pid)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    ).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertTrue(not state or state.startswith("Z"))
+                self.assertEqual(supervisor.list_managed("detached-tree"), [])
+
+        asyncio.run(run())
+
+    @unittest.skipIf(sys.platform == "win32", "Unix nohup-process assertion")
+    def test_cancel_reaps_reparented_nohup_process_by_task_directory(self):
+        async def run():
+            supervisor = TaskSupervisor()
+            with tempfile.TemporaryDirectory() as tmp:
+                task_dir = Path(tmp) / "tasks" / "task-nohup"
+                task_dir.mkdir(parents=True)
+                child_code = "import time; time.sleep(60)"
+                launcher = (
+                    "nohup "
+                    f"{shlex.quote(sys.executable)} "
+                    f"-c {shlex.quote(child_code)} "
+                    f"{shlex.quote(str(task_dir))} "
+                    ">/dev/null 2>&1 & echo $!"
+                )
+                result = subprocess.run(
+                    ["/bin/sh", "-c", launcher],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=True,
+                    start_new_session=True,
+                )
+                child_pid = int(result.stdout.strip())
+                try:
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        command = subprocess.run(
+                            ["ps", "-p", str(child_pid), "-o", "command="],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        ).stdout
+                        if str(task_dir) in command:
+                            break
+                        await asyncio.sleep(0.02)
+                    self.assertIn(str(task_dir), command)
+
+                    await supervisor.cancel(
+                        "task-nohup",
+                        timeout=1,
+                        orphan_command_markers=(str(task_dir),),
+                    )
+
+                    deadline = time.monotonic() + 2
+                    state = ""
+                    while time.monotonic() < deadline:
+                        state = subprocess.run(
+                            ["ps", "-o", "stat=", "-p", str(child_pid)],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        ).stdout.strip()
+                        if not state or state.startswith("Z"):
+                            break
+                        await asyncio.sleep(0.05)
+                    self.assertTrue(not state or state.startswith("Z"))
+                finally:
+                    try:
+                        os.kill(child_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+        asyncio.run(run())
+
     def test_timeout_escalates_to_force_kill_and_reaps(self):
         async def run():
             supervisor = TaskSupervisor()
@@ -363,6 +477,48 @@ class TestSupervisorLifecycle(unittest.TestCase):
 
 
 class TestGracefulShutdown(unittest.TestCase):
+    def test_pipeline_cancel_supplies_canonical_task_directory_marker(self):
+        from application import ApplicationContainer
+
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                container = ApplicationContainer(Path(tmp) / "data")
+                task = TaskExecution(
+                    id="cancel-marker-task",
+                    scenario_id="s",
+                    scenario_name="s",
+                    status=TaskStatus.RUNNING,
+                    pipeline=Pipeline(
+                        nodes=[
+                            PipelineNode(
+                                id="n",
+                                name="n",
+                                type="agent",
+                            )
+                        ]
+                    ),
+                    android_project_path="/tmp/src",
+                    target_project_path="/tmp/target",
+                )
+                container.pipeline_service._tasks[task.id] = task
+                container.task_repository.ensure_task_dir(task)
+
+                with patch.object(
+                    container.task_supervisor,
+                    "cancel",
+                    new_callable=AsyncMock,
+                ) as cancel:
+                    await container.pipeline_service.cancel_task(task.id)
+
+                cancel.assert_awaited_once_with(
+                    task.id,
+                    orphan_command_markers=(
+                        str(container.task_repository.task_dir(task.id).resolve()),
+                    ),
+                )
+
+        asyncio.run(run())
+
     def test_marks_interrupted_then_cancels_then_persists(self):
         from application import ApplicationContainer, graceful_shutdown
 

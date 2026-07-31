@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from pathlib import Path
+import json
+import os
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict
 
 import yaml
@@ -213,8 +215,17 @@ def get_runtime_config() -> Dict[str, Any]:
     kmp_benchmark = config.get("kmp_benchmark", {})
     for key in ("suite_path", "workspace_root"):
         value = kmp_benchmark.get(key)
-        if isinstance(value, str) and value and not Path(value).is_absolute():
-            kmp_benchmark[key] = str((BACKEND_DIR / value).resolve())
+        if not isinstance(value, str) or not value:
+            continue
+        path = Path(value)
+        if path.is_absolute():
+            continue
+        if PureWindowsPath(value).is_absolute():
+            # A Windows drive path is relative syntax on POSIX. Never join it
+            # below the backend directory; fall back to this checkout instead.
+            kmp_benchmark[key] = DEFAULT_RUNTIME_CONFIG["kmp_benchmark"][key]
+            continue
+        kmp_benchmark[key] = str((BACKEND_DIR / path).resolve())
     harmony_signing = config.get("harmony_signing", {})
     debug_source = harmony_signing.get("debug_source")
     if isinstance(debug_source, str) and debug_source and not Path(debug_source).is_absolute():
@@ -236,6 +247,55 @@ def save_runtime_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
 def get_platform_config() -> Dict[str, Any]:
     return get_runtime_config()
+
+
+def get_platform_capability_status(capability: str) -> tuple[bool, str]:
+    """Resolve platform runtime readiness without exposing secret values."""
+    if capability != "ui-multimodal-model":
+        return False, f"Unknown platform runtime capability: {capability}"
+
+    model = (
+        (get_runtime_config().get("ui_visual_alignment") or {}).get(
+            "multimodal_model"
+        )
+        or {}
+    )
+    if bool(model.get("enabled", True)):
+        missing = [
+            field
+            for field in ("name", "base_url", "api_key")
+            if not str(model.get(field) or "").strip()
+        ]
+        if not missing:
+            return True, "Platform multimodal model is configured"
+
+    if str(os.environ.get("HOMETRANS_MODEL_API_KEY") or "").strip():
+        return True, "HomeTrans multimodal model is configured via environment"
+    if str(os.environ.get("GLM_API_KEY") or "").strip():
+        return True, "HomeTrans legacy GLM multimodal model is configured"
+
+    hometrans_config = Path.home() / ".hometrans" / "config.json"
+    try:
+        payload = json.loads(hometrans_config.read_text(encoding="utf-8"))
+        configured_key = (
+            ((payload.get("autotest") or {}).get("unified_model") or {}).get(
+                "api_key"
+            )
+        )
+        if (
+            str(configured_key or "").strip()
+            and str(configured_key).strip() != "YOUR_API_KEY_HERE"
+        ):
+            return True, "HomeTrans multimodal model is configured"
+    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        pass
+
+    return (
+        False,
+        "完整 UI 与真机验收需要多模态模型；请先在“环境配置 → "
+        "UI视觉对齐多模态模型”中填写模型名称、Base URL 和 API Key，"
+        "或者将验收模式改为“仅生码与编译”。",
+    )
 
 
 def get_autotest_config() -> Dict[str, Any]:

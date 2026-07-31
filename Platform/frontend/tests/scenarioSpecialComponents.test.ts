@@ -22,13 +22,13 @@ describe('scenario special component registry', () => {
     expect(specialComponentsForScenario('unknown')).toEqual([])
   })
 
-  it('uses stable keys for device and Figma interactions', () => {
+  it('uses stable keys for device interactions and generic Figma inputs', () => {
     expect(
       specialComponentsForScenario('e2e-test-execution'),
     ).toContain('device-selector')
     expect(
       specialComponentsForScenario('d2c-figma-to-arkui'),
-    ).toContain('figma-input')
+    ).toEqual([])
     expect(specialComponentForKey('device-selector')).toBeDefined()
     expect(specialComponentForKey('figma-input')).toBeUndefined()
     expect(

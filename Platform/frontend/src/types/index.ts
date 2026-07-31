@@ -143,6 +143,8 @@ export interface WorkflowInputUiSpec {
   label?: string
   description?: string
   placeholder?: string
+  example?: string
+  example_label?: string
   component?: string
   options?: Array<
     string
@@ -150,6 +152,10 @@ export interface WorkflowInputUiSpec {
     | boolean
     | { label: string; value: unknown }
   >
+  runtime_requirement?: {
+    capability: string
+    when: unknown
+  }
 }
 
 export interface WorkflowOutputSpec {

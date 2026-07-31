@@ -407,6 +407,10 @@ class ADBHelper {
   idlePollInterval: number;
   idleTimeout: number;
   scrollDurationMs: number;
+  /** 目标 App 包名；多屏设备（车机等）上用于从多条 focus/resumed 行中挑出正确的那条。 */
+  targetPackage: string | null;
+  /** screencap -d 用的物理 display id 缓存；undefined=未解析，null=解析失败（退回无 -d）。 */
+  private cachedPhysicalDisplayId: string | null | undefined = undefined;
 
   constructor(opts: {
     adbPath?: string;
@@ -414,9 +418,11 @@ class ADBHelper {
     idlePollInterval?: number;
     idleTimeout?: number;
     scrollDurationMs?: number;
+    targetPackage?: string | null;
   } = {}) {
     this.adbPath = opts.adbPath ?? ADB_PATH_DEFAULT;
     this.deviceSerial = opts.deviceSerial ?? DEVICE_SERIAL_DEFAULT;
+    this.targetPackage = opts.targetPackage ?? null;
     this.idlePollInterval = opts.idlePollInterval ?? IDLE_POLL_INTERVAL_DEFAULT;
     this.idleTimeout = opts.idleTimeout ?? IDLE_TIMEOUT_DEFAULT;
     this.scrollDurationMs = opts.scrollDurationMs ?? SCROLL_DURATION_MS_DEFAULT;
@@ -467,13 +473,13 @@ class ADBHelper {
       const transitionOut = this.shell(['dumpsys', 'window', 'animator']);
       if (transitionOut.includes('Transition ready') || transitionOut.includes('Running animations')) continue;
       const focusOut = this.shell(['dumpsys', 'window']);
-      let currentFocus = '';
-      for (const line of focusOut.split(/\r?\n/)) {
-        if (line.includes('mCurrentFocus')) {
-          currentFocus = line.trim();
-          break;
-        }
-      }
+      // 多屏设备上每个 display 各有一条 mCurrentFocus，全部拼起来做稳定性比较，
+      // 避免只看副屏那条（常为 null，永远"稳定"）而误判 UI 已空闲。
+      const currentFocus = focusOut
+        .split(/\r?\n/)
+        .filter((line) => line.includes('mCurrentFocus'))
+        .map((line) => line.trim())
+        .join(' | ');
       if (currentFocus && currentFocus === prevFocus) return;
       prevFocus = currentFocus;
     }
@@ -502,23 +508,47 @@ class ADBHelper {
     return true;
   }
 
+  /**
+   * 从多条候选行中挑一条最可信的。
+   * 多屏设备（车机 / 折叠屏 / cluster+主屏）上，`dumpsys window` 与
+   * `dumpsys activity activities` 会为**每个 display 各输出一条**
+   * mCurrentFocus / topResumedActivity，其中副屏那条常常是 `null` 或系统
+   * launcher。因此不能取第一条就 break：优先取包含目标包名的那条，
+   * 其次取任意带 `pkg/activity` 组件名的非 null 行，最后兜底第一条。
+   */
+  private pickBestLine(lines: string[]): string | undefined {
+    if (lines.length === 0) return undefined;
+    if (this.targetPackage) {
+      const hit = lines.find((l) => l.includes(this.targetPackage!));
+      if (hit) return hit;
+    }
+    const withComponent = lines.find((l) => !/=null\b/.test(l) && /[\w.]+\/[\w.]+/.test(l));
+    return withComponent ?? lines[0];
+  }
+
   getCurrentActivity(): Record<string, string> {
     const info: Record<string, string> = {};
     const actOut = this.shell(['dumpsys', 'activity', 'activities']);
     const winOut = this.shell(['dumpsys', 'window']);
+
+    const resumedLines: string[] = [];
     for (const line of actOut.split(/\r?\n/)) {
-      if (/ResumedActivity|topActivity/i.test(line)) {
-        info['resumed_activity'] = line.trim();
-        break;
-      }
+      if (/ResumedActivity|topActivity/i.test(line)) resumedLines.push(line.trim());
     }
+    const resumed = this.pickBestLine(resumedLines);
+    if (resumed !== undefined) info['resumed_activity'] = resumed;
+
+    const focusLines: string[] = [];
+    const focusedAppLines: string[] = [];
     for (const line of winOut.split(/\r?\n/)) {
-      if (line.includes('mCurrentFocus')) {
-        info['current_focus'] = line.trim();
-        break;
-      }
-      if (line.includes('mFocusedApp') && !('focused_app' in info)) info['focused_app'] = line.trim();
+      if (line.includes('mCurrentFocus')) focusLines.push(line.trim());
+      else if (line.includes('mFocusedApp')) focusedAppLines.push(line.trim());
     }
+    const focus = this.pickBestLine(focusLines);
+    if (focus !== undefined) info['current_focus'] = focus;
+    const focusedApp = this.pickBestLine(focusedAppLines);
+    if (focusedApp !== undefined) info['focused_app'] = focusedApp;
+
     return info;
   }
 
@@ -559,8 +589,61 @@ class ADBHelper {
     return xmlContent;
   }
 
+  /**
+   * 解析目标 App 所在屏幕的 SurfaceFlinger **物理** display id（screencap -d 只认物理 id，
+   * 逻辑 id 如 0/2/3 会直接 "Failed to take screenshot. Status: -2"）。
+   *
+   * 多屏设备（车机 cluster + 主屏、折叠屏等）上不传 -d 时，screencap 会先往 stdout
+   * 打一段 "[Warning] Multiple displays were found..." 文本，把 PNG 二进制整体前移
+   * 导致图片打不开；且它"默认取第一个 display"，不保证就是 App 所在那块屏。
+   *
+   * 流程：dumpsys activity activities 找到目标包所在的 `Display #N`
+   *   → dumpsys display 里用 `displayId N,` 所在行的 uniqueId "local:<physId>" 取物理 id。
+   * 单屏设备解析失败时返回 null，退回不带 -d 的老行为（此时也不会有警告）。
+   */
+  private resolveTargetPhysicalDisplayId(): string | null {
+    if (this.cachedPhysicalDisplayId !== undefined) return this.cachedPhysicalDisplayId;
+    let result: string | null = null;
+    try {
+      if (this.targetPackage) {
+        const actOut = this.shell(['dumpsys', 'activity', 'activities']);
+        let curDisplay: string | null = null;
+        let logicalId: string | null = null;
+        for (const line of actOut.split(/\r?\n/)) {
+          const m = line.match(/^Display #(\d+)/);
+          if (m) curDisplay = m[1];
+          else if (curDisplay && line.includes(this.targetPackage)) {
+            logicalId = curDisplay;
+            break;
+          }
+        }
+        if (logicalId !== null) {
+          const dispOut = this.shell(['dumpsys', 'display']);
+          // 逐行扫描：DisplayInfo 是单行长串，`displayId <N>,` 与 uniqueId 同行。
+          for (const line of dispOut.split(/\r?\n/)) {
+            if (!line.includes(`displayId ${logicalId},`)) continue;
+            const m = line.match(/uniqueId "local:(\d+)"/);
+            if (m) {
+              result = m[1];
+              break;
+            }
+          }
+        }
+      }
+    } catch {
+      result = null;
+    }
+    if (result) console.log(`  [INFO] 截图目标 display 物理 id: ${result}`);
+    this.cachedPhysicalDisplayId = result;
+    return result;
+  }
+
   screencapBytes(): Buffer | null {
-    const res = spawnSync(this.adbPath, this.buildArgs(['exec-out', 'screencap', '-p']), {
+    const physId = this.resolveTargetPhysicalDisplayId();
+    const capArgs = physId
+      ? ['exec-out', 'screencap', '-d', physId, '-p']
+      : ['exec-out', 'screencap', '-p'];
+    const res = spawnSync(this.adbPath, this.buildArgs(capArgs), {
       timeout: 15 * 1000,
       maxBuffer: 128 * 1024 * 1024,
       windowsHide: true,
@@ -570,7 +653,15 @@ class ADBHelper {
       return null;
     }
     const out = res.stdout ?? Buffer.alloc(0);
-    return out.length > 0 ? out : null;
+    if (out.length === 0) return null;
+    // 兜底：无论如何都从 PNG magic 处截断，剥掉 screencap 可能前置到 stdout 的警告文本。
+    const magic = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const at = out.indexOf(magic);
+    if (at < 0) {
+      console.log(`  [WARN] 截图输出不含 PNG 数据: ${out.subarray(0, 120).toString('utf-8').trim()}`);
+      return null;
+    }
+    return at === 0 ? out : out.subarray(at);
   }
 
   takeScreenshot(pageDir: string): void {
@@ -580,7 +671,10 @@ class ADBHelper {
       fs.writeFileSync(localPath, data);
     } else {
       const remotePath = '/sdcard/screenshot.png';
-      this.shell(['screencap', '-p', remotePath]);
+      const physId = this.resolveTargetPhysicalDisplayId();
+      // 落盘到设备再 pull 时同样要指定 display，否则多屏下可能抓到副屏。
+      if (physId) this.shell(['screencap', '-d', physId, '-p', remotePath]);
+      else this.shell(['screencap', '-p', remotePath]);
       sleep(0.3);
       this.run(['pull', remotePath, localPath], 15);
     }
@@ -1608,7 +1702,7 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
-  const adb = new ADBHelper({ adbPath: args.adbPath, deviceSerial: args.device });
+  const adb = new ADBHelper({ adbPath: args.adbPath, deviceSerial: args.device, targetPackage: args.package });
   const crawler = new PageCrawler({
     adb,
     package: args.package,

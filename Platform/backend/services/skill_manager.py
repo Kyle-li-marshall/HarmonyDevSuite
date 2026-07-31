@@ -1,6 +1,8 @@
 """Authoritative discovery and loading for repository-owned Skills."""
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -17,6 +19,17 @@ class SkillCatalogError(ValueError):
     """Raised when the on-disk Skill catalog is ambiguous or unreadable."""
 
 
+_COMPANION_AGENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+@dataclass(frozen=True)
+class LoadedCompanionAgent:
+    """Immutable named-agent definition associated with one loaded Skill."""
+
+    name: str
+    instructions: str
+
+
 @dataclass(frozen=True)
 class LoadedSkill:
     """Immutable Skill content supplied to AgentAdapters."""
@@ -24,6 +37,8 @@ class LoadedSkill:
     name: str
     path: Path
     instructions: str
+    companion_agent_root: Optional[Path] = None
+    companion_agents: Tuple[LoadedCompanionAgent, ...] = ()
 
 
 class SkillManager:
@@ -66,10 +81,17 @@ class SkillManager:
                 raise SkillCatalogError(
                     f"Failed to read Skill {name!r} from {skill_file}: {exc}"
                 ) from exc
+            companion_root, companion_agents = self._load_companion_agents(
+                root,
+                skill_dir,
+                name,
+            )
             discovered[name] = LoadedSkill(
                 name=name,
                 path=skill_dir,
                 instructions=instructions,
+                companion_agent_root=companion_root,
+                companion_agents=companion_agents,
             )
 
         self._skills = discovered
@@ -105,3 +127,84 @@ class SkillManager:
         if not self._loaded:
             self.load()
         return skill_name in self._skills
+
+    @staticmethod
+    def _load_companion_agents(
+        skills_root: Path,
+        skill_dir: Path,
+        skill_name: str,
+    ) -> tuple[Optional[Path], Tuple[LoadedCompanionAgent, ...]]:
+        manifest_path = skill_dir / "companion-agents.json"
+        if not manifest_path.is_file():
+            return None, ()
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise SkillCatalogError(
+                f"Failed to read companion agents for Skill {skill_name!r}: {exc}"
+            ) from exc
+        if not isinstance(manifest, dict) or set(manifest) != {
+            "version",
+            "root",
+            "agents",
+        }:
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion-agents.json must contain only "
+                "version, root and agents"
+            )
+        if manifest.get("version") != 1:
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion agent manifest version must be 1"
+            )
+        raw_root = manifest.get("root")
+        if not isinstance(raw_root, str) or not raw_root.strip():
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion agent root must be a path"
+            )
+        companion_root = (skill_dir / raw_root).resolve()
+        try:
+            companion_root.relative_to(skills_root)
+        except ValueError as exc:
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion agent root escapes Skills directory"
+            ) from exc
+        if not companion_root.is_dir():
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion agent root is not a directory: "
+                f"{companion_root}"
+            )
+        names = manifest.get("agents")
+        if (
+            not isinstance(names, list)
+            or not names
+            or any(
+                not isinstance(item, str)
+                or not _COMPANION_AGENT_NAME.fullmatch(item)
+                for item in names
+            )
+            or len(names) != len(set(names))
+        ):
+            raise SkillCatalogError(
+                f"Skill {skill_name!r} companion agents must be unique safe names"
+            )
+        agents: list[LoadedCompanionAgent] = []
+        for agent_name in names:
+            agent_file = (companion_root / f"{agent_name}.md").resolve()
+            if agent_file.parent != companion_root or not agent_file.is_file():
+                raise SkillCatalogError(
+                    f"Skill {skill_name!r} companion agent not found: {agent_name}"
+                )
+            try:
+                instructions = agent_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise SkillCatalogError(
+                    f"Failed to read companion agent {agent_name!r} for "
+                    f"Skill {skill_name!r}: {exc}"
+                ) from exc
+            agents.append(
+                LoadedCompanionAgent(
+                    name=agent_name,
+                    instructions=instructions,
+                )
+            )
+        return companion_root, tuple(agents)

@@ -155,6 +155,11 @@ npm i -g @deveco/deveco-code
 | 测试 Agent 配置 | `SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml` | E2E 测试 Agent 模式、模型服务和秘密环境变量名 |
 | 本机秘密 | `.env` | API Key、Figma Token 等真实值；也可由同名进程环境变量覆盖 |
 
+`runtime.yaml` 是本机配置并已被 Git 忽略。首次配置可复制
+`Platform/backend/config/runtime.example.yaml`，也可以直接通过配置页面生成。
+示例中的 Benchmark 相对路径会基于 `Platform/backend` 解析，避免 Windows/macOS
+之间互相提交绝对路径。
+
 > API Key 和 Token 在页面/API 返回时只暴露“是否已配置”，不回显真实值。编辑已有配置时，密钥输入框留空并保存会保留原值。请勿提交 `.env`，也不要把真实密钥写进 YAML、README、Issue 或日志。
 
 ### 必填项速查
@@ -173,7 +178,7 @@ npm i -g @deveco/deveco-code
 
 ### 平台与 Figma 配置示例
 
-`Platform/backend/config/runtime.yaml` 示例：
+`Platform/backend/config/runtime.example.yaml` 示例：
 
 ```yaml
 tools:

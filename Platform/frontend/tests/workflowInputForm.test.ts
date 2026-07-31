@@ -18,6 +18,16 @@ const inputs: Record<string, WorkflowValueSpec> = {
     ui: {
       label: 'Source project',
       placeholder: '/workspace/source',
+      example_label: 'Show REQ example',
+      example: 'Settings\nEnable the feature.',
+    },
+  },
+  target_project_path: {
+    type: 'directory',
+    required: true,
+    ui: {
+      label: 'Target project',
+      placeholder: '/workspace/target',
     },
   },
   mode: {
@@ -44,9 +54,16 @@ describe('WorkflowInputForm', () => {
 
     expect(
       visibleWorkflowInputs(inputs).map(field => field.name),
-    ).toEqual(['source', 'mode'])
+    ).toEqual(['source', 'target_project_path', 'mode'])
     expect(wrapper.find('[data-input="source"]').exists()).toBe(true)
+    expect(wrapper.find('[data-input="target_project_path"]').exists()).toBe(true)
     expect(wrapper.find('[data-input="agent_adapter"]').exists()).toBe(false)
+    expect(wrapper.get('[data-input="source"] details summary').text()).toBe(
+      'Show REQ example',
+    )
+    expect(wrapper.get('[data-input="source"] details pre').text()).toContain(
+      'Enable the feature.',
+    )
     expect(values.mode).toBe('safe')
   })
 
@@ -64,8 +81,12 @@ describe('WorkflowInputForm', () => {
     })
     expect(validateWorkflowInputValues(inputs, {})).toEqual([
       'Source project is required',
+      'Target project is required',
     ])
-    expect(validateWorkflowInputValues(inputs, { source: '/repo/app' })).toEqual([])
+    expect(validateWorkflowInputValues(inputs, {
+      source: '/repo/app',
+      target_project_path: '/repo/harmony',
+    })).toEqual([])
   })
 
   it('normalizes declared JSON without leaking runtime inputs', () => {
@@ -75,10 +96,12 @@ describe('WorkflowInputForm', () => {
     }
     expect(normalizeWorkflowInputValues(declared, {
       source: '/repo/app',
+      target_project_path: '/repo/harmony',
       config: '{"strict":true}',
       agent_adapter: 'opencode',
     })).toEqual({
       source: '/repo/app',
+      target_project_path: '/repo/harmony',
       mode: undefined,
       config: { strict: true },
     })

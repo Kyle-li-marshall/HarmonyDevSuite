@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "root": "../_hometrans/agents",
+  "agents": [
+    "general-purpose"
+  ]
+}

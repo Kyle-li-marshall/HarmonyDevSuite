@@ -11,6 +11,16 @@ export interface NodeProcessEvent {
   round?: number
   progress?: number
   related_files?: string[]
+  permission?: string
+  patterns?: string[]
+  request_id?: string
+  agent_name?: string
+  status?: string
+  session_id?: string | null
+  parent_session_id?: string | null
+  duration_seconds?: number | null
+  summary?: string | null
+  conversation_path?: string | null
   raw?: unknown
 }
 

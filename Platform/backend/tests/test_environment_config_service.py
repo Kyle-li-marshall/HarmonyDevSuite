@@ -37,6 +37,82 @@ class EnvironmentConfigServiceTests(unittest.TestCase):
         self.assertEqual(str((root / "tools/hdc").resolve()), config["tools"]["hdc_path"])
         self.assertEqual(str((root / "tools/DevEco-Studio.app").resolve()), config["tools"]["deveco_path"])
 
+    def test_foreign_windows_benchmark_paths_fall_back_to_current_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "runtime.yaml"
+            config_path.write_text(
+                "kmp_benchmark:\n"
+                "  suite_path: 'D:\\\\code\\\\suite.yaml'\n"
+                "  workspace_root: 'D:\\\\code\\\\runs'\n",
+                encoding="utf-8",
+            )
+            with patch.object(environment_config_service, "RUNTIME_CONFIG_PATH", config_path):
+                config = environment_config_service.get_runtime_config()
+
+        self.assertEqual(
+            environment_config_service.DEFAULT_RUNTIME_CONFIG["kmp_benchmark"],
+            config["kmp_benchmark"],
+        )
+
+    def test_ui_multimodal_capability_uses_platform_configuration(self):
+        configured = {
+            "ui_visual_alignment": {
+                "multimodal_model": {
+                    "enabled": True,
+                    "name": "vision-model",
+                    "base_url": "https://example.test/v1",
+                    "api_key": "secret",
+                }
+            }
+        }
+        with patch.object(
+            environment_config_service,
+            "get_runtime_config",
+            return_value=configured,
+        ):
+            ready, detail = (
+                environment_config_service.get_platform_capability_status(
+                    "ui-multimodal-model"
+                )
+            )
+
+        self.assertTrue(ready)
+        self.assertIn("configured", detail)
+
+    def test_ui_multimodal_capability_explains_missing_first_run_config(self):
+        missing = {
+            "ui_visual_alignment": {
+                "multimodal_model": {
+                    "enabled": True,
+                    "name": "",
+                    "base_url": "https://example.test/v1",
+                }
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            environment_config_service,
+            "get_runtime_config",
+            return_value=missing,
+        ), patch.object(
+            environment_config_service.Path,
+            "home",
+            return_value=Path(tmp),
+        ), patch.dict(
+            environment_config_service.os.environ,
+            {},
+            clear=True,
+        ):
+            ready, detail = (
+                environment_config_service.get_platform_capability_status(
+                    "ui-multimodal-model"
+                )
+            )
+
+        self.assertFalse(ready)
+        self.assertIn("环境配置", detail)
+        self.assertIn("仅生码与编译", detail)
+
 
 if __name__ == "__main__":
     unittest.main()

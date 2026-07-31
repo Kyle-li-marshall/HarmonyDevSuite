@@ -8,9 +8,9 @@ import os
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Coroutine, Optional, Union
+from typing import Any, Awaitable, Callable, Coroutine, Optional, Sequence, Union
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,7 @@ class ManagedTask:
     process: Optional[subprocess.Popen] = None
     pid: Optional[int] = None
     process_group_id: Optional[int] = None
+    descendant_process_group_ids: set[int] = field(default_factory=set)
     cancel_requested: bool = False
     outcome: Optional[str] = None
     finished_at: Optional[datetime] = None
@@ -353,9 +354,19 @@ class TaskSupervisor:
         if pending:
             raise asyncio.TimeoutError
 
-    async def cancel(self, task_id: str, timeout: float = 3.0) -> None:
+    async def cancel(
+        self,
+        task_id: str,
+        timeout: float = 3.0,
+        *,
+        orphan_command_markers: Sequence[str] = (),
+    ) -> None:
         records = list(self._managed.get(task_id, []))
         await self._cancel_records(records, timeout=timeout, shutdown=False)
+        await self._cancel_orphan_processes(
+            orphan_command_markers,
+            timeout=timeout,
+        )
 
     async def cancel_processes(self, task_id: str, timeout: float = 3.0) -> None:
         records = [
@@ -452,6 +463,131 @@ class TaskSupervisor:
                     managed.finished_at = datetime.now()
                 self._remove_record(managed)
 
+    async def _cancel_orphan_processes(
+        self,
+        command_markers: Sequence[str],
+        *,
+        timeout: float,
+    ) -> None:
+        """Terminate detached task children no longer present in the PID tree.
+
+        An agent can launch ``nohup ... &`` and let the child become adopted by
+        PID 1 before cancellation. Process ancestry can no longer associate
+        that child with the task, so cancellation additionally matches the
+        canonical task directory in the detached process command line.
+        """
+        markers = tuple(
+            marker
+            for marker in {
+                str(marker).strip()
+                for marker in command_markers
+            }
+            if marker
+        )
+        if not markers or sys.platform == "win32":
+            return
+        records = await asyncio.to_thread(
+            self._discover_processes_by_command_markers,
+            markers,
+        )
+        if not records:
+            return
+
+        for managed in records:
+            self._terminate_process(managed)
+        deadline = asyncio.get_running_loop().time() + max(timeout, 0.0)
+        pending = records
+        while pending and asyncio.get_running_loop().time() < deadline:
+            pending = [
+                managed
+                for managed in pending
+                if self._process_alive(managed)
+            ]
+            if pending:
+                await asyncio.sleep(0.05)
+        for managed in pending:
+            self._kill_process(managed)
+
+        kill_deadline = (
+            asyncio.get_running_loop().time()
+            + min(max(timeout, 0.0), 1.0)
+        )
+        while pending and asyncio.get_running_loop().time() < kill_deadline:
+            pending = [
+                managed
+                for managed in pending
+                if self._process_alive(managed)
+            ]
+            if pending:
+                await asyncio.sleep(0.05)
+        if pending:
+            logger.warning(
+                "Detached task processes remained after cancellation: %s",
+                [managed.pid for managed in pending],
+            )
+
+    @staticmethod
+    def _discover_processes_by_command_markers(
+        command_markers: Sequence[str],
+    ) -> list[ManagedTask]:
+        if sys.platform == "win32":
+            return []
+        try:
+            result = subprocess.run(
+                ["ps", "-ww", "-axo", "pid,pgid,command"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+
+        current_pid = os.getpid()
+        current_group = os.getpgrp()
+        records: list[ManagedTask] = []
+        seen_targets: set[tuple[str, int]] = set()
+        for raw_line in result.stdout.splitlines()[1:]:
+            parts = raw_line.strip().split(None, 2)
+            if len(parts) != 3:
+                continue
+            try:
+                pid = int(parts[0])
+                pgid = int(parts[1])
+            except ValueError:
+                continue
+            command = parts[2]
+            if (
+                pid <= 1
+                or pid == current_pid
+                or not any(marker in command for marker in command_markers)
+            ):
+                continue
+            target = (
+                ("pid", pid)
+                if pgid <= 1 or pgid == current_group
+                else ("pgid", pgid)
+            )
+            if target in seen_targets:
+                continue
+            seen_targets.add(target)
+            records.append(
+                ManagedTask(
+                    task_id="detached-task-process",
+                    node_id=None,
+                    name="detached-task-process",
+                    created_at=datetime.now(),
+                    owner="orphan-cleanup",
+                    pid=pid,
+                    process_group_id=(
+                        None
+                        if target[0] == "pid"
+                        else pgid
+                    ),
+                )
+            )
+        return records
+
     @staticmethod
     def _resolve_process_group(pid: int) -> Optional[int]:
         if sys.platform == "win32":
@@ -470,14 +606,14 @@ class TaskSupervisor:
                 managed.process_group_id is None
                 or managed.process_group_id == os.getpgrp()
             ):
-                return False
+                return TaskSupervisor._descendant_processes_alive(managed)
             try:
                 os.killpg(managed.process_group_id, 0)
                 return True
             except PermissionError:
                 return True
             except (ProcessLookupError, OSError):
-                return False
+                return TaskSupervisor._descendant_processes_alive(managed)
         if not managed.pid:
             return False
         if (
@@ -490,14 +626,72 @@ class TaskSupervisor:
             except PermissionError:
                 return True
             except (ProcessLookupError, OSError):
-                return False
+                return TaskSupervisor._descendant_processes_alive(managed)
         try:
             os.kill(managed.pid, 0)
             return True
         except PermissionError:
             return True
         except (ProcessLookupError, OSError):
+            return TaskSupervisor._descendant_processes_alive(managed)
+
+    @staticmethod
+    def _descendant_processes_alive(managed: ManagedTask) -> bool:
+        if sys.platform == "win32":
             return False
+        current_group = os.getpgrp()
+        for pgid in managed.descendant_process_group_ids:
+            if pgid == current_group:
+                continue
+            try:
+                os.killpg(pgid, 0)
+                return True
+            except PermissionError:
+                return True
+            except (ProcessLookupError, OSError):
+                continue
+        return False
+
+    @staticmethod
+    def _discover_descendant_process_groups(root_pid: int) -> set[int]:
+        """Snapshot process groups below a managed process before its parent exits."""
+        if sys.platform == "win32":
+            return set()
+        try:
+            result = subprocess.run(
+                ["ps", "-axo", "pid=,ppid=,pgid="],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        children: dict[int, list[tuple[int, int]]] = {}
+        for raw_line in result.stdout.splitlines():
+            parts = raw_line.split()
+            if len(parts) != 3:
+                continue
+            try:
+                pid, ppid, pgid = (int(part) for part in parts)
+            except ValueError:
+                continue
+            children.setdefault(ppid, []).append((pid, pgid))
+
+        groups: set[int] = set()
+        pending = [root_pid]
+        seen = {root_pid}
+        while pending:
+            parent = pending.pop()
+            for child_pid, child_pgid in children.get(parent, []):
+                if child_pid in seen:
+                    continue
+                seen.add(child_pid)
+                pending.append(child_pid)
+                if child_pgid > 0:
+                    groups.add(child_pgid)
+        groups.discard(os.getpgrp())
+        return groups
 
     @staticmethod
     async def _reap_process(process: subprocess.Popen) -> None:
@@ -522,24 +716,42 @@ class TaskSupervisor:
         pid = managed.pid
         if not pid:
             return
-        try:
-            if sys.platform == "win32":
+        if sys.platform == "win32":
+            try:
                 subprocess.run(
                     ["taskkill", "/T", "/PID", str(pid), *(["/F"] if force else [])],
                     capture_output=True,
                     timeout=3,
                     check=False,
                 )
-                return
-            pgid = managed.process_group_id
-            if pgid is None:
+            except subprocess.SubprocessError:
+                pass
+            return
+
+        pgid = managed.process_group_id
+        if pgid is None:
+            try:
                 pgid = os.getpgid(pid)
-            sig = signal.SIGKILL if force else signal.SIGTERM
-            if pgid == os.getpgrp():
+            except (ProcessLookupError, PermissionError, OSError):
+                pgid = None
+        managed.descendant_process_group_ids.update(
+            TaskSupervisor._discover_descendant_process_groups(pid)
+        )
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        descendant_groups = managed.descendant_process_group_ids - (
+            {pgid} if pgid is not None else set()
+        )
+        for descendant_pgid in sorted(descendant_groups):
+            try:
+                os.killpg(descendant_pgid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                continue
+        try:
+            if pgid is None or pgid == os.getpgrp():
                 os.kill(pid, sig)
             else:
                 os.killpg(pgid, sig)
-        except (ProcessLookupError, PermissionError, OSError, subprocess.SubprocessError):
+        except (ProcessLookupError, PermissionError, OSError):
             return
 
     def cleanup_task(self, task_id: str) -> None:

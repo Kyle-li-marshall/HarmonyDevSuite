@@ -878,6 +878,7 @@ async def generate_function_tree(
         scenario_id="e2e-test-design",
         android_project_path=project["path"],
         target_project_path=project["path"],
+        coding_agent_type="opencode",
         selected_nodes=["feature-checklist-gen"],
     )
     task = ps.create_task(request, scenarios)

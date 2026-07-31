@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 export type TaskWorkspaceTab =
   | 'log'
   | 'event'
+  | 'agent'
   | 'gate'
   | 'skill'
   | 'artifact'
@@ -17,6 +18,7 @@ const props = defineProps<{
   autoScroll: boolean
   showSidebar: boolean
   sidebarCollapsed: boolean
+  agentName?: string
 }>()
 
 const emit = defineEmits<{
@@ -32,6 +34,7 @@ let resizing = false
 const tabs: Array<{ id: TaskWorkspaceTab; label: string }> = [
   { id: 'log', label: 'pipelineRun.logOutput' },
   { id: 'event', label: 'pipelineRun.events' },
+  { id: 'agent', label: 'pipelineRun.subagents' },
   { id: 'gate', label: 'pipelineRun.gates' },
   { id: 'skill', label: 'pipelineRun.skills' },
   { id: 'artifact', label: 'pipelineRun.artifacts' },
@@ -81,19 +84,29 @@ onUnmounted(stopResize)
             >{{ unreadLogs > 99 ? '99+' : unreadLogs }}</span>
           </button>
         </div>
-        <div v-if="activeTab === 'log'" class="log-controls">
-          <span>{{ activeNodeId || t('pipeline.selectNode') }}</span>
-          <label>
-            <input
-              type="checkbox"
-              :checked="autoScroll"
-              @change="emit(
-                'update:autoScroll',
-                ($event.target as HTMLInputElement).checked,
-              )"
-            />
-            {{ t('pipeline.autoScroll') }}
-          </label>
+        <div class="workspace-context">
+          <span
+            v-if="agentName"
+            class="agent-badge"
+            data-testid="task-agent-badge"
+          >
+            <span class="agent-dot" />
+            {{ t('pipelineRun.executionAgent') }} · {{ agentName }}
+          </span>
+          <div v-if="activeTab === 'log'" class="log-controls">
+            <span>{{ activeNodeId || t('pipeline.selectNode') }}</span>
+            <label>
+              <input
+                type="checkbox"
+                :checked="autoScroll"
+                @change="emit(
+                  'update:autoScroll',
+                  ($event.target as HTMLInputElement).checked,
+                )"
+              />
+              {{ t('pipeline.autoScroll') }}
+            </label>
+          </div>
         </div>
       </nav>
       <div class="workspace-content">
@@ -139,6 +152,9 @@ onUnmounted(stopResize)
 .tab-list button:hover { color:rgba(255,255,255,.7); }
 .tab-list button.active { border-bottom-color:#00d2ff; color:#00d2ff; }
 .badge { margin-left:5px; border-radius:8px; padding:1px 5px; background:#ef4444; color:#fff; font-size:9px; }
+.workspace-context { display:flex; align-items:center; gap:14px; padding-right:16px; }
+.agent-badge { display:inline-flex; align-items:center; gap:6px; border:1px solid rgba(0,210,255,.24); border-radius:999px; padding:4px 9px; background:rgba(0,210,255,.08); color:rgba(255,255,255,.72); font-size:11px; white-space:nowrap; }
+.agent-dot { width:6px; height:6px; border-radius:999px; background:#00d2ff; box-shadow:0 0 7px rgba(0,210,255,.65); }
 .log-controls { display:flex; align-items:center; gap:12px; padding-right:16px; color:rgba(255,255,255,.55); font-size:12px; }
 .log-controls > span { color:#00d2ff; font-family:monospace; }
 .log-controls label { display:flex; align-items:center; gap:5px; }

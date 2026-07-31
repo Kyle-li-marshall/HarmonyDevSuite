@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import type { TableInstance } from 'element-plus'
 import { createTask, startTask } from '../api'
 import {
+  assertTaskAgentSelection,
   buildStaticPromptPreview,
   withReportLanguage,
 } from '../features/tasks/taskRequest'
@@ -242,6 +243,7 @@ async function submit() {
   }
   creating.value = true
   try {
+    const requestedAgent = props.selectedAgent
     const allIds = props.scenario.pipeline.nodes.map(n => n.id)
     const isAllSelected = allIds.every(id => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
@@ -249,17 +251,18 @@ async function submit() {
       scenario_id: props.scenario.id,
       android_project_path: androidPath.value,
       target_project_path: androidPath.value, // 后端必填，复用同一路径
-      coding_agent_type: props.selectedAgent,
+      coding_agent_type: requestedAgent,
       custom_prompt: e2ePrompt.value || undefined,
       selected_nodes,
       project_id: selectedProjectId.value,
     }, locale.value))
+    assertTaskAgentSelection(requestedAgent, res.data)
     visible.value = false
     ElMessage.success(t('scenarios.taskCreated'))
     router.push({ name: 'pipeline', params: { taskId: res.data.id } })
     startTask(res.data.id).catch(e => console.error('Failed to start task:', e))
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('scenarios.createFailed'))
+    ElMessage.error(e?.response?.data?.detail || e.message || t('scenarios.createFailed'))
   } finally {
     creating.value = false
   }

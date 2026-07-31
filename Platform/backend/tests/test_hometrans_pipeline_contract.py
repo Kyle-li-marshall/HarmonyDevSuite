@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 
@@ -9,15 +10,29 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from services.scenario_catalog import ScenarioCatalog
+from services.agent_adapters import AgentAdapterRegistry
+from services.skill_manager import SkillManager
+from services.workflow_compiler import WorkflowCompiler
 
 
-ALLOWED_SKILLS = {
-    "hmos-spec-generate",
+EXPECTED_NODE_IDS = [
+    "ui-migrate",
+    "ui-align",
+    "spec-generate",
+    "assemble-specs",
+    "testcase-generate",
+    "migrate",
+    "report",
+]
+EXPECTED_SKILLS = [
     "hmos-batch-ui-align",
+    "hmos-incremental-ui-align",
+    "hmos-spec-generate",
+    None,
+    "hmos-test-case-generation",
     "hmos-convert-pipeline",
-    "hmos-fix-build-errors",
-    "workflow-generalist",
-}
+    None,
+]
 
 
 def scenario_by_id(scenario_id: str) -> dict:
@@ -28,73 +43,146 @@ def scenario_by_id(scenario_id: str) -> dict:
 
 
 class HomeTransPipelineContractTests(unittest.TestCase):
-    def assert_serial_hometrans_nodes(self, scenario: dict, expected_ids: list[str]) -> None:
-        nodes = scenario["pipeline"]["nodes"]
-        self.assertEqual(expected_ids, [node["id"] for node in nodes])
+    def assert_complete_hometrans_pipeline(self, scenario: dict) -> None:
+        self.assertEqual(["opencode", "deveco-coder"], scenario["supported_agents"])
+        workflow = scenario["pipeline"]
+        inputs = workflow["inputs"]
+        self.assertTrue(inputs["requirement_description_file"]["required"])
+        requirement_ui = inputs["requirement_description_file"]["ui"]
+        self.assertIn("标题行+描述", requirement_ui["description"])
+        self.assertEqual(
+            "查看 HomeTrans REQ.txt 示例",
+            requirement_ui["example_label"],
+        )
+        self.assertIn("圆形播放封面", requirement_ui["example"])
+        self.assertIn("\n\n设置-歌词", requirement_ui["example"])
+        self.assertEqual("full", inputs["validation_mode"]["default"])
+        self.assertEqual(
+            ["full", "codegen-only"],
+            [option["value"] for option in inputs["validation_mode"]["ui"]["options"]],
+        )
+        self.assertEqual(
+            {
+                "capability": "ui-multimodal-model",
+                "when": "full",
+            },
+            inputs["validation_mode"]["ui"]["runtime_requirement"],
+        )
+        self.assertEqual("2", inputs["max_review_rounds"]["default"])
+        self.assertEqual("2", inputs["max_test_rounds"]["default"])
+
+        nodes = workflow["nodes"]
+        self.assertEqual(EXPECTED_NODE_IDS, [node["id"] for node in nodes])
+        self.assertEqual(
+            EXPECTED_SKILLS,
+            [node.get("agent", {}).get("skill") for node in nodes],
+        )
         for index, node in enumerate(nodes):
             expected_dependencies = [] if index == 0 else [nodes[index - 1]["id"]]
             self.assertEqual(expected_dependencies, node.get("depends_on", []))
-            self.assertFalse(node.get("loop_back_to"))
-            self.assertFalse(node.get("is_loop", False))
-            self.assertIsNone(node.get("subagent_type"))
             self.assertIn(node["type"], {"agent", "command"})
-            skill = node.get("agent", {}).get("skill")
-            if skill:
-                self.assertIn(skill, ALLOWED_SKILLS)
 
-        serialized = repr(scenario)
-        self.assertNotIn("AutoTestAgent", serialized)
-        self.assertNotIn("hmos-integration-test", serialized)
-        self.assertNotIn("android-to-arkts-ks", serialized)
-        self.assertNotIn("android-to-kmp", serialized)
+        self.assertIn(
+            "validation_mode=codegen-only",
+            next(node for node in nodes if node["id"] == "ui-align")["prompt"],
+        )
+        spec_node = next(node for node in nodes if node["id"] == "spec-generate")
+        self.assertEqual("directory", spec_node["outputs"]["specs"]["type"])
+        self.assertTrue(spec_node["outputs"]["specs"]["required"])
 
-    def test_full_migration_uses_serial_hometrans_codegen_nodes(self):
-        scenario = scenario_by_id("full-migration-android-to-arkts")
-        self.assert_serial_hometrans_nodes(
-            scenario,
-            ["analyze", "ui-migrate", "migrate", "validate", "report"],
+        testcase_node = next(
+            node for node in nodes if node["id"] == "testcase-generate"
+        )
+        self.assertIn(
+            "companion_agents",
+            testcase_node["agent"]["requires"],
         )
         self.assertEqual(
-            [
-                "hmos-spec-generate",
-                "hmos-batch-ui-align",
-                "hmos-convert-pipeline",
-                "hmos-fix-build-errors",
-                None,
-            ],
-            [
-                node.get("agent", {}).get("skill")
-                for node in scenario["pipeline"]["nodes"]
-            ],
+            "${nodes.assemble-specs.outputs.spec_bundle}",
+            testcase_node["inputs"]["spec_bundle"]["path"],
         )
 
-    def test_incremental_migration_uses_serial_hometrans_codegen_nodes(self):
-        scenario = scenario_by_id("incremental-android-to-arkts")
-        self.assert_serial_hometrans_nodes(
-            scenario,
-            [
-                "scope-bind",
-                "diff-analyze",
-                "ui-migrate",
-                "incremental-migrate",
-                "validate",
-                "report",
-            ],
+        migrate_node = next(node for node in nodes if node["id"] == "migrate")
+        self.assertIn("companion_agents", migrate_node["agent"]["requires"])
+        self.assertEqual(
+            "${nodes.assemble-specs.outputs.spec_bundle}",
+            migrate_node["inputs"]["spec_bundle"]["path"],
         )
         self.assertEqual(
-            [
-                "workflow-generalist",
-                "hmos-spec-generate",
-                "hmos-batch-ui-align",
-                "hmos-convert-pipeline",
-                "hmos-fix-build-errors",
-                None,
-            ],
-            [
-                node.get("agent", {}).get("skill")
-                for node in scenario["pipeline"]["nodes"]
-            ],
+            "${nodes.testcase-generate.outputs.test_case}",
+            migrate_node["inputs"]["test_case"]["path"],
         )
+        self.assertIn(
+            "skip_test=false",
+            migrate_node["prompt"],
+        )
+        self.assertIn(
+            "skip_test=true",
+            migrate_node["prompt"],
+        )
+        self.assertTrue(migrate_node["outputs"]["pipeline_manifest"]["required"])
+        self.assertTrue(migrate_node["outputs"]["assets"]["required"])
+
+    def test_full_migration_exposes_complete_hometrans_flow(self):
+        self.assert_complete_hometrans_pipeline(
+            scenario_by_id("full-migration-android-to-arkts")
+        )
+
+    def test_incremental_migration_exposes_complete_hometrans_flow(self):
+        self.assert_complete_hometrans_pipeline(
+            scenario_by_id("incremental-android-to-arkts")
+        )
+
+    def test_supported_adapters_compile_and_jiuwen_is_rejected(self):
+        registry = AgentAdapterRegistry.with_defaults(
+            executable_resolver=lambda name: f"/bin/{name}"
+        )
+        compiler = WorkflowCompiler(
+            adapter_registry=registry,
+            skill_manager=SkillManager(ROOT / "Skills"),
+            schema_path=BACKEND_ROOT / "config/workflow.schema.json",
+        )
+        workflow = scenario_by_id("full-migration-android-to-arkts")["pipeline"]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_root = Path(temporary_directory)
+            android_project = temporary_root / "android"
+            target_project = temporary_root / "harmony"
+            task_directory = temporary_root / "task"
+            requirements = temporary_root / "REQ.txt"
+            for directory in (android_project, target_project, task_directory):
+                directory.mkdir()
+            requirements.write_text("REQ-001: migrate the settings page\n")
+
+            common_inputs = {
+                "android_project_path": str(android_project),
+                "target_project_path": str(target_project),
+                "requirement_description_file": str(requirements),
+                "validation_mode": "full",
+                "max_review_rounds": "2",
+                "max_test_rounds": "2",
+                "python_executable": "/usr/bin/python3",
+                "platform_root": str(ROOT),
+                "task_dir": str(task_directory),
+            }
+            for adapter in ("opencode", "deveco-coder"):
+                self.assertEqual(
+                    [],
+                    compiler.compile(
+                        workflow,
+                        workflow_inputs={
+                            **common_inputs,
+                            "agent_adapter": adapter,
+                        },
+                    ),
+                )
+            errors = compiler.compile(
+                workflow,
+                workflow_inputs={
+                    **common_inputs,
+                    "agent_adapter": "jiuwenswarm",
+                },
+            )
+            self.assertTrue(any("companion_agents" in error for error in errors))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ check_scenario.py
 # Platform runtime generated agent configs
 Platform/backend/.claude/
 Platform/backend/.opencode/
+Platform/backend/config/runtime.yaml
 
 # Task runtime data
 Platform/backend/data/

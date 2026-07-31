@@ -37,8 +37,12 @@ class SPAStaticFiles(StaticFiles):
 
 from models.models import NodeStatus, TaskStatus
 from services.pipeline_service import PipelineService
-from services.agent_adapters import AgentAdapterRegistry
+from services.agent_adapters import AgentAdapterRegistry, build_agent_environment
 from services.agent_executor import AgentExecutor
+from services.environment_config_service import (
+    get_platform_capability_status,
+    get_platform_config,
+)
 from services.agent_status_service import AgentStatusService
 from services.command_runner import CommandRunner
 from services.file_task_repository import FileTaskRepository
@@ -142,6 +146,11 @@ class ApplicationContainer:
             self.agent_adapter_registry,
             self.skill_manager,
             self.task_supervisor,
+            environment_provider=lambda adapter_name: build_agent_environment(
+                adapter_name,
+                get_platform_config(),
+                suite_root=PROJECT_ROOT,
+            ),
         )
         self.workflow_engine = WorkflowEngine(
             self.workflow_compiler,
@@ -158,6 +167,7 @@ class ApplicationContainer:
             runtime_registry=self.runtime_registry,
             workflow_compiler=self.workflow_compiler,
             workflow_engine=self.workflow_engine,
+            runtime_capability_checker=get_platform_capability_status,
         )
         self.session_token_store = SessionTokenStore(settings.session_token_path)
 

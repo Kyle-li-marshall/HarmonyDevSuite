@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "root": "../_hometrans/agents",
+  "agents": [
+    "self-test-fixer",
+    "self-tester"
+  ]
+}

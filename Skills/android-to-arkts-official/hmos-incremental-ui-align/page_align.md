@@ -48,7 +48,7 @@ Based on the diff analysis, flexibly combine editing and creation as needed — 
 - Android `dp` → HarmonyOS `vp`
 - Android `sp` → HarmonyOS `fp`
 - Calculate dimensions from `bounds` in the XML: `width = x2 - x1`, `height = y2 - y1`
-- Convert absolute pixel values to `vp` using the device density (assume 3x density: `1vp ≈ 3px`)
+- Convert absolute pixel values to `vp` using the **device density recorded in the page's `meta.json`** (`density_factor`): `vp = px ÷ density_factor`. Do NOT hardcode 3x — read `density_factor` from the Android capture's `meta.json` for Android values and from the HarmonyOS capture's `meta.json` for HarmonyOS values (they may differ). Only fall back to `3.0` if `meta.json` is missing.
 - Use `$r('app.color.xxx')` for colors when available in the resource list
 - Use `$r('app.string.xxx')` for text strings when available in the resource list
 - Use `$r('app.media.xxx')` for images when available in the resource list

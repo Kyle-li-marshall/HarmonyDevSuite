@@ -13,10 +13,81 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from models.models import Pipeline, PipelineNode, TaskExecution
-from routes.tasks import _build_task_artifacts
+from routes.tasks import _build_declared_task_artifacts, _build_task_artifacts
 
 
 class TaskArtifactTests(unittest.TestCase):
+    def test_declarative_directory_outputs_are_exposed_recursively(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_root = Path(tmp) / "tasks" / "task-arkts"
+            workspace = task_root / "workspace"
+            evidence = (
+                task_root
+                / "nodes"
+                / "ui-migrate"
+                / "outputs"
+                / "evidence"
+            )
+            evidence.mkdir(parents=True)
+            workspace.mkdir()
+            (evidence / "page-0001.png").write_bytes(b"png")
+            (evidence / "migration-report.md").write_text(
+                "# report\n",
+                encoding="utf-8",
+            )
+            (evidence / "Generated.ets").write_text(
+                "@Entry struct Generated {}",
+                encoding="utf-8",
+            )
+            task = TaskExecution(
+                id="task-arkts",
+                scenario_id="full-migration-android-to-arkts",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(
+                            id="ui-migrate",
+                            name="UI迁移",
+                            type="agent",
+                            outputs={
+                                "evidence": {
+                                    "path": (
+                                        "nodes/ui-migrate/outputs/evidence"
+                                    ),
+                                    "type": "directory",
+                                    "label": "UI迁移证据",
+                                }
+                            },
+                        )
+                    ]
+                ),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(Path(tmp) / "harmony"),
+                assets_output_path=str(workspace),
+                started_at=datetime.now() - timedelta(minutes=1),
+            )
+
+            artifacts = _build_declared_task_artifacts(task)["artifacts"][
+                "ui-migrate"
+            ]
+
+        paths = {artifact["path"] for artifact in artifacts}
+        self.assertIn(
+            "nodes/ui-migrate/outputs/evidence/page-0001.png",
+            paths,
+        )
+        self.assertIn(
+            "nodes/ui-migrate/outputs/evidence/migration-report.md",
+            paths,
+        )
+        self.assertNotIn(
+            "nodes/ui-migrate/outputs/evidence/Generated.ets",
+            paths,
+        )
+        self.assertEqual(
+            {"UI迁移证据"},
+            {artifact["label"] for artifact in artifacts},
+        )
+
     def test_canonical_kmp_facts_are_exposed_on_their_pipeline_nodes(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)

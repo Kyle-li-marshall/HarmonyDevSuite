@@ -10,6 +10,7 @@ from typing import Mapping, Optional
 class NodeRunStatus(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    BLOCKED = "blocked"
     CANCELLED = "cancelled"
     TIMED_OUT = "timed_out"
 

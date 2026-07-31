@@ -3,15 +3,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 from services.skill_manager import LoadedSkill
-from tools.files import atomic_write_json_object, read_jsonc_object
+from tools.agent_session_store import (
+    list_agent_child_sessions,
+    load_agent_session_conversation,
+)
+from tools.files import atomic_write_json_object, atomic_write_text, read_jsonc_object
 from utils.secret_resolver import SecretResolver
 
 
@@ -35,6 +41,7 @@ class AgentRequest:
     mcp_configs: tuple[Mapping[str, Any], ...]
     options: Mapping[str, Any]
     session_id: Optional[str] = None
+    allowed_external_directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,19 @@ class AgentInvocation:
 
 
 @dataclass(frozen=True)
+class AgentOutput:
+    """One adapter-normalized stdout record.
+
+    `raw_protocol` is retained for diagnostics, while `user_line` is safe to
+    show in the normal task log without exposing complete tool inputs/outputs.
+    """
+
+    user_line: Optional[str] = None
+    event: Optional[dict[str, Any]] = None
+    raw_protocol: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class AgentServerRequest:
     working_dir: Path
     port: int
@@ -54,6 +74,61 @@ class AgentServerRequest:
 
 DEVECO_UI_PROVIDER_ID = "suite-ui-vision"
 DEVECO_UI_API_KEY_ENV = "HARMONY_SUITE_UI_API_KEY"
+HOMETRANS_MODEL_ENV_FIELDS = {
+    "name": "HOMETRANS_MODEL_NAME",
+    "base_url": "HOMETRANS_MODEL_BASE_URL",
+    "api_key": "HOMETRANS_MODEL_API_KEY",
+}
+DEVECO_COMPANION_COLOR_HEX = {
+    "red": "#EF4444",
+    "green": "#22C55E",
+    "blue": "#3B82F6",
+    "cyan": "#06B6D4",
+}
+SENSITIVE_FIELD_NAMES = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "access_token",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+    }
+)
+SENSITIVE_ASSIGNMENT_RE = re.compile(
+    r"(?i)((?:api[_-]?key|access[_-]?token|secret|password|"
+    r"authorization|[A-Z0-9_]+_API_KEY)\s*[=:]\s*[\"']?)"
+    r"([^\"'\s,}\\]+)"
+)
+SENSITIVE_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b")
+
+
+def _prepend_android_platform_tools(environment: dict[str, str]) -> None:
+    """Expose adb to agent subprocesses when the desktop shell omits it."""
+    candidates: list[Path] = []
+    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        configured = str(environment.get(variable) or "").strip()
+        if configured:
+            candidates.append(Path(configured).expanduser() / "platform-tools")
+    candidates.append(
+        Path.home() / "Library" / "Android" / "sdk" / "platform-tools"
+    )
+
+    current_entries = [
+        entry
+        for entry in environment.get("PATH", "").split(os.pathsep)
+        if entry
+    ]
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if not (resolved / "adb").is_file():
+            continue
+        value = str(resolved)
+        if value not in current_entries:
+            current_entries.insert(0, value)
+        environment["PATH"] = os.pathsep.join(current_entries)
+        return
 
 # Scenario ids whose nodes run the Cangjie (仓颉) migration chain. Only these
 # trigger Cangjie env injection in build_agent_environment(); all other
@@ -76,13 +151,19 @@ def build_agent_environment(
     }
     if suite_root is not None:
         env["SUITE_ROOT"] = str(suite_root)
-    if adapter_name == "deveco-coder":
-        model = (
-            (runtime_config.get("ui_visual_alignment") or {}).get(
-                "multimodal_model"
-            )
-            or {}
+    _prepend_android_platform_tools(env)
+    model = (
+        (runtime_config.get("ui_visual_alignment") or {}).get(
+            "multimodal_model"
         )
+        or {}
+    )
+    if bool(model.get("enabled", True)):
+        for field, env_name in HOMETRANS_MODEL_ENV_FIELDS.items():
+            value = str(model.get(field) or "").strip()
+            if value:
+                env[env_name] = value
+    if adapter_name == "deveco-coder":
         api_key = str(model.get("api_key") or "").strip()
         if bool(model.get("enabled", True)) and api_key:
             env[DEVECO_UI_API_KEY_ENV] = api_key
@@ -300,9 +381,242 @@ class AgentAdapter:
             return value
         return None
 
+    def parse_output(self, line: str) -> AgentOutput:
+        """Separate agent protocol records from concise user-facing output."""
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return AgentOutput(user_line=line)
+        if not isinstance(value, dict):
+            return AgentOutput(user_line=line)
+
+        event = self.parse_event(line)
+        if event is not None:
+            return AgentOutput(event=event, raw_protocol=line)
+
+        event_type = str(value.get("type") or "").strip().lower()
+        if event_type in {"permission.asked", "permission.updated"}:
+            properties = value.get("properties")
+            if not isinstance(properties, Mapping):
+                properties = {}
+            permission = str(
+                properties.get("permission")
+                or properties.get("type")
+                or "external access"
+            ).strip()
+            raw_patterns = properties.get("patterns") or properties.get("pattern")
+            if isinstance(raw_patterns, str):
+                patterns = [raw_patterns]
+            elif isinstance(raw_patterns, list):
+                patterns = [
+                    str(pattern)
+                    for pattern in raw_patterns
+                    if str(pattern).strip()
+                ]
+            else:
+                patterns = []
+            target = ", ".join(patterns) or "an undeclared resource"
+            message = (
+                f"Agent permission required: {permission} for {target}. "
+                "The request was stopped instead of waiting indefinitely."
+            )
+            return AgentOutput(
+                user_line=f"[PERMISSION REQUIRED] {permission}: {target}",
+                event={
+                    "type": "permission_required",
+                    "phase": "permission",
+                    "message": message,
+                    "permission": permission,
+                    "patterns": patterns,
+                    "request_id": properties.get("id"),
+                },
+                raw_protocol=line,
+            )
+        part = value.get("part")
+        if not isinstance(part, Mapping):
+            part = {}
+
+        if event_type == "text":
+            text = str(part.get("text") or value.get("text") or "").strip()
+            if not text:
+                return AgentOutput(raw_protocol=line)
+            try:
+                nested = json.loads(text)
+            except (json.JSONDecodeError, TypeError):
+                nested = None
+            if isinstance(nested, dict) and (
+                nested.get("type") == "progress"
+                or {"phase", "message"}.issubset(nested)
+            ):
+                return AgentOutput(event=nested, raw_protocol=line)
+            return AgentOutput(user_line=text, raw_protocol=line)
+
+        if event_type == "tool_use":
+            tool = str(part.get("tool") or value.get("tool") or "tool").strip()
+            state = part.get("state")
+            if not isinstance(state, Mapping):
+                state = {}
+            status = str(state.get("status") or "running").strip().lower()
+            title = str(
+                state.get("title")
+                or state.get("description")
+                or part.get("title")
+                or ""
+            ).strip()
+            marker = {
+                "completed": "✓",
+                "success": "✓",
+                "failed": "✗",
+                "error": "✗",
+                "running": "→",
+                "pending": "→",
+            }.get(status, "•")
+            summary = f"{marker} {tool}"
+            if title:
+                summary += f" · {title}"
+            event = None
+            if tool == "task":
+                state_input = state.get("input")
+                if not isinstance(state_input, Mapping):
+                    state_input = {}
+                metadata = state.get("metadata")
+                if not isinstance(metadata, Mapping):
+                    metadata = {}
+                timing = state.get("time")
+                if not isinstance(timing, Mapping):
+                    timing = {}
+                agent_name = str(
+                    state_input.get("subagent_type")
+                    or state_input.get("agent")
+                    or "subagent"
+                ).strip()
+                session_id = str(
+                    metadata.get("sessionId")
+                    or metadata.get("sessionID")
+                    or ""
+                ).strip()
+                raw_result = str(state.get("output") or "").strip()
+                task_result = re.search(
+                    r"<task_result>\s*(.*?)\s*</task_result>",
+                    raw_result,
+                    flags=re.DOTALL,
+                )
+                result_text = (
+                    task_result.group(1).strip()
+                    if task_result is not None
+                    else raw_result
+                )
+                result_text = self.redact_sensitive_text(result_text)
+                start_ms = timing.get("start")
+                end_ms = timing.get("end")
+                duration_seconds = None
+                if isinstance(start_ms, (int, float)) and isinstance(
+                    end_ms,
+                    (int, float),
+                ):
+                    duration_seconds = round(
+                        max(float(end_ms) - float(start_ms), 0.0) / 1000,
+                        3,
+                    )
+                event = {
+                    "type": f"subagent_{status or 'updated'}",
+                    "phase": "subagent",
+                    "message": title or agent_name,
+                    "agent_name": agent_name,
+                    "status": status or "updated",
+                    "session_id": session_id or None,
+                    "duration_seconds": duration_seconds,
+                    "summary": result_text or None,
+                }
+            return AgentOutput(
+                user_line=summary,
+                event=event,
+                raw_protocol=line,
+            )
+
+        if event_type in {"error", "failed"}:
+            error = value.get("error")
+            if isinstance(error, Mapping):
+                message = error.get("message") or error.get("name")
+            else:
+                message = error
+            message = str(message or value.get("message") or "Agent error").strip()
+            return AgentOutput(
+                user_line=f"[ERROR] {message}",
+                raw_protocol=line,
+            )
+
+        # step_start/step_finish and unknown protocol records are useful for
+        # diagnosis but too noisy for the normal user log.
+        return AgentOutput(raw_protocol=line)
+
+    @classmethod
+    def redact_sensitive_text(cls, text: str) -> str:
+        def redact_value(value: Any) -> Any:
+            if isinstance(value, Mapping):
+                return {
+                    str(key): (
+                        "[REDACTED]"
+                        if str(key).strip().lower() in SENSITIVE_FIELD_NAMES
+                        else redact_value(item)
+                    )
+                    for key, item in value.items()
+                }
+            if isinstance(value, list):
+                return [redact_value(item) for item in value]
+            if isinstance(value, str):
+                redacted = SENSITIVE_ASSIGNMENT_RE.sub(
+                    r"\1[REDACTED]",
+                    value,
+                )
+                return SENSITIVE_TOKEN_RE.sub("[REDACTED]", redacted)
+            return value
+
+        try:
+            payload = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            payload = None
+        if payload is not None:
+            return json.dumps(
+                redact_value(payload),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        redacted = SENSITIVE_ASSIGNMENT_RE.sub(r"\1[REDACTED]", text)
+        return SENSITIVE_TOKEN_RE.sub("[REDACTED]", redacted)
+
     def parse_session_id(self, line: str) -> Optional[str]:
         """Extract a resumable session id from adapter-specific output."""
         return None
+
+    def session_database_path(self) -> Optional[Path]:
+        """Return this adapter's local session database, when supported."""
+        return None
+
+    def load_subagent_conversation(
+        self,
+        session_id: str,
+    ) -> Optional[dict[str, Any]]:
+        database_path = self.session_database_path()
+        if database_path is None:
+            return None
+        return load_agent_session_conversation(
+            database_path,
+            session_id,
+            redact_text=self.redact_sensitive_text,
+        )
+
+    def list_subagent_sessions(
+        self,
+        parent_session_id: str,
+    ) -> list[dict[str, Any]]:
+        database_path = self.session_database_path()
+        if database_path is None:
+            return []
+        return list_agent_child_sessions(
+            database_path,
+            parent_session_id,
+        )
 
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)
@@ -313,11 +627,192 @@ class AgentAdapter:
     def _prompt_with_skill(self, request: AgentRequest) -> str:
         if request.skill is None:
             return request.prompt
-        return (
+        details = [
             f"{request.prompt}\n\n"
             f"Loaded Skill: {request.skill.name}\n"
-            f"{request.skill.instructions}"
+            f"Loaded Skill Directory: {request.skill.path.resolve()}\n"
+        ]
+        if request.skill.companion_agents:
+            details.append(
+                "Companion Agents Available: "
+                + ", ".join(agent.name for agent in request.skill.companion_agents)
+                + "\n"
+            )
+            if request.skill.companion_agent_root is not None:
+                details.append(
+                    "Companion Agent Source Directory: "
+                    f"{request.skill.companion_agent_root.resolve()}\n"
+                    "When the Skill refers to agents/scripts in its repository, "
+                    "use the scripts directory under this source directory.\n"
+                )
+        details.append(request.skill.instructions)
+        return "".join(details)
+
+    @staticmethod
+    def _inject_ui_verification_agent(
+        environment: dict[str, str],
+        *,
+        config_env_name: str = "OPENCODE_CONFIG_CONTENT",
+    ) -> bool:
+        """Register the configured visual model as an OpenCode-style subagent."""
+        model_name = environment.get("HOMETRANS_MODEL_NAME", "").strip()
+        base_url = environment.get("HOMETRANS_MODEL_BASE_URL", "").strip()
+        api_key = environment.get("HOMETRANS_MODEL_API_KEY", "").strip()
+        configured = [bool(model_name), bool(base_url), bool(api_key)]
+        if not any(configured):
+            return False
+        if not all(configured):
+            raise AgentAdapterError(
+                "multimodal model configuration is incomplete; name, "
+                "base URL and API key are all required"
+            )
+
+        raw_config = environment.get(config_env_name, "").strip()
+        if raw_config:
+            try:
+                config = json.loads(raw_config)
+            except json.JSONDecodeError as exc:
+                raise AgentAdapterError(
+                    f"{config_env_name} must be a JSON object"
+                ) from exc
+            if not isinstance(config, dict):
+                raise AgentAdapterError(
+                    f"{config_env_name} must be a JSON object"
+                )
+        else:
+            config = {}
+
+        provider = config.get("provider")
+        if not isinstance(provider, dict):
+            provider = {}
+        else:
+            provider = dict(provider)
+        provider[DEVECO_UI_PROVIDER_ID] = {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "HarmonyAINativeSUITE UI Vision",
+            "options": {
+                "baseURL": base_url,
+                "apiKey": f"{{env:{DEVECO_UI_API_KEY_ENV}}}",
+            },
+            "models": {
+                model_name: {
+                    "name": model_name,
+                    "modalities": {
+                        "input": ["text", "image"],
+                        "output": ["text"],
+                    },
+                    "options": {
+                        "temperature": 0.1,
+                        "maxTokens": 4096,
+                    },
+                }
+            },
+        }
+        config["provider"] = provider
+
+        agents = config.get("agent")
+        if not isinstance(agents, dict):
+            agents = {}
+        else:
+            agents = dict(agents)
+        agents["ui_verification"] = {
+            "mode": "subagent",
+            "model": f"{DEVECO_UI_PROVIDER_ID}/{model_name}",
+            "hidden": True,
+        }
+        config["agent"] = agents
+        environment[DEVECO_UI_API_KEY_ENV] = api_key
+        environment[config_env_name] = json.dumps(
+            config,
+            ensure_ascii=False,
+            separators=(",", ":"),
         )
+        return True
+
+    @staticmethod
+    def _normalize_deveco_companion_agent(instructions: str) -> str:
+        """Adapt legacy companion frontmatter to DevEco's current schema."""
+        if not instructions.startswith("---\n"):
+            return instructions
+        end = instructions.find("\n---", 4)
+        if end < 0:
+            return instructions
+        frontmatter = instructions[:end]
+
+        def replace_color(match: re.Match[str]) -> str:
+            raw = match.group(1).lower()
+            color = DEVECO_COMPANION_COLOR_HEX.get(raw, match.group(1))
+            return f'color: "{color}"'
+
+        normalized = re.sub(
+            r"(?m)^color:\s*(red|green|blue|cyan)\s*$",
+            replace_color,
+            frontmatter,
+        )
+        return normalized + instructions[end:]
+
+    @staticmethod
+    def _materialize_companion_agents(
+        request: AgentRequest,
+        config_directory: str,
+        *,
+        instructions_transform: Optional[Callable[[str], str]] = None,
+    ) -> None:
+        skill = request.skill
+        if skill is None or not skill.companion_agents:
+            return
+        working_root = request.working_dir.resolve()
+        agents_dir = request.working_dir / config_directory / "agents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            agents_dir.resolve().relative_to(working_root)
+        except ValueError as exc:
+            raise AgentAdapterError(
+                f"companion agent directory escapes working directory: {agents_dir}"
+            ) from exc
+        for agent in skill.companion_agents:
+            target = agents_dir / f"{agent.name}.md"
+            expected = (
+                instructions_transform(agent.instructions)
+                if instructions_transform is not None
+                else agent.instructions
+            )
+            legacy_expected = re.sub(
+                r'(?m)^color: "(#[0-9a-fA-F]{6})"$',
+                r"color: \1",
+                expected,
+            )
+            if target.exists():
+                try:
+                    existing = target.read_text(encoding="utf-8")
+                except (OSError, UnicodeError) as exc:
+                    raise AgentAdapterError(
+                        f"cannot read existing companion agent {target}: {exc}"
+                    ) from exc
+                if existing == expected:
+                    continue
+                if (
+                    existing in {agent.instructions, legacy_expected}
+                    and existing != expected
+                ):
+                    try:
+                        atomic_write_text(target, expected)
+                    except OSError as exc:
+                        raise AgentAdapterError(
+                            f"cannot upgrade companion agent {target}: {exc}"
+                        ) from exc
+                    continue
+                if existing != expected:
+                    raise AgentAdapterError(
+                        f"companion agent conflict at {target}; preserve the "
+                        "existing file or make it match the loaded Skill asset"
+                    )
+            try:
+                atomic_write_text(target, expected)
+            except OSError as exc:
+                raise AgentAdapterError(
+                    f"cannot materialize companion agent {target}: {exc}"
+                ) from exc
 
     def _base_env(self, request: AgentRequest) -> dict[str, str]:
         env = os.environ.copy()
@@ -355,7 +850,13 @@ class OpenCodeAdapter(AgentAdapter):
     name = "opencode"
     display_name = "OpenCode"
     capabilities = frozenset(
-        {"skill", "mcp", "structured_events", "session_continue"}
+        {
+            "skill",
+            "mcp",
+            "structured_events",
+            "session_continue",
+            "companion_agents",
+        }
     )
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
@@ -374,16 +875,40 @@ class OpenCodeAdapter(AgentAdapter):
         model = request.options.get("model")
         if model:
             command.extend(["--model", str(model)])
+        self._materialize_companion_agents(request, ".opencode")
         self._materialize_mcp_config(request)
+        environment = self._base_env(request)
+        visual_agent_available = self._inject_ui_verification_agent(
+            environment
+        )
+        prompt = self._prompt_with_skill(request)
+        if visual_agent_available:
+            prompt += (
+                "\n\nPlatform Capability Requirement: the ui_verification "
+                "multimodal subagent is available for screenshot and image "
+                "analysis. If the selected Skill requires visual comparison "
+                "or any PNG/JPEG screenshot is used as evidence, you MUST "
+                "invoke ui_verification before writing visual findings, "
+                "editing UI from those findings, or declaring the visual "
+                "work complete. Do not substitute XML, source-code, or "
+                "text-only model inference for screenshot interpretation. "
+                "Record the visual subagent's findings in the task evidence.\n"
+            )
         return AgentInvocation(
             tuple(command),
             request.working_dir,
-            self._base_env(request),
-            self._prompt_with_skill(request),
+            environment,
+            prompt,
         )
 
     def executable_name(self) -> str:
         return "opencode"
+
+    def session_database_path(self) -> Optional[Path]:
+        data_home = Path(
+            os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        )
+        return data_home / "opencode" / "opencode.db"
 
     def parse_session_id(self, line: str) -> Optional[str]:
         try:
@@ -458,10 +983,53 @@ class OpenCodeAdapter(AgentAdapter):
 class DevEcoCoderAdapter(AgentAdapter):
     name = "deveco-coder"
     display_name = "DevEco Code"
-    capabilities = frozenset({"skill", "structured_events"})
+    capabilities = frozenset(
+        {"skill", "structured_events", "companion_agents"}
+    )
+
+    def session_database_path(self) -> Optional[Path]:
+        data_home = Path(
+            os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        )
+        return data_home / "deveco" / "deveco.db"
 
     def prepare(self, request: AgentRequest) -> AgentInvocation:
         executable = self._require_executable("deveco")
+        self._materialize_companion_agents(
+            request,
+            ".deveco",
+            instructions_transform=self._normalize_deveco_companion_agent,
+        )
+        environment = self._base_env(request)
+        if (
+            "DEVECO_CONFIG_CONTENT" not in environment
+            and "OPENCODE_CONFIG_CONTENT" in environment
+        ):
+            environment["DEVECO_CONFIG_CONTENT"] = environment[
+                "OPENCODE_CONFIG_CONTENT"
+            ]
+        visual_agent_available = self._inject_ui_verification_agent(
+            environment,
+            config_env_name="DEVECO_CONFIG_CONTENT",
+        )
+        self._inject_external_directory_permissions(
+            environment,
+            request.allowed_external_directories,
+            config_env_name="DEVECO_CONFIG_CONTENT",
+        )
+        prompt = self._prompt_with_skill(request)
+        if visual_agent_available:
+            prompt += (
+                "\n\nPlatform Capability Requirement: the ui_verification "
+                "multimodal subagent is available for screenshot and image "
+                "analysis. If the selected Skill requires visual comparison "
+                "or any PNG/JPEG screenshot is used as evidence, you MUST "
+                "invoke ui_verification before writing visual findings, "
+                "editing UI from those findings, or declaring the visual "
+                "work complete. Do not substitute XML, source-code, or "
+                "text-only model inference for screenshot interpretation. "
+                "Record the visual subagent's findings in the task evidence.\n"
+            )
         command = (
             executable,
             "run",
@@ -474,8 +1042,122 @@ class DevEcoCoderAdapter(AgentAdapter):
         return AgentInvocation(
             command,
             request.working_dir,
-            self._base_env(request),
-            self._prompt_with_skill(request),
+            environment,
+            prompt,
+        )
+
+    @staticmethod
+    def _trusted_runtime_directories(
+        environment: Mapping[str, str],
+    ) -> tuple[Path, ...]:
+        """Return local agent/runtime roots needed by bundled tooling."""
+        home = Path.home()
+        candidates = [
+            home / ".local" / "share" / "deveco" / "skills",
+            home / ".local" / "share" / "deveco" / "tool-output",
+            home / ".config" / "deveco" / "skills",
+            home / ".deveco" / "skills",
+            home / ".hometrans",
+            Path(tempfile.gettempdir()) / "deveco",
+        ]
+        for variable in (
+            "DEVECO_HOME",
+            "DEVECO_SDK_HOME",
+            "HOMETRANS_TOOL_PATH",
+            "ANDROID_HOME",
+            "ANDROID_SDK_ROOT",
+        ):
+            raw = str(environment.get(variable) or "").strip()
+            if raw:
+                candidates.append(Path(raw).expanduser())
+        return tuple(
+            sorted(
+                {
+                    candidate.resolve(strict=False)
+                    for candidate in candidates
+                    if candidate.is_absolute()
+                },
+                key=str,
+            )
+        )
+
+    @staticmethod
+    def _inject_external_directory_permissions(
+        environment: dict[str, str],
+        allowed_directories: Iterable[Path],
+        *,
+        config_env_name: str = "OPENCODE_CONFIG_CONTENT",
+    ) -> None:
+        """Provide a least-privilege, non-interactive DevEco permission overlay.
+
+        DevEco's child agents do not reliably inherit the CLI's
+        ``--dangerously-skip-permissions`` behavior for external directories.
+        The config overlay therefore allows only workflow-declared roots and
+        denies unexpected external access instead of leaving a batch task
+        waiting for an invisible approval prompt.
+        """
+        raw_config = environment.get(config_env_name, "").strip()
+        if raw_config:
+            try:
+                config = json.loads(raw_config)
+            except json.JSONDecodeError as exc:
+                raise AgentAdapterError(
+                    f"{config_env_name} must be a JSON object"
+                ) from exc
+            if not isinstance(config, dict):
+                raise AgentAdapterError(
+                    f"{config_env_name} must be a JSON object"
+                )
+        else:
+            config = {}
+
+        permission = config.get("permission")
+        if permission == "allow":
+            return
+        if isinstance(permission, dict):
+            permission_config = dict(permission)
+        elif permission in {"ask", "deny"}:
+            permission_config = {"*": permission}
+        else:
+            permission_config = {}
+
+        external = permission_config.get("external_directory")
+        if external == "allow":
+            config["permission"] = permission_config
+            environment[config_env_name] = json.dumps(
+                config,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            return
+        if isinstance(external, dict):
+            external_rules = dict(external)
+        else:
+            external_rules = {"*": "deny"}
+
+        # Keep the broad fallback first. OpenCode/DevEco permission matching
+        # uses the last matching rule, so exact task roots override it.
+        fallback = external_rules.pop("*", "deny")
+        ordered_rules: dict[str, str] = {"*": str(fallback)}
+        ordered_rules.update(
+            {
+                str(pattern): str(action)
+                for pattern, action in external_rules.items()
+            }
+        )
+        directories = (
+            *DevEcoCoderAdapter._trusted_runtime_directories(environment),
+            *allowed_directories,
+        )
+        for directory in directories:
+            root = Path(directory).expanduser().resolve()
+            ordered_rules[f"{root}{os.sep}*"] = "allow"
+        permission_config["external_directory"] = ordered_rules
+        config["permission"] = permission_config
+        environment[config_env_name] = json.dumps(
+            config,
+            ensure_ascii=False,
+            separators=(",", ":"),
         )
 
     def executable_name(self) -> str:

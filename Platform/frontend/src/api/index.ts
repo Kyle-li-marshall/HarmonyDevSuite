@@ -69,7 +69,7 @@ export interface CreateTaskPayload {
   max_rounds_review?: number
   max_rounds_test?: number
   skip_test?: boolean
-  coding_agent_type?: CodingAgentType
+  coding_agent_type: CodingAgentType
   custom_prompt?: string
   selected_nodes?: string[]
   project_id?: string

@@ -219,7 +219,9 @@ class TaskRequest(ReportLanguageModel):
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
-    coding_agent_type: CodingAgentType = CodingAgentType.OPENCODE
+    # The caller must make the execution adapter explicit. A default here can
+    # silently run OpenCode after the UI selected a different adapter.
+    coding_agent_type: CodingAgentType
     custom_prompt: Optional[str] = None
     selected_nodes: Optional[List[str]] = None  # Node IDs to run; None = all
     project_id: Optional[str] = None  # 工程管理项目ID，用于查找绑定的空间站路径
