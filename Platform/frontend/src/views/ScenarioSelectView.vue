@@ -1228,7 +1228,7 @@ function selectScenario(s: any) {
   featureTreeLoadSeq++
   initSelectedNodes(s)
   selectedFeatureKeys.value = []
-  workflowInputValues.value = createWorkflowInputValues(
+  const baseValues = createWorkflowInputValues(
     s.pipeline?.inputs || {},
     {
       android_project_path: form.value.android_project_path,
@@ -1236,6 +1236,18 @@ function selectScenario(s: any) {
       custom_prompt: '',
     },
   )
+  // Pre-fill per-node Skill selects with the literal agent.skill declared
+  // in YAML so the dropdown reflects the authored contract by default.
+  // Skills expressed as ${workflow.inputs.<name>} references are resolved
+  // by the backend and left untouched here.
+  const nodeSkillDefaults: Record<string, string> = {}
+  for (const node of s.pipeline?.nodes ?? []) {
+    const skill = node?.agent?.skill
+    if (typeof skill === 'string' && skill && !skill.includes('${')) {
+      nodeSkillDefaults[`${node.id}_skill`] = skill
+    }
+  }
+  workflowInputValues.value = { ...baseValues, ...nodeSkillDefaults }
   resetFeatureTreeState()
   featureTreeLoading.value = false
   if (hasScenarioSpecialComponent(s.id, 'feature-tree')) {

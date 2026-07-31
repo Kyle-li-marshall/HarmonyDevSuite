@@ -292,7 +292,6 @@ scenario:
       description: 自动检测或启动鸿蒙模拟器（优先手机类型），采集实现截图与布局树，采集后关闭本节点启动的模拟器；每轮产物隔离落盘并拼接标注轮次
       depends_on:
       - ui-generate
-      - harmony-shell
       inputs:
         shell_project:
           path: ${nodes.harmony-shell.outputs.project_path}
