@@ -843,6 +843,63 @@ class TestWorkflowEngine(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(preconditions["passed"])
             self.assertFalse((blocked_dir / "prompt.md").exists())
 
+    async def test_parallel_fast_node_reports_succeeded_before_slow_sibling_finishes(self):
+        """A node that completes early in a parallel wave must notify its
+        terminal status immediately, rather than being held back until the
+        whole ``asyncio.gather`` wave returns. This is the regression guard
+        for the "鸿蒙壳工程 stays running while Figma 解析 still executes"
+        defect: parallel siblings should reflect their real terminal status
+        as soon as they finish.
+        """
+        import asyncio
+
+        fast = _agent_node("fast")
+        slow = _agent_node("slow")
+        workflow = {"inputs": {}, "nodes": [fast, slow]}
+
+        fast_succeeded_seen_by_slow = asyncio.Event()
+
+        class ParallelExecutor(_FakeAgentExecutor):
+            async def execute(self, *args, **kwargs):
+                node_id = kwargs["node_id"]
+                if node_id == "slow":
+                    # Slow yields once so fast can run to completion and
+                    # notify its terminal status. If the old batched-
+                    # notification behavior is restored, fast's SUCCEEDED
+                    # will not have been delivered yet at this point.
+                    await asyncio.sleep(0)
+                    await asyncio.sleep(0)
+                    if not fast_succeeded_seen_by_slow.is_set():
+                        raise AssertionError(
+                            "fast node did not report SUCCEEDED before "
+                            "slow finished; terminal notification is still "
+                            "batched behind asyncio.gather"
+                        )
+                return await super().execute(*args, **kwargs)
+
+        agent = ParallelExecutor()
+        engine = WorkflowEngine(
+            WorkflowCompiler(), agent, _FakeCommandRunner()
+        )
+
+        async def on_status(node_id, status, _error):
+            if (
+                node_id == "fast"
+                and status == WorkflowNodeStatus.SUCCEEDED
+            ):
+                fast_succeeded_seen_by_slow.set()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            await engine.execute(
+                workflow,
+                task_id="task-test",
+                task_dir=Path(tmp),
+                workflow_inputs={},
+                on_status=on_status,
+            )
+
+        self.assertTrue(fast_succeeded_seen_by_slow.is_set())
+
     async def test_required_output_gate_fails_truthful_empty_success(self):
         class EmptyAgent(_FakeAgentExecutor):
             async def execute(

@@ -312,6 +312,55 @@ class TestSupervisorLifecycle(unittest.TestCase):
             },
         )
 
+    def test_unregister_process_invokes_removed_callback(self):
+        """When a subprocess leaves the registry (e.g. an agent finishes
+        early while a parallel sibling keeps running), the process-removed
+        callback must fire so PipelineService can broadcast ``process_update``
+        and the frontend process list does not retain stale entries.
+        """
+
+        async def run():
+            supervisor = TaskSupervisor()
+            seen: list[tuple] = []
+
+            async def on_removed(task_id, pid, outcome, owner, started_at):
+                seen.append((task_id, pid, outcome, owner))
+
+            supervisor.set_process_removed_callback(on_removed)
+            proc = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                start_new_session=sys.platform != "win32",
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                supervisor.register_pid(
+                    "task-parallel",
+                    proc.pid,
+                    node_id="fast",
+                    name="agent-fake",
+                    owner="agent",
+                )
+                supervisor.unregister_process(
+                    "task-parallel", proc.pid, COMPLETED
+                )
+                # The callback is scheduled on the running loop; yield so the
+                # created task can complete before we assert.
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                self.assertEqual(len(seen), 1)
+                task_id, pid, outcome, owner = seen[0]
+                self.assertEqual(task_id, "task-parallel")
+                self.assertEqual(pid, proc.pid)
+                self.assertEqual(outcome, COMPLETED)
+                self.assertEqual(owner, "agent")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+        asyncio.run(run())
+
 
 class TestGracefulShutdown(unittest.TestCase):
     def test_marks_interrupted_then_cancels_then_persists(self):

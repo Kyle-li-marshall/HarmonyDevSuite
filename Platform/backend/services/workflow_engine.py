@@ -329,9 +329,21 @@ class WorkflowEngine:
             ]
             if not ready:
                 break
-            results = await asyncio.gather(
-                *[
-                    self._execute_node(
+            async def _execute_and_record(node: Mapping[str, Any]) -> None:
+                """Run a single node and immediately persist/notify its final status.
+
+                The notification happens as soon as the node finishes, rather
+                than after the whole wave's ``asyncio.gather`` returns. This
+                keeps parallel siblings from appearing "running" while a
+                sibling is still executing, and lets downstream promotion in
+                the next wave observe the real terminal status sooner.
+                Exceptions are recorded as cancelled/failed so that
+                ``return_exceptions=True`` still surfaces them through the
+                gather result list for the post-loop accounting below.
+                """
+                node_id = node["id"]
+                try:
+                    status, error = await self._execute_node(
                         node,
                         task_id=task_id,
                         task_dir=Path(task_dir).resolve(),
@@ -347,35 +359,46 @@ class WorkflowEngine:
                         gate_retry_states=gate_retry_states,
                         on_gate_retry=on_gate_retry,
                         attempt_round=self._attempt_round_for(
-                            node["id"],
+                            node_id,
                             node_map,
                             remediation_states,
                         ),
                         remediation_states=remediation_states,
                     )
-                    for node in ready
-                ],
-                return_exceptions=True,
-            )
-            for node, result in zip(ready, results):
-                node_id = node["id"]
-                if isinstance(result, asyncio.CancelledError):
+                except asyncio.CancelledError:
                     statuses[node_id] = WorkflowNodeStatus.CANCELLED
                     errors[node_id] = "node execution cancelled"
-                elif isinstance(result, BaseException):
+                    await _notify(
+                        on_status,
+                        node_id,
+                        statuses[node_id],
+                        errors.get(node_id),
+                    )
+                    raise
+                except BaseException as exc:  # pragma: no cover - defensive
                     statuses[node_id] = WorkflowNodeStatus.FAILED
-                    errors[node_id] = f"{type(result).__name__}: {result}"
-                else:
-                    status, error = result
-                    statuses[node_id] = status
-                    if error:
-                        errors[node_id] = error
+                    errors[node_id] = f"{type(exc).__name__}: {exc}"
+                    await _notify(
+                        on_status,
+                        node_id,
+                        statuses[node_id],
+                        errors.get(node_id),
+                    )
+                    raise
+                statuses[node_id] = status
+                if error:
+                    errors[node_id] = error
                 await _notify(
                     on_status,
                     node_id,
                     statuses[node_id],
                     errors.get(node_id),
                 )
+
+            await asyncio.gather(
+                *[_execute_and_record(node) for node in ready],
+                return_exceptions=True,
+            )
 
             pending_remediation = self._collect_pending_remediation(
                 node_map, statuses, remediation_states

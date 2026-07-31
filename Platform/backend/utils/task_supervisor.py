@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import signal
@@ -9,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Coroutine, Optional, Union
+from typing import Any, Awaitable, Callable, Coroutine, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ class ManagedTask:
     metadata: Optional[dict[str, Any]] = None
 
 
+ProcessRemovedCallback = Callable[
+    [str, int, str, str, datetime], Optional[Awaitable[None]]
+]
+
+
 class TaskSupervisor:
     """Lifecycle controller over handles owned by TaskRuntimeRegistry."""
 
@@ -58,6 +64,23 @@ class TaskSupervisor:
             runtime_registry = TaskRuntimeRegistry()
         self._runtime_registry = runtime_registry
         self._accepting = True
+        self._process_removed_callbacks: list[ProcessRemovedCallback] = []
+
+    def set_process_removed_callback(
+        self, callback: Optional[ProcessRemovedCallback]
+    ) -> None:
+        """Register a single owner of process-exit notifications.
+
+        ``PipelineService`` uses this to broadcast ``process_update`` when
+        a subprocess leaves the registry, so the frontend process list does
+        not retain stale entries after a parallel sibling finishes early.
+        This is the only notification path; no second process table is
+        maintained (AGENTS.md §6.3).
+        """
+        if callback is None:
+            self._process_removed_callbacks = []
+        else:
+            self._process_removed_callbacks = [callback]
 
     @property
     def runtime_registry(self):
@@ -241,6 +264,57 @@ class TaskSupervisor:
         managed.outcome = outcome
         managed.finished_at = datetime.now()
         self._remove_record(managed)
+        self._notify_process_removed(task_id, pid, outcome, managed)
+
+    def _notify_process_removed(
+        self,
+        task_id: str,
+        pid: int,
+        outcome: str,
+        managed: ManagedTask,
+    ) -> None:
+        if not self._process_removed_callbacks or pid is None:
+            return
+        started_at = managed.created_at or datetime.now()
+        owner = managed.owner or "pipeline"
+        for callback in self._process_removed_callbacks:
+            try:
+                result = callback(task_id, pid, outcome, owner, started_at)
+            except Exception:
+                logger.exception(
+                    "process_removed_callback failed for task %s pid %s",
+                    task_id,
+                    pid,
+                )
+                continue
+            if inspect.isawaitable(result):
+                self._schedule_process_removed_awaitable(result, task_id, pid)
+
+    @staticmethod
+    def _schedule_process_removed_awaitable(
+        awaitable, task_id: str, pid: int
+    ) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No running loop: close the awaitable silently. Sync callers
+            # (e.g. shutdown paths) do not need broadcast delivery.
+            close = getattr(awaitable, "close", None)
+            if callable(close):
+                close(awaitable)
+            return
+
+        async def _runner():
+            try:
+                await awaitable
+            except Exception:
+                logger.exception(
+                    "process_removed_callback failed for task %s pid %s",
+                    task_id,
+                    pid,
+                )
+
+        loop.create_task(_runner())
 
     def _remove_record(self, managed: ManagedTask) -> None:
         records = self._managed.get(managed.task_id)

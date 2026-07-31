@@ -35,7 +35,7 @@ from services.file_task_repository import StaleSnapshotError as StaleSnapshotErr
 from services.task_runtime_registry import TaskRuntimeRegistry
 from services.workflow_compiler import WorkflowCompiler
 from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
-from utils.task_supervisor import TaskSupervisor
+from utils.task_supervisor import CANCELLED, KILLED, TaskSupervisor
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,35 @@ class PipelineService:
         )
         self._workflow_compiler = workflow_compiler or WorkflowCompiler()
         self._workflow_engine = workflow_engine
+        self._task_supervisor.set_process_removed_callback(
+            self._on_process_removed
+        )
+
+    async def _on_process_removed(
+        self,
+        task_id: str,
+        pid: int,
+        outcome: str,
+        owner: str,
+        started_at: datetime,
+    ) -> None:
+        """Broadcast ``process_update`` when a subprocess leaves the registry.
+
+        Without this, the frontend process list retains stale entries after
+        a parallel sibling finishes early, because only the manual kill path
+        previously broadcast ``process_update``.
+        """
+        status = "killed" if outcome in (KILLED, CANCELLED) else "terminated"
+        await self._broadcast_process_update(
+            task_id,
+            ProcessInfo(
+                pid=pid,
+                task_id=task_id,
+                agent_type=owner,
+                status=status,
+                started_at=started_at,
+            ),
+        )
 
     @property
     def task_repository(self) -> FileTaskRepository:
