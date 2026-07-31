@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/mac/.ohos/config/default_MyApplication5_S_SesapkBMV_E-HSvg9Y23lMgOS8i1UW7BQCXESC7D8=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001BE2BC231BB30DB3E24E238505ECA9808E307CCE62D52F9464AAC0B4A3EC34C6CA79AE685DC5AA5A",
+          "profile": "/Users/mac/.ohos/config/default_MyApplication5_S_SesapkBMV_E-HSvg9Y23lMgOS8i1UW7BQCXESC7D8=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/mac/.ohos/config/default_MyApplication5_S_SesapkBMV_E-HSvg9Y23lMgOS8i1UW7BQCXESC7D8=.p12",
+          "storePassword": "0000001B3F0730A3964B9019E925A4DC833B1701C0F13477EFF604AC5BC9D3CA9141947AD275B2AC13F366"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "targetSdkVersion": "6.1.1(24)",
+        "compatibleSdkVersion": "6.1.1(24)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug",
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

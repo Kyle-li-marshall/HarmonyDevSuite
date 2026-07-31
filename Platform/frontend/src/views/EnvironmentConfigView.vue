@@ -52,6 +52,10 @@ function figmaTokenPlaceholder() {
   return form.platform.figma?.token_configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
 }
 
+function cangjieKeyPlaceholder(configured?: boolean) {
+  return configured ? t('envConfig.apiKeyKeepHint') : t('envConfig.apiKeyNotConfigured')
+}
+
 function displayConfigPath(value?: string) {
   if (!value) return ''
   const normalized = value.replace(/\\/g, '/')
@@ -158,6 +162,75 @@ onMounted(loadConfig)
               />
               <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.figmaTokenHelp') }}</p>
             </el-form-item>
+          </el-form>
+        </div>
+      </section>
+
+      <section v-if="form.platform.cangjie" class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
+        <div class="px-5 py-4 border-b border-[var(--border-subtle)]">
+          <h3 class="text-[15px] font-semibold">{{ t('envConfig.cangjieTitle') }}</h3>
+          <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.cangjieDesc') }}</p>
+        </div>
+        <div class="p-5">
+          <el-form label-position="top">
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-4">
+              <el-form-item :label="t('envConfig.cangjieDevecoHome')">
+                <el-input v-model="form.platform.cangjie!.deveco_home" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieDevecoCangjiePath')">
+                <el-input v-model="form.platform.cangjie!.deveco_cangjie_path" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieStdxPath')">
+                <el-input v-model="form.platform.cangjie!.cangjie_stdx_path" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieContext7ApiKey')">
+                <el-input
+                  v-model="form.platform.cangjie!.context7_api_key"
+                  type="password"
+                  show-password
+                  :placeholder="cangjieKeyPlaceholder(form.platform.cangjie!.context7_api_key_configured)"
+                />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieAutotestApiKey')">
+                <el-input
+                  v-model="form.platform.cangjie!.autotest_api_key"
+                  type="password"
+                  show-password
+                  :placeholder="cangjieKeyPlaceholder(form.platform.cangjie!.autotest_api_key_configured)"
+                />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieGlmApiKey')">
+                <el-input
+                  v-model="form.platform.cangjie!.glm_api_key"
+                  type="password"
+                  show-password
+                  :placeholder="cangjieKeyPlaceholder(form.platform.cangjie!.glm_api_key_configured)"
+                />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieGlmBaseUrl')">
+                <el-input v-model="form.platform.cangjie!.glm_base_url" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieGlmModelName')">
+                <el-input v-model="form.platform.cangjie!.glm_model_name" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieAdbPath')">
+                <el-input v-model="form.platform.cangjie!.adb_path" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieGradleJavaHome')">
+                <el-input v-model="form.platform.cangjie!.gradle_java_home" />
+                <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.cangjieGradleJavaHomeHelp') }}</p>
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieHometransToolPath')">
+                <el-input v-model="form.platform.cangjie!.hometrans_tool_path" />
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjiePluginRoot')">
+                <el-input v-model="form.platform.cangjie!.plugin_root" />
+                <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.cangjiePluginRootHelp') }}</p>
+              </el-form-item>
+              <el-form-item :label="t('envConfig.cangjieDeviceSn')">
+                <el-input v-model="form.platform.cangjie!.device_sn" />
+              </el-form-item>
+            </div>
           </el-form>
         </div>
       </section>

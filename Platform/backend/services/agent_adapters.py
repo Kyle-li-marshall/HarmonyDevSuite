@@ -55,12 +55,18 @@ class AgentServerRequest:
 DEVECO_UI_PROVIDER_ID = "suite-ui-vision"
 DEVECO_UI_API_KEY_ENV = "HARMONY_SUITE_UI_API_KEY"
 
+# Scenario ids whose nodes run the Cangjie (仓颉) migration chain. Only these
+# trigger Cangjie env injection in build_agent_environment(); all other
+# scenarios keep their subprocess env untouched (zero impact on KMP/ArkTS).
+CANGJIE_SCENARIO_IDS: frozenset[str] = frozenset({"full-migration-android-to-cangjie"})
+
 
 def build_agent_environment(
     adapter_name: str,
     runtime_config: Mapping[str, Any],
     *,
     suite_root: Optional[Path] = None,
+    scenario_id: Optional[str] = None,
 ) -> dict[str, str]:
     env = {
         **os.environ,
@@ -80,6 +86,75 @@ def build_agent_environment(
         api_key = str(model.get("api_key") or "").strip()
         if bool(model.get("enabled", True)) and api_key:
             env[DEVECO_UI_API_KEY_ENV] = api_key
+    if scenario_id in CANGJIE_SCENARIO_IDS:
+        env.update(_cangjie_env(runtime_config, suite_root))
+    return env
+
+
+def _cangjie_env(
+    runtime_config: Mapping[str, Any],
+    suite_root: Optional[Path],
+) -> dict[str, str]:
+    """Inject Cangjie migration env vars when running a Cangjie scenario.
+
+    The single injection point that frees the Cangjie chain from ~/.hometrans /
+    `ht init`: Cangjie skills/agents read these via os.environ. Returns an
+    empty dict for non-Cangjie scenarios so KMP/ArkTS pipelines keep their env
+    untouched (the caller gates this on CANGJIE_SCENARIO_IDS, but the guard is
+    repeated here for direct callers). Secret values are resolved from .env by
+    environment_config_service._inject_secrets before this runs, so reading the
+    literal field here never touches a stored secret.
+    """
+    cfg = runtime_config.get("cangjie") or {}
+    env: dict[str, str] = {}
+    if v := cfg.get("deveco_home"):
+        env["DEVECO_HOME"] = v
+    if v := cfg.get("deveco_cangjie_path"):
+        env["DEVECO_CANGJIE_PATH"] = v
+        # build_cangjie.sh (incremental-ui-align Step 4) only reads
+        # DEVECO_CANGJIE_HOME, not _PATH — inject both from the same config
+        # value so build.py (PATH) and build_cangjie.sh (HOME) both resolve.
+        env["DEVECO_CANGJIE_HOME"] = v
+    if v := cfg.get("cangjie_stdx_path"):
+        env["CANGJIE_STDX_PATH"] = v
+    if v := cfg.get("context7_api_key"):
+        env["CONTEXT7_API_KEY"] = v
+    if v := cfg.get("autotest_api_key"):
+        env["TEST_API_KEY"] = v
+    if v := cfg.get("hometrans_tool_path"):
+        env["HOMETRANS_TOOL_PATH"] = v
+    if v := cfg.get("plugin_root"):
+        env["HOMETRANS_PLUGIN_ROOT"] = v
+    elif suite_root is not None:
+        # Default to the platform's Cangjie agents root so opencode can
+        # discover self-tester etc. via HOMETRANS_PLUGIN_ROOT/agents/<name>.md
+        # without requiring the user to configure plugin_root manually.
+        env["HOMETRANS_PLUGIN_ROOT"] = str(
+            suite_root / "SubAgents" / "hometrans-cj"
+        )
+    # UI migration env (batch-ui-align / incremental-ui-align phone-agent navigation)
+    if v := cfg.get("glm_api_key"):
+        env["GLM_API_KEY"] = v
+    if v := cfg.get("glm_base_url"):
+        env["GLM_BASE_URL"] = v
+    if v := cfg.get("glm_model_name"):
+        env["GLM_MODEL_NAME"] = v
+    if v := cfg.get("adb_path"):
+        env["ADB_PATH"] = v
+    if v := cfg.get("gradle_java_home"):
+        # Override JAVA_HOME for the agent subprocess only (not the global system
+        # env), so Android Gradle builds run by the agent in opencode bash can
+        # use a Gradle-compatible JDK even when the system JAVA_HOME is an
+        # incompatible one. hmos-fix-build-errors/build.py (cangjie step 6 build)
+        # manages its own JDK via DEVECO_HOME/jbr and does NOT read this env.
+        env["JAVA_HOME"] = v
+    # self_test_runner.py reads ~/.hometrans/config.json by default but honors
+    # HOMETRANS_CONFIG env first — point it at the platform-generated config so
+    # the Cangjie self-test stage never depends on `ht init`.
+    if suite_root is not None:
+        env["HOMETRANS_CONFIG"] = str(
+            suite_root / "Platform" / "backend" / "data" / "hometrans-config.json"
+        )
     return env
 
 

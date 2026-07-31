@@ -12,6 +12,7 @@ from services.agent_adapters import (
     AgentAdapterRegistry,
     AgentCapabilityError,
     AgentRequest,
+    build_agent_environment,
 )
 from services.execution_types import NodeRunResult, NodeRunStatus
 from services.skill_manager import SkillManager
@@ -69,6 +70,8 @@ class AgentExecutor:
         on_event: Optional[EventCallback] = None,
         on_session: Optional[SessionCallback] = None,
         session_id: Optional[str] = None,
+        scenario_id: Optional[str] = None,
+        runtime_config: Optional[Mapping[str, Any]] = None,
     ) -> NodeRunResult:
         started_at = datetime.now()
         try:
@@ -98,12 +101,30 @@ class AgentExecutor:
             cwd = Path(working_dir or inputs.get("working_dir") or ".").resolve()
             if not cwd.is_dir():
                 raise AgentAdapterError(f"Agent working directory not found: {cwd}")
+            merged_options: dict[str, Any] = dict(options or {})
+            # Inject scenario-aware agent environment (e.g. Cangjie migration
+            # env vars) when a scenario context is provided. Non-Cangjie scenarios
+            # and callers that omit these args are unaffected (build_agent_environment
+            # returns base env with no Cangjie vars when scenario_id is None/unknown).
+            if scenario_id is not None:
+                import os as _os
+                suite_root = Path(_os.environ.get("SUITE_ROOT") or cwd.parents[-1])
+                env = build_agent_environment(
+                    agent_adapter_name,
+                    runtime_config or {},
+                    suite_root=suite_root,
+                    scenario_id=scenario_id,
+                )
+                prior_env = merged_options.get("env")
+                if not isinstance(prior_env, Mapping):
+                    prior_env = {}
+                merged_options["env"] = {**env, **dict(prior_env)}
             request = AgentRequest(
                 prompt=prompt,
                 working_dir=cwd,
                 skill=loaded_skill,
                 mcp_configs=tuple(mcp_configs),
-                options=dict(options or {}),
+                options=merged_options,
                 session_id=session_id,
             )
             invocation = adapter.prepare(request)
@@ -240,6 +261,8 @@ class AgentExecutor:
         on_stderr: Optional[LineCallback] = None,
         on_event: Optional[EventCallback] = None,
         on_session: Optional[SessionCallback] = None,
+        scenario_id: Optional[str] = None,
+        runtime_config: Optional[Mapping[str, Any]] = None,
     ) -> NodeRunResult:
         """Continue an agent session with a follow-up message."""
         return await self.execute(
@@ -259,6 +282,8 @@ class AgentExecutor:
             on_event=on_event,
             on_session=on_session,
             session_id=session_id,
+            scenario_id=scenario_id,
+            runtime_config=runtime_config,
         )
 
     async def _spawn(

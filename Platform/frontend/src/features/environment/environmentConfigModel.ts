@@ -85,6 +85,16 @@ export function assignEnvironmentConfig(
       token: source.platform.figma.token || '',
     }
   }
+  if (source.platform.cangjie) {
+    target.platform.cangjie = {
+      ...source.platform.cangjie,
+      // Masked secrets arrive as empty literals; keep them blank so the
+      // password placeholder reflects the *_configured flag, not a stale value.
+      context7_api_key: '',
+      autotest_api_key: '',
+      glm_api_key: '',
+    }
+  }
   target.autotest.agent_mode = source.autotest.agent_mode
   Object.assign(target.autotest.unified_model, source.autotest.unified_model)
   Object.assign(target.autotest.decision_model, source.autotest.decision_model)

@@ -1,0 +1,364 @@
+scenario:
+  id: full-migration-android-to-cangjie
+  name: 安卓转仓颉
+  icon: 🐉
+  color: '#1565C0'
+  description: 输入安卓工程，输出仓颉（Cangjie）鸿蒙工程，含UI迁移、规格生成、逻辑编码、构建、审查与自测全流程
+  category: 全量迁移
+  group: full-migration
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - android_project
+  outputs:
+  - cangjie_project
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+      target_project_path:
+        type: path
+        required: true
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+    nodes:
+    - id: ui-migrate
+      name: UI页面迁移
+      description: 将Android UI页面迁移为仓颉ArkUI等价页面，对齐组件、交互与布局
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/ui-migrate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-batch-ui-align
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        将Android UI页面迁移为仓颉ArkUI等价页面，对齐组件、交互与布局。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    # spec-generate 只需 REQ.txt + android_project_dir + codegraph 索引，不依赖
+    # ui-migrate 产物，可与 ui-migrate 并行（depends_on: []）。
+    - id: spec-generate
+      name: 需求规格生成
+      description: 依据Android源码与需求描述，生成仓颉迁移规格（多份-SPEC.md + .trace）
+      depends_on: []
+      inputs: {}
+      outputs:
+        result:
+          path: nodes/spec-generate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-spec-generate
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        依据Android源码与需求描述，生成仓颉迁移规格（多份 -SPEC.md + .trace）。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: logic-dev
+      name: 逻辑上下文构建
+      description: 基于UI迁移结果构建逻辑上下文，解析spec_file_path并准备编码输入
+      depends_on:
+      - ui-migrate
+      inputs:
+        ui_migrate_result:
+          path: ${nodes.ui-migrate.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/logic-dev/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-convert-pipeline
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        基于UI迁移结果构建逻辑上下文，解析 spec_file_path 并准备编码输入。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - ui_migrate_result: ${inputs.ui_migrate_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: logic-coding
+      name: 逻辑编码
+      description: 依据逻辑上下文与规格执行仓颉逻辑编码，产出.cj业务代码
+      depends_on:
+      - logic-dev
+      inputs:
+        logic_dev_result:
+          path: ${nodes.logic-dev.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/logic-coding/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-convert-pipeline
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        依据逻辑上下文与规格执行仓颉逻辑编码，产出 .cj 业务代码。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - logic_dev_result: ${inputs.logic_dev_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: build
+      name: 编译构建
+      description: 修复仓颉工程构建错误并产出HAP
+      depends_on:
+      - logic-coding
+      inputs:
+        logic_coding_result:
+          path: ${nodes.logic-coding.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/build/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-fix-build-errors
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        修复仓颉工程构建错误并产出 HAP。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - logic_coding_result: ${inputs.logic_coding_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    # NOTE: review-loop / test-loop 在历史分支里是多节点循环容器（审查→修复→重编译，
+    # 自测委托 hmos-convert-pipeline 自循环）。上游声明式 workflow 的 remediation 机制
+    # 是单节点 gate-retry，表达不了多节点循环；此处先实现为单 agent 节点 + gates，
+    # 保证 scenario 主干可跑通，真正的多节点循环语义留作后续增强。
+    - id: review-loop
+      name: 代码审查循环
+      description: 对构建产物执行代码审查并产出审查结果
+      depends_on:
+      - build
+      inputs:
+        build_result:
+          path: ${nodes.build.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/review-loop/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-integration-test
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        对构建产物执行代码审查并产出审查结果。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - build_result: ${inputs.build_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: test-loop
+      name: 自测执行
+      description: 委托hmos-convert-pipeline执行仓颉自测并产出测试报告
+      depends_on:
+      - review-loop
+      inputs:
+        review_result:
+          path: ${nodes.review-loop.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/test-loop/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: hmos-cj-convert-pipeline
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        委托 hmos-convert-pipeline 执行仓颉自测并产出测试报告。
+
+
+        Authorized source: ${workflow.inputs.android_project_path}
+
+        Authorized target: ${workflow.inputs.target_project_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        Upstream inputs:
+
+        - review_result: ${inputs.review_result}
+
+        Write a truthful JSON result to: ${outputs.result}
+
+        '
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false

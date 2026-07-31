@@ -1,0 +1,391 @@
+{
+  "skill_name": "hmos-resources-convert",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I have an Android project at D:\\cc_workspace\\test_android_project and I need to convert all its resources to a HarmonyOS project. Please create the HarmonyOS project at D:\\cc_workspace\\test_harmony_output_1 and convert all resources.",
+      "expected_output": "A HarmonyOS project initialized from the template with all convertible Android resources migrated: strings/colors/dimens converted to JSON format in element/, images copied to media/ with proper qualifier directories (hdpi->ldpi, xhdpi->xldpi), Arabic and Chinese strings in qualified directories (ar/element/, zh_CN/element/), night mode colors in dark/element/, raw files in rawfile/, fonts in rawfile/fonts/, unmappable resources (layouts, XML drawables, anims) logged in report. The report should include a dependency map showing inter-resource references and their satisfaction status.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "string_json_exists",
+          "type": "file_exists",
+          "description": "base/element/string.json exists with all 5 strings from values/strings.xml",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\base\\element\\string.json"
+        },
+        {
+          "name": "color_json_format",
+          "type": "content_check",
+          "description": "color.json has correct HarmonyOS format with #AARRGGBB (6-digit colors get ff prefix)",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\base\\element\\color.json"
+        },
+        {
+          "name": "float_json_units",
+          "type": "content_check",
+          "description": "float.json converts sp->fp and dp->vp correctly",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\base\\element\\float.json"
+        },
+        {
+          "name": "arabic_qualifier_dir",
+          "type": "dir_exists",
+          "description": "Arabic strings are in ar/element/ directory",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\ar"
+        },
+        {
+          "name": "chinese_qualifier_dir",
+          "type": "dir_exists",
+          "description": "Chinese strings are in zh_CN/element/ directory",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\zh_CN"
+        },
+        {
+          "name": "hdpi_to_ldpi_mapping",
+          "type": "dir_exists",
+          "description": "drawable-hdpi images mapped to ldpi/media/ directory",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\ldpi\\media"
+        },
+        {
+          "name": "dark_mode_colors",
+          "type": "file_exists",
+          "description": "Night mode colors placed in dark/element/color.json",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\dark\\element\\color.json"
+        },
+        {
+          "name": "rawfile_copy",
+          "type": "file_exists",
+          "description": "Raw files copied to rawfile/",
+          "path": "D:\\cc_workspace\\test_harmony_output_1\\entry\\src\\main\\resources\\rawfile\\config.json"
+        },
+        {
+          "name": "report_generated",
+          "type": "content_check",
+          "description": "A conversion report is generated showing mappings, unmappable resources (layout, anim, XML drawable), and verification results"
+        },
+        {
+          "name": "dependency_map_in_report",
+          "type": "content_check",
+          "description": "Report includes a 'Resource Dependency Map' section listing resource dependencies and their satisfaction status"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Please convert the Android project resources at D:\\cc_workspace\\GSYVideoPlayer-master to HarmonyOS format. Create the HarmonyOS project at D:\\cc_workspace\\test_harmony_output_2. This project has drawable-xhdpi images, multiple mipmap density folders, raw files, and various values resources. Make sure to analyze resource dependencies — some XML drawables reference colors that may come from library dependencies.",
+      "expected_output": "A HarmonyOS project with GSYVideoPlayer's resources converted. The dependency analysis should identify that XML drawables like dialog_btn_bg.xml reference @color/btn_rect_alpha and @color/transparent. The report should show a dependency map with satisfaction status. If colors like btn_rect_alpha are not found in the source values/, the skill should attempt APK build + decompilation to recover them. xhdpi drawables in xldpi/media/, mipmap icons at various densities converted to media/ with qualifier dirs, values (strings, colors, dimens) converted to element JSON, raw files in rawfile/.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "project_initialized",
+          "type": "file_exists",
+          "description": "HarmonyOS project structure exists with entry module",
+          "path": "D:\\cc_workspace\\test_harmony_output_2\\entry\\src\\main\\resources\\base"
+        },
+        {
+          "name": "xhdpi_drawable_converted",
+          "type": "dir_exists",
+          "description": "drawable-xhdpi resources mapped to xldpi/media/",
+          "path": "D:\\cc_workspace\\test_harmony_output_2\\entry\\src\\main\\resources\\xldpi\\media"
+        },
+        {
+          "name": "strings_converted",
+          "type": "file_exists",
+          "description": "strings.xml converted to string.json in base/element/",
+          "path": "D:\\cc_workspace\\test_harmony_output_2\\entry\\src\\main\\resources\\base\\element\\string.json"
+        },
+        {
+          "name": "colors_converted",
+          "type": "file_exists",
+          "description": "colors.xml converted to color.json",
+          "path": "D:\\cc_workspace\\test_harmony_output_2\\entry\\src\\main\\resources\\base\\element\\color.json"
+        },
+        {
+          "name": "dependency_map_exists",
+          "type": "content_check",
+          "description": "Report contains a dependency map section showing references from drawable XMLs (e.g., dialog_btn_bg.xml → @color/btn_rect_alpha)"
+        },
+        {
+          "name": "dependency_satisfaction_tracked",
+          "type": "content_check",
+          "description": "Each dependency in the map has a satisfaction status (satisfied/unsatisfied)"
+        },
+        {
+          "name": "report_has_unmappable",
+          "type": "content_check",
+          "description": "Report shows layout files as unmappable but still documents their resource dependencies"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I need to migrate my Android app resources to HarmonyOS. The Android project is at D:\\cc_workspace\\test_android_project. Please output the HarmonyOS project at D:\\cc_workspace\\test_harmony_output_3. Make sure to handle the qualifier directories correctly - I have drawable-hdpi, drawable-xhdpi, values-ar, values-zh-rCN, and values-night folders that all need proper mapping. Also analyze all resource dependencies and include the dependency mapping in the report.",
+      "expected_output": "Same as eval 1 but with extra emphasis on qualifier mapping correctness and dependency analysis. All qualifier directories should be correctly mapped. The report must include a resource dependency map showing all inter-resource references found in XML files (including layout XMLs for documentation purposes), with satisfaction status for each dependency.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "hdpi_mapped_to_ldpi",
+          "type": "dir_exists",
+          "description": "drawable-hdpi mapped to ldpi (HarmonyOS ldpi covers 160-240 DPI range, matching Android hdpi ~240)",
+          "path": "D:\\cc_workspace\\test_harmony_output_3\\entry\\src\\main\\resources\\ldpi\\media"
+        },
+        {
+          "name": "xhdpi_mapped_to_xldpi",
+          "type": "dir_exists",
+          "description": "drawable-xhdpi mapped to xldpi (HarmonyOS xldpi covers 240-320 DPI range, matching Android xhdpi ~320)",
+          "path": "D:\\cc_workspace\\test_harmony_output_3\\entry\\src\\main\\resources\\xldpi\\media"
+        },
+        {
+          "name": "arabic_in_ar_dir",
+          "type": "dir_exists",
+          "description": "values-ar mapped to ar/element/",
+          "path": "D:\\cc_workspace\\test_harmony_output_3\\entry\\src\\main\\resources\\ar\\element"
+        },
+        {
+          "name": "chinese_in_zh_CN_dir",
+          "type": "dir_exists",
+          "description": "values-zh-rCN mapped to zh_CN/element/",
+          "path": "D:\\cc_workspace\\test_harmony_output_3\\entry\\src\\main\\resources\\zh_CN\\element"
+        },
+        {
+          "name": "night_in_dark_dir",
+          "type": "dir_exists",
+          "description": "values-night mapped to dark/element/",
+          "path": "D:\\cc_workspace\\test_harmony_output_3\\entry\\src\\main\\resources\\dark\\element"
+        },
+        {
+          "name": "dependency_map_in_report",
+          "type": "content_check",
+          "description": "Report includes a 'Resource Dependency Map' section with dependencies extracted from all XML resources"
+        },
+        {
+          "name": "layout_dependencies_documented",
+          "type": "content_check",
+          "description": "Layout XML files (which are not converted) still have their resource dependencies documented in the dependency map"
+        },
+        {
+          "name": "comprehensive_report",
+          "type": "content_check",
+          "description": "Report includes qualifier mapping section, dependency map section, and verification results with dependency satisfaction summary"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "I have an iOS project at /Users/test/ios_sample_project and I need to convert all its resources to a HarmonyOS project. Please create the HarmonyOS project at /Users/test/harmony_output_ios_1 and convert all resources.",
+      "expected_output": "A HarmonyOS project initialized from the template with all convertible iOS resources migrated: imageset @2x/@3x images copied to media/ with proper density qualifier directories (xldpi for @2x, xxxldpi for @3x), colorset colors converted to #AARRGGBB format in element/color.json (Light in base/, Dark in dark/), Localizable.strings converted to string.json in zh_CN/element/ and en/element/, custom fonts copied to rawfile/fonts/, Info.plist app name written to base/element/string.json, AppIcon extracted as startIcon.png in base/media/, unmappable resources (storyboard, xib, SF Symbols) logged in report. The report should include a dependency map showing UIImage(named:)/UIColor(named:)/NSLocalizedString references and their satisfaction status.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "ios_string_json_exists",
+          "type": "file_exists",
+          "description": "base/element/string.json exists with app_name from Info.plist CFBundleDisplayName",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/base/element/string.json"
+        },
+        {
+          "name": "ios_color_json_format",
+          "type": "content_check",
+          "description": "color.json has correct HarmonyOS format #AARRGGBB converted from iOS colorset float components (0-1 → 0-255)",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/base/element/color.json"
+        },
+        {
+          "name": "ios_dark_color_json",
+          "type": "file_exists",
+          "description": "Dark mode colorset colors placed in dark/element/color.json",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/dark/element/color.json"
+        },
+        {
+          "name": "ios_2x_to_xldpi",
+          "type": "dir_exists",
+          "description": "imageset @2x images mapped to xldpi/media/ directory",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/xldpi/media"
+        },
+        {
+          "name": "ios_3x_to_xxxldpi",
+          "type": "dir_exists",
+          "description": "imageset @3x images mapped to xxxldpi/media/ directory",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/xxxldpi/media"
+        },
+        {
+          "name": "ios_zh_hans_to_zh_cn",
+          "type": "dir_exists",
+          "description": "zh-Hans.lproj/Localizable.strings mapped to zh_CN/element/string.json",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/zh_CN/element"
+        },
+        {
+          "name": "ios_en_strings",
+          "type": "dir_exists",
+          "description": "en.lproj/Localizable.strings mapped to en/element/string.json",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/en/element"
+        },
+        {
+          "name": "ios_fonts_copied",
+          "type": "file_exists",
+          "description": "Custom .ttf/.otf fonts copied to rawfile/fonts/",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/rawfile/fonts"
+        },
+        {
+          "name": "ios_app_icon",
+          "type": "file_exists",
+          "description": "AppIcon.appiconset largest icon extracted as startIcon.png in base/media/",
+          "path": "/Users/test/harmony_output_ios_1/entry/src/main/resources/base/media/startIcon.png"
+        },
+        {
+          "name": "ios_report_generated",
+          "type": "content_check",
+          "description": "A conversion report is generated showing iOS-specific conversions, unmappable resources (storyboard, xib, SF Symbols), and verification results"
+        },
+        {
+          "name": "ios_dependency_map_in_report",
+          "type": "content_check",
+          "description": "Report includes dependency analysis of UIImage(named:), UIColor(named:), NSLocalizedString references with satisfaction status"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Please convert the iOS project resources at /Users/test/ios_uicatalog to HarmonyOS format. Create the HarmonyOS project at /Users/test/harmony_output_ios_2. This project has imagesets with @1x/@2x/@3x variants, colorsets with Light/Dark appearances, Localizable.strings in zh-Hans and en, .xcstrings String Catalog, custom fonts, and a Main.storyboard. Make sure to analyze resource dependencies — some Swift files reference UIImage(named:) and UIColor(named:).",
+      "expected_output": "A HarmonyOS project with UICatalog's iOS resources converted. @1x→mdpi, @2x→xldpi, @3x→xxxldpi density mapping. colorset float components converted to #AARRGGBB with Light in base/ and Dark in dark/. zh-Hans strings in zh_CN/element/, en strings in en/element/. .xcstrings String Catalog parsed as JSON and split per language. Fonts in rawfile/fonts/. Main.storyboard logged as unmappable but its image/color references tracked in dependency analysis. SF Symbols (systemName) logged as iOS system resources. The report should show UIImage(named:) and UIColor(named:) references resolved against the imageset/colorset lookup table.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "ios2_project_initialized",
+          "type": "file_exists",
+          "description": "HarmonyOS project structure exists with entry module",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/base"
+        },
+        {
+          "name": "ios2_1x_to_mdpi",
+          "type": "dir_exists",
+          "description": "imageset @1x images mapped to mdpi/media/",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/mdpi/media"
+        },
+        {
+          "name": "ios2_2x_to_xldpi",
+          "type": "dir_exists",
+          "description": "imageset @2x images mapped to xldpi/media/",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/xldpi/media"
+        },
+        {
+          "name": "ios2_3x_to_xxxldpi",
+          "type": "dir_exists",
+          "description": "imageset @3x images mapped to xxxldpi/media/",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/xxxldpi/media"
+        },
+        {
+          "name": "ios2_colorset_light_to_base",
+          "type": "file_exists",
+          "description": "colorset Light appearance colors in base/element/color.json",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/base/element/color.json"
+        },
+        {
+          "name": "ios2_colorset_dark_to_dark",
+          "type": "file_exists",
+          "description": "colorset Dark appearance colors in dark/element/color.json",
+          "path": "/Users/test/harmony_output_ios_2/entry/src/main/resources/dark/element/color.json"
+        },
+        {
+          "name": "ios2_xcstrings_parsed",
+          "type": "content_check",
+          "description": ".xcstrings String Catalog parsed as JSON and split per language into corresponding <lang>/element/string.json"
+        },
+        {
+          "name": "ios2_storyboard_unmappable",
+          "type": "content_check",
+          "description": "Main.storyboard logged as unmappable in report (no HarmonyOS equivalent, use ArkUI Cangjie)"
+        },
+        {
+          "name": "ios2_storyboard_deps_tracked",
+          "type": "content_check",
+          "description": "Main.storyboard image/color references tracked in dependency analysis even though storyboard itself is not converted"
+        },
+        {
+          "name": "ios2_sf_symbols_logged",
+          "type": "content_check",
+          "description": "SF Symbols (systemName) logged as iOS system resources in report with suggestion to use HarmonyOS built-in icons or custom SVG"
+        },
+        {
+          "name": "ios2_uiimage_deps_resolved",
+          "type": "content_check",
+          "description": "UIImage(named:) references in Swift files resolved against imageset lookup table in dependency analysis"
+        },
+        {
+          "name": "ios2_uicolor_deps_resolved",
+          "type": "content_check",
+          "description": "UIColor(named:) references in Swift files resolved against colorset lookup table in dependency analysis"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "I need to migrate my iOS app resources to HarmonyOS. The iOS project is at /Users/test/ios_flagkit. This project has 200+ imagesets with @2x/@3x variants, colorsets, Localizable.strings in 10+ languages, and a LaunchScreen.storyboard. Please output the HarmonyOS project at /Users/test/harmony_output_ios_3. Make sure to handle the density and language qualifier mappings correctly, and analyze all resource dependencies.",
+      "expected_output": "A HarmonyOS project with all 200+ imagesets converted: @2x→xldpi, @3x→xxxldpi, @Nx stripped from filenames. colorsets converted to #AARRGGBB. 10+ language .strings files mapped to <lang>/element/string.json (zh-Hans→zh_CN, zh-Hant→zh_TW, en→en, ja→ja, etc.). LaunchScreen.storyboard logged as unmappable but dependency-tracked. The report must include a comprehensive dependency map showing all UIImage(named:)/UIColor(named:)/NSLocalizedString references found in Swift/ObjC files, with satisfaction status for each. Manifest completeness reconciliation must pass (manifest_count == converted + unmappable).",
+      "files": [],
+      "assertions": [
+        {
+          "name": "ios3_2x_to_xldpi",
+          "type": "dir_exists",
+          "description": "imageset @2x images mapped to xldpi/media/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/xldpi/media"
+        },
+        {
+          "name": "ios3_3x_to_xxxldpi",
+          "type": "dir_exists",
+          "description": "imageset @3x images mapped to xxxldpi/media/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/xxxldpi/media"
+        },
+        {
+          "name": "ios3_zh_hans_mapped",
+          "type": "dir_exists",
+          "description": "zh-Hans.lproj mapped to zh_CN/element/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/zh_CN/element"
+        },
+        {
+          "name": "ios3_zh_hant_mapped",
+          "type": "dir_exists",
+          "description": "zh-Hant.lproj mapped to zh_TW/element/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/zh_TW/element"
+        },
+        {
+          "name": "ios3_en_mapped",
+          "type": "dir_exists",
+          "description": "en.lproj mapped to en/element/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/en/element"
+        },
+        {
+          "name": "ios3_ja_mapped",
+          "type": "dir_exists",
+          "description": "ja.lproj mapped to ja/element/",
+          "path": "/Users/test/harmony_output_ios_3/entry/src/main/resources/ja/element"
+        },
+        {
+          "name": "ios3_storyboard_unmappable",
+          "type": "content_check",
+          "description": "LaunchScreen.storyboard logged as unmappable in report"
+        },
+        {
+          "name": "ios3_dependency_map_in_report",
+          "type": "content_check",
+          "description": "Report includes dependency analysis of UIImage(named:), UIColor(named:), NSLocalizedString references with satisfaction status"
+        },
+        {
+          "name": "ios3_manifest_reconciliation",
+          "type": "content_check",
+          "description": "Report shows manifest completeness reconciliation: manifest_count == converted_count + unmappable_count"
+        },
+        {
+          "name": "ios3_at_nx_stripped",
+          "type": "content_check",
+          "description": "@2x and @3x suffixes stripped from output filenames (e.g., logo@2x.png → logo.png in xldpi/media/)"
+        },
+        {
+          "name": "ios3_string_placeholder_conversion",
+          "type": "content_check",
+          "description": "iOS %@ placeholder converted to HarmonyOS %s in string.json; %1$@ → %1$s"
+        },
+        {
+          "name": "ios3_comprehensive_report",
+          "type": "content_check",
+          "description": "Report includes iOS qualifier mapping section, dependency map section, SF Symbols summary, and verification results"
+        }
+      ]
+    }
+  ]
+}

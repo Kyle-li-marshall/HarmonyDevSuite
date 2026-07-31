@@ -192,6 +192,8 @@ class WorkflowEngine:
         ] = None,
         on_session: Optional[SessionCallback] = None,
         on_gate_retry: Optional[GateRetryCallback] = None,
+        scenario_id: Optional[str] = None,
+        runtime_config: Optional[Mapping[str, Any]] = None,
     ) -> WorkflowExecutionResult:
         self._compiler.compile_or_raise(
             workflow,
@@ -364,6 +366,8 @@ class WorkflowEngine:
                             remediation_states,
                         ),
                         remediation_states=remediation_states,
+                        scenario_id=scenario_id,
+                        runtime_config=runtime_config,
                     )
                 except asyncio.CancelledError:
                     statuses[node_id] = WorkflowNodeStatus.CANCELLED
@@ -564,6 +568,8 @@ class WorkflowEngine:
         on_gate_retry: Optional[GateRetryCallback],
         attempt_round: int = 1,
         remediation_states: Optional[Mapping[str, RemediationRuntimeState]] = None,
+        scenario_id: Optional[str] = None,
+        runtime_config: Optional[Mapping[str, Any]] = None,
     ) -> tuple[WorkflowNodeStatus, Optional[str]]:
         node_id = str(node["id"])
         node_dir = task_dir / "nodes" / node_id
@@ -719,6 +725,8 @@ class WorkflowEngine:
                         on_stderr=stderr,
                         on_event=event,
                         on_session=persist_session,
+                        scenario_id=scenario_id,
+                        runtime_config=runtime_config,
                     )
                 else:
                     result = await self._agent_executor.execute(
@@ -738,6 +746,8 @@ class WorkflowEngine:
                         on_stderr=stderr,
                         on_event=event,
                         on_session=persist_session,
+                        scenario_id=scenario_id,
+                        runtime_config=runtime_config,
                     )
             else:
                 command = self._render(str(node["command"]), variables)
@@ -807,6 +817,8 @@ class WorkflowEngine:
                     on_stderr=stderr,
                     on_event=event,
                     on_session=persist_session,
+                    scenario_id=scenario_id,
+                    runtime_config=runtime_config,
                 )
                 if recovery.session_id:
                     await persist_session(recovery.session_id)
@@ -945,6 +957,8 @@ class WorkflowEngine:
                     on_stderr=stderr,
                     on_event=event,
                     on_session=persist_session,
+                    scenario_id=scenario_id,
+                    runtime_config=runtime_config,
                 )
             except asyncio.CancelledError:
                 self._write_json(

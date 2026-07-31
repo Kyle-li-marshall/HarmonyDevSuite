@@ -1,0 +1,26 @@
+[project]
+name = "auto-test-runner"
+version = "0.1.0"
+description = "Self-test runner harness for HarmonyOS apps; delegates execution to the harmony-autotest whl."
+requires-python = ">=3.10"
+dependencies = [
+    "harmony-autotest",
+    "hypium_mcp",
+    "hypium",
+    "xdevice",
+    "xdevice-ohos",
+    "xdevice-devicetest",
+]
+
+# 6 个 whl 改为从本地加载（仓库里放在上一级 tools/test-tools/ 目录），
+# 路径相对于本 pyproject.toml；不再从 gitcode 远程拉取。
+[tool.uv.sources]
+harmony-autotest = { path = "../harmony_autotest-0.1.0-py3-none-any.whl" }
+hypium_mcp = { path = "../hypium_mcp-0.6.5-py3-none-any.whl" }
+hypium = { path = "../hypium-6.1.0.210-py3-none-any.whl" }
+xdevice = { path = "../xdevice-6.1.0.210-py3-none-any.whl" }
+xdevice-ohos = { path = "../xdevice_ohos-6.1.0.210-py3-none-any.whl" }
+xdevice-devicetest = { path = "../xdevice_devicetest-6.1.0.210-py3-none-any.whl" }
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
