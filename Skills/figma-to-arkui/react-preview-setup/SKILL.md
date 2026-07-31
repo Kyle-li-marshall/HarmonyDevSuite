@@ -66,24 +66,37 @@ npm run build
 
 ### 6. 采集截图与布局树
 
-在 React 工程根目录，后台启动 dev server 并采集：
+**禁止用 `Process.Start`、`Start-Job`、`Start-Process` 等方式后台启动 dev server。** bash tool 是同步阻塞的，`npm run dev` 是长驻进程不会退出，后台启动会导致 bash tool 永远卡在 running 状态。
 
-```bash
-npm run dev
+**必须在同一条 bash 命令中启动 dev server、等待就绪、采集、然后关闭 dev server**，让整条命令最终返回。推荐写法：
+
+```powershell
+# 启动 dev server 到后台，等就绪后采集，最后清理进程
+$proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c npm run dev" -WorkingDirectory $rp -PassThru -WindowStyle Hidden
+# 等待 dev server 就绪（最多 15s）
+$port = 5173; $url = $null
+for ($i = 0; $i -lt 15; $i++) {
+  Start-Sleep -Seconds 1
+  try { $r = Invoke-WebRequest "http://localhost:$port" -TimeoutSec 2 -UseBasicParsing; if ($r.StatusCode -eq 200) { $url = "http://localhost:$port"; break } } catch {}
+  $port++
+}
+if (-not $url) { Write-Output "DEV_SERVER_NOT_READY"; exit 1 }
+# 采集
+npm run capture -- $url 2>&1 | Out-String
+# 关闭 dev server
+if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 ```
 
-等待 dev server 就绪（默认 http://localhost:5173/，端口被占时自动递增），在另一个进程执行采集：
-
-```bash
-npm run capture -- http://localhost:5173/
-```
+注意：
+- 必须在**同一条** bash 命令内完成"启动→就绪→采集→关闭"，不能拆成多条 bash 调用
+- dev server 端口可能被占而递增（5173→5174→...），就绪检测要逐个探测
+- 采集完成后**必须**在同一命令内 kill 掉 dev server 进程，不能遗留
+- 如果上一轮残留的 dev server 仍占用端口，先 `Get-Process -Name node | Where-Object { $_.MainWindowTitle -match 'vite' } | Stop-Process -Force` 清理
 
 `capture.cjs` 会用 Playwright 以手机模式访问 dev server，优先使用系统 Chrome/Edge，回退到 Playwright Chromium。产出两个文件到工程根目录：
 
 - `page-screenshot-mobile.png`：整页截图，CSS 像素分辨率，与布局树坐标一致
 - `layout-tree-arch-mobile.json`：架构格式布局树，含 type/bounds/样式/文本/图片 src 的嵌套树
-
-采集完成后关闭 dev server，释放端口和进程。
 
 若 `npm run capture` 报找不到浏览器，执行 `npx playwright install chromium` 安装后重试。
 

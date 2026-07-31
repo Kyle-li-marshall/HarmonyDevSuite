@@ -65,6 +65,7 @@ function statusLabel(s: TaskStatus): string {
     completed: t('pipeline.completed'),
     failed: t('pipeline.failed'),
     cancelled: t('pipeline.cancelled'),
+    interrupted: t('pipeline.interrupted'),
   }
   return map[s] || s
 }
@@ -82,6 +83,7 @@ function statusDotClass(s: TaskStatus): string {
     cancelled: 'bg-gray-300',
     created: 'bg-[var(--accent-orange)]',
     paused: 'bg-gray-300',
+    interrupted: 'bg-[var(--accent-orange)]',
   }[s] || 'bg-gray-300'
 }
 
@@ -93,6 +95,7 @@ function statusBadgeClass(s: TaskStatus): string {
     cancelled: 'bg-gray-50 text-gray-500',
     created: 'bg-orange-50 text-[var(--accent-orange)]',
     paused: 'bg-gray-50 text-gray-500',
+    interrupted: 'bg-orange-50 text-[var(--accent-orange)]',
   }
   return map[s] || 'bg-gray-50 text-gray-500'
 }
