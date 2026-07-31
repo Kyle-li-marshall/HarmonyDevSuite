@@ -48,21 +48,54 @@ const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
-const availableSkills = ref<Array<{ name: string; description: string }>>([])
+const availableSkills = ref<Array<{ name: string; description: string; source: string }>>([])
+const skillFilterQuery = ref('')
+
+const matrixSkillSeeds = [
+  { name: 'hmos-arkui-develop-skill', description: '编写、审查或改进 ArkUI 代码，覆盖状态管理、组件结构、布局、动画和导航等开发场景。' },
+  { name: 'hmos-arkts-knowledge-retriever', description: '检索 ArkTS 语言指南，为代码开发、审查和调试提供可追溯的语法与 API 参考。' },
+  { name: 'hmos-jscrash-analysis', description: '分析 HarmonyOS/OpenHarmony 应用的 JS Crash 日志，定位 ArkTS/JS 层闪退根因并给出修复建议。' },
+  { name: 'hmos-cppcrash-analysis', description: '分析 Native 层 CppCrash 故障日志，结合信号、寄存器和调用栈定位根因。' },
+  { name: 'hmos-appfreeze-analysis', description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。' },
+  { name: 'deveco-studio-codelinter', description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。' },
+]
 
 async function loadSkills() {
   try {
     const res = await getSkills()
-    const skills: Array<{ name: string; description: string }> = []
+    const skills: Array<{ name: string; description: string; source: string }> = []
+    // 本地 skill
     for (const cat of Object.values(res.data.categories || {})) {
       for (const skill of (cat as any).skills || []) {
-        skills.push({ name: skill.name, description: skill.description || '' })
+        skills.push({
+          name: skill.name,
+          description: skill.description || '',
+          source: '本地',
+        })
       }
+    }
+    // Matrix 预设 skill
+    for (const seed of matrixSkillSeeds) {
+      skills.push({ ...seed, source: 'Matrix' })
     }
     availableSkills.value = skills
   } catch {
-    availableSkills.value = []
+    availableSkills.value = matrixSkillSeeds.map(s => ({ ...s, source: 'Matrix' }))
   }
+}
+
+const filteredSkills = computed(() => {
+  const q = skillFilterQuery.value.toLowerCase().trim()
+  if (!q) return availableSkills.value
+  return availableSkills.value.filter(s =>
+    s.name.toLowerCase().includes(q) ||
+    s.description.toLowerCase().includes(q) ||
+    s.source.toLowerCase().includes(q),
+  )
+})
+
+function filterSkills(query: string) {
+  skillFilterQuery.value = query
 }
 const promptDialogVisible = ref(false)
 const currentPromptItem = ref<PromptPreviewItem | null>(null)
@@ -1971,19 +2004,24 @@ async function submitTask() {
                   :model-value="(workflowInputValues[row.id + '_skill'] as string) || ''"
                   size="small"
                   filterable
-                  placeholder="选择 Skill"
+                  :filter-method="filterSkills"
+                  placeholder="搜索 Skill"
                   class="flex-1"
                   @update:model-value="(v: string) => updateNodeSkill(row.id, v)"
+                  @visible-change="(v: boolean) => { if (!v) skillFilterQuery = '' }"
                   @click.stop
                 >
                   <el-option
-                    v-for="skill in availableSkills"
+                    v-for="skill in filteredSkills"
                     :key="skill.name"
                     :label="skill.name"
                     :value="skill.name"
                   >
-                    <span class="text-[12px]">{{ skill.name }}</span>
-                    <span class="text-[10px] text-[var(--text-muted)] ml-1 truncate">{{ skill.description }}</span>
+                    <div class="flex items-center gap-2">
+                      <span class="text-[12px] whitespace-nowrap text-[var(--text-primary)]">{{ skill.name }}</span>
+                      <el-tag size="small" type="info" class="text-[9px] whitespace-nowrap">{{ skill.source }}</el-tag>
+                      <span class="text-[10px] text-[var(--text-muted)] truncate flex-1">{{ skill.description }}</span>
+                    </div>
                   </el-option>
                 </el-select>
                 <el-button size="small" text @click.stop="openSkillFolderPicker(row.id)" title="浏览本地 Skill 目录">
