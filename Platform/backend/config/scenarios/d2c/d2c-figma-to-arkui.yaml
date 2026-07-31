@@ -287,24 +287,137 @@ scenario:
           path: ${outputs.result}
         model:
           enabled: false
-    - id: fidelity-score
-      name: 截图评估
-      description: 采集实现截图并调用 ui-reconstruction-score 评分
+    - id: arkui-capture
+      name: ArkUI截图采集
+      description: 自动检测或启动鸿蒙模拟器（优先手机类型），采集实现截图与布局树，采集后关闭本节点启动的模拟器；每轮产物隔离落盘并拼接标注轮次
       depends_on:
       - ui-generate
+      - harmony-shell
       inputs:
-        ui_generate_result:
-          path: ${nodes.ui-generate.outputs.result}
-          type: json
-          required: true
-        preview:
-          path: ${nodes.figma-fetch.outputs.preview}
-          type: file
-          required: true
         shell_project:
           path: ${nodes.harmony-shell.outputs.project_path}
           type: directory
           required: true
+        ui_generate_result:
+          path: ${nodes.ui-generate.outputs.result}
+          type: json
+          required: true
+        reference_preview:
+          path: ${nodes.figma-fetch.outputs.preview}
+          type: file
+          required: true
+        remediation_feedback:
+          path: ${remediation.feedback}
+          type: json
+          required: false
+      outputs:
+        result:
+          path: nodes/arkui-capture/outputs/result.json
+          type: json
+          required: true
+        screenshot:
+          path: nodes/arkui-capture/outputs/impl-screenshot-mobile.png
+          type: file
+          required: true
+        layout_tree:
+          path: nodes/arkui-capture/outputs/layout-tree-arch-mobile.json
+          type: json
+          required: true
+        contact_sheet:
+          path: nodes/arkui-capture/outputs/capture-contact-sheet.png
+          type: file
+          required: true
+        rounds_manifest:
+          path: nodes/arkui-capture/outputs/rounds-manifest.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: arkui-capture
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Node objective: 使用 arkui-capture skill，在壳工程里采集与参考图同尺寸的实现截图和布局树，并维护各轮产物的隔离与拼接图。
+
+        Authorized source: ${inputs.shell_project}
+        Authorized target: ${inputs.shell_project}
+
+        Upstream inputs:
+
+        - shell_project: ${inputs.shell_project}
+        - ui_generate_result: ${inputs.ui_generate_result}
+        - reference_preview (参考图，用于对齐采集宽高像素): ${inputs.reference_preview}
+
+        Remediation feedback (若存在则按反馈调整采集配置):
+
+        - remediation_feedback: ${inputs.remediation_feedback}
+
+        关键约束：
+
+        - 截图前若无在线手机，自动检测并启动鸿蒙模拟器，优先选择正常手机类型（deviceType=phone，排除 tablet/tv/wearable/car）。
+        - 仅关闭由本节点启动的模拟器；已有在线设备直接使用，不启动也不关闭。
+        - 模拟器进程登记到 TaskSupervisor，采集完成/失败/取消/超时路径都要回收关闭。
+        - 每轮产物写入 nodes/arkui-capture/attempts/<N>/，不覆盖历史轮次；节点根目录 outputs/ 作为当前轮投影。
+        - 把各轮截图纵向拼接成 contact_sheet，每张左上角标注“第 N 轮”。
+        - 更新 rounds-manifest.json（轮次、截图路径、布局树路径、时间戳、模拟器设备、是否成功）。
+
+        将采集信息汇总写入 ${outputs.result}。
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        - type: file_exists
+          path: ${outputs.screenshot}
+        - type: file_exists
+          path: ${outputs.layout_tree}
+        - type: json_valid
+          path: ${outputs.layout_tree}
+        - type: file_exists
+          path: ${outputs.contact_sheet}
+        - type: file_exists
+          path: ${outputs.rounds_manifest}
+        - type: json_valid
+          path: ${outputs.rounds_manifest}
+        model:
+          enabled: false
+    - id: fidelity-score
+      name: 还原度评分
+      description: 接收 Figma 参考、React 参考实现与鸿蒙实现三组截图+布局树，调用 ui-reconstruction-score 评分（本次仅用截图评分，布局树透传供后续增强）
+      depends_on:
+      - arkui-capture
+      inputs:
+        reference_preview:
+          path: ${nodes.figma-fetch.outputs.preview}
+          type: file
+          required: true
+        reference_layout_tree:
+          path: ${nodes.figma-fetch.outputs.metadata}
+          type: json
+          required: true
+        react_screenshot:
+          path: ${nodes.react-preview.outputs.screenshot}
+          type: file
+          required: true
+        react_layout_tree:
+          path: ${nodes.react-preview.outputs.layout_tree}
+          type: json
+          required: true
+        impl_screenshot:
+          path: ${nodes.arkui-capture.outputs.screenshot}
+          type: file
+          required: true
+        impl_layout_tree:
+          path: ${nodes.arkui-capture.outputs.layout_tree}
+          type: json
+          required: true
+        impl_contact_sheet:
+          path: ${nodes.arkui-capture.outputs.contact_sheet}
+          type: file
+          required: false
       outputs:
         result:
           path: nodes/fidelity-score/outputs/result.json
@@ -318,13 +431,17 @@ scenario:
         - skill
         - structured_events
       prompt: |
-        Node objective: 先在壳工程里采集实现截图（参考工程内的 CAPTURE_GUIDE.md，修改配置保证采集宽高像素一致的截图），再用 ui-reconstruction-score skill 对比参考图与实现截图。
+        Node objective: 用 ui-reconstruction-score skill 对比参考图与实现截图，输出还原度评分。本次仅基于截图评分，布局树已透传就位，暂不使用，留给后续评分增强。
 
         Upstream inputs:
 
-        - ui_generate_result: ${inputs.ui_generate_result}
-        - preview (参考图): ${inputs.preview}
-        - shell_project: ${inputs.shell_project}
+        - reference_preview (Figma 参考图): ${inputs.reference_preview}
+        - reference_layout_tree (Figma 参考布局树，本次暂不使用): ${inputs.reference_layout_tree}
+        - react_screenshot (React 参考实现截图，本次暂不使用): ${inputs.react_screenshot}
+        - react_layout_tree (React 参考布局树，本次暂不使用): ${inputs.react_layout_tree}
+        - impl_screenshot (鸿蒙实现截图): ${inputs.impl_screenshot}
+        - impl_layout_tree (鸿蒙实现布局树，本次暂不使用): ${inputs.impl_layout_tree}
+        - impl_contact_sheet (各轮截图拼接图，本次暂不使用): ${inputs.impl_contact_sheet}
 
         输出 JSON 格式写入 ${outputs.result}：
 
