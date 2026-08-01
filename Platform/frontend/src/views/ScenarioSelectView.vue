@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { QuestionFilled, ArrowUp, FolderOpened, Document } from '@element-plus/icons-vue'
+import { QuestionFilled, ArrowUp, FolderOpened, Document, RefreshLeft } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
 import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph, getSkills } from '../api'
 import type { DeviceInfo } from '../api'
@@ -522,6 +522,27 @@ function updateNodeSkill(nodeId: string, skillName: string) {
     ...workflowInputValues.value,
     [`${nodeId}_skill`]: skillName,
   }
+}
+
+// 初始 Skill 值快照，用于"恢复默认"
+const initialNodeSkills = ref<Record<string, string>>({})
+
+// YAML 中声明的默认 Skill（排除 ${} 引用型）
+const nodeDefaultSkill = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const node of selectedScenario.value?.pipeline?.nodes ?? []) {
+    const skill = node?.agent?.skill
+    if (typeof skill === 'string' && skill && !skill.includes('${')) {
+      map[node.id] = skill
+    }
+  }
+  return map
+})
+
+function resetNodeSkill(nodeId: string) {
+  const def = nodeDefaultSkill.value[nodeId]
+    || initialNodeSkills.value[nodeId]
+  if (def) updateNodeSkill(nodeId, def)
 }
 
 const allNodesSelected = computed(() => {
@@ -1281,6 +1302,13 @@ function selectScenario(s: any) {
     }
   }
   workflowInputValues.value = { ...baseValues, ...nodeSkillDefaults }
+  // 快照初始 Skill 值，用于"恢复默认"
+  const skillSnap: Record<string, string> = {}
+  for (const node of s.pipeline?.nodes ?? []) {
+    const val = workflowInputValues.value[`${node.id}_skill`] as string | undefined
+    if (val) skillSnap[node.id] = val
+  }
+  initialNodeSkills.value = skillSnap
   resetFeatureTreeState()
   featureTreeLoading.value = false
   if (hasScenarioSpecialComponent(s.id, 'feature-tree')) {
@@ -2009,16 +2037,17 @@ async function submitTask() {
               <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="Skill" width="280">
+          <el-table-column label="Skill" width="230">
             <template #default="{ row }">
-              <div v-if="row.type === 'agent' && row.agent?.skill" class="flex items-center gap-1">
+              <div v-if="row.type === 'agent' && row.agent?.skill" class="flex items-center skill-cell">
                 <el-select
                   :model-value="(workflowInputValues[row.id + '_skill'] as string) || ''"
                   size="small"
                   filterable
+                  fit-input-width
                   :filter-method="filterSkills"
                   placeholder="搜索 Skill"
-                  class="flex-1"
+                  style="width: 180px"
                   @update:model-value="(v: string) => updateNodeSkill(row.id, v)"
                   @visible-change="(v: boolean) => { if (!v) skillFilterQuery = '' }"
                   @click.stop
@@ -2029,14 +2058,27 @@ async function submitTask() {
                     :label="skill.name"
                     :value="skill.name"
                   >
-                    <div class="flex items-center gap-2">
-                      <span class="text-[12px] whitespace-nowrap text-[var(--text-primary)]">{{ skill.name }}</span>
-                      <el-tag size="small" type="info" class="text-[9px] whitespace-nowrap">{{ skill.source }}</el-tag>
-                      <span class="text-[10px] text-[var(--text-muted)] truncate flex-1">{{ skill.description }}</span>
-                    </div>
+                    <el-tooltip placement="right" effect="light" :show-after="200" :hide-after="0" :offset="16" :disabled="!skill.description" popper-class="skill-desc-popper" :gpu-performance="false">
+                      <template #content>
+                        <div style="max-width: 260px; font-size: 11px; line-height: 1.5; word-break: break-word;">{{ skill.description }}</div>
+                      </template>
+                      <div class="flex items-center" style="width: 150px; height: 100%;">
+                        <span class="text-[12px] truncate text-[var(--text-primary)]" style="max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ skill.name }}</span>
+                        <span class="ml-auto text-[7px] text-[var(--text-muted)] whitespace-nowrap">{{ skill.source }}</span>
+                      </div>
+                    </el-tooltip>
                   </el-option>
                 </el-select>
-                <el-button size="small" text @click.stop="openSkillFolderPicker(row.id)" title="浏览本地 Skill 目录">
+                <el-button
+                  size="small"
+                  text
+                  class="skill-action-btn"
+                  title="恢复默认 Skill"
+                  @click.stop="resetNodeSkill(row.id)"
+                >
+                  <el-icon><RefreshLeft /></el-icon>
+                </el-button>
+                <el-button size="small" text class="skill-action-btn" @click.stop="openSkillFolderPicker(row.id)" title="浏览本地 Skill 目录">
                   <el-icon><FolderOpened /></el-icon>
                 </el-button>
               </div>
@@ -2172,6 +2214,9 @@ async function submitTask() {
 .scenario-config-drawer :deep(.el-drawer__footer) { border-top: 1px solid var(--border-subtle); padding: 12px 20px; }
 .agent-config-item { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
 .node-table :deep(.el-table__row) { cursor: pointer; }
+.skill-cell .skill-action-btn { margin-left: 0 !important; padding: 5px 3px !important; }
+/* 下拉选项内 tooltip trigger 撑满 */
+:deep(.el-select-dropdown__item .el-tooltip__trigger) { display: block; }
 .prompt-collapse :deep(.el-collapse-item__header) { height: auto !important; line-height: 1.5 !important; padding: 4px 0 !important; }
 .prompt-collapse :deep(.el-collapse-item__wrap) { border-bottom: none !important; }
 .prompt-collapse :deep(.el-collapse-item__content) { padding: 0 8px 8px !important; }
@@ -2195,4 +2240,13 @@ textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
 textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 textarea::-webkit-scrollbar-track { background: #1a1a2e; }
+</style>
+
+<style>
+/* 全局样式：限制提示框宽度（teleport 内容在 scoped 外） */
+.skill-desc-popper { max-width: 280px !important; }
+.skill-desc-popper .el-popper__content { max-width: 260px !important; word-break: break-word; }
+.el-popper.is-dark { max-width: 400px !important; word-break: break-word; }
+/* Skill 下拉选项 padding 缩小，消除左侧大间距 */
+.el-select-dropdown__item { padding-left: 8px !important; padding-right: 8px !important; }
 </style>
