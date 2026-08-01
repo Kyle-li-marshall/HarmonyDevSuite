@@ -16,6 +16,7 @@ from tools.emulator import (  # noqa: E402
     EmulatorConfig,
     EmulatorError,
     EmulatorHandle,
+    accept_license,
     list_available_configs,
     select_phone_config,
     start_emulator,
@@ -49,7 +50,7 @@ class SelectPhoneConfigTests(unittest.TestCase):
 
 class ListAvailableConfigsTests(unittest.TestCase):
     @patch("tools.emulator.resolve_emulator")
-    def test_parses_avd_lines(self, resolve):
+    def test_parses_list_details_lines(self, resolve):
         resolve.return_value = Path("/fake/emulator")
         # Inject a fake runner so no real subprocess is spawned.
         def fake_runner(*args, **kwargs):
@@ -60,6 +61,21 @@ class ListAvailableConfigsTests(unittest.TestCase):
         # Without a resolvable configs root, type defaults to phone so common
         # flows are not blocked.
         self.assertTrue(all(c.device_type == "phone" for c in configs))
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_uses_list_details_flags(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        captured_args = []
+
+        def fake_runner(*args, **kwargs):
+            captured_args.append(args[0])
+            return _fake_completed(stdout="phone-avd\n")
+
+        list_available_configs(runner=fake_runner)
+        self.assertTrue(len(captured_args) == 1)
+        args = captured_args[0]
+        self.assertIn("-list", args)
+        self.assertIn("-details", args)
 
     @patch("tools.emulator.resolve_emulator")
     def test_raises_when_emulator_missing(self, resolve):
@@ -76,6 +92,67 @@ class ListAvailableConfigsTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(EmulatorError, "emulator config list"):
                 list_available_configs()
+
+
+class AcceptLicenseTests(unittest.TestCase):
+    @patch("tools.emulator.resolve_emulator")
+    def test_accept_license_success(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        result = accept_license(runner=lambda *a, **k: _fake_completed(returncode=0))
+        self.assertTrue(result)
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_accept_license_failure_returns_false(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        result = accept_license(runner=lambda *a, **k: _fake_completed(returncode=1))
+        self.assertFalse(result)
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_accept_license_raises_when_missing(self, resolve):
+        resolve.return_value = None
+        with self.assertRaises(EmulatorError):
+            accept_license()
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_accept_license_uses_correct_flags(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        captured_args = []
+
+        def fake_runner(*args, **kwargs):
+            captured_args.append(args[0])
+            return _fake_completed(returncode=0)
+
+        accept_license(runner=fake_runner)
+        self.assertTrue(len(captured_args) == 1)
+        args = captured_args[0]
+        self.assertIn("-license", args)
+        self.assertIn("accept", args)
+
+
+class StartEmulatorTests(unittest.TestCase):
+    @patch("tools.emulator.resolve_emulator")
+    @patch("subprocess.Popen")
+    def test_uses_start_flag(self, popen, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        popen.return_value.poll.return_value = None
+        popen.return_value.pid = 12345
+        handle = start_emulator("Pura90")
+        self.assertEqual(handle.name, "Pura90")
+        args = popen.call_args[0][0]
+        self.assertIn("-start", args)
+        self.assertIn("Pura90", args)
+
+    @patch("tools.emulator.resolve_emulator")
+    @patch("subprocess.Popen")
+    def test_does_not_set_create_no_window(self, popen, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        popen.return_value.poll.return_value = None
+        popen.return_value.pid = 12345
+        start_emulator("Pura90")
+        kwargs = popen.call_args[1]
+        flags = kwargs.get("creationflags", 0)
+        create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.assertEqual(flags & create_no_window, 0)
 
 
 class WaitForDeviceTests(unittest.TestCase):
@@ -111,7 +188,9 @@ class StopEmulatorTests(unittest.TestCase):
         handle.process.poll.return_value = 0
         handle.process.terminate = lambda: None
         handle.process.wait = lambda timeout=None: 0
-        self.assertTrue(stop_emulator(handle, grace_seconds=0.1))
+        self.assertTrue(
+            stop_emulator(handle, grace_seconds=0.1, runner=lambda *a, **k: _fake_completed())
+        )
         patch.stopall()
 
     def test_escalates_to_kill_tree_on_timeout(self):
@@ -133,8 +212,39 @@ class StopEmulatorTests(unittest.TestCase):
 
         handle.process.wait = fake_wait
         with patch("tools.emulator._kill_process_tree") as kill_tree:
-            self.assertTrue(stop_emulator(handle, grace_seconds=0.1))
-            kill_tree.assert_called_once()
+            with patch("tools.emulator.resolve_emulator") as resolve:
+                resolve.return_value = Path("/fake/emulator")
+                self.assertTrue(
+                    stop_emulator(
+                        handle,
+                        grace_seconds=0.1,
+                        runner=lambda *a, **k: _fake_completed(),
+                    )
+                )
+                kill_tree.assert_called_once()
+        patch.stopall()
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_stop_calls_cli_stop_flag(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        handle = EmulatorHandle(
+            name="Pura90",
+            process=patch("subprocess.Popen").start(),
+        )
+        # Process still running → should call CLI -stop
+        handle.process.poll.return_value = None
+        handle.process.wait = lambda timeout=None: 0
+        captured_args = []
+
+        def fake_runner(*args, **kwargs):
+            captured_args.append(args[0])
+            return _fake_completed(returncode=0)
+
+        stop_emulator(handle, runner=fake_runner)
+        self.assertTrue(len(captured_args) == 1)
+        args = captured_args[0]
+        self.assertIn("-stop", args)
+        self.assertIn("Pura90", args)
         patch.stopall()
 
 

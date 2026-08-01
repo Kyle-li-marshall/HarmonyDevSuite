@@ -279,7 +279,18 @@ function findNodeById(nodeId: string | null): PipelineNode | null {
 
 const activePipelineNode = computed(() => findNodeById(activeNodeId.value))
 
-const activeSkillName = computed(() => activePipelineNode.value?.skill || '')
+const activeSkillName = computed(() => {
+  const raw = activePipelineNode.value?.skill || ''
+  if (!raw) return ''
+  // Resolve ${workflow.inputs.<name>} references from workflow_inputs
+  const match = raw.match(/^\$\{workflow\.inputs\.(\S+)\}$/)
+  if (match) {
+    const key = match[1]
+    const resolved = (task.value?.workflow_inputs as Record<string, unknown>)?.[key]
+    return typeof resolved === 'string' ? resolved : ''
+  }
+  return raw
+})
 const activeSubagentName = computed(() => activePipelineNode.value?.subagent_type || '')
 const activeResourceName = computed(() => activeSkillName.value || activeSubagentName.value || '')
 

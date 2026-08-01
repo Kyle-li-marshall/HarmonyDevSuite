@@ -57,7 +57,7 @@ class D2CFigmaToArkUiContractTests(unittest.TestCase):
 
     def test_arkui_capture_sits_between_ui_generate_and_fidelity_score(self):
         arkui = _node(self.scenario, "arkui-capture")
-        self.assertEqual(arkui["depends_on"], ["ui-generate", "harmony-shell"])
+        self.assertEqual(arkui["depends_on"], ["ui-generate"])
         self.assertEqual(arkui["type"], "agent")
         self.assertEqual(arkui["agent"]["skill"], "arkui-capture")
 

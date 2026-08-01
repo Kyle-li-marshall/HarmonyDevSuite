@@ -38,10 +38,11 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 - 若无在线设备，按以下流程启动模拟器：
 
   1. 用 `tools/emulator.py` 的 `resolve_emulator` 定位模拟器 CLI（已有 `tools/deveco.py.resolve_emulator`）。
-  2. 列出可用模拟器配置，**优先选择 `deviceType=phone`**（排除 `tablet`/`tv`/`wearable`/`car`）。
-  3. 启动模拟器（后台进程，登记到 TaskSupervisor，owner 标记为 `arkui-capture`）。
-  4. 轮询 HDC `list_targets` 直到设备在线（默认超时 120s）。
-  5. 记录 `started_by_self = true`。
+  2. 调用 `tools/emulator.py` 的 `accept_license` 接受许可证（首次启动前必须执行，安全幂等）。
+  3. 调用 `tools/emulator.py` 的 `list_available_configs` 列出可用模拟器配置（DevEco CLI 使用 `-list -details`），**优先选择 `deviceType=phone`**（排除 `tablet`/`tv`/`wearable`/`car`）。
+  4. 调用 `tools/emulator.py` 的 `start_emulator` 启动模拟器（DevEco CLI 使用 `-start <name>`，后台进程登记到 TaskSupervisor，owner 标记为 `arkui-capture`）。
+  5. 轮询 HDC `list_targets` 直到设备在线（默认超时 120s）。
+  6. 记录 `started_by_self = true`。
 
 **设备类型判定**：DevEco 模拟器配置文件中 `deviceType` 字段为 `phone` 即正常手机类型。若无法从配置读取，回退按设备名/默认模拟器启动，并在 `result.json` 中记录 warning。
 
@@ -71,8 +72,8 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 ### 4. 关闭模拟器（仅当本节点启动）
 
-- 若 `started_by_self == true`，用 `tools/emulator.py` 的 `stop_emulator` 关闭模拟器。
-- 关闭顺序：先发终止信号，超时（默认 15s）升级强杀进程树（符合 AGENTS.md 6.3）。
+- 若 `started_by_self == true`，用 `tools/emulator.py` 的 `stop_emulator` 关闭模拟器（DevEco CLI 使用 `-stop <name>`）。
+- 关闭顺序：先发 CLI `-stop` 命令，超时（默认 15s）升级强杀进程树（符合 AGENTS.md 6.3）。
 - 在 `result.json` 中记录关闭结果（`emulator_stopped: true/false`）。
 - **若 `started_by_self == false`（使用已有在线设备），不关闭。**
 

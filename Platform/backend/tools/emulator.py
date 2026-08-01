@@ -26,6 +26,7 @@ __all__ = [
     "EmulatorConfig",
     "EmulatorHandle",
     "resolve_emulator",
+    "accept_license",
     "list_available_configs",
     "select_phone_config",
     "start_emulator",
@@ -96,10 +97,10 @@ def list_available_configs(
 ) -> List[EmulatorConfig]:
     """List available emulator configurations by invoking the emulator list.
 
-    The DevEco emulator CLI exposes ``-list-avds`` (or ``-list-avds`` on older
-    builds). Each line is a config name. When a config file path can be
-    resolved, its ``deviceType`` is parsed; otherwise the type defaults to
-    ``phone`` to avoid blocking common flows.
+    DevEco Emulator CLI (v4+) on Windows uses ``-list -details`` to print
+    config information. Each entry may include a name and device type. When a
+    config file path can be resolved, its ``deviceType`` is parsed; otherwise
+    the type defaults to ``phone`` to avoid blocking common flows.
     """
     emulator_path = resolve_emulator(
         configured_deveco_path,
@@ -109,7 +110,7 @@ def list_available_configs(
         raise EmulatorError("DevEco emulator CLI was not found")
     try:
         result = runner(
-            [str(emulator_path), "-list-avds"],
+            [str(emulator_path), "-list", "-details"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -182,6 +183,35 @@ def select_phone_config(configs: Sequence[EmulatorConfig]) -> Optional[EmulatorC
     return configs[0] if configs else None
 
 
+def accept_license(
+    configured_deveco_path: str = "",
+    *,
+    environment: Optional[Mapping[str, str]] = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """Accept the DevEco Emulator license agreement.
+
+    DevEco Emulator CLI requires ``-license accept`` before first launch.
+    Returns ``True`` on success. This is safe to call multiple times.
+    """
+    emulator_path = resolve_emulator(
+        configured_deveco_path,
+        environment=environment if environment is not None else os.environ,
+    )
+    if emulator_path is None:
+        raise EmulatorError("DevEco emulator CLI was not found")
+    try:
+        result = runner(
+            [str(emulator_path), "-license", "accept"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise EmulatorError(f"emulator license accept failed: {exc}") from exc
+    return result.returncode == 0
+
+
 def start_emulator(
     config_name: str,
     *,
@@ -195,6 +225,11 @@ def start_emulator(
     returned process. ``creationflags`` on Windows should include
     :data:`subprocess.CREATE_NEW_PROCESS_GROUP` so the supervisor can later
     terminate the whole tree.
+
+    On Windows, ``CREATE_NO_WINDOW`` is intentionally **not** added: the
+    DevEco Emulator is a Qt-based application that requires a visible window
+    to initialise properly. Suppressing the window causes silent process
+    exit with no diagnostic output.
     """
     emulator_path = resolve_emulator(
         configured_deveco_path,
@@ -209,12 +244,15 @@ def start_emulator(
         "env": dict(environment if environment is not None else os.environ),
     }
     if os.name == "nt":
+        # Use CREATE_NEW_PROCESS_GROUP for clean tree termination, but do NOT
+        # add CREATE_NO_WINDOW — Qt-based DevEco emulator silently fails to
+        # initialise without a visible window.
         popen_kwargs["creationflags"] = (
             creationflags or subprocess.CREATE_NEW_PROCESS_GROUP
-        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
     try:
         process = subprocess.Popen(
-            [str(emulator_path), "-avd", config_name],
+            [str(emulator_path), "-start", config_name],
             **popen_kwargs,
         )
     except OSError as exc:
@@ -252,24 +290,38 @@ def wait_for_device(
 def stop_emulator(
     handle: EmulatorHandle,
     *,
+    configured_deveco_path: str = "",
     grace_seconds: float = 15.0,
     hdc_path: Optional[Path] = None,
+    environment: Optional[Mapping[str, str]] = None,
     tools_config: Optional[Mapping[str, Any]] = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> bool:
     """Stop an emulator started by :func:`start_emulator`.
 
-    Sends a graceful termination first; if it does not exit within
-    ``grace_seconds``, escalates to killing the whole process tree. Returns
-    ``True`` if the process was terminated.
+    First attempts a CLI graceful stop (``-stop <name>``); if the process is
+    still alive after ``grace_seconds``, escalates to killing the whole process
+    tree. Returns ``True`` if the process was terminated.
     """
     process = handle.process
     if process.poll() is not None:
         return True
-    # Graceful: terminate the process group
-    try:
-        process.terminate()
-    except OSError:
-        pass
+    # CLI graceful stop: Emulator.exe -stop <name>
+    emulator_path = resolve_emulator(
+        configured_deveco_path,
+        environment=environment if environment is not None else os.environ,
+    )
+    if emulator_path is not None:
+        try:
+            runner(
+                [str(emulator_path), "-stop", handle.name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    # Wait briefly for graceful exit
     try:
         process.wait(timeout=grace_seconds)
         return True
