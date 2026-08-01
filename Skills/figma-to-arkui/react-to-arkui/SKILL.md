@@ -176,7 +176,10 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
      - 命中问题时先做局部最小修复，再进入构建
      - 必须在完成代码编写后、构建之前读取，不要提前读取，也不要在构建之后重复读取
    - 构建验证：
-      - 通过 `devecocli build` 执行构建，不要随意猜测构建命令；若 ArkUI 工程根目录有明确的其他构建方式（如 README 指定），也可使用该方式。`devecocli` 缺失时先执行 `npm install -g @deveco/deveco-cli@latest` 安装。
+      - `devecocli` 缺失时先执行 `npm install -g @deveco/deveco-cli@latest` 安装，用 `devecocli --version` 确认。
+      - 构建命令固定为：在 bash 工具中设置 `workdir` 为 ArkUI 工程根目录，执行 `devecocli build`。`devecocli build` **不接受 `--project-path` 参数**，通过工作目录定位工程；可选参数仅 `--product <name>`（默认 default）、`--modules <m1> [m2...]`（模块名，可用 `module@target` 形式指定 target）、`--build-mode <mode>`（默认 debug）。清理构建产物用 `devecocli build clean`。
+      - 典型用法：`devecocli build`（默认全量 debug 构建）；`devecocli build --build-mode release`（release 构建）；`devecocli build --modules entry`（仅构建 entry 模块）。
+      - 若 ArkUI 工程根目录有明确的其他构建方式（如 README 指定），也可使用该方式。
      - 修到编译通过，或明确报告真实阻塞
      - 修复编译或预览问题时必须正向定位并修复具体错误，保持已归纳出的页面结构、组件选择和视觉层级
      - 构建通过后不再重新执行 checklist；只在构建报错时针对具体编译错误做定向修复
