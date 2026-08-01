@@ -14,19 +14,137 @@ description: 比较设计截图与代码实现截图，评估 UI 还原度，并
 
 不对顶部手机状态信息区域（如时间、信号、Wi-Fi、运营商、电池或系统指示器）进行评分或报告。该区域仅用于推断截图对齐/安全区域处理。
 
+## 布局树客观数据消费指引
+
+当上游 layout-eval 节点产出 metrics.json 和 diagnostic_report.md 时，按以下方式消费布局树客观数据。
+
+### S1 位置与尺寸（最高优先级）
+
+读取 `dims.S1.top` 列表（按偏差降序）。每条记录格式：
+`(max_dev, fn, hn, method, dx, dy, dw, dh, iou, ok, is_text)`
+
+消费规则：
+- 只选 `ok=False` 的记录
+- 优先选 `max_dev` 最大的 Top3 节点
+- 从 `hn` 提取 locator：`seq={hn.seq}/parent={hn.parent_seq}/d{hn.depth}/{hn.type}`
+- 从 `hn.width_vp` 或 `hn.w/density` 换算为 vp 值
+- 文本节点(`is_text=True`)跳过 Δw，只报 Δx/Δy/Δh
+- 如果多个不合格节点的 `hn.parent_seq` 相同，合并为一个问题（同源根因）
+
+### S3 非文本样式（高优先级）
+
+读取 `dims.S3.non_text_details`。
+
+每条含：`fn, hn, iou, color{f_val,h_val,de,ok}, cornerRadius{...}, opacity{...}`
+
+消费规则：
+- 只选 `ok=False` 的子项
+- 颜色：ΔE > 3.0 为不合格，优先选 ΔE 最大的
+- 圆角：diff > 2.0 为不合格
+- 透明度：diff > 0.05 为不合格
+- 如果多个节点的样式差异模式相同（如多个 cornerRadius=999），合并为同源问题
+- 同源聚类是最高价值因子：一个修复解决多个节点
+
+### S3 文本样式（中优先级）
+
+读取 `dims.S3.text_details`。
+
+每条含：`fn, hn, iou, fontSize{f_val,h_val,diff,ok}, fontColor{...}, fontWeight{...}`
+
+消费规则：
+- 只选 `ok=False` 的子项
+- 字号：diff > 1.0fp 为不合格
+- 字色：ΔE > 3.0 为不合格
+- 字重：数值差 > 100 为不合格
+- 注意：不消费 truncation（截断风险）字段，截断问题由截图语义推理覆盖
+
+### S4 结构层级（诊断用，不直接输出问题）
+
+读取 `dims.S4.parent_pres`、`depth_sim`、`level_cos`。
+
+消费规则：
+- 如果 `parent_pres < 0.5`，在 issues 中标注"结构层级不一致，位置偏差可能源于此"
+- S4 问题通常需要重构而非属性调整，severity 标为 low
+
+### S5/S6 类型分布和节点数量（诊断用）
+
+读取 `dims.S5.fc/hc` 和 `dims.S6.nf/nh`。
+
+消费规则：
+- 如果 Visual 类缺失 > 5，在 issues 中标注"Image/Icon 渲染缺失"
+- 如果节点总数差异 > 10，在 issues 中标注"节点数量差异显著"
+
+### 未匹配节点
+
+读取 `unf`（参考端未匹配）和 `unh`（实现端未匹配）。
+
+消费规则：
+- 按面积(h)降序选取最大的未匹配节点
+- 参考端未匹配意味着"设计稿有但实现遗漏"
+- 实现端未匹配意味着"实现多出了设计稿没有的元素"
+
+### 不消费的数据
+
+以下数据在 metrics.json 中存在，但不作为优质因子选取 issue：
+- **S2 缺失/多余文本逐条清单**：文本差异可能源于动态内容或数据驱动，逐条定位修复价值低；仅在概览中作为统计量参考
+- **S3 文本样式中的 truncation（截断风险）**：截断是布局结果而非样式属性，应由截图语义推理判断，不从布局树数据选取
+
+## 评分融合指引
+
+当上游 layout-eval 节点提供布局树评分时，融合截图级和布局树级两种评分：
+
+```
+overall = screenshot_overall * 0.4 + layout_overall * 0.6
+```
+
+理由：
+- 布局树评分权重更高，因问题可定位到具体鸿蒙组件（seq/parent/depth/type），修复可操作性更强
+- 截图评分仍占 40%，因布局树无法感知颜色渐变、模糊、透明度叠加等视觉效果
+- 当 `layout_score < 60` 时，`overall` 上限 70（结构缺陷严重时限制总分）
+- 当 `|screenshot_overall - layout_overall| > 20` 时，在 issues 中标注"评分分歧：截图评分 X vs 布局评分 Y"
+
+问题清单输出规则：
+- 最多 4 个问题（截图来源 ≤2，布局树来源 ≤2）
+- 布局树来源的问题必须包含 `locator` 和 `metrics` 字段
+- 按修复优先级排序：
+  1. S1 位置偏差最大的节点（severity=high）
+  2. S3 同源样式聚类（severity=high/medium，影响面大）
+  3. S3 颜色/圆角差异最大的节点（severity=medium）
+  4. S3 字号/字色/字重差异最大的节点（severity=medium）
+  5. 截图语义问题（severity=medium/low）
+  6. S4/S5/S6 结构问题（severity=low）
+- 同源问题合并：多个不合格节点 `parent_seq` 相同时合并为一个
+
 ## 工作流程
 
-1. 判断输入是一对图片还是两个目录的成对截图。对于目录，按文件名主干（扩展名之前）配对图片。
-2. 先直接审视图片。在查看数值分数之前，判断页面类型、主要区域，以及实现是全局缩放、全局偏移还是真正有缺陷。
-3. 运行 `scripts/ui_score.py` 生成确定性证据：
+1. 读取布局树评测客观数据。打开 `${inputs.layout_summary}` 和 `${inputs.layout_metrics}`：
+   - layout_summary：S1-S6 六维度总分和评级
+   - layout_metrics.modes.original_aligned.dims：
+     - S1.top：不合格节点的 Δx/Δy/Δw/Δh 和 IoU（降序排列）
+     - S3.non_text_details：非文本样式不合格明细（颜色ΔE、圆角差、透明度差）
+     - S3.text_details：文本样式不合格明细（字号差、字色差、字重差）
+     - S4.parent_details：父子保持率明细
+     - S5.fc/S5.hc：类型分布计数
+     - S6.nf/S6.nh：节点数量
+   - layout_metrics.visual：像素级指标（SSIM、Edge SSIM、MAE、色差、高度差）
+   - layout_metrics.align：对齐信息（dx/dy、锚点数、残差、是否失败）
+   - layout_metrics.modes.original_aligned.unf/unh：未匹配节点清单
+   - 读取 `${inputs.layout_diagnostic}` 获取优质因子摘要：
+     - S1 不合格明细（含 locator，按偏差降序）
+     - S3 非文本样式明细 + 同源问题聚类（含 locator 列表）
+     - S3 文本样式明细（字号/字色/字重差异，含 locator）
+
+2. 判断输入是一对图片还是两个目录的成对截图。对于目录，按文件名主干（扩展名之前）配对图片。
+3. 先直接审视图片。在查看数值分数之前，判断页面类型、主要区域，以及实现是全局缩放、全局偏移还是真正有缺陷。
+4. 运行 `scripts/ui_score.py` 生成确定性证据：
 
 ```bash
 python3 /path/to/ui-reconstruction-score/scripts/ui_score.py reference.png candidate.png --out report
 python3 /path/to/ui-reconstruction-score/scripts/ui_score.py pic0 pic --out report --profile mobile-app
 ```
 
-4. 打开生成的 `report/index.html`、拼合图、归一化图像和热力图（如有）。脚本结果仅作为辅助证据。不要让低 SSIM、热力图强度或脚本提示覆盖模型可见的 UI 相似度。
-5. 在评判前将 UI 划分为语义区域。这是强制要求；不要仅作为整体图像评估：
+5. 打开生成的 `report/index.html`、拼合图、归一化图像和热力图（如有）。脚本结果仅作为辅助证据。不要让低 SSIM、热力图强度或脚本提示覆盖模型可见的 UI 相似度。
+6. 在评判前将 UI 划分为语义区域。这是强制要求；不要仅作为整体图像评估：
    - 忽略的状态栏/系统区域
    - 应用头部/导航
    - 固定标签栏/搜索/操作
@@ -34,9 +152,9 @@ python3 /path/to/ui-reconstruction-score/scripts/ui_score.py pic0 pic --out repo
    - 列表/网格/卡片/媒体区域
    - 遮罩层、对话框、底部弹出面板
    - 底部导航或底部锚定面板
-6. 对每个语义区域，在允许小幅均匀缩放容差后进行比较。如果候选图整体一致地大 3-8% 或小 3-8%，但保持了锚点、层级、间距关系和可读性，则视为高相似度，不作为问题报告。仅在缩放导致布局破坏、文字裁切、可见项目数量显著变化或违反锚点时才报告。
-7. 判断页面状态和可比性。不同的模态状态、路由、滚动位置或数据状态会降低可比性，但不要将布局约束失败误认为仅仅是可比性低。例如，底部面板出现位置过高是锚点问题，而非仅仅是滚动状态差异。
-8. 根据用户请求选择输出模式：
+7. 对每个语义区域，在允许小幅均匀缩放容差后进行比较。如果候选图整体一致地大 3-8% 或小 3-8%，但保持了锚点、层级、间距关系和可读性，则视为高相似度，不作为问题报告。仅在缩放导致布局破坏、文字裁切、可见项目数量显著变化或违反锚点时才报告。
+8. 判断页面状态和可比性。不同的模态状态、路由、滚动位置或数据状态会降低可比性，但不要将布局约束失败误认为仅仅是可比性低。例如，底部面板出现位置过高是锚点问题，而非仅仅是滚动状态差异。
+9. 根据用户请求选择输出模式：
    - 如果用户要求评分/相似度/还原质量，返回评分模式。
    - 如果用户问有什么不同、哪里需要修复或有什么问题，返回问题模式。
    - 如果用户要求完整评估，返回评分加最多两个问题。

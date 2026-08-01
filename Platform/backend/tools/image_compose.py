@@ -119,13 +119,15 @@ def compose_contact_sheet(
             [(0, y), (max_width, y + label_bar_height)], fill=background
         )
         font = _load_font(int(label_bar_height * 0.7))
+        # 把分辨率追加到标签（如 "第 1 轮  (786×1704)"）
+        full_label = f"{label}  ({img.width}×{img.height})"
         # Center the label text in the bar
-        text_bbox = draw.textbbox((0, 0), label, font=font)
+        text_bbox = draw.textbbox((0, 0), full_label, font=font)
         text_w = text_bbox[2] - text_bbox[0]
         text_h = text_bbox[3] - text_bbox[1]
         text_x = (max_width - text_w) // 2
         text_y = y + (label_bar_height - text_h) // 2
-        draw.text((text_x, text_y), label, fill=label_color, font=font)
+        draw.text((text_x, text_y), full_label, fill=label_color, font=font)
         y += label_bar_height
         # Image
         sheet.paste(img, (0, y))
@@ -143,13 +145,29 @@ def _load_font(size: int):
         return None
     try:
         from PIL import ImageFont  # type: ignore
+        import sys
 
-        # Try a common Windows font that supports CJK
-        for candidate in (
-            "C:/Windows/Fonts/msyh.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-            "C:/Windows/Fonts/arial.ttf",
-        ):
+        # Platform-specific CJK-capable font candidates
+        if sys.platform == "win32":
+            candidates = (
+                "C:/Windows/Fonts/msyh.ttc",
+                "C:/Windows/Fonts/simhei.ttf",
+                "C:/Windows/Fonts/arial.ttf",
+            )
+        elif sys.platform == "darwin":
+            candidates = (
+                "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/STHeiti Light.ttc",
+                "/Library/Fonts/Arial Unicode.ttf",
+            )
+        else:
+            candidates = (
+                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            )
+        for candidate in candidates:
             try:
                 return ImageFont.truetype(candidate, size=size)
             except (OSError, IOError):

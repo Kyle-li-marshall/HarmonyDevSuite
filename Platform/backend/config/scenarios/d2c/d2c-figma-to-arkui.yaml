@@ -322,6 +322,10 @@ scenario:
           path: nodes/arkui-capture/outputs/layout-tree-arch-mobile.json
           type: json
           required: true
+        layout_tree_fixed:
+          path: nodes/arkui-capture/outputs/layout-tree-fixed.json
+          type: json
+          required: true
         contact_sheet:
           path: nodes/arkui-capture/outputs/capture-contact-sheet.png
           type: file
@@ -376,6 +380,10 @@ scenario:
         - type: json_valid
           path: ${outputs.layout_tree}
         - type: file_exists
+          path: ${outputs.layout_tree_fixed}
+        - type: json_valid
+          path: ${outputs.layout_tree_fixed}
+        - type: file_exists
           path: ${outputs.contact_sheet}
         - type: file_exists
           path: ${outputs.rounds_manifest}
@@ -383,20 +391,12 @@ scenario:
           path: ${outputs.rounds_manifest}
         model:
           enabled: false
-    - id: fidelity-score
-      name: 还原度评分
-      description: 接收 Figma 参考、React 参考实现与鸿蒙实现三组截图+布局树，调用 ui-reconstruction-score 评分（本次仅用截图评分，布局树透传供后续增强）
+    - id: layout-eval
+      name: 布局树评测
+      description: 用 React 参考实现与鸿蒙实现的布局树做结构化对比（react模式），输出六维度客观数据
       depends_on:
       - arkui-capture
       inputs:
-        reference_preview:
-          path: ${nodes.figma-fetch.outputs.preview}
-          type: file
-          required: true
-        reference_layout_tree:
-          path: ${nodes.figma-fetch.outputs.metadata}
-          type: json
-          required: true
         react_screenshot:
           path: ${nodes.react-preview.outputs.screenshot}
           type: file
@@ -410,13 +410,94 @@ scenario:
           type: file
           required: true
         impl_layout_tree:
-          path: ${nodes.arkui-capture.outputs.layout_tree}
+          path: ${nodes.arkui-capture.outputs.layout_tree_fixed}
           type: json
           required: true
-        impl_contact_sheet:
-          path: ${nodes.arkui-capture.outputs.contact_sheet}
+        figma_screenshot:
+          path: ${nodes.figma-fetch.outputs.preview}
           type: file
           required: false
+        figma_layout_tree:
+          path: ${nodes.figma-fetch.outputs.metadata}
+          type: json
+          required: false
+        remediation_feedback:
+          path: ${remediation.feedback}
+          type: json
+          required: false
+      outputs:
+        metrics:
+          path: nodes/layout-eval/outputs/metrics.json
+          type: json
+          required: true
+        summary:
+          path: nodes/layout-eval/outputs/summary.json
+          type: json
+          required: true
+        diagnostic_report:
+          path: nodes/layout-eval/outputs/diagnostic_report.md
+          type: file
+          required: true
+        report:
+          path: nodes/layout-eval/outputs/report.html
+          type: file
+          required: true
+      type: command
+      command: >-
+        "${workflow.inputs.python_executable}"
+        "${workflow.inputs.platform_root}/scripts/run_fidelity_eval.py"
+        --mode manual
+        --figma-screenshot "${inputs.react_screenshot}"
+        --figma-layout-tree "${inputs.react_layout_tree}"
+        --harmony-screenshot "${inputs.impl_screenshot}"
+        --harmony-tree "${inputs.impl_layout_tree}"
+        --task-dir "${workflow.inputs.task_dir}"
+        --node-id layout-eval
+        --output-dir "nodes/layout-eval/outputs"
+        --reference-mode react
+      prompt: 调用 run_fidelity_eval.py 执行布局树级六维度评测（react模式：React参考 vs 鸿蒙实现）
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.metrics}
+        - type: json_valid
+          path: ${outputs.metrics}
+        - type: file_exists
+          path: ${outputs.summary}
+        - type: json_valid
+          path: ${outputs.summary}
+        - type: file_exists
+          path: ${outputs.diagnostic_report}
+        - type: file_exists
+          path: ${outputs.report}
+        model:
+          enabled: false
+    - id: fidelity-score
+      name: 还原度评分
+      description: 融合布局树级客观数据和截图级像素评分，输出综合还原度评分和结构化问题清单
+      depends_on:
+      - layout-eval
+      inputs:
+        reference_preview:
+          path: ${nodes.figma-fetch.outputs.preview}
+          type: file
+          required: true
+        impl_screenshot:
+          path: ${nodes.arkui-capture.outputs.screenshot}
+          type: file
+          required: true
+        layout_metrics:
+          path: ${nodes.layout-eval.outputs.metrics}
+          type: json
+          required: true
+        layout_summary:
+          path: ${nodes.layout-eval.outputs.summary}
+          type: json
+          required: true
+        layout_diagnostic:
+          path: ${nodes.layout-eval.outputs.diagnostic_report}
+          type: file
+          required: true
       outputs:
         result:
           path: nodes/fidelity-score/outputs/result.json
@@ -430,17 +511,37 @@ scenario:
         - skill
         - structured_events
       prompt: |
-        Node objective: 用 ui-reconstruction-score skill 对比参考图与实现截图，输出还原度评分。本次仅基于截图评分，布局树已透传就位，暂不使用，留给后续评分增强。
+        Node objective: 融合布局树级客观数据和截图级像素评分，输出综合还原度评分和结构化问题清单供下游修复使用。
 
         Upstream inputs:
 
-        - reference_preview (Figma 参考图): ${inputs.reference_preview}
-        - reference_layout_tree (Figma 参考布局树，本次暂不使用): ${inputs.reference_layout_tree}
-        - react_screenshot (React 参考实现截图，本次暂不使用): ${inputs.react_screenshot}
-        - react_layout_tree (React 参考布局树，本次暂不使用): ${inputs.react_layout_tree}
+        - reference_preview (Figma 参考截图): ${inputs.reference_preview}
         - impl_screenshot (鸿蒙实现截图): ${inputs.impl_screenshot}
-        - impl_layout_tree (鸿蒙实现布局树，本次暂不使用): ${inputs.impl_layout_tree}
-        - impl_contact_sheet (各轮截图拼接图，本次暂不使用): ${inputs.impl_contact_sheet}
+        - layout_metrics (布局树六维度客观评测数据): ${inputs.layout_metrics}
+        - layout_summary (布局树汇总评分): ${inputs.layout_summary}
+        - layout_diagnostic (布局树诊断报告，优质因子摘要): ${inputs.layout_diagnostic}
+
+        评测流程:
+
+        1. 读取 ${inputs.layout_summary} 获取布局树 S1-S6 六维度总分和评级
+        2. 读取 ${inputs.layout_metrics} 获取节点级客观数据:
+           - S1 位置与尺寸: 不合格节点的 Δx/Δy/Δw/Δh 精确值和 IoU
+           - S3 非文本样式: 颜色(ΔE)、圆角差、透明度差
+           - S3 文本样式: 字号差、字重差、字色差
+           - S4 结构层级: 深度相似度、层级余弦、父子保持率
+           - S5 类型分布: 各类型节点计数差异
+           - S6 节点数量: 缺失/多余节点统计
+           - 像素级视觉指标: SSIM、Edge SSIM、MAE、色差、高度差
+           - 对齐信息: dx/dy、锚点数、残差、是否对齐失败
+        3. 读取 ${inputs.layout_diagnostic} 获取优质因子摘要:
+           - S1 不合格明细（按偏差降序，含 locator）
+           - S3 非文本样式明细 + 同源问题聚类
+           - S3 文本样式明细（字号/字色/字重差异，含 locator）
+           - 未匹配节点概要
+           - 结构概要（S4/S5/S6）
+        4. 运行 ui_score.py 对 reference_preview 和 impl_screenshot 做截图级像素评分
+        5. 做模型语义区域推理（页面类型、区域划分、锚点检查、可比性）
+        6. 融合评分和问题选择（见 Skill 评分融合指引）
 
         输出 JSON 格式写入 ${outputs.result}：
 
@@ -449,26 +550,60 @@ scenario:
           "run_success": true,
           "screenshot_success": true,
           "error": null,
-          "overall": 84.2,
+          "overall": 80.5,
           "comparability": 0.93,
-          "scores": {...},
-          "issues": [...]
+          "scores": {
+            "state_match": 95,
+            "region_alignment": 86,
+            "fixed_component_layout": 82,
+            "text_integrity": 88,
+            "visual_style": 80,
+            "media_fit": 76,
+            "anchor_integrity": 90,
+            "overlap_integrity": 96
+          },
+          "layout_score": 76.5,
+          "layout_dims": {
+            "S1": 82.3, "S2": 75.0, "S3": 70.5,
+            "S4": 85.0, "S5": 90.0, "S6": 88.0
+          },
+          "layout_grade": "良好",
+          "issues": [
+            {
+              "source": "layout",
+              "dimension": "S1",
+              "area": "底部导航区域",
+              "problem": "底部导航容器位置偏差 Δy=0.045(约15vp)",
+              "likely_code_area": "检查 BottomNavigation 的 bottom 定位和父容器高度",
+              "locator": "seq=42/parent=37/d3/Row",
+              "metrics": {"dx": 0.012, "dy": 0.045, "dw": 0.003, "dh": 0.008, "iou": 0.72},
+              "severity": "high"
+            },
+            {
+              "source": "layout",
+              "dimension": "S3",
+              "area": "卡片背景",
+              "problem": "背景颜色偏差 ΔE=12.5",
+              "likely_code_area": "检查卡片组件的 backgroundColor 属性",
+              "locator": "seq=18/parent=15/d2/Column",
+              "metrics": {"delta_e": 12.5, "harmony_value": "#FF0000"},
+              "severity": "medium"
+            },
+            {
+              "source": "screenshot",
+              "area": "顶部搜索栏",
+              "problem": "搜索输入框过窄，查询文字被裁切",
+              "likely_code_area": "检查搜索输入框宽度和内边距",
+              "severity": "medium"
+            }
+          ]
         }
 
-        截图失败时：
+        布局树评测失败时：
         {
           "run_success": false,
-          "screenshot_success": false,
-          "error": "截图采集失败原因",
-          "overall": null,
-          "issues": []
-        }
-
-        运行失败时（skill 执行异常）：
-        {
-          "run_success": false,
-          "screenshot_success": false,
-          "error": "失败原因",
+          "screenshot_success": true,
+          "error": "布局树评测失败: <原因>",
           "overall": null,
           "issues": []
         }

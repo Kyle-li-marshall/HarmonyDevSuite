@@ -161,17 +161,26 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
      - 优先用明确的 `class`、`interface`、状态字段
      - `@Builder` 方法返回的是 UI 片段，不是可继续链式调用的组件实例；`this.buildXxx().margin(...)` 这类写法会直接报错
      - 不要臆造枚举值；例如没有 `Alignment.BottomCenter`，通常要改成 `Alignment.Bottom` 或 `Alignment.Center`
+   - 处理 Windows/PowerShell 文件写入约束：
+     - 禁止使用 `Set-Content -Encoding UTF8` 写 .ets/.json/.md 文件，PowerShell 默认会注入 UTF-8 BOM，导致下游 JSON 解析和 ArkTS 编译失败
+     - 写文本文件时使用 `[System.IO.File]::WriteAllText($path, $content, [System.Text.UTF8Encoding]::new($false))` 或 `Out-File -Encoding utf8NoBOM`
+     - 通过 Agent 工具（如 Edit/Write）直接写文件不受此约束影响
+   - 子代理调用边界：
+     - 允许调用的子代理仅限 `multimodal-looker`（截图视觉分析）
+     - 不要调用 `ui_verification` 或其他未在 Skill 中声明的子代理；不存在子代理会直接失败并浪费往返时间
 
 4. **校验**
-   - 写完代码后执行常见问题 checklist：
+   - 写完代码后执行常见问题 checklist（一次性，构建前完成）：
      - 读取 [references/arkui-common-issues.md](references/arkui-common-issues.md)（常见问题 checklist）
      - 按"写完代码后 Checklist"逐项检查刚生成或修改的页面/组件
-     - 命中问题时先做局部最小修复，再进入构建或视觉校验
-     - 必须在完成代码编写后读取，不要提前读取
+     - 命中问题时先做局部最小修复，再进入构建
+     - 必须在完成代码编写后、构建之前读取，不要提前读取，也不要在构建之后重复读取
    - 构建验证：
       - 通过 `devecocli build` 执行构建，不要随意猜测构建命令；若 ArkUI 工程根目录有明确的其他构建方式（如 README 指定），也可使用该方式。`devecocli` 缺失时先执行 `npm install -g @deveco/deveco-cli@latest` 安装。
      - 修到编译通过，或明确报告真实阻塞
      - 修复编译或预览问题时必须正向定位并修复具体错误，保持已归纳出的页面结构、组件选择和视觉层级
+     - 构建通过后不再重新执行 checklist；只在构建报错时针对具体编译错误做定向修复
+     - 不要在构建后调用截图视觉对比工具；视觉还原度评测由下游 fidelity-score 节点负责，本节点只负责编译通过
      - 禁止为了通过构建而简化 UI 结构、删除真实内容、替换成占位块、降级高阶组件或重写整个页面
      - 如果确实需要调整结构，必须说明原结构为何违反 ArkUI API 或工程约束，并做局部最小改动
 

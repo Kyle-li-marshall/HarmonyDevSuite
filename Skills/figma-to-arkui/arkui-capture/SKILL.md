@@ -68,6 +68,7 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 - 把 `output/capture.png` 复制到 `nodes/arkui-capture/attempts/<N>/screenshot.png`。
 - 把 `output/component-tree.json` 复制到 `nodes/arkui-capture/attempts/<N>/layout-tree.json`。
+- 把 `output/component-tree-fixed.json` 复制到 `nodes/arkui-capture/attempts/<N>/layout-tree-fixed.json`（capture.mjs 已自动生成修正版，root width/height 从屏幕物理像素修正为组件区域）。
 - 校验 PNG 像素尺寸与参考图一致（`capture.mjs` 已做尺寸校验，此处再核对一次）。
 
 ### 4. 关闭模拟器（仅当本节点启动）
@@ -108,6 +109,7 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 - `attempts/<N>/screenshot.png` → `outputs/impl-screenshot-mobile.png`
 - `attempts/<N>/layout-tree.json` → `outputs/layout-tree-arch-mobile.json`
+- `attempts/<N>/layout-tree-fixed.json` → `outputs/layout-tree-fixed.json`
 - `outputs/rounds-manifest.json` 和 `outputs/capture-contact-sheet.png` 按上述生成。
 
 ### 7. 写结果 JSON

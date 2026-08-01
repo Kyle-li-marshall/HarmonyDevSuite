@@ -202,6 +202,7 @@ const artifactFileTitle = computed(() => {
     if (nodeId === 'ui-generate') return t('pipelineRun.artifactTitleArkUIGen')
     if (nodeId === 'build') return t('pipelineRun.artifactTitleArkUIBuild')
     if (nodeId === 'fidelity' || nodeId === 'fidelity-score') return t('pipelineRun.artifactTitleFidelityCompare')
+    if (nodeId === 'layout-eval') return t('pipelineRun.artifactTitleLayoutEval')
     return t('pipelineRun.artifactTitleDefault')
   }
   if (isFidelityScenario.value) {

@@ -13,6 +13,7 @@ import {
   Connection,
   DataAnalysis,
   Document,
+  Grid,
   Histogram,
   Tickets,
   VideoPlay,
@@ -101,6 +102,7 @@ const iconMap: Record<string, any> = {
   'ui-generate': Coin,
   'build': Connection,
   'fidelity-score': Histogram,
+  'layout-eval': Grid,
 }
 
 const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
@@ -120,6 +122,7 @@ const accentMap: Record<string, { key: string; color: string; soft: string; ring
   'ui-generate': { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
   'build': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
   'fidelity-score': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
+  'layout-eval': { key: 'blue', color: '#3B82F6', soft: 'rgba(59,130,246,0.10)', ring: 'rgba(59,130,246,0.18)' },
 }
 
 const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' }

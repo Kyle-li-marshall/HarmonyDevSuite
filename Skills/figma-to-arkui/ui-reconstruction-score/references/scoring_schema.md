@@ -77,3 +77,63 @@
 ```
 
 问题列表上限为两个。
+
+## 融合评分 JSON（含布局树评测数据）
+
+当上游 layout-eval 节点提供布局树评测数据时，fidelity-score 节点输出融合评分：
+
+```json
+{
+  "run_success": true,
+  "screenshot_success": true,
+  "error": null,
+  "overall": 80.5,
+  "comparability": 0.93,
+  "scores": {
+    "state_match": 95,
+    "region_alignment": 86,
+    "fixed_component_layout": 82,
+    "text_integrity": 88,
+    "visual_style": 80,
+    "media_fit": 76,
+    "anchor_integrity": 90,
+    "overlap_integrity": 96
+  },
+  "layout_score": 76.5,
+  "layout_dims": {
+    "S1": 82.3,
+    "S2": 75.0,
+    "S3": 70.5,
+    "S4": 85.0,
+    "S5": 90.0,
+    "S6": 88.0
+  },
+  "layout_grade": "良好",
+  "issues": [
+    {
+      "source": "layout",
+      "dimension": "S1",
+      "area": "底部导航区域",
+      "problem": "底部导航容器位置偏差 Δy=0.045(约15vp)",
+      "likely_code_area": "检查 BottomNavigation 的 bottom 定位和父容器高度",
+      "locator": "seq=42/parent=37/d3/Row",
+      "metrics": {"dx": 0.012, "dy": 0.045, "dw": 0.003, "dh": 0.008, "iou": 0.72},
+      "severity": "high"
+    }
+  ]
+}
+```
+
+字段说明：
+- `layout_score`：布局树六维度总分（0-100）
+- `layout_dims`：S1-S6 各维度得分
+- `layout_grade`：评级（优秀/良好/一般/待改进）
+- `issues[].source`：问题来源（`layout` 或 `screenshot`）
+- `issues[].dimension`：布局树维度（S1/S3 等，仅 source=layout 时存在）
+- `issues[].locator`：鸿蒙节点定位（seq/parent/depth/type，仅 source=layout 时存在）
+- `issues[].metrics`：客观偏差值（仅 source=layout 时存在）
+
+约束：
+- issues 最多 4 个（截图来源 ≤2，布局树来源 ≤2）
+- 不从 S2 缺失文本和 S3 截断风险中选取 issue
+- overall = screenshot_overall * 0.4 + layout_overall * 0.6

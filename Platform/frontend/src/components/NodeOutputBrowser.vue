@@ -40,6 +40,7 @@ const previewContent = ref('')
 const previewHtml = ref('')
 const previewUrl = ref('')
 const expandedDirectories = ref(new Set<string>())
+const imageDimensions = ref<{ w: number; h: number } | null>(null)
 
 hljs.registerLanguage('json', jsonLanguage)
 const markdown = new MarkdownIt({
@@ -164,6 +165,7 @@ async function loadPreview(artifact: TaskArtifact): Promise<void> {
   previewError.value = ''
   previewContent.value = ''
   previewHtml.value = ''
+  imageDimensions.value = null
   const lowerName = artifact.name.toLowerCase()
   previewUrl.value = /\.html?$/.test(lowerName)
     ? artifactRawUrl(artifact.path)
@@ -240,6 +242,13 @@ watch(
   path => expandSelectedAncestors(path),
   { immediate: true },
 )
+
+function onImageLoad(e: Event): void {
+  const img = e.target as HTMLImageElement
+  if (img.naturalWidth > 0) {
+    imageDimensions.value = { w: img.naturalWidth, h: img.naturalHeight }
+  }
+}
 </script>
 
 <template>
@@ -301,7 +310,10 @@ watch(
       <header v-if="selectedArtifact" class="preview-header">
         <div>
           <strong>{{ selectedArtifact.name }}</strong>
-          <small>{{ typeLabel(selectedArtifact) }} · {{ sizeLabel(selectedArtifact.size) }}</small>
+          <small>
+            {{ typeLabel(selectedArtifact) }} · {{ sizeLabel(selectedArtifact.size) }}
+            <template v-if="imageDimensions"> · {{ imageDimensions.w }}×{{ imageDimensions.h }}</template>
+          </small>
         </div>
         <nav>
           <a
@@ -325,7 +337,7 @@ watch(
         v-else-if="isPreviewable(selectedArtifact) && previewKind === 'image'"
         class="image-stage"
       >
-        <img :src="previewUrl" :alt="selectedArtifact.name" />
+        <img :src="previewUrl" :alt="selectedArtifact.name" @load="onImageLoad" />
       </div>
       <article
         v-else-if="isPreviewable(selectedArtifact) && previewKind === 'markdown'"

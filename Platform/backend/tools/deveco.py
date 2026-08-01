@@ -68,9 +68,22 @@ def deveco_mcp_entry(
     }
     deveco_path = str(host_env.get("DEVECO_PATH") or "").strip()
     if not deveco_path:
-        default_windows_path = Path(r"C:\Program Files\Huawei\DevEco Studio")
-        if default_windows_path.is_dir():
-            deveco_path = str(default_windows_path)
+        if sys.platform == "win32":
+            for candidate in (
+                r"C:\Program Files\Huawei\DevEco Studio",
+                r"D:\Program Files\Huawei\DevEco Studio",
+            ):
+                if Path(candidate).is_dir():
+                    deveco_path = candidate
+                    break
+        elif sys.platform == "darwin":
+            for candidate in (
+                "/Applications/DevEco-Studio.app",
+                str(Path.home() / "Applications" / "DevEco-Studio.app"),
+            ):
+                if Path(candidate).exists():
+                    deveco_path = candidate
+                    break
     if deveco_path:
         server_env["DEVECO_PATH"] = deveco_path
     return {

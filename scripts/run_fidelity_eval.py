@@ -44,6 +44,44 @@ from services.fidelity.report_md import write_diagnostic_report
 from services.fidelity.visual_scorer import compare_images
 
 
+def _slim_node(n):
+    """精简节点对象,只保留定位和关键字段,减小 metrics.json 体积。"""
+    if not isinstance(n, dict):
+        return n
+    keep = {"seq", "id", "name", "type", "text", "x", "y", "w", "h",
+            "nx", "ny", "nw", "nh", "ox", "oy", "ow", "oh",
+            "depth", "parent_seq", "fontSize", "fontWeight", "fontColor",
+            "backgroundColor", "opacity", "cornerRadius", "width_vp"}
+    return {k: v for k, v in n.items() if k in keep}
+
+
+def _slim_dim(dim):
+    """精简维度数据中的节点对象,保留明细结构。"""
+    result = {}
+    for k, v in dim.items():
+        if k == "top" and isinstance(v, list):
+            result[k] = [
+                (t[0], _slim_node(t[1]), _slim_node(t[2]), t[3],
+                 t[4], t[5], t[6], t[7], t[8], t[9], t[10])
+                for t in v
+            ]
+        elif k in ("non_text_details", "text_details") and isinstance(v, list):
+            result[k] = [
+                {**d, "fn": _slim_node(d.get("fn", {})), "hn": _slim_node(d.get("hn", {}))}
+                for d in v
+            ]
+        elif k == "parent_details" and isinstance(v, list):
+            result[k] = [
+                {**d, "fn": _slim_node(d.get("fn", {})), "hn": _slim_node(d.get("hn", {})),
+                 "fp": _slim_node(d.get("fp", {})) if d.get("fp") else None,
+                 "hp": _slim_node(d.get("hp", {})) if d.get("hp") else None}
+                for d in v
+            ]
+        else:
+            result[k] = v
+    return result
+
+
 def _resolve_figma_inputs(args: argparse.Namespace, task_dir: Path) -> tuple[str, str]:
     """根据模式解析 Figma 截图和布局树路径。
 
@@ -146,7 +184,6 @@ def main() -> int:
         print(f"[fidelity-eval] React 布局树直接使用: {reference_json_path}")
 
     # 精简鸿蒙 Inspector JSON（$type/$attrs/$children → attributes/children）
-    # 如果输入已是 attributes/children 格式则 simplify_inspector 会直接处理
     harmony_simplified_path = simplify_inspector(harmony_tree, str(output_dir / "harmony_simplified.json"))
     print(f"[fidelity-eval] 鸿蒙 Inspector 精简完成: {harmony_simplified_path}")
 
@@ -208,10 +245,11 @@ def main() -> int:
             "grade": mode_data["grade"],
             "n_pairs": mode_data["n_pairs"],
             "dims": {
-                k: {kk: vv for kk, vv in v.items() if kk != "items"}
-                for k, v in mode_data["dims"].items()
+                k: _slim_dim(v) for k, v in mode_data["dims"].items()
             },
             "eval_keys": list(mode_data["eval_keys"]),
+            "unf": [_slim_node(n) for n in mode_data.get("unf", [])],
+            "unh": [_slim_node(n) for n in mode_data.get("unh", [])],
         }
 
     metrics_path = output_dir / "metrics.json"

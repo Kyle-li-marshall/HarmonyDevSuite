@@ -5,7 +5,7 @@
 
 | Group | Scenario | Status | Nodes | Skills | Source |
 | --- | --- | --- | ---: | --- | --- |
-| d2c | `d2c-figma-to-arkui` — Figma to ArkUI | enabled | 7 | `${workflow.inputs.fidelity-score_skill}`, `${workflow.inputs.figma-fetch_skill}`, `${workflow.inputs.react-preview_skill}`, `${workflow.inputs.ui-generate_skill}`, `arkui-capture` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-arkui.yaml` |
+| d2c | `d2c-figma-to-arkui` — Figma to ArkUI | enabled | 8 | `${workflow.inputs.fidelity-score_skill}`, `${workflow.inputs.figma-fetch_skill}`, `${workflow.inputs.react-preview_skill}`, `${workflow.inputs.ui-generate_skill}`, `arkui-capture` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-arkui.yaml` |
 | d2c | `d2c-figma-to-composeui` — Figma to ComposeUI | enabled | 4 | `${workflow.inputs.build_skill}`, `${workflow.inputs.figma-parse_skill}`, `${workflow.inputs.ui-generate_skill}`, `${workflow.inputs.validate_skill}` | `Platform/backend/config/scenarios/d2c/d2c-figma-to-composeui.yaml` |
 | dfx | `dfx-appfreeze` — AppFreeze问题分析 | enabled | 1 | `${workflow.inputs.appfreeze_skill}` | `Platform/backend/config/scenarios/dfx/dfx-appfreeze.yaml` |
 | dfx | `dfx-arkts-oom` — ArkTS OOM问题分析 | enabled | 1 | `${workflow.inputs.arkts-oom_skill}` | `Platform/backend/config/scenarios/dfx/dfx-arkts-oom.yaml` |

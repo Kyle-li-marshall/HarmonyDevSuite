@@ -10,9 +10,11 @@ re-exports it for convenience and adds start/stop/select capabilities.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +35,9 @@ __all__ = [
     "wait_for_device",
     "stop_emulator",
 ]
+
+# DevEco emulator cold-boot can exceed 120s on slower machines or first run.
+_DEFAULT_DEVICE_TIMEOUT = 300.0
 
 
 class EmulatorError(RuntimeError):
@@ -61,6 +66,25 @@ class EmulatorHandle:
     started_by_self: bool = True
 
 
+def _default_deveco_path() -> str:
+    """Best-effort default DevEco Studio install path for the current OS."""
+    if sys.platform == "win32":
+        for candidate in (
+            r"C:\Program Files\Huawei\DevEco Studio",
+            r"D:\Program Files\Huawei\DevEco Studio",
+        ):
+            if Path(candidate).is_dir():
+                return candidate
+    elif sys.platform == "darwin":
+        for candidate in (
+            "/Applications/DevEco-Studio.app",
+            str(Path.home() / "Applications" / "DevEco-Studio.app"),
+        ):
+            if Path(candidate).exists():
+                return candidate
+    return ""
+
+
 def _emulator_configs_root(
     configured_deveco_path: str = "",
     *,
@@ -70,13 +94,12 @@ def _emulator_configs_root(
     env = environment if environment is not None else os.environ
     deveco_path = str(env.get("DEVECO_PATH") or "").strip() or configured_deveco_path
     if not deveco_path:
-        default_windows_path = Path(r"C:\Program Files\Huawei\DevEco Studio")
-        if default_windows_path.is_dir():
-            deveco_path = str(default_windows_path)
+        deveco_path = _default_deveco_path()
     if not deveco_path:
         return None
     root = Path(deveco_path).expanduser()
-    contents = root if root.name == "Contents" else root / "Contents"
+    # macOS .app bundles have a Contents/ directory; Windows/Linux do not.
+    contents = root / "Contents" if (root.name != "Contents" and (root / "Contents").is_dir()) else root
     candidates = (
         contents / "tools" / "emulator" / "bin",
         root / "tools" / "emulator" / "bin",
@@ -97,10 +120,10 @@ def list_available_configs(
 ) -> List[EmulatorConfig]:
     """List available emulator configurations by invoking the emulator list.
 
-    DevEco Emulator CLI (v4+) on Windows uses ``-list -details`` to print
-    config information. Each entry may include a name and device type. When a
-    config file path can be resolved, its ``deviceType`` is parsed; otherwise
-    the type defaults to ``phone`` to avoid blocking common flows.
+    DevEco Emulator CLI (v4+) uses ``-list -details`` to print a JSON array
+    of config objects, each with ``name`` and ``deviceType`` fields. Older
+    versions may output one config name per line. This function handles both
+    formats: it first attempts JSON parsing, then falls back to line-by-line.
     """
     emulator_path = resolve_emulator(
         configured_deveco_path,
@@ -120,16 +143,54 @@ def list_available_configs(
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise EmulatorError(f"emulator config list failed: {detail}")
-    configs: List[EmulatorConfig] = []
+    return _parse_configs_output(result.stdout, configured_deveco_path, environment)
+
+
+def _parse_configs_output(
+    stdout: str,
+    configured_deveco_path: str = "",
+    environment: Optional[Mapping[str, str]] = None,
+) -> List[EmulatorConfig]:
+    """Parse ``-list -details`` output, handling both JSON and line formats."""
+    raw = stdout.strip()
+    if not raw:
+        return []
+    # DevEco v4+ returns a JSON array of config objects.
+    if raw[0] in "[{":
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            pass
+        else:
+            if isinstance(data, list):
+                return _configs_from_json(data)
+            if isinstance(data, dict):
+                return _configs_from_json([data])
+    # Fallback: older versions output one config name per line.
     configs_root = _emulator_configs_root(
         configured_deveco_path,
         environment=environment if environment is not None else os.environ,
     )
-    for raw in result.stdout.splitlines():
-        name = raw.strip()
+    configs: List[EmulatorConfig] = []
+    for line in raw.splitlines():
+        name = line.strip()
         if not name:
             continue
         device_type = _parse_device_type(name, configs_root)
+        configs.append(EmulatorConfig(name=name, device_type=device_type))
+    return configs
+
+
+def _configs_from_json(items: List[Any]) -> List[EmulatorConfig]:
+    """Build EmulatorConfig list from parsed JSON array items."""
+    configs: List[EmulatorConfig] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        device_type = str(item.get("deviceType") or item.get("device_type") or "phone").strip().lower()
         configs.append(EmulatorConfig(name=name, device_type=device_type))
     return configs
 
@@ -230,6 +291,9 @@ def start_emulator(
     DevEco Emulator is a Qt-based application that requires a visible window
     to initialise properly. Suppressing the window causes silent process
     exit with no diagnostic output.
+
+    stdout/stderr are redirected to :data:`subprocess.DEVNULL` instead of
+    pipes to avoid pipe-buffer deadlocks on long-running emulator processes.
     """
     emulator_path = resolve_emulator(
         configured_deveco_path,
@@ -238,9 +302,8 @@ def start_emulator(
     if emulator_path is None:
         raise EmulatorError("DevEco emulator CLI was not found")
     popen_kwargs: dict[str, Any] = {
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "text": True,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
         "env": dict(environment if environment is not None else os.environ),
     }
     if os.name == "nt":
@@ -263,12 +326,16 @@ def start_emulator(
 def wait_for_device(
     hdc_path: Optional[Path] = None,
     *,
-    timeout: float = 120.0,
+    timeout: float = _DEFAULT_DEVICE_TIMEOUT,
     interval: float = 2.0,
     tools_config: Optional[Mapping[str, Any]] = None,
     now: Callable[[], float] = time.monotonic,
 ) -> str:
-    """Poll HDC until a device is online; returns the device serial."""
+    """Poll HDC until a device is online; returns the device serial.
+
+    The default timeout is 300s to accommodate DevEco cold-boot times that
+    can exceed 120s on first run or slower machines.
+    """
     resolved = hdc_path or resolve_hdc(tools_config).path
     if resolved is None:
         raise HdcError("HDC was not found; cannot wait for device")
@@ -312,12 +379,17 @@ def stop_emulator(
         environment=environment if environment is not None else os.environ,
     )
     if emulator_path is not None:
+        stop_kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 10,
+        }
+        if os.name == "nt":
+            stop_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
             runner(
                 [str(emulator_path), "-stop", handle.name],
-                capture_output=True,
-                text=True,
-                timeout=10,
+                **stop_kwargs,
             )
         except (OSError, subprocess.TimeoutExpired):
             pass

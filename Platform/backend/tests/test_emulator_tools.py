@@ -1,6 +1,7 @@
 """Contract tests for the scenario-agnostic emulator control helpers."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -50,17 +51,47 @@ class SelectPhoneConfigTests(unittest.TestCase):
 
 class ListAvailableConfigsTests(unittest.TestCase):
     @patch("tools.emulator.resolve_emulator")
-    def test_parses_list_details_lines(self, resolve):
+    def test_parses_json_output(self, resolve):
+        """DevEco v4+ returns a JSON array from -list -details."""
         resolve.return_value = Path("/fake/emulator")
-        # Inject a fake runner so no real subprocess is spawned.
-        def fake_runner(*args, **kwargs):
-            return _fake_completed(stdout="phone-avd\ntablet-avd\n")
+        json_output = json.dumps([
+            {"name": "Pura 90", "deviceType": "phone"},
+            {"name": "MatePad Pro", "deviceType": "tablet"},
+        ])
+        configs = list_available_configs(runner=lambda *a, **k: _fake_completed(stdout=json_output))
+        self.assertEqual(len(configs), 2)
+        self.assertEqual(configs[0].name, "Pura 90")
+        self.assertEqual(configs[0].device_type, "phone")
+        self.assertTrue(configs[0].is_phone)
+        self.assertEqual(configs[1].name, "MatePad Pro")
+        self.assertEqual(configs[1].device_type, "tablet")
+        self.assertFalse(configs[1].is_phone)
 
-        configs = list_available_configs(runner=fake_runner)
+    @patch("tools.emulator.resolve_emulator")
+    def test_parses_json_extracts_device_type(self, resolve):
+        """JSON config entries should provide deviceType directly."""
+        resolve.return_value = Path("/fake/emulator")
+        json_output = json.dumps([
+            {"name": "watch1", "deviceType": "wearable"},
+        ])
+        configs = list_available_configs(runner=lambda *a, **k: _fake_completed(stdout=json_output))
+        self.assertEqual(configs[0].device_type, "wearable")
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_parses_legacy_line_output(self, resolve):
+        """Older DevEco versions output one config name per line."""
+        resolve.return_value = Path("/fake/emulator")
+        configs = list_available_configs(runner=lambda *a, **k: _fake_completed(stdout="phone-avd\ntablet-avd\n"))
         self.assertEqual([c.name for c in configs], ["phone-avd", "tablet-avd"])
         # Without a resolvable configs root, type defaults to phone so common
         # flows are not blocked.
         self.assertTrue(all(c.device_type == "phone" for c in configs))
+
+    @patch("tools.emulator.resolve_emulator")
+    def test_parses_empty_output(self, resolve):
+        resolve.return_value = Path("/fake/emulator")
+        configs = list_available_configs(runner=lambda *a, **k: _fake_completed(stdout=""))
+        self.assertEqual(configs, [])
 
     @patch("tools.emulator.resolve_emulator")
     def test_uses_list_details_flags(self, resolve):
