@@ -42,3 +42,6 @@ Platform/backend/projects.db
 .env
 .env.*
 !.env.example
+
+# Remote skills
+Skills/matrix
