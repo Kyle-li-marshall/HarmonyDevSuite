@@ -85,10 +85,11 @@ def compose_contact_sheet(
     background: str = "#FFFFFF",
     label_color: str = "#000000",
 ) -> Path:
-    """Compose screenshots vertically with a labelled bar above each image.
+    """Compose screenshots horizontally with a labelled bar above each image.
 
     Each entry in ``images`` is paired with a label from ``labels`` (e.g.
-    "第 1 轮"). Requires Pillow; raises if Pillow is unavailable.
+    "第 1 轮") and placed side by side. Requires Pillow; raises if Pillow is
+    unavailable.
     """
     if not _PILLOW_AVAILABLE:
         raise RuntimeError("Pillow is required for compose_contact_sheet")
@@ -102,36 +103,33 @@ def compose_contact_sheet(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     opened = [Image.open(p).convert("RGB") for p in images]  # type: ignore[union-attr]
-    max_width = max(img.width for img in opened)
-    total_height = sum(
-        img.height + label_bar_height for img in opened
-    ) + gap * (len(opened) - 1)
+    total_width = sum(img.width for img in opened) + gap * (len(opened) - 1)
+    max_height = max(img.height for img in opened) + label_bar_height
 
     sheet = Image.new(  # type: ignore[union-attr]
-        "RGB", (max_width, total_height), background
+        "RGB", (total_width, max_height), background
     )
     draw = ImageDraw.Draw(sheet)  # type: ignore[union-attr]
+    font = _load_font(int(label_bar_height * 0.7))
 
-    y = 0
+    x = 0
     for img, label in zip(opened, labels):
         # Label bar
         draw.rectangle(
-            [(0, y), (max_width, y + label_bar_height)], fill=background
+            [(x, 0), (x + img.width, label_bar_height)], fill=background
         )
-        font = _load_font(int(label_bar_height * 0.7))
         # 把分辨率追加到标签（如 "第 1 轮  (786×1704)"）
         full_label = f"{label}  ({img.width}×{img.height})"
         # Center the label text in the bar
         text_bbox = draw.textbbox((0, 0), full_label, font=font)
         text_w = text_bbox[2] - text_bbox[0]
         text_h = text_bbox[3] - text_bbox[1]
-        text_x = (max_width - text_w) // 2
-        text_y = y + (label_bar_height - text_h) // 2
+        text_x = x + (img.width - text_w) // 2
+        text_y = (label_bar_height - text_h) // 2
         draw.text((text_x, text_y), full_label, fill=label_color, font=font)
-        y += label_bar_height
         # Image
-        sheet.paste(img, (0, y))
-        y += img.height + gap
+        sheet.paste(img, (x, label_bar_height))
+        x += img.width + gap
 
     sheet.save(output_path)
     for img in opened:

@@ -127,9 +127,10 @@ class ComposeContactSheetTests(unittest.TestCase):
             )
             self.assertTrue(out.is_file())
             with Image.open(out) as sheet:
-                # Total height = 2 * (50 + label_bar) + gap
-                self.assertGreater(sheet.height, 100)
-                self.assertEqual(sheet.width, 100)
+                # Total width = 2 * 100 + gap; height = 50 + label_bar
+                self.assertEqual(sheet.width, 216)
+                self.assertGreater(sheet.height, 50)
+                self.assertLess(sheet.height, 100)
 
 
 if __name__ == "__main__":
