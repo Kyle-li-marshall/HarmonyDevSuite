@@ -6,7 +6,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { QuestionFilled, ArrowUp, FolderOpened, Document, RefreshLeft } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph, getSkills } from '../api'
+import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph, getSkills, pullSkillStream } from '../api'
 import type { DeviceInfo } from '../api'
 import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
@@ -49,37 +49,47 @@ const promptPreviewLoading = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
 const availableSkills = ref<Array<{ name: string; description: string; source: string }>>([])
+const localSkillNames = ref<Set<string>>(new Set())
 const skillFilterQuery = ref('')
+const pullProgress = ref<{ visible: boolean; percent: number; message: string; skillName: string }>({
+  visible: false, percent: 0, message: '', skillName: '',
+})
 
 const matrixSkillSeeds = [
-  { name: 'hmos-arkui-develop-skill', description: '编写、审查或改进 ArkUI 代码，覆盖状态管理、组件结构、布局、动画和导航等开发场景。' },
-  { name: 'hmos-arkts-knowledge-retriever', description: '检索 ArkTS 语言指南，为代码开发、审查和调试提供可追溯的语法与 API 参考。' },
-  { name: 'hmos-jscrash-analysis', description: '分析 HarmonyOS/OpenHarmony 应用的 JS Crash 日志，定位 ArkTS/JS 层闪退根因并给出修复建议。' },
-  { name: 'hmos-cppcrash-analysis', description: '分析 Native 层 CppCrash 故障日志，结合信号、寄存器和调用栈定位根因。' },
-  { name: 'hmos-appfreeze-analysis', description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。' },
-  { name: 'deveco-studio-codelinter', description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。' },
+  { name: 'hmos-arkui-develop-skill', description: '编写、审查或改进 ArkUI 代码，覆盖状态管理、组件结构、布局、动画和导航等开发场景。', homepage: 'https://gitcode.com/openharmony-skills/hmos-arkui-develop-skill' },
+  { name: 'hmos-arkts-knowledge-retriever', description: '检索 ArkTS 语言指南，为代码开发、审查和调试提供可追溯的语法与 API 参考。', homepage: 'https://gitcode.com/openharmony-skills/hmos-arkts-knowledge-retriever' },
+  { name: 'hmos-jscrash-analysis', description: '分析 HarmonyOS/OpenHarmony 应用的 JS Crash 日志，定位 ArkTS/JS 层闪退根因并给出修复建议。', homepage: 'https://gitcode.com/openharmony-skills/hmos-jscrash-analysis' },
+  { name: 'hmos-cppcrash-analysis', description: '分析 Native 层 CppCrash 故障日志，结合信号、寄存器和调用栈定位根因。', homepage: 'https://gitcode.com/openharmony-skills/hmos-cppcrash-analysis' },
+  { name: 'hmos-appfreeze-analysis', description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。', homepage: 'https://gitcode.com/openharmony-skills/hmos-appfreeze-analysis' },
+  { name: 'deveco-studio-codelinter', description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。', homepage: 'https://gitcode.com/openharmony-skills/deveco-studio-codelinter' },
 ]
 
 async function loadSkills() {
   try {
     const res = await getSkills()
     const skills: Array<{ name: string; description: string; source: string }> = []
+    const localNames = new Set<string>()
     // 本地 skill
     for (const cat of Object.values(res.data.categories || {})) {
       for (const skill of (cat as any).skills || []) {
         skills.push({
           name: skill.name,
           description: skill.description || '',
-          source: '本地',
+          source: skill.source === 'matrix' ? 'Matrix' : skill.source === 'modelscope' ? 'ModelScope' : '本地',
         })
+        localNames.add(skill.name)
       }
     }
-    // Matrix 预设 skill
+    localSkillNames.value = localNames
+    // Matrix 预设 skill（仅添加尚未拉取到本地的）
     for (const seed of matrixSkillSeeds) {
-      skills.push({ ...seed, source: 'Matrix' })
+      if (!localNames.has(seed.name)) {
+        skills.push({ ...seed, source: 'Matrix' })
+      }
     }
     availableSkills.value = skills
   } catch {
+    localSkillNames.value = new Set()
     availableSkills.value = matrixSkillSeeds.map(s => ({ ...s, source: 'Matrix' }))
   }
 }
@@ -96,6 +106,59 @@ const filteredSkills = computed(() => {
 
 function filterSkills(query: string) {
   skillFilterQuery.value = query
+}
+
+async function ensureRemoteSkillsPulled(skillInputs: Record<string, unknown>): Promise<boolean> {
+  const toPull: Array<{ name: string; homepage: string }> = []
+  for (const value of Object.values(skillInputs)) {
+    const skillName = String(value || '')
+    if (!skillName) continue
+    if (localSkillNames.value.has(skillName)) continue
+    const seed = matrixSkillSeeds.find(s => s.name === skillName)
+    if (seed?.homepage) {
+      toPull.push({ name: seed.name, homepage: seed.homepage })
+    }
+  }
+  if (toPull.length === 0) return true
+
+  const skillList = toPull.map(s => `「${s.name}」`).join('、')
+  try {
+    await ElMessageBox.confirm(
+      `选中的 Skill ${skillList} 尚未安装到本地，需要从 Matrix 平台拉取后才能执行。\n\n`
+      + '点击"拉取并启动"将自动下载并安装这些 Skill，然后启动任务。',
+      '安装远端 Skill',
+      {
+        confirmButtonText: '拉取并启动',
+        cancelButtonText: '取消',
+        type: 'info',
+      },
+    )
+  } catch {
+    return false
+  }
+
+  for (const { name, homepage } of toPull) {
+    try {
+      pullProgress.value = { visible: true, percent: 0, message: '准备中...', skillName: name }
+      await pullSkillStream(
+        { platform: 'matrix', name, repository: homepage },
+        {
+          onProgress: (pct, msg) => {
+            pullProgress.value = { visible: true, percent: pct, message: msg, skillName: name }
+          },
+        },
+      )
+    } catch (e: any) {
+      const detail = e?.message || '未知错误'
+      ElMessage.error(`拉取「${name}」失败: ${detail}`)
+      pullProgress.value = { visible: false, percent: 0, message: '', skillName: '' }
+      return false
+    }
+  }
+  pullProgress.value = { visible: false, percent: 0, message: '', skillName: '' }
+  ElMessage.success(`${toPull.length} 个 Skill 已成功拉取到本地`)
+  await loadSkills()
+  return true
 }
 const promptDialogVisible = ref(false)
 const currentPromptItem = ref<PromptPreviewItem | null>(null)
@@ -1446,6 +1509,7 @@ async function submitTask() {
         skillInputs[name] = workflowInputValues.value[name]
       }
     }
+    if (!(await ensureRemoteSkillsPulled(skillInputs))) return
     const genericPrompt = usesGenericWorkflowForm.value
       ? String(workflowInputValues.value.custom_prompt ?? '').trim()
       : ''
@@ -2205,6 +2269,30 @@ async function submitTask() {
           {{ filePickerMode ? t('scenarios.selectFile') : t('scenarios.selectDirectory') }}
         </el-button>
       </template>
+    </el-dialog>
+
+    <!-- Skill 拉取进度对话框 -->
+    <el-dialog
+      v-model="pullProgress.visible"
+      :show-close="false"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      width="480px"
+      title="正在拉取 Skill"
+      align-center
+    >
+      <div style="text-align: center; padding: 10px 0;">
+        <p style="margin-bottom: 16px; color: #606266;">{{ pullProgress.skillName }}</p>
+        <el-progress
+          :percentage="pullProgress.percent"
+          :stroke-width="20"
+          :text-inside="true"
+          striped
+          striped-flow
+          :status="pullProgress.percent >= 100 ? 'success' : ''"
+        />
+        <p style="margin-top: 16px; color: #909399; font-size: 13px;">{{ pullProgress.message }}</p>
+      </div>
     </el-dialog>
   </div>
 </template>
