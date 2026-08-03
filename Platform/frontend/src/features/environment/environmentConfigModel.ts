@@ -15,7 +15,7 @@ export function createEnvironmentConfigForm(): EnvironmentConfig {
         multimodal_model: {
           enabled: true,
           name: '',
-          base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          base_url: '',
           api_key: '',
           provider: 'openai',
           temperature: 0.1,
