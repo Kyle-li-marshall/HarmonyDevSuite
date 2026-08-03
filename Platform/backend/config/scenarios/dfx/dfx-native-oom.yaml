@@ -52,8 +52,8 @@ scenario:
       inputs: {}
       outputs:
         result:
-          path: nodes/native-oom/outputs/result.json
-          type: json
+          path: nodes/native-oom/outputs/result.md
+          type: text
           required: true
       type: agent
       agent:
@@ -73,14 +73,14 @@ scenario:
 
         User context: ${workflow.inputs.custom_prompt}
 
-        Write a truthful JSON result to: ${outputs.result}
+        Write a markdown analysis report to: ${outputs.result}
 
         '
       gates:
         quick:
         - type: file_exists
           path: ${outputs.result}
-        - type: json_valid
+        - type: non_empty_file
           path: ${outputs.result}
         model:
           enabled: false
