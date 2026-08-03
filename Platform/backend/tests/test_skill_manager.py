@@ -365,6 +365,52 @@ class TestSkillManager(unittest.TestCase):
                 )
             self.assertEqual("matrix", pulled.source)
 
+    def test_pull_force_overwrites_existing_skill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "overwrite-me"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            (skill / SOURCE_METADATA_FILE).write_text(
+                json.dumps({"platform": "matrix"}),
+                encoding="utf-8",
+            )
+            sm = SkillManager(sd)
+            sm.load()
+
+            # Skill loaded with old content
+            loaded = sm.resolve("overwrite-me")
+            self.assertIsNotNone(loaded)
+
+            fake_repo = Path(tmp) / "fake-repo"
+            new_content = fake_repo / "overwrite-me"
+            new_content.mkdir(parents=True)
+            (new_content / "SKILL.md").write_text(
+                "# New Version\n", encoding="utf-8"
+            )
+
+            def fake_clone(repo, dest, **kwargs):
+                import shutil
+                shutil.copytree(str(fake_repo), str(dest), dirs_exist_ok=True)
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix",
+                    "overwrite-me",
+                    "https://gitcode.com/org/repo",
+                    force=True,
+                )
+
+            self.assertEqual("overwrite-me", pulled.name)
+            self.assertEqual("matrix", pulled.source)
+            # New content should have replaced old
+            self.assertEqual(
+                "# New Version\n",
+                (skill / "SKILL.md").read_text(encoding="utf-8"),
+            )
+
     def test_pull_fails_when_no_skill_md_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             sd = Path(tmp) / "Skills"

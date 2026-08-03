@@ -112,6 +112,7 @@ class PullSkillRequest(BaseModel):
     repository: str
     remote_id: str = ""
     subdir: str = ""
+    force: bool = False
 
 
 @router.post("/pull")
@@ -155,6 +156,7 @@ async def pull_skill(
                 repository=req.repository,
                 remote_id=req.remote_id,
                 subdir=req.subdir,
+                force=req.force,
                 on_progress=on_progress,
             )
             loop.call_soon_threadsafe(
