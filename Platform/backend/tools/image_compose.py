@@ -178,3 +178,6 @@ def _load_font(size: int):
 def build_round_label(round_number: int) -> str:
     """Build a human-readable round label for contact sheets."""
     return f"第 {round_number} 轮"
+
+
+

@@ -1,6 +1,6 @@
 ---
 name: arkui-capture
-description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局树。负责自动检测或启动鸿蒙模拟器（优先手机类型）、采集与参考图同尺寸的截图和布局树、采集后关闭本节点启动的模拟器，并在 remediation 循环中隔离每轮产物、把各轮截图拼接成标注轮次的 contact_sheet。
+description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局树。负责自动检测或启动鸿蒙模拟器（优先手机类型）、采集与参考图同尺寸的截图和布局树、采集后关闭本节点启动的模拟器，并在 remediation 循环中隔离每轮产物、把各轮截图水平拼接成标注轮次和分辨率的 contact_sheet。
 ---
 
 # ArkUI 截图采集
@@ -13,7 +13,7 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 1. **模拟器生命周期**：截图前若无在线手机，自动检测并启动鸿蒙模拟器，优先选择正常手机类型；采集完成后关闭由本节点启动的模拟器。
 2. **截图与布局树采集**：修改 `capture.config.json` 保证采集宽高像素与参考图一致，调用 `scripts/capture.mjs` 采集 PNG 和组件树 JSON。
-3. **多轮产物隔离与拼接**：remediation 循环里每轮产物写入 `attempts/<N>/`，不覆盖历史轮次；把各轮截图纵向拼接成 contact_sheet，每张左上角标注“第 N 轮”。
+3. **多轮产物隔离与拼接**：remediation 循环里每轮产物写入 `attempts/<N>/`，不覆盖历史轮次；把各轮截图水平拼接成 contact_sheet，每张顶部标注“第 N 轮  (宽×高)”。
 
 ## 输入
 
@@ -101,8 +101,8 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 **生成 contact_sheet**：
 
-- 用 `tools/image_compose.py` 的 `compose_contact_sheet`，把各轮 `attempts/<N>/screenshot.png` 纵向拼接。
-- 每张截图左上角标注“第 N 轮”（白底黑字，字号适配图宽）。
+- 用 `tools/image_compose.py` 的 `compose_contact_sheet`，把各轮 `attempts/<N>/screenshot.png` 水平拼接（从左到右）。
+- 每张截图顶部标注"第 N 轮  (宽×高)"（白底黑字，居中，函数已自动追加分辨率）。
 - 输出到 `nodes/arkui-capture/outputs/capture-contact-sheet.png`。
 
 ### 6. 投影当前轮产物到 outputs
