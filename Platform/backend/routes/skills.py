@@ -2,13 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
+import asyncio
 import io
+import json as json_module
+import logging
+import threading
 import yaml
 import zipfile
 import shutil
 
 from application import get_skill_manager
-from services.skill_manager import SkillManager
+from services.skill_manager import SkillManager, SkillPullError
 from utils.safe_path import (
     PathEscapeError,
     ResolvedAsset,
@@ -18,6 +22,7 @@ from utils.safe_path import (
     safe_join,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
@@ -92,12 +97,113 @@ async def list_skills(
         category_entry["skills"].append({
             "name": loaded.name,
             "description": description,
+            "source": loaded.source,
             "has_skill_md": True,
             "has_workflow": (loaded.path / "workflow.md").exists(),
             "has_roles": (loaded.path / "roles").is_dir(),
         })
         category_entry["skill_count"] += 1
     return {"categories": categories}
+
+
+class PullSkillRequest(BaseModel):
+    platform: str
+    name: str
+    repository: str
+    remote_id: str = ""
+    subdir: str = ""
+
+
+@router.post("/pull")
+async def pull_skill(
+    req: PullSkillRequest,
+    skill_manager: SkillManager = Depends(get_skill_manager),
+):
+    """Pull a remote Skill from Matrix/ModelScope to the local Skills directory.
+
+    Returns an SSE stream with progress updates::
+
+        data: {"progress": 10, "message": "正在克隆仓库..."}
+
+    The final event contains the result::
+
+        data: {"progress": 100, "message": "拉取完成", "result": {...}}
+
+    On error::
+
+        data: {"error": "..."}
+    """
+    logger.info(
+        "POST /api/skills/pull: platform=%s name=%s repository=%s",
+        req.platform, req.name, req.repository,
+    )
+    loop = asyncio.get_event_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    RESULT_KEY = "__result__"
+    ERROR_KEY = "__error__"
+
+    def on_progress(pct: int, message: str) -> None:
+        loop.call_soon_threadsafe(
+            queue.put_nowait, (pct, message)
+        )
+
+    def run_pull() -> None:
+        try:
+            pulled = skill_manager.pull_skill(
+                platform=req.platform,
+                name=req.name,
+                repository=req.repository,
+                remote_id=req.remote_id,
+                subdir=req.subdir,
+                on_progress=on_progress,
+            )
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                (100, "拉取完成", {"name": pulled.name, "source": pulled.source, "path": str(pulled.path)}),
+            )
+        except SkillPullError as exc:
+            logger.error(
+                "Pull failed for %s/%s from %s: %s",
+                req.platform, req.name, req.repository, exc,
+            )
+            loop.call_soon_threadsafe(
+                queue.put_nowait, (-1, str(exc))
+            )
+        except Exception as exc:  # pragma: no cover
+            logger.exception("Unexpected error during skill pull")
+            loop.call_soon_threadsafe(
+                queue.put_nowait, (-1, f"Unexpected error: {exc}")
+            )
+
+    thread = threading.Thread(target=run_pull, daemon=True)
+    thread.start()
+
+    async def generate():
+        while True:
+            item = await queue.get()
+            pct = item[0]
+            msg = item[1]
+            if pct == -1:
+                yield f"data: {json_module.dumps({'error': msg})}\n\n"
+                break
+            if pct == 100 and len(item) > 2:
+                result = item[2]
+                logger.info(
+                    "Pull completed: name=%s source=%s path=%s",
+                    result["name"], result["source"], result["path"],
+                )
+                yield f"data: {json_module.dumps({'progress': 100, 'message': msg, 'result': result})}\n\n"
+                break
+            yield f"data: {json_module.dumps({'progress': pct, 'message': msg})}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/{category}/{skill_name}/files")
