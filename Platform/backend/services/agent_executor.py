@@ -29,6 +29,11 @@ EnvironmentProvider = Callable[[str], Mapping[str, str]]
 # default so a legitimate tool response does not abort the whole workflow.
 AGENT_STREAM_READER_LIMIT = 8 * 1024 * 1024
 AGENT_SILENCE_HEARTBEAT_SECONDS = 60.0
+# When a subagent's time_updated has not changed for this many seconds, we
+# consider it stale: the agent process likely finished the subagent call but
+# never emitted a completion event on stdout. Treating it as completed avoids
+# an endless stream of ``subagent_running`` heartbeats that block the node.
+SUBAGENT_STALE_SECONDS = 120.0
 PERMISSION_REQUIRED_EVENT = "permission_required"
 
 
@@ -299,6 +304,9 @@ class AgentExecutor:
                         except (OSError, ValueError, RuntimeError):
                             child_sessions = []
                         now_ms = datetime.now().timestamp() * 1000
+                        stale_threshold_ms = now_ms - (
+                            SUBAGENT_STALE_SECONDS * 1000
+                        )
                         for child in child_sessions:
                             child_session_id = str(
                                 child.get("session_id") or ""
@@ -309,10 +317,65 @@ class AgentExecutor:
                             ):
                                 continue
                             updated_at = child.get("updated_at")
-                            if (
-                                observed_child_updates.get(child_session_id)
-                                == updated_at
-                            ):
+                            prev_updated_at = observed_child_updates.get(
+                                child_session_id
+                            )
+                            if prev_updated_at == updated_at:
+                                # time_updated unchanged since last poll
+                                if (
+                                    isinstance(updated_at, (int, float))
+                                    and float(updated_at) < stale_threshold_ms
+                                ):
+                                    # Subagent has been idle beyond the stale
+                                    # threshold: its parent session moved on
+                                    # but no completion event arrived on
+                                    # stdout.  Synthesize a completion event so
+                                    # downstream consumers stop waiting.
+                                    completed_child_sessions.add(
+                                        child_session_id
+                                    )
+                                    created_at = child.get("created_at")
+                                    duration_seconds = None
+                                    if isinstance(
+                                        created_at, (int, float)
+                                    ) and isinstance(
+                                        updated_at, (int, float)
+                                    ):
+                                        duration_seconds = round(
+                                            max(
+                                                float(updated_at)
+                                                - float(created_at),
+                                                0.0,
+                                            )
+                                            / 1000,
+                                            1,
+                                        )
+                                    title = str(
+                                        child.get("title")
+                                        or child.get("agent_name")
+                                        or "subagent"
+                                    )
+                                    await _call(
+                                        on_event,
+                                        {
+                                            "type": "subagent_completed",
+                                            "phase": "subagent",
+                                            "message": title,
+                                            "agent_name": str(
+                                                child.get("agent_name")
+                                                or "subagent"
+                                            ),
+                                            "status": "completed",
+                                            "session_id": child_session_id,
+                                            "parent_session_id": extracted_sid,
+                                            "duration_seconds": duration_seconds,
+                                            "summary": (
+                                                "Subagent session went stale; "
+                                                "auto-completed by heartbeat "
+                                                "monitor."
+                                            ),
+                                        },
+                                    )
                                 continue
                             observed_child_updates[child_session_id] = updated_at
                             created_at = child.get("created_at")

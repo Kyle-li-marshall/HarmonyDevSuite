@@ -637,6 +637,26 @@ def _build_declared_task_artifacts(task: TaskExecution) -> dict:
                         task.started_at.timestamp() if task.started_at else None,
                     )
                 )
+        # Remediation/gate-retry attempts: each round snapshots outputs, gates
+        # and prompt into nodes/<id>/attempts/<N>/ so prior rounds are not lost
+        # when the current round's outputs overwrite them.
+        attempts_dir = node_dir / "attempts"
+        if attempts_dir.is_dir():
+            task_ts = task.started_at.timestamp() if task.started_at else None
+            for attempt_round in sorted(
+                (p for p in attempts_dir.iterdir() if p.is_dir()),
+                key=lambda p: p.name,
+                reverse=True,
+            ):
+                items.extend(
+                    _collect_files(
+                        attempt_round,
+                        task_root,
+                        node.id,
+                        f"第 {attempt_round.name} 轮",
+                        task_ts,
+                    )
+                )
         artifacts[node.id] = _dedupe_artifacts(items)
     return {
         "task_id": task.id,

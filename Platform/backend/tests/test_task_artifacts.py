@@ -429,6 +429,71 @@ class TaskArtifactTests(unittest.TestCase):
             artifact_paths,
         )
 
+    def test_declarative_node_attempts_are_exposed_per_round(self):
+        """Remediation/gate-retry attempts under nodes/<id>/attempts/<N>/
+        must be surfaced in the artifact browser so prior rounds are visible."""
+        with tempfile.TemporaryDirectory() as tmp:
+            task_root = Path(tmp) / "tasks" / "task-d2c"
+            workspace = task_root / "workspace"
+            workspace.mkdir(parents=True)
+            node_dir = task_root / "nodes" / "layout-eval"
+            outputs = node_dir / "outputs"
+            outputs.mkdir(parents=True)
+            (outputs / "metrics.json").write_text('{"score":80}', encoding="utf-8")
+            # Round 1 attempt snapshot
+            r1 = node_dir / "attempts" / "1" / "outputs"
+            r1.mkdir(parents=True)
+            (r1 / "metrics.json").write_text('{"score":60}', encoding="utf-8")
+            (r1.parent / "prompt.md").write_text("round 1 prompt", encoding="utf-8")
+            # Round 2 attempt snapshot
+            r2 = node_dir / "attempts" / "2" / "outputs"
+            r2.mkdir(parents=True)
+            (r2 / "metrics.json").write_text('{"score":75}', encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-d2c",
+                scenario_id="d2c-figma-to-arkui",
+                pipeline=Pipeline(
+                    nodes=[
+                        PipelineNode(
+                            id="layout-eval",
+                            name="布局树评测",
+                            type="command",
+                            outputs={
+                                "metrics": {
+                                    "path": "nodes/layout-eval/outputs/metrics.json",
+                                    "type": "json",
+                                }
+                            },
+                        )
+                    ]
+                ),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(Path(tmp) / "harmony"),
+                assets_output_path=str(workspace),
+                started_at=datetime.now() - timedelta(minutes=5),
+            )
+
+            artifacts = _build_declared_task_artifacts(task)["artifacts"][
+                "layout-eval"
+            ]
+
+        paths = {artifact["path"] for artifact in artifacts}
+        # Current round output
+        self.assertIn("nodes/layout-eval/outputs/metrics.json", paths)
+        # Prior round snapshots
+        self.assertIn(
+            "nodes/layout-eval/attempts/1/outputs/metrics.json", paths
+        )
+        self.assertIn(
+            "nodes/layout-eval/attempts/2/outputs/metrics.json", paths
+        )
+        self.assertIn("nodes/layout-eval/attempts/1/prompt.md", paths)
+        # Round labels present
+        labels = {artifact["label"] for artifact in artifacts}
+        self.assertIn("第 1 轮", labels)
+        self.assertIn("第 2 轮", labels)
+
     def test_task_private_artifacts_exclude_build_outputs_from_before_task_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_root = Path(tmp)

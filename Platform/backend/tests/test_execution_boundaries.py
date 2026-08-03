@@ -78,6 +78,42 @@ class BusyChildSessionAdapter(ScriptAdapter):
         ]
 
 
+class StaleChildSessionAdapter(ScriptAdapter):
+    """Returns a child session whose ``updated_at`` is stuck in the past so
+    the heartbeat monitor should detect it as stale and auto-complete it."""
+
+    name = "stale-child"
+
+    def __init__(self, script: str):
+        super().__init__(script)
+        self.child_poll_count = 0
+        # Fixed timestamp 300s in the past — never changes between polls so
+        # the heartbeat monitor can detect it as stale.
+        from datetime import datetime, timedelta
+
+        self._stale_ts = int(
+            (datetime.now() - timedelta(seconds=300)).timestamp() * 1000
+        )
+
+    def parse_session_id(self, line: str):
+        if line == "parent-session":
+            return "ses_parent"
+        return None
+
+    def list_subagent_sessions(self, parent_session_id: str):
+        self.child_poll_count += 1
+        return [
+            {
+                "session_id": "ses_stale",
+                "parent_session_id": parent_session_id,
+                "title": "Stale child",
+                "agent_name": "worker",
+                "created_at": self._stale_ts,
+                "updated_at": self._stale_ts,
+            }
+        ]
+
+
 def _executor(tmp: str, script: str):
     skills_dir = Path(tmp) / "skills"
     skill_dir = skills_dir / "sample"
@@ -166,6 +202,63 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
                 event.get("type") == "agent_heartbeat" for event in events
             )
             self.assertGreater(adapter.child_poll_count, heartbeat_count)
+            self.assertEqual([], supervisor.list_managed())
+
+    async def test_stale_subagent_is_auto_completed(self):
+        """A subagent whose time_updated is stuck in the past should be
+        auto-completed by the heartbeat monitor instead of emitting
+        endless subagent_running events."""
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_dir = Path(tmp) / "skills"
+            skills_dir.mkdir()
+            adapter = StaleChildSessionAdapter(
+                "import time\n"
+                "print('parent-session', flush=True)\n"
+                "deadline = time.monotonic() + 0.5\n"
+                "while time.monotonic() < deadline:\n"
+                "    print('busy', flush=True)\n"
+                "    time.sleep(0.01)\n"
+            )
+            supervisor = TaskSupervisor()
+            executor = AgentExecutor(
+                AgentAdapterRegistry((adapter,)),
+                SkillManager(skills_dir),
+                supervisor,
+            )
+            events = []
+
+            with mock.patch(
+                "services.agent_executor.AGENT_SILENCE_HEARTBEAT_SECONDS",
+                0.04,
+            ), mock.patch(
+                "services.agent_executor.SUBAGENT_STALE_SECONDS",
+                0.08,
+            ):
+                result = await executor.execute(
+                    "stale-child",
+                    None,
+                    "x",
+                    {"working_dir": tmp},
+                    {},
+                    task_id="stale-parent",
+                    node_id="agent",
+                    on_event=events.append,
+                )
+
+            self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
+            running_events = [
+                e for e in events
+                if e.get("type") == "subagent_running"
+                and e.get("session_id") == "ses_stale"
+            ]
+            completed_events = [
+                e for e in events
+                if e.get("type") == "subagent_completed"
+                and e.get("session_id") == "ses_stale"
+            ]
+            # Should emit at most one running event before detecting staleness.
+            self.assertLessEqual(len(running_events), 1)
+            self.assertGreaterEqual(len(completed_events), 1)
             self.assertEqual([], supervisor.list_managed())
 
     async def test_protocol_record_larger_than_asyncio_default_limit(self):
