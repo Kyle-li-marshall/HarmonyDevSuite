@@ -55,11 +55,33 @@ function round2(v) {
   return Math.round(v * 100) / 100
 }
 
-/** CSS rgba/rgb → ARGB hex, 如 rgba(255,255,255,1) → #FFFFFFFF */
+/** 归一化 hex 或 rgba/rgb → #AARRGGBB, 如 rgba(255,255,255,1) → #FFFFFFFF */
 function cssColorToHex(css) {
   if (!css || typeof css !== 'string') return '#00000000'
   const s = css.trim()
-  if (s.startsWith('#')) return s
+  if (s.startsWith('#')) {
+    const h = s.slice(1)
+    let r, g, b, a = 255
+    if (h.length === 3) {
+      r = parseInt(h[0] + h[0], 16)
+      g = parseInt(h[1] + h[1], 16)
+      b = parseInt(h[2] + h[2], 16)
+    } else if (h.length === 6) {
+      r = parseInt(h.slice(0, 2), 16)
+      g = parseInt(h.slice(2, 4), 16)
+      b = parseInt(h.slice(4, 6), 16)
+    } else if (h.length === 8) {
+      // #AARRGGBB (buildLayoutTree 内 resolveCssColor 输出格式)
+      a = parseInt(h.slice(0, 2), 16)
+      r = parseInt(h.slice(2, 4), 16)
+      g = parseInt(h.slice(4, 6), 16)
+      b = parseInt(h.slice(6, 8), 16)
+    } else {
+      return '#00000000'
+    }
+    const toHex = (v) => v.toString(16).padStart(2, '0').toUpperCase()
+    return '#' + toHex(a) + toHex(r) + toHex(g) + toHex(b)
+  }
   const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
   if (!m) return '#00000000'
   const r = parseInt(m[1])
@@ -120,6 +142,98 @@ function buildLayoutTree() {
     return Math.round(v * 100) / 100
   }
 
+  // 解析任意 CSS 颜色字符串(rgba/hsl/oklab/oklch/color-mix 等) → #AARRGGBB
+  // 优先用 canvas 2d context 让浏览器引擎解析; msedge 对 oklab() 等不归一化,
+  // 退而用手动 oklab→sRGB 转换兜底, 保证与渲染一致。
+  let _colorCtx = null
+  function toHex8(r, g, b, a) {
+    const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)))
+    const h = (v) => clamp(v).toString(16).padStart(2, '0').toUpperCase()
+    return '#' + h(a * 255) + h(r) + h(g) + h(b)
+  }
+  // oklab(L a b) → [r,g,b] sRGB (0..1)
+  function oklabToSrgb(L, a, b) {
+    const l_ = L + 0.3963373777377674 * a + 0.21579964380218457 * b
+    const m_ = L - 0.10556134581565857 * a - 0.06385417277212995 * b
+    const s_ = L + 1.2942781004248514 * a - 1.7148750499798894 * b
+    const l = l_ ** 3
+    const m = m_ ** 3
+    const s = s_ ** 3
+    const r = 4.0767356934137285 * l - 3.3072160474641817 * m + 0.23088064902915592 * s
+    const g = -1.2687379415473742 * l + 2.6097573722692305 * m - 0.34101939791496157 * s
+    const bb = -0.0041962750238408055 * l - 0.7034253856453314 * m + 1.7076273728779737 * s
+    // linear → sRGB gamma
+    const gam = (c) =>
+      c <= 0.0031308049353532263
+        ? 12.92 * c
+        : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+    return [gam(r) * 255, gam(g) * 255, gam(bb) * 255]
+  }
+  function resolveCssColor(css) {
+    if (!css || typeof css !== 'string') return '#00000000'
+    const s = css.trim()
+    if (s.startsWith('#')) return s
+    // rgba?(...)
+    let m = s.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/)
+    if (m) {
+      const r = parseInt(m[1]), g = parseInt(m[2]), b = parseInt(m[3])
+      const a = m[4] !== undefined ? parseFloat(m[4]) : 1
+      return toHex8(r, g, b, a)
+    }
+    // oklab(L a b / alpha)
+    m = s.match(/^oklab\(([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)(?:\s*\/\s*([\d.%]+))?\)$/)
+    if (m) {
+      const L = parseFloat(m[1])
+      const a = parseFloat(m[2])
+      const b = parseFloat(m[3])
+      let alpha = 1
+      if (m[4] !== undefined) {
+        alpha = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
+      }
+      const [r, g, bb] = oklabToSrgb(L, a, b)
+      return toHex8(r, g, bb, alpha)
+    }
+    // oklch(L C H / alpha)
+    m = s.match(/^oklch\(([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)(?:\s*\/\s*([\d.%]+))?\)$/)
+    if (m) {
+      const L = parseFloat(m[1])
+      const C = parseFloat(m[2])
+      const H = parseFloat(m[3]) * Math.PI / 180
+      const a = C * Math.cos(H)
+      const b = C * Math.sin(H)
+      let alpha = 1
+      if (m[4] !== undefined) {
+        alpha = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
+      }
+      const [r, g, bb] = oklabToSrgb(L, a, b)
+      return toHex8(r, g, bb, alpha)
+    }
+    // 兜底: 尝试 canvas fillStyle
+    try {
+      if (!_colorCtx) {
+        const c = document.createElement('canvas')
+        c.width = 1
+        c.height = 1
+        _colorCtx = c.getContext('2d')
+      }
+      _colorCtx.fillStyle = '#00000000'
+      _colorCtx.fillStyle = s
+      const v = _colorCtx.fillStyle
+      if (/^rgba?\(/.test(v)) {
+        const cm = v.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/)
+        if (cm) {
+          const r = parseInt(cm[1]), g = parseInt(cm[2]), b = parseInt(cm[3])
+          const a = cm[4] !== undefined ? parseFloat(cm[4]) : 1
+          return toHex8(r, g, b, a)
+        }
+      }
+      if (/^#/.test(v)) return v
+    } catch (e) {
+      // ignore
+    }
+    return '#00000000'
+  }
+
   function buildNode(el, id, parentId) {
     const rect = el.getBoundingClientRect()
     const cs = window.getComputedStyle(el)
@@ -143,8 +257,8 @@ function buildLayoutTree() {
       extra: {
         opacity: parseFloat(cs.opacity),
         visibility: cs.visibility,
-        backgroundColor: cs.backgroundColor,
-        borderColor: cs.borderTopColor,
+        backgroundColor: resolveCssColor(cs.backgroundColor),
+        borderColor: resolveCssColor(cs.borderTopColor),
         borderWidth: parseFloat(cs.borderTopWidth) || 0,
         borderRadius: {
           topLeft: parseFloat(cs.borderTopLeftRadius) || 0,
@@ -170,7 +284,7 @@ function buildLayoutTree() {
     if (directText) {
       node.textInfo = {
         text: directText,
-        color: cs.color,
+        color: resolveCssColor(cs.color),
         fontSize: parseFloat(cs.fontSize) || 0,
         fontStyle: cs.fontStyle,
         fontWeight: cs.fontWeight,
