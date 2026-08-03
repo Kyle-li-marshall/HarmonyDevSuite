@@ -218,14 +218,16 @@ class SkillManager:
         *,
         remote_id: str = "",
         subdir: str = "",
+        force: bool = False,
         on_progress: Optional[Callable[[int, str], None]] = None,
     ) -> LoadedSkill:
         """Pull a Skill from a remote platform to the local Skills directory.
 
         Clones the Git repository, copies the Skill content to
         ``Skills/<platform>/<name>/``, writes a source metadata file, and
-        reloads the catalog.  This is a user-initiated install, not a
-        runtime download.
+        reloads the catalog.  When *force* is True, an existing copy is
+        removed first.  This is a user-initiated install, not a runtime
+        download.
         """
         def _report(pct: int, msg: str) -> None:
             if on_progress:
@@ -252,7 +254,7 @@ class SkillManager:
             self.load()
 
         existing = self._skills.get(name)
-        if existing is not None and existing.source == platform:
+        if existing is not None and existing.source == platform and not force:
             logger.info(
                 "Skill %s already pulled from %s, returning existing copy",
                 name, platform,
@@ -262,13 +264,17 @@ class SkillManager:
 
         target_dir = self._skills_dir / platform / name
         if target_dir.exists():
-            logger.warning(
-                "Pull rejected: target directory already exists: %s",
-                target_dir,
-            )
-            raise SkillPullError(
-                f"Skill directory already exists: {platform}/{name}"
-            )
+            if not force:
+                logger.warning(
+                    "Pull rejected: target directory already exists: %s",
+                    target_dir,
+                )
+                raise SkillPullError(
+                    f"Skill directory already exists: {platform}/{name}"
+                )
+            logger.info("Force pull: removing existing %s", target_dir)
+            _report(8, "正在删除旧版本...")
+            shutil.rmtree(target_dir)
 
         temp_clone = Path(
             tempfile.mkdtemp(prefix="skill-pull-")

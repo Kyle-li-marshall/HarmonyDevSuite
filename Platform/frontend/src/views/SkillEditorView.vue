@@ -227,6 +227,17 @@ const totalSkills = computed(() => Object.values(categories.value).reduce((sum, 
 const workflowCount = computed(() => Object.values(categories.value).flatMap(cat => cat.skills).filter(s => s.has_workflow).length)
 const rolesCount = computed(() => Object.values(categories.value).flatMap(cat => cat.skills).filter(s => s.has_roles).length)
 
+/** Set of all locally installed skill names for quick lookup. */
+const localSkillNameSet = computed<Set<string>>(() => {
+  const names = new Set<string>()
+  for (const cat of Object.values(categories.value)) {
+    for (const skill of cat.skills) {
+      names.add(skill.name)
+    }
+  }
+  return names
+})
+
 // --- ModelScope-style sidebar ---
 
 // Big categories: 任务 / 框架 / 其他 / 组织
@@ -1143,23 +1154,43 @@ async function handlePullSkill(skill: SkillWithMeta) {
 
   const platformLabel = skill.source === 'matrix' ? 'Matrix' : 'ModelScope'
   const repoUrl = skill.homepage || ''
+  const alreadyInstalled = localSkillNameSet.value.has(skill.name)
 
   try {
-    await ElMessageBox.confirm(
-      `即将从 ${platformLabel} 平台拉取 Skill「${skill.name}」到本地。\n`
-      + (repoUrl
-        ? `来源仓库：${repoUrl}\n`
-        : '⚠ 该 Skill 未关联 Git 仓库地址，可能无法拉取。\n')
-      + `安装位置：Skills/${skill.source}/${skill.name}/\n\n`
-      + '拉取完成后，该 Skill 将出现在本地 Skill 列表中，可在流程中直接引用。',
-      '安装远端 Skill',
-      {
-        confirmButtonText: '拉取',
-        cancelButtonText: '取消',
-        type: 'info',
-      },
-    )
-  } catch {
+    if (alreadyInstalled) {
+      await ElMessageBox.confirm(
+        `Skill「${skill.name}」已安装到本地。\n`
+        + '是否重新拉取以更新到最新版本？\n\n'
+        + '选择「重新拉取」将覆盖本地已有版本；选择「使用现有」则保持当前版本不变。',
+        'Skill 已安装',
+        {
+          confirmButtonText: '重新拉取',
+          cancelButtonText: '使用现有',
+          type: 'warning',
+          distinguishCancelAndClose: true,
+        },
+      )
+    } else {
+      await ElMessageBox.confirm(
+        `即将从 ${platformLabel} 平台拉取 Skill「${skill.name}」到本地。\n`
+        + (repoUrl
+          ? `来源仓库：${repoUrl}\n`
+          : '⚠ 该 Skill 未关联 Git 仓库地址，可能无法拉取。\n')
+        + `安装位置：Skills/${skill.source}/${skill.name}/\n\n`
+        + '拉取完成后，该 Skill 将出现在本地 Skill 列表中，可在流程中直接引用。',
+        '安装远端 Skill',
+        {
+          confirmButtonText: '拉取',
+          cancelButtonText: '取消',
+          type: 'info',
+        },
+      )
+    }
+  } catch (action) {
+    // User chose "使用现有" (cancel) or closed the dialog
+    if (alreadyInstalled && action === 'cancel') {
+      ElMessage.info(`使用本地已安装的 Skill「${skill.name}」。`)
+    }
     return
   }
 
@@ -1180,6 +1211,7 @@ async function handlePullSkill(skill: SkillWithMeta) {
         name: skill.name,
         repository: repoUrl,
         remote_id: skill.externalId || '',
+        force: alreadyInstalled,
       },
       {
         onProgress: (pct, msg) => {
@@ -1204,8 +1236,6 @@ async function handlePullSkill(skill: SkillWithMeta) {
       hint = '\n请检查 Git 是否已安装，以及仓库地址是否可访问。'
     } else if (detail.includes('timed out')) {
       hint = '\n拉取超时，请检查网络连接后重试。'
-    } else if (detail.includes('already exists')) {
-      hint = '\n该 Skill 已存在于本地，如需更新请先删除本地副本。'
     } else if (detail.includes('not trusted')) {
       hint = '\n该仓库域名不在受信任列表中，无法拉取。'
     }

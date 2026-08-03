@@ -155,6 +155,7 @@ export interface PullSkillParams {
   repository: string
   remote_id?: string
   subdir?: string
+  force?: boolean
 }
 
 export interface PullSkillResult {

@@ -109,39 +109,76 @@ function filterSkills(query: string) {
 }
 
 async function ensureRemoteSkillsPulled(skillInputs: Record<string, unknown>): Promise<boolean> {
-  const toPull: Array<{ name: string; homepage: string }> = []
+  const notInstalled: Array<{ name: string; homepage: string }> = []
+  const alreadyInstalled: Array<{ name: string; homepage: string }> = []
   for (const value of Object.values(skillInputs)) {
     const skillName = String(value || '')
     if (!skillName) continue
-    if (localSkillNames.value.has(skillName)) continue
     const seed = matrixSkillSeeds.find(s => s.name === skillName)
-    if (seed?.homepage) {
-      toPull.push({ name: seed.name, homepage: seed.homepage })
+    if (!seed?.homepage) continue
+    if (localSkillNames.value.has(skillName)) {
+      alreadyInstalled.push({ name: seed.name, homepage: seed.homepage })
+    } else {
+      notInstalled.push({ name: seed.name, homepage: seed.homepage })
     }
   }
-  if (toPull.length === 0) return true
 
-  const skillList = toPull.map(s => `「${s.name}」`).join('、')
-  try {
-    await ElMessageBox.confirm(
-      `选中的 Skill ${skillList} 尚未安装到本地，需要从 Matrix 平台拉取后才能执行。\n\n`
-      + '点击"拉取并启动"将自动下载并安装这些 Skill，然后启动任务。',
-      '安装远端 Skill',
-      {
-        confirmButtonText: '拉取并启动',
-        cancelButtonText: '取消',
-        type: 'info',
-      },
-    )
-  } catch {
-    return false
+  // Skills that need first-time pull
+  if (notInstalled.length > 0) {
+    const skillList = notInstalled.map(s => `「${s.name}」`).join('、')
+    try {
+      await ElMessageBox.confirm(
+        `选中的 Skill ${skillList} 尚未安装到本地，需要从 Matrix 平台拉取后才能执行。\n\n`
+        + '点击"拉取并启动"将自动下载并安装这些 Skill，然后启动任务。',
+        '安装远端 Skill',
+        {
+          confirmButtonText: '拉取并启动',
+          cancelButtonText: '取消',
+          type: 'info',
+        },
+      )
+    } catch {
+      return false
+    }
   }
 
-  for (const { name, homepage } of toPull) {
+  // Already-installed skills: ask whether to re-pull
+  const toRepull: Array<{ name: string; homepage: string }> = []
+  if (alreadyInstalled.length > 0) {
+    const skillList = alreadyInstalled.map(s => `「${s.name}」`).join('、')
+    try {
+      await ElMessageBox.confirm(
+        `选中的 Skill ${skillList} 已安装到本地。\n\n`
+        + '是否重新拉取以更新到最新版本？\n'
+        + '选择「重新拉取」将覆盖本地已有版本；选择「使用现有」则保持当前版本直接启动。',
+        'Skill 已安装',
+        {
+          confirmButtonText: '重新拉取',
+          cancelButtonText: '使用现有',
+          type: 'warning',
+          distinguishCancelAndClose: true,
+        },
+      )
+      toRepull.push(...alreadyInstalled)
+    } catch (action) {
+      // User chose "使用现有" (cancel) or closed dialog — proceed without re-pulling
+      if (action === 'close') {
+        // User closed the dialog (X button) — abort the whole operation
+        return false
+      }
+    }
+  }
+
+  // Pull all skills that need pulling (first-time + re-pull)
+  const allToPull = [...notInstalled, ...toRepull]
+  if (allToPull.length === 0) return true
+
+  for (const { name, homepage } of allToPull) {
+    const isRepull = toRepull.some(s => s.name === name)
     try {
       pullProgress.value = { visible: true, percent: 0, message: '准备中...', skillName: name }
       await pullSkillStream(
-        { platform: 'matrix', name, repository: homepage },
+        { platform: 'matrix', name, repository: homepage, force: isRepull },
         {
           onProgress: (pct, msg) => {
             pullProgress.value = { visible: true, percent: pct, message: msg, skillName: name }
@@ -156,7 +193,7 @@ async function ensureRemoteSkillsPulled(skillInputs: Record<string, unknown>): P
     }
   }
   pullProgress.value = { visible: false, percent: 0, message: '', skillName: '' }
-  ElMessage.success(`${toPull.length} 个 Skill 已成功拉取到本地`)
+  ElMessage.success(`${allToPull.length} 个 Skill 已成功拉取到本地`)
   await loadSkills()
   return true
 }
