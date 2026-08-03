@@ -116,7 +116,7 @@ DEFAULT_RUNTIME_CONFIG: Dict[str, Any] = {
         "multimodal_model": {
             "enabled": True,
             "name": "",
-            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "base_url": "",
             "api_key_env": "UI_VISUAL_MODEL_API_KEY",
             "provider": "openai",
             "temperature": 0.1,
