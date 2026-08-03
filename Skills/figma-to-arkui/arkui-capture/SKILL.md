@@ -50,7 +50,8 @@ description: 在鸿蒙 ArkUI 壳工程中采集实现截图与架构格式布局
 
 **对齐采集宽高像素**：
 
-- 从 `reference_preview` 读取参考图像像素宽高（用 `tools/image_compose.py` 的图像信息能力）。
+- 用 `tools/image_compose.py` 的 `read_image_info` 读取参考图像素宽高（直接解析 PNG/JPEG 文件头，不依赖视觉模型）。
+- **不要用 `look_at` 子代理或 `multimodal-looker` 读取图片尺寸** — 视觉模型会返回错误尺寸（如 390×844 而非实际的 786×1704）。始终用 `read_image_info` 做确定性读取。
 - 修改 `entry/src/main/resources/rawfile/capture.config.json` 的 `viewportWidthVp`/`viewportHeightVp`/`density`，使 `widthPx = viewportWidthVp × density` 等于参考图像素宽（高度同理）。
   - 优先调整 `viewportWidthVp`/`viewportHeightVp`，`density` 默认保持 2；若参考图宽非偶数或过大，微调 density 使 vp 尺寸合理（如 360/390/393）。
 
