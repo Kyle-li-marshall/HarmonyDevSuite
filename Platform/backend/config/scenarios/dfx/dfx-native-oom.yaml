@@ -51,8 +51,8 @@ scenario:
       depends_on: []
       inputs: {}
       outputs:
-        result:
-          path: nodes/native-oom/outputs/result.md
+        diagnostic_report:
+          path: nodes/native-oom/outputs/diagnostic_report.md
           type: text
           required: true
       type: agent
@@ -73,14 +73,30 @@ scenario:
 
         User context: ${workflow.inputs.custom_prompt}
 
-        Write a markdown analysis report to: ${outputs.result}
+        将结构化诊断报告以 Markdown 格式写入: ${outputs.diagnostic_report}
 
-        '
+        报告格式要求:
+
+        # Native OOM 诊断报告
+
+        ## 1. 故障概述
+        - 泄漏类型:
+        - 严重级别:
+        - 关键信息:
+
+        ## 2. 根因分析
+        （PSS/DMA/GPU细分、profiler调用栈定位、故障模式匹配和根因结论）
+
+        ## 3. 证据链
+        （采样数据关键值、profiler调用栈、内存增长趋势等证据）
+
+        ## 4. 修复建议
+        （具体可执行的修复方案，含代码示例）'
       gates:
         quick:
         - type: file_exists
-          path: ${outputs.result}
+          path: ${outputs.diagnostic_report}
         - type: non_empty_file
-          path: ${outputs.result}
+          path: ${outputs.diagnostic_report}
         model:
           enabled: false
