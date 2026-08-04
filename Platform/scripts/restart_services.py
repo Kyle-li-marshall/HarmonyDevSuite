@@ -128,7 +128,7 @@ def start_frontend():
         subprocess.run([npm_cmd, "install"], cwd=str(FRONTEND_DIR), check=True, shell=is_windows)
 
     frontend_proc = subprocess.Popen(
-        [npm_cmd, "run", "dev", "--", "--host", "0.0.0.0", "--port", str(frontend_port)],
+        [npm_cmd, "run", "dev", "--", "--host", "127.0.0.1", "--port", str(frontend_port)],
         cwd=str(FRONTEND_DIR),
         shell=is_windows,
     )
