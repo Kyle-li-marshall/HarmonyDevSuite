@@ -1205,7 +1205,7 @@ function buildFeatureSelectionPrompt() {
   ].join('\n')
 }
 
-function buildSubmitPrompt() {
+function buildStructuredPrompt() {
   const benchmarkPrompt = isBenchmarkScenario.value ? `benchmark_id: ${form.value.benchmark_id}\n` : ''
   const visualAlignPrompt = isUiVisualAlignScenario.value
     ? [
@@ -1280,13 +1280,14 @@ function buildSubmitPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${e2ePrompt.value || ''}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
 
 function schedulePromptPreview() {
   if (previewTimer) clearTimeout(previewTimer)
+  promptPreviewLoading.value = true
   previewTimer = setTimeout(() => doFetchPromptPreview(), 300)
 }
 
@@ -1301,6 +1302,9 @@ function doFetchPromptPreview() {
   promptPreviewItems.value = preview.items
   agentAvailable.value = preview.agentAvailable
   agentPath.value = preview.agentPath
+  if (!e2ePromptEdited.value) {
+    e2ePrompt.value = buildStructuredPrompt()
+  }
   promptPreviewLoading.value = false
 }
 
@@ -1550,7 +1554,9 @@ async function submitTask() {
     const genericPrompt = usesGenericWorkflowForm.value
       ? String(workflowInputValues.value.custom_prompt ?? '').trim()
       : ''
-    const customPrompt = [genericPrompt, buildSubmitPrompt()]
+    // e2ePrompt.value contains structured prompt + user edits (filled by preview);
+    // for generic-form scenarios, it holds any additional text the user typed
+    const customPrompt = [genericPrompt, e2ePrompt.value || buildStructuredPrompt()]
       .filter(Boolean)
       .join('\n')
     const res = await createTask(withReportLanguage({
