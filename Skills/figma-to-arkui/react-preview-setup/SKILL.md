@@ -66,32 +66,50 @@ npm run build
 
 ### 6. 采集截图与布局树
 
-**禁止用 `Process.Start`、`Start-Job`、`Start-Process` 等方式后台启动 dev server。** bash tool 是同步阻塞的，`npm run dev` 是长驻进程不会退出，后台启动会导致 bash tool 永远卡在 running 状态。
+**禁止用 `Start-Job` 或不等待的方式后台启动 dev server。** bash tool 是同步阻塞的，`npm run dev` 是长驻进程不会退出，不等待返回会导致 bash tool 永远卡在 running 状态。下方的推荐写法使用 `Start-Process -PassThru` 启动后立即继续，但在同一条命令内用 `taskkill /T /F` 关闭整个进程树，确保命令最终返回。
 
 **必须在同一条 bash 命令中启动 dev server、等待就绪、采集、然后关闭 dev server**，让整条命令最终返回。推荐写法：
 
 ```powershell
-# 启动 dev server 到后台，等就绪后采集，最后清理进程
+# 启动 dev server 到后台，等就绪后采集，最后清理进程树
 $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c npm run dev" -WorkingDirectory $rp -PassThru -WindowStyle Hidden
-# 等待 dev server 就绪（最多 15s）
-$port = 5173; $url = $null
-for ($i = 0; $i -lt 15; $i++) {
+# 等待 dev server 就绪（最多 25s，探测 5173-5180）
+$url = $null
+for ($i = 0; $i -lt 25; $i++) {
   Start-Sleep -Seconds 1
-  try { $r = Invoke-WebRequest "http://localhost:$port" -TimeoutSec 2 -UseBasicParsing; if ($r.StatusCode -eq 200) { $url = "http://localhost:$port"; break } } catch {}
-  $port++
+  for ($port = 5173; $port -le 5180; $port++) {
+    try { $r = Invoke-WebRequest "http://localhost:$port" -TimeoutSec 2 -UseBasicParsing; if ($r.StatusCode -eq 200) { $url = "http://localhost:$port/"; break } } catch {}
+  }
+  if ($url) { break }
 }
-if (-not $url) { Write-Output "DEV_SERVER_NOT_READY"; exit 1 }
+if (-not $url) {
+  Write-Output "DEV_SERVER_NOT_READY"
+  if ($proc -and -not $proc.HasExited) { taskkill /PID $proc.Id /T /F 2>&1 | Out-Null }
+  exit 1
+}
+Write-Output ("dev server ready at: " + $url)
 # 采集
-npm run capture -- $url 2>&1 | Out-String
-# 关闭 dev server
-if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+Write-Output "=== npm run capture ==="
+$captureOut = npm run capture -- $url 2>&1 | Out-String
+Write-Output $captureOut
+$captureExit = $LASTEXITCODE
+# 关闭 dev server 进程树（必须用 taskkill /T，不能用 Stop-Process）
+if ($proc -and -not $proc.HasExited) {
+  taskkill /PID $proc.Id /T /F 2>&1 | Out-Null
+  Write-Output "dev server killed"
+} else {
+  Write-Output "dev server already exited"
+}
+Write-Output ("capture exit code: " + $captureExit)
+exit $captureExit
 ```
 
 注意：
 - 必须在**同一条** bash 命令内完成"启动→就绪→采集→关闭"，不能拆成多条 bash 调用
+- **必须用 `taskkill /PID <pid> /T /F` 关闭 dev server，禁止用 `Stop-Process`。** `Stop-Process` 只杀目标进程本身，不杀子进程树，会导致 npm/vite 子进程成为孤儿并继续持有 pipe 句柄，bash tool 因等待 pipe EOF 而永久卡死。`taskkill /T` 会终止整个进程树。
 - dev server 端口可能被占而递增（5173→5174→...），就绪检测要逐个探测
-- 采集完成后**必须**在同一命令内 kill 掉 dev server 进程，不能遗留
-- 如果上一轮残留的 dev server 仍占用端口，先 `Get-Process -Name node | Where-Object { $_.MainWindowTitle -match 'vite' } | Stop-Process -Force` 清理
+- 采集完成后**必须**在同一命令内 kill 掉 dev server 整棵进程树，不能遗留
+- 如果上一轮残留的 dev server 仍占用端口，先 `Get-NetTCPConnection -State Listen -LocalPort 5173 | Select-Object -ExpandProperty OwningProcess | ForEach-Object { taskkill /PID $_ /T /F }` 清理
 
 `capture.cjs` 会用 Playwright 以手机模式访问 dev server，优先使用系统 Chrome/Edge，回退到 Playwright Chromium。产出两个文件到工程根目录：
 
