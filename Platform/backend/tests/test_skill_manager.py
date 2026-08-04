@@ -6,12 +6,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from services.skill_manager import SkillCatalogError, SkillManager
+from services.skill_manager import (
+    SkillCatalogError,
+    SkillManager,
+    SkillPullError,
+    SOURCE_METADATA_FILE,
+)
 
 
 class TestSkillManager(unittest.TestCase):
@@ -168,6 +174,266 @@ class TestSkillManager(unittest.TestCase):
         sm.load()
         self.assertEqual(sm.list_all(), [])
         self.assertIsNone(sm.resolve("anything"))
+
+    # --- Source tracking tests ---
+
+    def test_source_defaults_to_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "my-skill"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Local\n", encoding="utf-8")
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("my-skill")
+            self.assertEqual("local", loaded.source)
+
+    def test_source_inferred_from_matrix_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "remote-skill"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Remote\n", encoding="utf-8")
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("remote-skill")
+            self.assertEqual("matrix", loaded.source)
+
+    def test_source_inferred_from_modelscope_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "modelscope" / "ms-skill"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# MS\n", encoding="utf-8")
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("ms-skill")
+            self.assertEqual("modelscope", loaded.source)
+
+    def test_source_metadata_file_overrides_directory_inference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "tagged-skill"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Tagged\n", encoding="utf-8")
+            (skill / SOURCE_METADATA_FILE).write_text(
+                json.dumps({"platform": "modelscope"}),
+                encoding="utf-8",
+            )
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("tagged-skill")
+            self.assertEqual("modelscope", loaded.source)
+
+    def test_source_metadata_with_invalid_json_falls_back_to_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "broken-meta"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Broken\n", encoding="utf-8")
+            (skill / SOURCE_METADATA_FILE).write_text(
+                "{invalid json",
+                encoding="utf-8",
+            )
+            sm = SkillManager(sd)
+            sm.load()
+            loaded = sm.require("broken-meta")
+            self.assertEqual("matrix", loaded.source)
+
+    # --- Pull validation tests ---
+
+    def test_pull_rejects_unknown_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sm = SkillManager(Path(tmp) / "Skills")
+            sm.load()
+            with self.assertRaisesRegex(SkillPullError, "Unsupported remote platform"):
+                sm.pull_skill("github", "test", "https://gitcode.com/x/y")
+
+    def test_pull_rejects_invalid_skill_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sm = SkillManager(Path(tmp) / "Skills")
+            sm.load()
+            with self.assertRaisesRegex(SkillPullError, "Invalid skill name"):
+                sm.pull_skill("matrix", "../escape", "https://gitcode.com/x/y")
+
+    def test_pull_rejects_non_https_url(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sm = SkillManager(Path(tmp) / "Skills")
+            sm.load()
+            with self.assertRaisesRegex(SkillPullError, "must use HTTPS"):
+                sm.pull_skill("matrix", "test", "http://gitcode.com/x/y")
+
+    def test_pull_rejects_untrusted_domain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sm = SkillManager(Path(tmp) / "Skills")
+            sm.load()
+            with self.assertRaisesRegex(SkillPullError, "not trusted"):
+                sm.pull_skill("matrix", "test", "https://evil.com/x/y")
+
+    def test_pull_returns_existing_when_already_pulled_from_same_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            existing = sd / "matrix" / "existing"
+            existing.mkdir(parents=True)
+            (existing / "SKILL.md").write_text("# Existing\n", encoding="utf-8")
+            sm = SkillManager(sd)
+            sm.load()
+
+            def fake_clone(repo, dest, **kwargs):
+                self.fail("Should not clone when skill already exists")
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix", "existing", "https://gitcode.com/x/y"
+                )
+            self.assertEqual("existing", pulled.name)
+            self.assertEqual("matrix", pulled.source)
+
+    # --- Pull with mocked git clone ---
+
+    def test_pull_copies_skill_and_writes_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            sm = SkillManager(sd)
+            sm.load()
+
+            fake_repo = Path(tmp) / "fake-repo"
+            skill_content = fake_repo / "pulled-skill"
+            skill_content.mkdir(parents=True)
+            (skill_content / "SKILL.md").write_text(
+                "# Pulled\n", encoding="utf-8"
+            )
+            (skill_content / "references").mkdir()
+            (skill_content / "references" / "guide.md").write_text(
+                "# Guide\n", encoding="utf-8"
+            )
+
+            def fake_clone(repo, dest, **kwargs):
+                import shutil
+                shutil.copytree(str(fake_repo), str(dest), dirs_exist_ok=True)
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix",
+                    "pulled-skill",
+                    "https://gitcode.com/org/repo",
+                    remote_id="abc123",
+                )
+
+            self.assertEqual("pulled-skill", pulled.name)
+            self.assertEqual("matrix", pulled.source)
+            target = sd / "matrix" / "pulled-skill"
+            self.assertTrue((target / "SKILL.md").exists())
+            self.assertTrue((target / "references" / "guide.md").exists())
+            meta = json.loads(
+                (target / SOURCE_METADATA_FILE).read_text(encoding="utf-8")
+            )
+            self.assertEqual("matrix", meta["platform"])
+            self.assertEqual("abc123", meta["remote_id"])
+            self.assertEqual(
+                "https://gitcode.com/org/repo", meta["repository"]
+            )
+            self.assertFalse((target / ".git").exists())
+
+    def test_pull_returns_existing_if_already_pulled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "already-here"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Here\n", encoding="utf-8")
+            (skill / SOURCE_METADATA_FILE).write_text(
+                json.dumps({"platform": "matrix"}),
+                encoding="utf-8",
+            )
+            sm = SkillManager(sd)
+            sm.load()
+
+            def fake_clone(repo, dest, **kwargs):
+                self.fail("Should not clone when skill already exists")
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix",
+                    "already-here",
+                    "https://gitcode.com/org/repo",
+                )
+            self.assertEqual("matrix", pulled.source)
+
+    def test_pull_force_overwrites_existing_skill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            skill = sd / "matrix" / "overwrite-me"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            (skill / SOURCE_METADATA_FILE).write_text(
+                json.dumps({"platform": "matrix"}),
+                encoding="utf-8",
+            )
+            sm = SkillManager(sd)
+            sm.load()
+
+            # Skill loaded with old content
+            loaded = sm.resolve("overwrite-me")
+            self.assertIsNotNone(loaded)
+
+            fake_repo = Path(tmp) / "fake-repo"
+            new_content = fake_repo / "overwrite-me"
+            new_content.mkdir(parents=True)
+            (new_content / "SKILL.md").write_text(
+                "# New Version\n", encoding="utf-8"
+            )
+
+            def fake_clone(repo, dest, **kwargs):
+                import shutil
+                shutil.copytree(str(fake_repo), str(dest), dirs_exist_ok=True)
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix",
+                    "overwrite-me",
+                    "https://gitcode.com/org/repo",
+                    force=True,
+                )
+
+            self.assertEqual("overwrite-me", pulled.name)
+            self.assertEqual("matrix", pulled.source)
+            # New content should have replaced old
+            self.assertEqual(
+                "# New Version\n",
+                (skill / "SKILL.md").read_text(encoding="utf-8"),
+            )
+
+    def test_pull_fails_when_no_skill_md_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = Path(tmp) / "Skills"
+            sm = SkillManager(sd)
+            sm.load()
+
+            fake_repo = Path(tmp) / "fake-repo"
+
+            def fake_clone(repo, dest, **kwargs):
+                dest.mkdir(parents=True, exist_ok=True)
+                (dest / "README.md").write_text("no skill", encoding="utf-8")
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                with self.assertRaisesRegex(
+                    SkillPullError, "No SKILL.md found"
+                ):
+                    sm.pull_skill(
+                        "matrix",
+                        "no-skill",
+                        "https://gitcode.com/org/repo",
+                    )
 
 
 if __name__ == "__main__":

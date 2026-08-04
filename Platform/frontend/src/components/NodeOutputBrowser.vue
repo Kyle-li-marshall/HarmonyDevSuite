@@ -4,6 +4,15 @@ import { useI18n } from 'vue-i18n'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import jsonLanguage from 'highlight.js/lib/languages/json'
+import bashLanguage from 'highlight.js/lib/languages/bash'
+import javascriptLanguage from 'highlight.js/lib/languages/javascript'
+import typescriptLanguage from 'highlight.js/lib/languages/typescript'
+import pythonLanguage from 'highlight.js/lib/languages/python'
+import yamlLanguage from 'highlight.js/lib/languages/yaml'
+import xmlLanguage from 'highlight.js/lib/languages/xml'
+import cssLanguage from 'highlight.js/lib/languages/css'
+import markdownLanguage from 'highlight.js/lib/languages/markdown'
+import 'highlight.js/styles/github.css'
 
 import {
   createArtifactRawUrl,
@@ -43,10 +52,31 @@ const expandedDirectories = ref(new Set<string>())
 const imageDimensions = ref<{ w: number; h: number } | null>(null)
 
 hljs.registerLanguage('json', jsonLanguage)
+hljs.registerLanguage('bash', bashLanguage)
+hljs.registerLanguage('javascript', javascriptLanguage)
+hljs.registerLanguage('typescript', typescriptLanguage)
+hljs.registerLanguage('python', pythonLanguage)
+hljs.registerLanguage('yaml', yamlLanguage)
+hljs.registerLanguage('xml', xmlLanguage)
+hljs.registerLanguage('css', cssLanguage)
+hljs.registerLanguage('markdown', markdownLanguage)
+
 const markdown = new MarkdownIt({
   html: false,
   linkify: true,
-  breaks: true,
+  breaks: false,
+  highlight(str: string, lang: string): string {
+    if (lang && hljs.getLanguage(lang)) {
+      try {
+        return `<pre class="hljs"><code>${
+          hljs.highlight(str, { language: lang, ignoreIllegals: true }).value
+        }</code></pre>`
+      } catch {
+        // fall through to default
+      }
+    }
+    return `<pre class="hljs"><code>${markdown.utils.escapeHtml(str)}</code></pre>`
+  },
 })
 
 const selectedArtifact = computed(() => (
@@ -383,6 +413,32 @@ function onImageLoad(e: Event): void {
 .image-stage img { max-width:100%; max-height:100%; object-fit:contain; }
 .empty { margin:auto; padding:24px; color:var(--text-muted); text-align:center; }
 .error { color:var(--accent-red); }
-.markdown-preview :deep(pre) { overflow:auto; background:#f5f7fa; padding:12px; }
+.markdown-preview :deep(pre) { overflow:auto; background:#f5f7fa; padding:12px; margin:0.6em 0; border-radius:6px; font-size:0.85em; line-height:1.5; }
+.markdown-preview :deep(.hljs) { background:#f5f7fa; }
+/* --- Markdown element styles --- */
+.markdown-preview :deep(h1) { font-size:1.5em; font-weight:700; margin:0.8em 0 0.5em; padding-bottom:0.3em; border-bottom:2px solid #e5e7eb; }
+.markdown-preview :deep(h2) { font-size:1.25em; font-weight:700; margin:0.7em 0 0.4em; padding-bottom:0.25em; border-bottom:1px solid #e5e7eb; }
+.markdown-preview :deep(h3) { font-size:1.1em; font-weight:600; margin:0.6em 0 0.35em; }
+.markdown-preview :deep(h4) { font-size:1em; font-weight:600; margin:0.5em 0 0.3em; }
+.markdown-preview :deep(h5) { font-size:0.9em; font-weight:600; margin:0.5em 0 0.3em; }
+.markdown-preview :deep(h6) { font-size:0.85em; font-weight:600; color:#6b7280; margin:0.5em 0 0.3em; }
+.markdown-preview :deep(p) { margin:0.5em 0; line-height:1.7; }
+.markdown-preview :deep(ul), .markdown-preview :deep(ol) { margin:0.4em 0; padding-left:1.8em; }
+.markdown-preview :deep(li) { margin:0.2em 0; line-height:1.6; }
+.markdown-preview :deep(li > ul), .markdown-preview :deep(li > ol) { margin:0.2em 0; }
+.markdown-preview :deep(blockquote) { margin:0.6em 0; padding:0.4em 1em; border-left:4px solid #d1d5db; color:#6b7280; background:#fafafa; }
+.markdown-preview :deep(blockquote p) { margin:0.3em 0; }
+.markdown-preview :deep(table) { border-collapse:collapse; width:100%; margin:0.6em 0; font-size:0.9em; }
+.markdown-preview :deep(th), .markdown-preview :deep(td) { border:1px solid #e5e7eb; padding:6px 12px; text-align:left; }
+.markdown-preview :deep(th) { background:#f9fafb; font-weight:600; }
+.markdown-preview :deep(tr:nth-child(even)) { background:#fafbfc; }
+.markdown-preview :deep(code) { background:#f3f4f6; color:#dc2626; padding:1px 5px; border-radius:3px; font-size:0.88em; font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace; }
+.markdown-preview :deep(pre code) { background:transparent; color:inherit; padding:0; border-radius:0; font-size:1em; }
+.markdown-preview :deep(a) { color:#2563eb; text-decoration:none; }
+.markdown-preview :deep(a:hover) { text-decoration:underline; }
+.markdown-preview :deep(hr) { border:0; border-top:1px solid #e5e7eb; margin:1em 0; }
+.markdown-preview :deep(img) { max-width:100%; border-radius:4px; }
+.markdown-preview :deep(strong) { font-weight:700; }
+.markdown-preview :deep(em) { font-style:italic; }
 @media (max-width: 900px) { .node-output-browser { grid-template-columns:1fr; grid-template-rows:minmax(180px,35%) minmax(0,1fr); } .output-list { border-right:0; border-bottom:1px solid var(--border-subtle); } }
 </style>

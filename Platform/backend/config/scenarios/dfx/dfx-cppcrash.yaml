@@ -51,9 +51,9 @@ scenario:
       depends_on: []
       inputs: {}
       outputs:
-        result:
-          path: nodes/cppcrash/outputs/result.json
-          type: json
+        diagnostic_report:
+          path: nodes/cppcrash/outputs/diagnostic_report.md
+          type: text
           required: true
       type: agent
       agent:
@@ -73,14 +73,30 @@ scenario:
 
         User context: ${workflow.inputs.custom_prompt}
 
-        Write a truthful JSON result to: ${outputs.result}
+        将结构化诊断报告以 Markdown 格式写入: ${outputs.diagnostic_report}
 
-        '
+        报告格式要求:
+
+        # CPP Crash 诊断报告
+
+        ## 1. 故障概述
+        - 故障类型:
+        - 严重级别:
+        - 关键信息:
+
+        ## 2. 根因分析
+        （信号分析、寄存器分析、调用栈解析、反汇编和根因结论）
+
+        ## 3. 证据链
+        （关键日志片段、信号/寄存器值、调用栈等证据）
+
+        ## 4. 修复建议
+        （具体可执行的修复方案，含代码示例）'
       gates:
         quick:
         - type: file_exists
-          path: ${outputs.result}
-        - type: json_valid
-          path: ${outputs.result}
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
         model:
           enabled: false

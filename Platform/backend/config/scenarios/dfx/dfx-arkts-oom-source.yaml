@@ -51,9 +51,9 @@ scenario:
       depends_on: []
       inputs: {}
       outputs:
-        result:
-          path: nodes/arkts-oom-source/outputs/result.json
-          type: json
+        diagnostic_report:
+          path: nodes/arkts-oom-source/outputs/diagnostic_report.md
+          type: text
           required: true
       type: agent
       agent:
@@ -73,14 +73,30 @@ scenario:
 
         User context: ${workflow.inputs.custom_prompt}
 
-        Write a truthful JSON result to: ${outputs.result}
+        将结构化诊断报告以 Markdown 格式写入: ${outputs.diagnostic_report}
 
-        '
+        报告格式要求:
+
+        # ArkTS OOM 诊断报告（源码级）
+
+        ## 1. 故障概述
+        - 泄漏类型:
+        - 严重级别:
+        - 关键信息:
+
+        ## 2. 根因分析
+        （根因匹配、SubAgent归因、置信度评分和根因结论）
+
+        ## 3. 证据链
+        （源码AST分析、引用链、泄漏对象等证据）
+
+        ## 4. 修复建议
+        （具体可执行的修复方案，含代码示例）'
       gates:
         quick:
         - type: file_exists
-          path: ${outputs.result}
-        - type: json_valid
-          path: ${outputs.result}
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
         model:
           enabled: false

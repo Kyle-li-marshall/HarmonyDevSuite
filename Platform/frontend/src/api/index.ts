@@ -149,6 +149,97 @@ export const readSubAgentFile = (subagentName: string, filePath: string) =>
 export const downloadSkill = (category: string, skillName: string) =>
   api.get(`/skills/${category}/${skillName}/download`, { responseType: 'blob' })
 
+export interface PullSkillParams {
+  platform: string
+  name: string
+  repository: string
+  remote_id?: string
+  subdir?: string
+  force?: boolean
+}
+
+export interface PullSkillResult {
+  success: boolean
+  name: string
+  source: string
+  path: string
+}
+
+export const pullSkill = (params: PullSkillParams) =>
+  api.post<PullSkillResult>('/skills/pull', params)
+
+export interface PullSkillStreamCallbacks {
+  onProgress?: (progress: number, message: string) => void
+}
+
+export async function pullSkillStream(
+  params: PullSkillParams,
+  callbacks: PullSkillStreamCallbacks = {},
+): Promise<PullSkillResult> {
+  const token = await getSessionToken()
+  const response = await fetch('/api/skills/pull', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      [SESSION_HEADER]: token,
+    },
+    body: JSON.stringify(params),
+  })
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`
+    try {
+      const err = await response.json()
+      detail = err.detail || detail
+    } catch { /* ignore */ }
+    throw new Error(detail)
+  }
+
+  if (!response.body) throw new Error('Response has no body')
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let result: PullSkillResult | null = null
+  let error: string | null = null
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue
+      const json = line.slice(6).trim()
+      if (!json) continue
+      const data = JSON.parse(json)
+      if (data.error) {
+        error = data.error
+        break
+      }
+      if (data.progress !== undefined) {
+        callbacks.onProgress?.(data.progress, data.message || '')
+      }
+      if (data.result) {
+        result = {
+          success: true,
+          name: data.result.name,
+          source: data.result.source,
+          path: data.result.path,
+        }
+      }
+    }
+    if (error) break
+  }
+
+  if (error) throw new Error(error)
+  if (!result) throw new Error('Pull failed: no result received')
+  return result
+}
+
 // Test execution APIs (driven by TestExecutionService / AutoTestAgent)
 export const getTestIntents = (taskId: string, lang?: string) =>
   api.get(`/tasks/${taskId}/test-intents`, { params: lang ? { lang } : {} })

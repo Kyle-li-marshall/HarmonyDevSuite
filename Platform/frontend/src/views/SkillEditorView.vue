@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill, updateSkillMeta } from '../api'
+import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill, updateSkillMeta, pullSkillStream } from '../api'
 import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
@@ -29,6 +30,7 @@ interface SkillFile {
 interface Skill {
   name: string
   description: string
+  source?: string
   has_skill_md: boolean
   has_workflow: boolean
   has_roles: boolean
@@ -224,6 +226,17 @@ const isPredefined = computed(() => predefinedCategories.includes(activeCategory
 const totalSkills = computed(() => Object.values(categories.value).reduce((sum, cat) => sum + cat.skill_count, 0))
 const workflowCount = computed(() => Object.values(categories.value).flatMap(cat => cat.skills).filter(s => s.has_workflow).length)
 const rolesCount = computed(() => Object.values(categories.value).flatMap(cat => cat.skills).filter(s => s.has_roles).length)
+
+/** Set of all locally installed skill names for quick lookup. */
+const localSkillNameSet = computed<Set<string>>(() => {
+  const names = new Set<string>()
+  for (const cat of Object.values(categories.value)) {
+    for (const skill of cat.skills) {
+      names.add(skill.name)
+    }
+  }
+  return names
+})
 
 // --- ModelScope-style sidebar ---
 
@@ -528,18 +541,25 @@ function getSkillTags(skillName: string, skillDesc: string, categoryName: string
   return tags
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  local: '本地',
+  matrix: 'Matrix',
+  modelscope: 'ModelScope',
+}
+
 const allSkillsWithTags = computed<SkillWithMeta[]>(() => {
   const result: SkillWithMeta[] = []
   for (const [catKey, cat] of Object.entries(categories.value)) {
     for (const skill of cat.skills) {
+      const source = (skill.source || 'local') as SkillSource
       result.push({
         ...skill,
         categoryName: cat.name,
         categoryKey: catKey,
         tags: getSkillTags(skill.name, skill.description, cat.name),
         capability: classifyCapability(skill.name, skill.description, cat.name),
-        source: 'local',
-        sourceLabel: '本地',
+        source,
+        sourceLabel: SOURCE_LABELS[source] || source,
         isExternal: false,
       })
     }
@@ -1119,6 +1139,114 @@ function openSource(skill: SkillWithMeta) {
   window.open(skill.address, '_blank', 'noopener,noreferrer')
 }
 
+const pullingSkills = ref<Set<string>>(new Set())
+const pullProgress = ref<{ visible: boolean; percent: number; message: string; skillName: string }>({
+  visible: false, percent: 0, message: '', skillName: '',
+})
+
+function isPulling(skill: SkillWithMeta): boolean {
+  return pullingSkills.value.has(skill.name)
+}
+
+async function handlePullSkill(skill: SkillWithMeta) {
+  if (!skill.isExternal) return
+  if (isPulling(skill)) return
+
+  const platformLabel = skill.source === 'matrix' ? 'Matrix' : 'ModelScope'
+  const repoUrl = skill.homepage || ''
+  const alreadyInstalled = localSkillNameSet.value.has(skill.name)
+
+  try {
+    if (alreadyInstalled) {
+      await ElMessageBox.confirm(
+        `Skill「${skill.name}」已安装到本地。\n`
+        + '是否重新拉取以更新到最新版本？\n\n'
+        + '选择「重新拉取」将覆盖本地已有版本；选择「使用现有」则保持当前版本不变。',
+        'Skill 已安装',
+        {
+          confirmButtonText: '重新拉取',
+          cancelButtonText: '使用现有',
+          type: 'warning',
+          distinguishCancelAndClose: true,
+        },
+      )
+    } else {
+      await ElMessageBox.confirm(
+        `即将从 ${platformLabel} 平台拉取 Skill「${skill.name}」到本地。\n`
+        + (repoUrl
+          ? `来源仓库：${repoUrl}\n`
+          : '⚠ 该 Skill 未关联 Git 仓库地址，可能无法拉取。\n')
+        + `安装位置：Skills/${skill.source}/${skill.name}/\n\n`
+        + '拉取完成后，该 Skill 将出现在本地 Skill 列表中，可在流程中直接引用。',
+        '安装远端 Skill',
+        {
+          confirmButtonText: '拉取',
+          cancelButtonText: '取消',
+          type: 'info',
+        },
+      )
+    }
+  } catch (action) {
+    // User chose "使用现有" (cancel) or closed the dialog
+    if (alreadyInstalled && action === 'cancel') {
+      ElMessage.info(`使用本地已安装的 Skill「${skill.name}」。`)
+    }
+    return
+  }
+
+  if (!repoUrl) {
+    ElMessage.warning('该 Skill 未关联 Git 仓库地址，无法拉取。请在 Matrix/ModelScope 平台确认其仓库链接。')
+    return
+  }
+
+  pullingSkills.value.add(skill.name)
+  pullingSkills.value = new Set(pullingSkills.value)
+  pullProgress.value = {
+    visible: true, percent: 0, message: '准备中...', skillName: skill.name,
+  }
+  try {
+    const res = await pullSkillStream(
+      {
+        platform: skill.source,
+        name: skill.name,
+        repository: repoUrl,
+        remote_id: skill.externalId || '',
+        force: alreadyInstalled,
+      },
+      {
+        onProgress: (pct, msg) => {
+          pullProgress.value = {
+            visible: true,
+            percent: pct,
+            message: msg,
+            skillName: skill.name,
+          }
+        },
+      },
+    )
+    ElMessage.success(
+      `Skill「${skill.name}」已成功拉取到本地（${res.path}），`
+      + '现在可以在流程中引用。',
+    )
+    await loadCategories()
+  } catch (e: any) {
+    const detail = e?.message || '未知错误'
+    let hint = ''
+    if (detail.includes('not found') || detail.includes('git')) {
+      hint = '\n请检查 Git 是否已安装，以及仓库地址是否可访问。'
+    } else if (detail.includes('timed out')) {
+      hint = '\n拉取超时，请检查网络连接后重试。'
+    } else if (detail.includes('not trusted')) {
+      hint = '\n该仓库域名不在受信任列表中，无法拉取。'
+    }
+    ElMessage.error(`拉取失败: ${detail}${hint}`)
+  } finally {
+    pullingSkills.value.delete(skill.name)
+    pullingSkills.value = new Set(pullingSkills.value)
+    pullProgress.value = { visible: false, percent: 0, message: '', skillName: '' }
+  }
+}
+
 function incrementDownloadCount(categoryName: string, skillName: string) {
   const key = skillKey(categoryName, skillName)
   const count = (downloadCounts.value.get(key) || 0) + 1
@@ -1606,6 +1734,13 @@ function fileIcon(name: string): string {
               <el-icon><Link /></el-icon>
               来源
             </button>
+            <template v-if="skill.isExternal">
+              <span class="ms-bar-sep">|</span>
+              <button class="ms-bar-btn" :disabled="isPulling(skill)" @click.stop="handlePullSkill(skill)" title="安装到本地">
+                <el-icon><Download /></el-icon>
+                {{ isPulling(skill) ? '拉取中...' : '安装' }}
+              </button>
+            </template>
             <span v-if="!skill.isExternal" class="ms-bar-sep">|</span>
             <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
               <el-icon><Edit /></el-icon>
@@ -1663,6 +1798,13 @@ function fileIcon(name: string): string {
               <el-icon><Link /></el-icon>
               来源
             </button>
+            <template v-if="skill.isExternal">
+              <span class="ms-bar-sep">|</span>
+              <button class="ms-bar-btn" :disabled="isPulling(skill)" @click.stop="handlePullSkill(skill)" title="安装到本地">
+                <el-icon><Download /></el-icon>
+                {{ isPulling(skill) ? '拉取中...' : '安装' }}
+              </button>
+            </template>
             <span v-if="!skill.isExternal" class="ms-bar-sep">|</span>
             <button v-if="!skill.isExternal" class="ms-bar-btn" @click.stop="openEditor(skill)" title="编辑">
               <el-icon><Edit /></el-icon>
@@ -1746,6 +1888,7 @@ function fileIcon(name: string): string {
               {{ favorites.has(skillKey(detailSkill.categoryKey, detailSkill.name)) ? '已收藏' : '收藏' }}
             </button>
             <el-button v-if="detailSkill.isExternal" type="primary" size="small" :icon="Link" @click="openSource(detailSkill)">打开来源</el-button>
+            <el-button v-if="detailSkill.isExternal" plain size="small" :icon="Download" :loading="isPulling(detailSkill)" @click="handlePullSkill(detailSkill)">{{ isPulling(detailSkill) ? '拉取中...' : '安装到本地' }}</el-button>
             <template v-else>
               <el-button plain size="small" :icon="Edit" @click="openBaseInfoEdit">基础信息编辑</el-button>
               <el-button plain size="small" :icon="Download" @click="handleDownload(detailSkill.categoryKey, detailSkill.name)">下载</el-button>
@@ -1891,6 +2034,30 @@ function fileIcon(name: string): string {
         <el-button @click="baseInfoDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="baseInfoSaving" @click="saveBaseInfo">保存</el-button>
       </template>
+    </el-dialog>
+
+    <!-- Skill 拉取进度对话框 -->
+    <el-dialog
+      v-model="pullProgress.visible"
+      :show-close="false"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      width="480px"
+      title="正在拉取 Skill"
+      align-center
+    >
+      <div style="text-align: center; padding: 10px 0;">
+        <p style="margin-bottom: 16px; color: #606266;">{{ pullProgress.skillName }}</p>
+        <el-progress
+          :percentage="pullProgress.percent"
+          :stroke-width="20"
+          :text-inside="true"
+          striped
+          striped-flow
+          :status="pullProgress.percent >= 100 ? 'success' : ''"
+        />
+        <p style="margin-top: 16px; color: #909399; font-size: 13px;">{{ pullProgress.message }}</p>
+      </div>
     </el-dialog>
   </div>
 </template>
