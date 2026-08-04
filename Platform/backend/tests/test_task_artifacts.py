@@ -429,9 +429,9 @@ class TaskArtifactTests(unittest.TestCase):
             artifact_paths,
         )
 
-    def test_declarative_node_attempts_are_exposed_per_round(self):
-        """Remediation/gate-retry attempts under nodes/<id>/attempts/<N>/
-        must be surfaced in the artifact browser so prior rounds are visible."""
+    def test_declarative_node_only_exposes_declared_outputs(self):
+        """Only declared node outputs are surfaced as artifacts; process files
+        and remediation attempt snapshots remain on disk but are not listed."""
         with tempfile.TemporaryDirectory() as tmp:
             task_root = Path(tmp) / "tasks" / "task-d2c"
             workspace = task_root / "workspace"
@@ -440,15 +440,16 @@ class TaskArtifactTests(unittest.TestCase):
             outputs = node_dir / "outputs"
             outputs.mkdir(parents=True)
             (outputs / "metrics.json").write_text('{"score":80}', encoding="utf-8")
-            # Round 1 attempt snapshot
+            # Process files that should NOT appear as artifacts
+            (node_dir / "prompt.md").write_text("prompt", encoding="utf-8")
+            (node_dir / "stdout.log").write_text("log", encoding="utf-8")
+            (node_dir / "stderr.log").write_text("err", encoding="utf-8")
+            (node_dir / "events.jsonl").write_text("{}", encoding="utf-8")
+            # Attempt snapshots that should NOT appear as artifacts
             r1 = node_dir / "attempts" / "1" / "outputs"
             r1.mkdir(parents=True)
             (r1 / "metrics.json").write_text('{"score":60}', encoding="utf-8")
             (r1.parent / "prompt.md").write_text("round 1 prompt", encoding="utf-8")
-            # Round 2 attempt snapshot
-            r2 = node_dir / "attempts" / "2" / "outputs"
-            r2.mkdir(parents=True)
-            (r2 / "metrics.json").write_text('{"score":75}', encoding="utf-8")
 
             task = TaskExecution(
                 id="task-d2c",
@@ -479,20 +480,15 @@ class TaskArtifactTests(unittest.TestCase):
             ]
 
         paths = {artifact["path"] for artifact in artifacts}
-        # Current round output
+        # Only the declared output should be present
         self.assertIn("nodes/layout-eval/outputs/metrics.json", paths)
-        # Prior round snapshots
-        self.assertIn(
-            "nodes/layout-eval/attempts/1/outputs/metrics.json", paths
-        )
-        self.assertIn(
-            "nodes/layout-eval/attempts/2/outputs/metrics.json", paths
-        )
-        self.assertIn("nodes/layout-eval/attempts/1/prompt.md", paths)
-        # Round labels present
-        labels = {artifact["label"] for artifact in artifacts}
-        self.assertIn("第 1 轮", labels)
-        self.assertIn("第 2 轮", labels)
+        # Process files and attempt snapshots should NOT appear
+        self.assertNotIn("nodes/layout-eval/prompt.md", paths)
+        self.assertNotIn("nodes/layout-eval/stdout.log", paths)
+        self.assertNotIn("nodes/layout-eval/stderr.log", paths)
+        self.assertNotIn("nodes/layout-eval/events.jsonl", paths)
+        self.assertNotIn("nodes/layout-eval/attempts/1/outputs/metrics.json", paths)
+        self.assertNotIn("nodes/layout-eval/attempts/1/prompt.md", paths)
 
     def test_task_private_artifacts_exclude_build_outputs_from_before_task_start(self):
         with tempfile.TemporaryDirectory() as tmp:
