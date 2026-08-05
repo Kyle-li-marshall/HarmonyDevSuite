@@ -17,6 +17,49 @@ Clone React 预览模板工程，把 Figma 导出的 JSX 代码和 `.figma-to-co
 
 ## 工作流
 
+### 快速路径：使用编排脚本（推荐）
+
+本 Skill 自带编排脚本 `scripts/setup_pipeline.py`，可一步完成 clone + JSX 包装 + 资源复制 + npm install + build + 采集。**优先使用脚本，仅在构建失败需要修复时才手动介入。**
+
+在 bash 工具中执行（替换实际路径）：
+
+```bash
+python "<skill_dir>/scripts/setup_pipeline.py" all \
+  --jsx "<jsx_path>" \
+  --cache "<cache_path>" \
+  --metadata "<metadata_path>" \
+  --target-dir "<workspace>/react-preview" \
+  --output-dir "<node_output_dir>" \
+  --result-json "<node_output_dir>/result.json"
+```
+
+脚本完成后，跳到步骤 7 复制产出与写结果（脚本已复制产出到 output-dir）。
+
+若脚本中途失败（通常是 build 或 capture 步骤），按失败信息定位：
+- `prepare` 失败：检查输入路径是否正确
+- `build` 失败：检查 JSX 语法，做最小修复后单独重跑 `build` 子命令
+- `capture` 失败：检查浏览器/端口，单独重跑 `capture` 子命令
+
+也可以分步调用脚本的子命令：
+
+```bash
+# 仅 clone + 接入 + install
+python "<skill_dir>/scripts/setup_pipeline.py" prepare \
+  --jsx "<jsx_path>" --cache "<cache_path>" --metadata "<metadata_path>" \
+  --target-dir "<workspace>/react-preview"
+
+# 仅构建验证
+python "<skill_dir>/scripts/setup_pipeline.py" build --project-dir "<workspace>/react-preview"
+
+# 仅采集（dev server + capture + kill）
+python "<skill_dir>/scripts/setup_pipeline.py" capture \
+  --project-dir "<workspace>/react-preview" --output-dir "<node_output_dir>"
+```
+
+### 手动路径：逐步执行（构建失败时修复用）
+
+以下步骤仅在脚本失败、需要手动定位和修复时按序执行。
+
 ### 1. Clone React 模板工程
 
 在工作目录执行：
