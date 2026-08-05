@@ -7,22 +7,12 @@ import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import dagre from 'dagre'
-import {
-  Check,
-  Coin,
-  Connection,
-  DataAnalysis,
-  Document,
-  Grid,
-  Histogram,
-  Tickets,
-  VideoPlay,
-} from '@element-plus/icons-vue'
 import type { PipelineNode, NodeStatus } from '../types'
 import {
   displayDependencies,
   isLegacyIncrementalGraph,
 } from '../features/tasks/pipelineTopology'
+import { getNodeConfig, getMainRowOrder } from '../config/pipelineNodeConfig'
 import PipelineFlowNode from './PipelineFlowNode.vue'
 import LoopEdge from './LoopEdge.vue'
 
@@ -84,48 +74,6 @@ function getNodeRound(nodeId: string): { round: number; max_rounds: number } | u
   }
   return undefined
 }
-
-const iconMap: Record<string, any> = {
-  analyze: Histogram,
-  migrate: Coin,
-  'scope-bind': Check,
-  'diff-analyze': Histogram,
-  validate: Connection,
-  'incremental-migrate': Coin,
-  'test-design': Tickets,
-  'test-execution': VideoPlay,
-  report: Document,
-  'figma-baseline': DataAnalysis,
-  'compare': Histogram,
-  'figma-fetch': DataAnalysis,
-  'react-preview': VideoPlay,
-  'ui-generate': Coin,
-  'build': Connection,
-  'fidelity-score': Histogram,
-  'layout-eval': Grid,
-}
-
-const accentMap: Record<string, { key: string; color: string; soft: string; ring: string }> = {
-  analyze: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
-  migrate: { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
-  'scope-bind': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
-  'diff-analyze': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
-  validate: { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
-  'incremental-migrate': { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
-  'test-design': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
-  'test-execution': { key: 'cyan', color: '#1aa6b7', soft: 'rgba(26,166,183,0.10)', ring: 'rgba(26,166,183,0.18)' },
-  report: { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
-  'figma-baseline': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
-  'compare': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
-  'figma-fetch': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
-  'react-preview': { key: 'cyan', color: '#00BCD4', soft: 'rgba(0,188,212,0.10)', ring: 'rgba(0,188,212,0.18)' },
-  'ui-generate': { key: 'purple', color: '#7d52d9', soft: 'rgba(125,82,217,0.10)', ring: 'rgba(125,82,217,0.18)' },
-  'build': { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' },
-  'fidelity-score': { key: 'green', color: '#25b878', soft: 'rgba(37,184,120,0.10)', ring: 'rgba(37,184,120,0.18)' },
-  'layout-eval': { key: 'blue', color: '#3B82F6', soft: 'rgba(59,130,246,0.10)', ring: 'rgba(59,130,246,0.18)' },
-}
-
-const defaultAccent = { key: 'blue', color: '#2c7be5', soft: 'rgba(44,123,229,0.10)', ring: 'rgba(44,123,229,0.18)' }
 
 /* ── DAG: build nodes & edges from depends_on ── */
 
@@ -227,7 +175,7 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
   }
 
   const flowNodes: Node[] = props.nodes.map(n => {
-    const accent = accentMap[n.id] || defaultAccent
+    const config = getNodeConfig(n.id)
     const status = getStatus(n)
     return {
       id: n.id,
@@ -238,8 +186,8 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
         label: nodeName(n),
         status,
         duration: getDuration(n),
-        icon: markRaw(iconMap[n.id] || DataAnalysis),
-        accent,
+        icon: markRaw(config.icon),
+        accent: config.accent,
         isActive: props.activeNodeId === n.id,
         loopRounds: getNodeRound(n.id) || null,
       },
@@ -253,21 +201,12 @@ function buildGraph(): { nodes: Node[]; edges: Edge[] } {
 
 /* ── Manual layout: main row + test-design below ── */
 
-const mainRowOrder = [
-  'scope-bind',
-  'diff-analyze',
-  'incremental-migrate',
-  'validate',
-  'test-execution',
-  'report',
-]
-
 function applyManualLayout(nodes: Node[]): Node[] {
   const gapX = 220
   const mainY = 0
   const branchY = -230
 
-  const orderList = mainRowOrder
+  const orderList = getMainRowOrder()
   const allOnMainRow = nodes.every(n => orderList.includes(n.id))
   if (allOnMainRow) {
     const tightGap = nodes.length <= 3 ? 220 : 170
@@ -424,7 +363,7 @@ function scheduleFitView(delay = 50) {
 function refreshGraph() {
   const { nodes, edges } = buildGraph()
   const usesKnownManualLayout = isLegacyIncrementalGraph(props.nodes)
-    || mainRowOrder.every(id => props.nodes.some(n => n.id === id))
+    || getMainRowOrder().every(id => props.nodes.some(n => n.id === id))
   flowNodes.value = usesKnownManualLayout
     ? applyManualLayout(nodes)
     : applyDagreLayout(nodes, edges)
