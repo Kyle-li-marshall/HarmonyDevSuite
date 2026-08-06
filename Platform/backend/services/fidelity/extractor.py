@@ -194,6 +194,7 @@ def extract_harmony(root):
             "fill": attrs.get("fill", "") if is_path else None,
             "stroke": attrs.get("stroke", "") if is_path else None,
             "strokeWidth": attrs.get("strokeWidth", "") if is_path else None,
+            "debugLine": attrs.get("debugLine", ""),
             "node_role": node.get("node_role", ""),
             "visual_coverage": node.get("visual_coverage", 0.0),
         }

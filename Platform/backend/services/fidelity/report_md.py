@@ -52,11 +52,15 @@ def _f_to_vp_factors(r, density):
 
 
 def _locator(hn):
-    """生成鸿蒙节点定位字符串（seq/parent/depth/type）。"""
-    return (
+    """生成鸿蒙节点定位字符串，优先使用 debugLine，否则回退到 seq/parent/depth/type。"""
+    debug_line = hn.get("debugLine", "")
+    base = (
         f"seq={hn.get('seq', '?')}/parent={hn.get('parent_seq', '?')}/"
         f"d{hn.get('depth', '?')}/{hn.get('type', '?')}"
     )
+    if debug_line:
+        return f"{debug_line} | {base}"
+    return base
 
 
 def _node_name(n, limit=24):

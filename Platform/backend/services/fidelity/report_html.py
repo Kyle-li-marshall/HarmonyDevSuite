@@ -569,9 +569,9 @@ tr.row-active{background:#eef0ff!important;outline:2px solid #667eea;outline-off
 .detail-diff .detail-row .detail-value.detail-ok{color:#16a34a}
 .detail-diff .detail-row .detail-value.detail-fail{color:#dc2626}
 .detail-diff .detail-row .detail-value.detail-skip{color:#ea580c}
-.detail-diff .detail-row .detail-value:nth-child(2),
-.detail-diff .detail-row .detail-value:nth-child(3){flex:0 0 140px;text-align:left}
-.detail-diff .detail-row .detail-value:nth-child(4){flex:1 1 auto;text-align:right;font-weight:600}
+.detail-diff .detail-row:has(>.detail-value:nth-child(4)) .detail-value:nth-child(2),
+.detail-diff .detail-row:has(>.detail-value:nth-child(4)) .detail-value:nth-child(3){flex:0 0 140px;text-align:left}
+.detail-diff .detail-row:has(>.detail-value:nth-child(4)) .detail-value:nth-child(4){flex:1 1 auto;text-align:right;font-weight:600}
 .detail-row:last-child{border-bottom:none}
 .detail-label{color:#888;flex-shrink:0;white-space:nowrap}
 .detail-value{font-weight:500;text-align:right;flex:1;word-break:break-all}
@@ -1727,6 +1727,7 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
                  f"data-ftype='{_esc(f_type)}' data-htype='{_esc(h_type)}' "
                  f"data-ftext='{_esc(f_text)}' data-htext='{_esc(h_text)}' "
                  f"data-flabel='{_esc(f_label)}' data-hlabel='{_esc(h_label)}' "
+                 f"data-hdebugline='{_esc(hn.get('debugLine', ''))}' "
                  f"data-fwpx='{f_wpx:.0f}' data-fhpx='{f_hpx:.0f}' "
                  f"data-hwpx='{h_wpx:.0f}' data-hhpx='{h_hpx:.0f}' "
                  f"data-fxpx='{f_xpx:.0f}' data-fypx='{f_ypx:.0f}' "
@@ -1817,6 +1818,7 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
                      f"data-ftype='' data-htype='{_esc(n_type)}' "
                      f"data-ftext='' data-htext='{_esc(n_text)}' "
                      f"data-flabel='' data-hlabel='{_esc(n_label)}' "
+                     f"data-hdebugline='{_esc(n.get('debugLine', ''))}' "
                      f"data-fwpx='' data-fhpx='' "
                      f"data-hwpx='{w_px:.0f}' data-hhpx='{h_px:.0f}' "
                      f"data-fxpx='' data-fypx='' "
@@ -2987,6 +2989,8 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
              "var sideCoord=sideXpx&&sideYpx?'('+sideXpx+','+sideYpx+')px':'\\u2014';"
              "var sideNorm=sideNx&&sideNy?'('+parseFloat(sideNx).toFixed(2)+'%,'+parseFloat(sideNy).toFixed(2)+'%)':'\\u2014';"
              "var sRows=detailRow('\\u7c7b\\u578b',sideType||'\\u2014')+detailRow('\\u5c3a\\u5bf8',sideSize)+detailRow('\\u5750\\u6807',sideCoord)+detailRow('\\u5f52\\u4e00\\u5316',sideNorm)+detailRow('\\u6587\\u672c',sideText||'\\u2014');"
+             "var sDebugLine=tr.getAttribute('data-hdebugline')||'';"
+             "if(unmatched==='h'&&sDebugLine){sRows+=detailRow('\\u9e3f\\u8499\\u8c03\\u8bd5\\u884c',sDebugLine);}"
              "body.innerHTML='<div class=\\\"detail-block\\\"><div class=\\\"detail-block-title\\\">\\u57fa\\u7840\\u5bf9\\u7167</div><div class=\\\"detail-pair-basic\\\"><div class=\\\"detail-side\\\"><h5>'+sideTitle+' \\u5bf9\\u7aef\\u7f3a\\u5931</h5>'+sRows+'</div></div></div>';"
              "return;}"
              "function sideBasic(title,type,size,coord,norm,text,hasData){"
@@ -3075,6 +3079,8 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
              "if(textratio){otherHtml+=detailRow('\\u6587\\u672c\\u76f8\\u4f3c\\u5ea6',parseFloat(textratio).toFixed(3));}"
              "if(iou){otherHtml+=detailRow('IoU',parseFloat(iou).toFixed(3));}"
              "if(method){otherHtml+=detailRow('\\u5339\\u914d\\u65b9\\u5f0f',method);}"
+             "var hdebugline=tr.getAttribute('data-hdebugline')||'';"
+             "if(hdebugline){otherHtml+=detailRow('\\u9e3f\\u8499\\u8c03\\u8bd5\\u884c',hdebugline);}"
              "if(otherHtml){html+='<div class=\\\"detail-block\\\"><div class=\\\"detail-block-title\\\">\\u5176\\u4ed6\\u4fe1\\u606f</div><div class=\\\"detail-diff\\\">'+otherHtml+'</div></div>';}"
              "/* 块4：不合格原因 */\n"
              "var failReasonsStr=tr.getAttribute('data-fail-reasons')||'';"
