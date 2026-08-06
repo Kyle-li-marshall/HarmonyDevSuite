@@ -1282,9 +1282,11 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
                     style_fail = True
             if style_fail:
                 fail_reasons.append("样式不合格")
+            # 交互组件文本配对（TextArea/TextInput/TextField 的 placeholder）：
+            # 位置/尺寸不参与判定，但样式仍参与；其余配对综合位置/尺寸/样式判定合格
             mode_pairs_data[mode_key].append({
                 "idx": p["idx"],
-                "ok": p["ok"],
+                "ok": p["ok"] and not style_fail,
                 "iou": round(p["iou"], 3),
                 "dx": round(p["dx"], 6) if p["dx"] is not None else None,
                 "dy": round(p["dy"], 6) if p["dy"] is not None else None,
@@ -1670,7 +1672,10 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
                 _style_fail = True
         if _style_fail:
             fail_reasons.append("样式不合格")
-        data_attrs = _pair_data_attrs(fn, hn, p["idx"], p["ok"], p["iou"], eval_keys=default_eval_keys)
+        # 交互组件文本配对（TextArea/TextInput/TextField 的 placeholder）：
+        # 位置/尺寸不参与判定，但样式仍参与；其余配对综合位置/尺寸/样式判定合格
+        row_ok = p["ok"] and not _style_fail
+        data_attrs = _pair_data_attrs(fn, hn, p["idx"], row_ok, p["iou"], eval_keys=default_eval_keys)
         # 对齐后坐标（始终用 nx/ny，用于对照）
         fnx = f"{fn['nx']*100:.6f}" if fn.get("nx") is not None else ""
         fny = f"{fn['ny']*100:.6f}" if fn.get("ny") is not None else ""
@@ -1715,7 +1720,7 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
         dh_val = f"{p['dh']:.6f}" if p.get('dh') is not None else ""
         dx_val = f"{p['dx']:.6f}" if p.get('dx') is not None else ""
         dy_val = f"{p['dy']:.6f}" if p.get('dy') is not None else ""
-        H.append(f"<tr class='{'row-fail' if not p['ok'] else ''}' "
+        H.append(f"<tr class='{'row-fail' if not row_ok else ''}' "
                  f"{data_attrs} "
                  f"data-fail-reasons='{';'.join(fail_reasons)}' "
                  f"data-info-reasons='{';'.join(info_reasons)}' "
@@ -1742,8 +1747,8 @@ def write_html_report(r, out_dir, suffix="", figma_dir=None, harmony_dir=None):
                  f"<td><span{dw_cls}>{dw_disp}</span>, <span{dh_cls}>{p['dh']:.4f}</span>"
                  f" <span style='font-size:11px;color:#999'>({dw_px_disp},{dh_px_disp}px)</span></td>"
                  f"<td>{p['iou']:.3f}</td>"
-                 f"<td><span class='badge {'badge-pass' if p['ok'] else 'badge-fail'}'>"
-                 f"{'✓合格' if p['ok'] else '✗' + '/'.join(fail_reasons or ['不合格'])}</span></td></tr>")
+                 f"<td><span class='badge {'badge-pass' if row_ok else 'badge-fail'}'>"
+                 f"{'✓合格' if row_ok else '✗' + '/'.join(fail_reasons or ['不合格'])}</span></td></tr>")
     H.append("</tbody></table>")
     H.append("<div class='pagination' id='pair-table-pagination'></div>")
 
