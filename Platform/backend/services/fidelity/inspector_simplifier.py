@@ -161,11 +161,8 @@ def _simplify_node(node: dict) -> dict:
     result_attrs["type"] = ntype
     result_attrs["id"] = str(node.get("$ID", ""))
 
-    # debugLine: $debugLine 优先，否则 $debugLineResolved，都为空则 ""
-    _debug_line = node.get("$debugLine", "")
-    if not _debug_line:
-        _debug_line = node.get("$debugLineResolved", "")
-    result_attrs["debugLine"] = _debug_line or ""
+    # debugLine: 直接取 $debugLine，为空则 ""
+    result_attrs["debugLine"] = node.get("$debugLine", "") or ""
 
     # bounds: 从 $rect 转换为 layout 兼容格式；root 节点从 width/height 合成
     rect_str = node.get("$rect", "")

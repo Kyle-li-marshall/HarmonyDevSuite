@@ -119,7 +119,7 @@ uv run python Skills/figma-to-arkui/arkui-capture/scripts/capture_pipeline.py ca
 
 脚本自动完成：
 1. 在壳工程目录执行 `node ./scripts/capture.mjs`（构建+安装+启动 CaptureAbility + 采集 PNG + 组件树 + 尺寸校验）
-2. 复制产物到 `attempts/<N>/`（screenshot.png、layout-tree.json、layout-tree-fixed.json ← 源: component-tree-fixed-debugline.json）
+2. 复制产物到 `attempts/<N>/`（screenshot.png、layout-tree.json、layout-tree-fixed.json）
 3. 投影当前轮到 `outputs/`（impl-screenshot-mobile.png、layout-tree-arch-mobile.json、layout-tree-fixed.json）
 4. 扫描 `attempts/` 重建 `rounds-manifest.json`（不依赖可能被 Engine 清空的 outputs/manifest）
 5. 用内联 Pillow 拼接生成 contact_sheet（水平拼接所有轮次，标注"第 N 轮"）

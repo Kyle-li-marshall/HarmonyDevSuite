@@ -759,7 +759,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     artifacts = {
         "screenshot.png": output_dir / "capture.png",
         "layout-tree.json": output_dir / "component-tree.json",
-        "layout-tree-fixed.json": output_dir / "component-tree-fixed-debugline.json",
+        "layout-tree-fixed.json": output_dir / "component-tree-fixed.json",
     }
     artifacts_present: Dict[str, bool] = {}
     for dest_name, src_path in artifacts.items():
