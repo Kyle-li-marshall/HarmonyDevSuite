@@ -524,7 +524,7 @@ scenario:
         评测流程:
 
         1. 读取 ${inputs.layout_summary} 获取布局树 S1-S6 六维度总分和评级
-        2. 读取 ${inputs.layout_metrics} 获取节点级客观数据:
+        2. 读取 ${inputs.layout_metrics} 获取节点级客观数据（仅含 original_aligned 单一模式，直接读 modes.original_aligned）:
            - S1 位置与尺寸: 不合格节点的 Δx/Δy/Δw/Δh 精确值和 IoU
            - S3 非文本样式: 颜色(ΔE)、圆角差、透明度差
            - S3 文本样式: 字号差、字重差、字色差
@@ -534,9 +534,10 @@ scenario:
            - 像素级视觉指标: SSIM、Edge SSIM、MAE、色差、高度差
            - 对齐信息: dx/dy、锚点数、残差、是否对齐失败
         3. 读取 ${inputs.layout_diagnostic} 获取优质因子摘要:
-           - S1 不合格明细（按偏差降序，含 locator）
-           - S3 非文本样式明细 + 同源问题聚类
-           - S3 文本样式明细（字号/字色/字重差异，含 locator）
+           - S1 不合格明细（按偏差降序，含参考坐标、实现坐标、Δx/Δy/Δw/Δh、IoU、locator）
+           - S2 文本内容差异（含精确/模糊匹配统计、缺失/多余文本列表、模糊匹配对照表）
+           - S3 非文本样式明细（含参考值、鸿蒙值、ΔE、locator）+ 同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator）
+           - S3 文本样式明细（含参考值、鸿蒙值、差异、locator）+ 同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator）
            - 未匹配节点概要
            - 结构概要（S4/S5/S6）
         4. 运行 ui_score.py 对 reference_preview 和 impl_screenshot 做截图级像素评分

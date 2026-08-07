@@ -37,6 +37,7 @@ BACKEND_DIR = SCRIPT_DIR.parent / "Platform" / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from services.fidelity.comparator import process_pair, REFERENCE_MODE_FIGMA, REFERENCE_MODE_REACT
+from services.fidelity.constants import DEFAULT_EVAL_MODE
 from services.fidelity.figma_cleaner import clean_layout_tree
 from services.fidelity.inspector_simplifier import simplify_inspector
 from services.fidelity.report_html import write_html_report, build_tab_shell, write_visual_report
@@ -239,17 +240,20 @@ def main() -> int:
             if k not in ("id", "artifacts")
         },
     }
-    for mode_key, mode_data in denoised.get("modes", {}).items():
-        metrics["modes"][mode_key] = {
-            "total": mode_data["total"],
-            "grade": mode_data["grade"],
-            "n_pairs": mode_data["n_pairs"],
+    # 只写入默认模式（original_aligned），与 diagnostic_report.md 和 summary.json 保持一致
+    modes_data = denoised.get("modes", {})
+    default_mode_data = modes_data.get(DEFAULT_EVAL_MODE)
+    if default_mode_data:
+        metrics["modes"][DEFAULT_EVAL_MODE] = {
+            "total": default_mode_data["total"],
+            "grade": default_mode_data["grade"],
+            "n_pairs": default_mode_data["n_pairs"],
             "dims": {
-                k: _slim_dim(v) for k, v in mode_data["dims"].items()
+                k: _slim_dim(v) for k, v in default_mode_data["dims"].items()
             },
-            "eval_keys": list(mode_data["eval_keys"]),
-            "unf": [_slim_node(n) for n in mode_data.get("unf", [])],
-            "unh": [_slim_node(n) for n in mode_data.get("unh", [])],
+            "eval_keys": list(default_mode_data["eval_keys"]),
+            "unf": [_slim_node(n) for n in default_mode_data.get("unf", [])],
+            "unh": [_slim_node(n) for n in default_mode_data.get("unh", [])],
         }
 
     metrics_path = output_dir / "metrics.json"

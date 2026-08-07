@@ -163,16 +163,18 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
         if not non_text_fails:
             L.append("无不合格项。\n")
         else:
-            L.append("| # | 鸿蒙节点 | Δx(vp) | Δy(vp) | Δw(vp) | Δh(vp) | IoU | locator |")
-            L.append("|---|---|---|---|---|---|---|---|")
+            L.append("| # | 鸿蒙节点 | 参考坐标(ox,oy,ow,oh) | 实现坐标(ox,oy,ow,oh) | Δx(vp) | Δy(vp) | Δw(vp) | Δh(vp) | IoU | locator |")
+            L.append("|---|---|---|---|---|---|---|---|---|---|")
             for idx, t in enumerate(non_text_fails, 1):
                 _max_dev, fn, hn, m, dx, dy, dw, dh, v, _ok, is_text = t
                 h_name = _node_name(hn)
                 dx_px, dy_px = dx * rw_f, dy * rh_f
                 dx_vp, dy_vp, dh_vp = dx_px * fx, dy_px * fy, dh * rh_f * fy
                 dw_vp = dw * rw_f * fx
+                f_box = f"{fn.get('ox',0):.3f},{fn.get('oy',0):.3f},{fn.get('ow',0):.3f},{fn.get('oh',0):.3f}"
+                h_box = f"{hn.get('ox',0):.3f},{hn.get('oy',0):.3f},{hn.get('ow',0):.3f},{hn.get('oh',0):.3f}"
                 L.append(
-                    f"| {idx} | {h_name} | {dx_vp:.1f} | {dy_vp:.1f} | {dw_vp:.1f} | {dh_vp:.1f} | {v:.3f} | {_locator(hn)} |"
+                    f"| {idx} | {h_name} | {f_box} | {h_box} | {dx_vp:.1f} | {dy_vp:.1f} | {dw_vp:.1f} | {dh_vp:.1f} | {v:.3f} | {_locator(hn)} |"
                 )
             L.append(f"\n> 共 {len(non_text_fails)} 项不合格（非文本节点，Δx/Δy/Δw/Δh 参与判定，IoU 仅参考）\n")
 
@@ -181,15 +183,17 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
         if not text_fails:
             L.append("无不合格项。\n")
         else:
-            L.append("| # | 鸿蒙节点 | Δx(vp) | Δy(vp) | Δh(vp) | locator |")
-            L.append("|---|---|---|---|---|---|")
+            L.append("| # | 鸿蒙节点 | 参考坐标(ox,oy,oh) | 实现坐标(ox,oy,oh) | Δx(vp) | Δy(vp) | Δh(vp) | locator |")
+            L.append("|---|---|---|---|---|---|---|---|")
             for idx, t in enumerate(text_fails, 1):
                 _max_dev, fn, hn, m, dx, dy, dw, dh, v, _ok, is_text = t
                 h_name = _node_name(hn)
                 dx_px, dy_px = dx * rw_f, dy * rh_f
                 dx_vp, dy_vp, dh_vp = dx_px * fx, dy_px * fy, dh * rh_f * fy
+                f_box = f"{fn.get('ox',0):.3f},{fn.get('oy',0):.3f},{fn.get('oh',0):.3f}"
+                h_box = f"{hn.get('ox',0):.3f},{hn.get('oy',0):.3f},{hn.get('oh',0):.3f}"
                 L.append(
-                    f"| {idx} | {h_name} | {dx_vp:.1f} | {dy_vp:.1f} | {dh_vp:.1f} | {_locator(hn)} |"
+                    f"| {idx} | {h_name} | {f_box} | {h_box} | {dx_vp:.1f} | {dy_vp:.1f} | {dh_vp:.1f} | {_locator(hn)} |"
                 )
             L.append(f"\n> 共 {len(text_fails)} 项不合格（文本节点，仅校验 Δx/Δy/Δh，跳过 Δw，IoU 不参与判定）\n")
 
@@ -200,7 +204,25 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
     # 文本差异统计
     missing = s2.get("missing", [])
     extra = s2.get("extra", [])
-    L.append(f"文本差异：缺失 {len(missing)} 个 / 多余 {len(extra)} 个\n")
+    fuzzy = s2.get("fuzzy", [])
+    L.append(f"精确匹配 {s2.get('matched', 0)} 个，模糊匹配 {len(fuzzy)} 个，"
+             f"缺失 {len(missing)} 个，多余 {len(extra)} 个\n")
+
+    if missing:
+        L.append(f"缺失文本（参考端有、鸿蒙未实现）：{', '.join(missing[:10])}"
+                 f"{' ...' if len(missing) > 10 else ''}\n")
+    if extra:
+        L.append(f"多余文本（鸿蒙有、参考端没有）：{', '.join(extra[:10])}"
+                 f"{' ...' if len(extra) > 10 else ''}\n")
+    if fuzzy:
+        L.append("模糊匹配文本对：\n")
+        L.append("| # | 参考文本 | 实现文本 | 相似度 |")
+        L.append("|---|---|---|---|")
+        for idx, (ft, ht, ratio) in enumerate(fuzzy[:10], 1):
+            L.append(f"| {idx} | {ft} | {ht} | {ratio:.2f} |")
+        if len(fuzzy) > 10:
+            L.append(f"\n> 仅列前 10 对，共 {len(fuzzy)} 对模糊匹配\n")
+        L.append("")
 
     # ---- 2.3 非文本样式不合格（S3）----
     s3 = dims["S3"]
@@ -225,18 +247,19 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
     if not non_text_fails:
         L.append("无不合格项。\n")
     else:
-        L.append("| # | 鸿蒙节点 | 类型 | 鸿蒙值 | 差异 | locator |")
-        L.append("|---|---|---|---|---|---|")
+        L.append("| # | 鸿蒙节点 | 类型 | 参考值 | 鸿蒙值 | 差异 | locator |")
+        L.append("|---|---|---|---|---|---|---|")
         for idx, (d, bads) in enumerate(non_text_fails, 1):
             hn = d.get("hn", {})
             for stype, fval, hval, diff in bads:
-                L.append(f"| {idx} | {_node_name(hn)} | {stype} | {hval} | {diff} | {_locator(hn)} |")
+                L.append(f"| {idx} | {_node_name(hn)} | {stype} | {fval} | {hval} | {diff} | {_locator(hn)} |")
         L.append(f"\n> 共 {len(non_text_fails)} 个节点存在样式不合格\n")
 
         # 同源问题聚类表
         L.append("同源问题聚类表：\n")
-        L.append("| 聚类 | 差异模式 | 项数 | locator 列表 |")
-        L.append("|---|---|---|---|")
+        total_non_text_fails = sum(len(bads) for _, bads in non_text_fails)
+        L.append("| 聚类 | 差异模式 | 参考值 | 鸿蒙值 | 项数 | 占比 | locator 列表 |")
+        L.append("|---|---|---|---|---|---|---|")
         clusters = {}
         for idx, (d, bads) in enumerate(non_text_fails, 1):
             hn = d.get("hn", {})
@@ -248,14 +271,15 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
                     pattern = "color=transparent"
                 else:
                     pattern = f"{stype}={hval}"
-                clusters.setdefault((stype, pattern), []).append(loc)
+                clusters.setdefault((stype, pattern, fval, hval), []).append(loc)
         for gid, (key, locs) in enumerate(sorted(clusters.items(), key=lambda x: -len(x[1])), 1):
-            stype, pattern = key
+            stype, pattern, fval, hval = key
             uniq_locs = sorted(set(locs))
+            pct = f"{len(uniq_locs)}/{total_non_text_fails}" if total_non_text_fails else "—"
             locs_str = "; ".join(uniq_locs[:5])
             if len(uniq_locs) > 5:
                 locs_str += f" ... (+{len(uniq_locs)-5})"
-            L.append(f"| G{gid} | {pattern} | {len(uniq_locs)} | {locs_str} |")
+            L.append(f"| G{gid} | {pattern} | {fval} | {hval} | {len(uniq_locs)} | {pct} | {locs_str} |")
         L.append("")
 
     # ---- 2.4 文本样式不合格（S3）----
@@ -283,13 +307,35 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
     if not text_fails:
         L.append("无不合格项。\n")
     else:
-        L.append("| # | 鸿蒙节点 | 类型 | 鸿蒙值 | 差异 | locator |")
-        L.append("|---|---|---|---|---|---|")
+        L.append("| # | 鸿蒙节点 | 类型 | 参考值 | 鸿蒙值 | 差异 | locator |")
+        L.append("|---|---|---|---|---|---|---|")
         for idx, (d, bads) in enumerate(text_fails, 1):
             hn = d.get("hn", {})
             for stype, fval, hval, diff in bads:
-                L.append(f"| {idx} | {_node_name(hn)} | {stype} | {hval} | {diff} | {_locator(hn)} |")
+                L.append(f"| {idx} | {_node_name(hn)} | {stype} | {fval} | {hval} | {diff} | {_locator(hn)} |")
         L.append(f"\n> 共 {len(text_fails)} 个文本节点存在样式不合格\n")
+
+        # 同源问题聚类表
+        L.append("同源问题聚类表：\n")
+        total_text_fails = sum(len(bads) for _, bads in text_fails)
+        L.append("| 聚类 | 差异模式 | 参考值 | 鸿蒙值 | 项数 | 占比 | locator 列表 |")
+        L.append("|---|---|---|---|---|---|---|")
+        clusters = {}
+        for idx, (d, bads) in enumerate(text_fails, 1):
+            hn = d.get("hn", {})
+            loc = _locator(hn)
+            for stype, fval, hval, diff in bads:
+                pattern = f"{stype}={hval}"
+                clusters.setdefault((stype, pattern, fval, hval), []).append(loc)
+        for gid, (key, locs) in enumerate(sorted(clusters.items(), key=lambda x: -len(x[1])), 1):
+            stype, pattern, fval, hval = key
+            uniq_locs = sorted(set(locs))
+            pct = f"{len(uniq_locs)}/{total_text_fails}" if total_text_fails else "—"
+            locs_str = "; ".join(uniq_locs[:5])
+            if len(uniq_locs) > 5:
+                locs_str += f" ... (+{len(uniq_locs)-5})"
+            L.append(f"| G{gid} | {pattern} | {fval} | {hval} | {len(uniq_locs)} | {pct} | {locs_str} |")
+        L.append("")
 
     # ---- 2.5 未匹配节点 ----
     L.append("### 2.5 未匹配节点\n")

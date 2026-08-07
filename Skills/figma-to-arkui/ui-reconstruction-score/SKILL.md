@@ -18,6 +18,8 @@ description: 比较设计截图与代码实现截图，评估 UI 还原度，并
 
 当上游 layout-eval 节点产出 metrics.json 和 diagnostic_report.md 时，按以下方式消费布局树客观数据。
 
+> metrics.json 仅包含 `original_aligned` 单一模式，直接读 `modes.original_aligned`。diagnostic_report.md 与 metrics.json 数据源相同，但经过提炼且信噪比更高，优先从 diagnostic_report.md 获取不合格摘要和聚类，metrics.json 用于补充像素级指标和合格项完整数值。
+
 ### S1 位置与尺寸（最高优先级）
 
 读取 `dims.S1.top` 列表（按偏差降序）。每条记录格式：
@@ -33,7 +35,7 @@ description: 比较设计截图与代码实现截图，评估 UI 还原度，并
 
 ### S3 非文本样式（高优先级）
 
-读取 `dims.S3.non_text_details`。
+读取 `dims.S3.non_text_details`。diagnostic_report.md 的 2.3 节提供不合格项明细表（含参考值、鸿蒙值、ΔE、locator）和同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator 列表）。
 
 每条含：`fn, hn, iou, color{f_val,h_val,de,ok}, cornerRadius{...}, opacity{...}`
 
@@ -44,10 +46,11 @@ description: 比较设计截图与代码实现截图，评估 UI 还原度，并
 - 透明度：diff > 0.05 为不合格
 - 如果多个节点的样式差异模式相同（如多个 cornerRadius=999），合并为同源问题
 - 同源聚类是最高价值因子：一个修复解决多个节点
+- 优先从 diagnostic_report.md 同源聚类表获取聚类信息，在 issue 中输出 `cluster` 字段
 
 ### S3 文本样式（中优先级）
 
-读取 `dims.S3.text_details`。
+读取 `dims.S3.text_details`。diagnostic_report.md 的 2.4 节提供不合格项明细表（含参考值、鸿蒙值、差异、locator）和同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator 列表）。
 
 每条含：`fn, hn, iou, fontSize{f_val,h_val,diff,ok}, fontColor{...}, fontWeight{...}`
 
@@ -104,22 +107,44 @@ overall = screenshot_overall * 0.4 + layout_overall * 0.6
 - 当 `|screenshot_overall - layout_overall| > 20` 时，在 issues 中标注"评分分歧：截图评分 X vs 布局评分 Y"
 
 问题清单输出规则：
-- 最多 4 个问题（截图来源 ≤2，布局树来源 ≤2）
+- 最多 5 个问题（截图来源 ≤2，布局树来源 ≤3）
 - 布局树来源的问题必须包含 `locator` 和 `metrics` 字段
+- 来源于同源聚类的问题应输出可选的 `cluster` 字段，保留聚类信息给下游修复节点
+- severity 按偏差量级 + 像素证据双重判定，不按维度固定：
+  - S1: Δx 或 Δy > 0.05(约20vp+) → high; > 0.02 → medium; < 0.02 且 visual SSIM>0.95 → low 或抑制
+  - S3 颜色: ΔE > 10 → high; > 5 → medium; < 5 且 pixel_color_distance < 3 → low
+  - S3 其他(圆角/透明度/字号/字重): diff 超阈值 → medium; 差异微小且视觉不可辨 → low 或抑制
+  - S4/S5/S6: 结构问题 → low
+  - 当像素证据(SSIM>0.95、color_distance<3)证明视觉等价时，布局偏差应降级或抑制
 - 按修复优先级排序：
-  1. S1 位置偏差最大的节点（severity=high）
-  2. S3 同源样式聚类（severity=high/medium，影响面大）
-  3. S3 颜色/圆角差异最大的节点（severity=medium）
-  4. S3 字号/字色/字重差异最大的节点（severity=medium）
-  5. 截图语义问题（severity=medium/low）
-  6. S4/S5/S6 结构问题（severity=low）
-- 同源问题合并：多个不合格节点 `parent_seq` 相同时合并为一个
+  1. S1 位置偏差最大的节点
+  2. S3 同源样式聚类（影响面大，一个修复解决多节点）
+  3. S3 颜色/圆角差异最大的节点
+  4. S3 字号/字色/字重差异最大的节点
+  5. 截图语义问题
+  6. S4/S5/S6 结构问题
+- 合并规则（按优先级）：
+  1. 同源聚类优先：相同差异模式(如多个 fontColor=#FF171727)的节点合并为一个，输出 `cluster` 字段
+  2. parent_seq 辅助：同源聚类未覆盖时，相同 parent_seq 的不合格节点合并为一个（同源根因）
+
+`cluster` 字段格式（可选，仅当 issue 来源于同源聚类时输出）：
+
+```json
+{
+  "cluster": {
+    "id": "G1",
+    "pattern": "fontColor=#FF171727",
+    "total": 4,
+    "ratio": "4/4"
+  }
+}
+```
 
 ## 工作流程
 
 1. 读取布局树评测客观数据。打开 `${inputs.layout_summary}` 和 `${inputs.layout_metrics}`：
    - layout_summary：S1-S6 六维度总分和评级
-   - layout_metrics.modes.original_aligned.dims：
+   - layout_metrics.modes.original_aligned.dims（仅此单一模式）：
      - S1.top：不合格节点的 Δx/Δy/Δw/Δh 和 IoU（降序排列）
      - S3.non_text_details：非文本样式不合格明细（颜色ΔE、圆角差、透明度差）
      - S3.text_details：文本样式不合格明细（字号差、字色差、字重差）
@@ -130,9 +155,10 @@ overall = screenshot_overall * 0.4 + layout_overall * 0.6
    - layout_metrics.align：对齐信息（dx/dy、锚点数、残差、是否失败）
    - layout_metrics.modes.original_aligned.unf/unh：未匹配节点清单
    - 读取 `${inputs.layout_diagnostic}` 获取优质因子摘要：
-     - S1 不合格明细（含 locator，按偏差降序）
-     - S3 非文本样式明细 + 同源问题聚类（含 locator 列表）
-     - S3 文本样式明细（字号/字色/字重差异，含 locator）
+     - S1 不合格明细（含参考坐标、实现坐标、Δx/Δy/Δw/Δh、IoU、locator，按偏差降序）
+     - S2 文本内容差异（含精确/模糊匹配统计、缺失/多余文本列表、模糊匹配对照表）
+     - S3 非文本样式明细（含参考值、鸿蒙值、ΔE、locator）+ 同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator 列表）
+     - S3 文本样式明细（含参考值、鸿蒙值、差异、locator）+ 同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator 列表）
 
 2. 判断输入是一对图片还是两个目录的成对截图。对于目录，按文件名主干（扩展名之前）配对图片。
 3. 先直接审视图片。在查看数值分数之前，判断页面类型、主要区域，以及实现是全局缩放、全局偏移还是真正有缺陷。

@@ -713,6 +713,7 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
     # leaf_only → leaf 路（只取 visual_leaf）
     # 其他 → denoised 路（取 visual_leaf + visual_container）
     froot_raw = None  # raw 路树备份（用于交互组件容器上溯）
+    _all_hnodes = None  # filter_by_role 之前的全量鸿蒙节点（用于 density 计算）
     vis_dir = out_dir / "visual"
     if figma_img and harmony_img:
         from .harmony_parser import clean_layout
@@ -750,6 +751,9 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
                     node_types=hvis[2], has_children=hvis[3],
                     root_size=hvis[4],
                 )
+        # 在 filter_by_role 之前从全量树计算 density，
+        # 避免 leaf 模式过滤掉容器节点（width_vp 唯一来源）后 density 回退为 1.0
+        _all_hnodes = extract_harmony(hroot)
         hroot = filter_by_role(hroot, _fm)
 
     # ---- 2. 提取节点 ----
@@ -774,8 +778,10 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
 
     # ---- 2.5 计算屏幕密度（px/vp）----
     # 鸿蒙 bounds 为 px，fontSize 为 fp(=vp)，需用密度换算
+    # 优先从 filter_by_role 之前提取的全量节点计算，避免 leaf 模式丢失容器节点
+    density_src = _all_hnodes if _all_hnodes else hnodes
     density = 1.0
-    for n in hnodes:
+    for n in density_src:
         wvp = n.get("width_vp")
         if wvp and wvp > 0 and n.get("w") and n["w"] > 0:
             density = n["w"] / wvp
@@ -944,6 +950,7 @@ def compare(fpath, hpath, extract_fn, pair_id="1", leaf_only=False,
         "figma_norm_img": figma_norm_path,
         "harmony_norm_img": harmony_norm_path,
         "ref_alpha_first": ref_alpha_first,
+        "density": density,
     }
 
 
