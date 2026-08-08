@@ -134,7 +134,7 @@ scenario:
       type: command
       command: >-
         "${workflow.inputs.python_executable}"
-        "${workflow.inputs.platform_root}/scripts/run_fidelity_eval.py"
+        "${workflow.inputs.platform_root}/Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
         --mode url
         --figma-url "${workflow.inputs.figma_url}"
         --figma-screenshot "${workflow.inputs.figma_screenshot}"

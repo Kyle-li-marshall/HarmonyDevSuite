@@ -439,7 +439,7 @@ scenario:
       type: command
       command: >-
         "${workflow.inputs.python_executable}"
-        "${workflow.inputs.platform_root}/scripts/run_fidelity_eval.py"
+        "${workflow.inputs.platform_root}/Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
         --mode manual
         --figma-screenshot "${inputs.react_screenshot}"
         --figma-layout-tree "${inputs.react_layout_tree}"
