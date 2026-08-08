@@ -305,10 +305,6 @@ scenario:
           path: ${nodes.figma-fetch.outputs.preview}
           type: file
           required: true
-        remediation_feedback:
-          path: ${remediation.feedback}
-          type: json
-          required: false
       outputs:
         result:
           path: nodes/arkui-capture/outputs/result.json
@@ -353,11 +349,9 @@ scenario:
         - ui_generate_result: ${inputs.ui_generate_result}
         - reference_preview (参考图，用于对齐采集宽高像素): ${inputs.reference_preview}
 
-        Remediation feedback (若存在则按反馈调整采集配置):
-
-        - remediation_feedback: ${inputs.remediation_feedback}
-
         关键约束：
+
+        - 本节点只负责采集截图和布局树，不修改源代码文件。 remediation 回边时重新采集即可，不要根据 feedback 修改任何 .ets 文件。
 
         - 截图前若无在线手机，自动检测并启动鸿蒙模拟器，优先选择正常手机类型（deviceType=phone，排除 tablet/tv/wearable/car）。
         - 仅关闭由本节点启动的模拟器；已有在线设备直接使用，不启动也不关闭。

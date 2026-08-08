@@ -16,7 +16,7 @@
 
 import re
 
-from .visual_segmenter import compute_coverage_batch, classify_node_role
+from .visual_segmenter import compute_coverage_batch, classify_node_role, _parse_style_props
 from .utils import parse_bounds
 
 # bounds 字符串正则："[x1,y1][x2,y2]"
@@ -128,9 +128,28 @@ def annotate_visual_role(tree: dict, screenshot_path: str) -> dict:
     # 批量算覆盖度（共享一次图片加载）
     coverages = compute_coverage_batch(screenshot_path, bboxes)
 
+    # 建立 node → 覆盖度 映射，用于计算子节点最大覆盖度
+    node_cov_map = {id(node): cov for (node, _, _), cov in zip(meta, coverages)}
+
     # 回写到每个节点
     for (node, node_type, has_children), cov, bbox in zip(meta, coverages, bboxes):
-        role = classify_node_role(node_type, cov, has_children, bbox)
+        # 提取样式属性（方案1）
+        style_props = _parse_style_props(node)
+
+        # 计算直接子节点的最大覆盖度（方案3兜底）
+        max_child_cov = 0.0
+        if has_children:
+            children = node.get("children", []) or []
+            for child in children:
+                child_cov = node_cov_map.get(id(child), 0.0)
+                if child_cov > max_child_cov:
+                    max_child_cov = child_cov
+
+        role = classify_node_role(
+            node_type, cov, has_children, bbox,
+            style_props=style_props,
+            max_child_coverage=max_child_cov,
+        )
         node["visual_coverage"] = round(cov, 4)
         node["node_role"] = role
 

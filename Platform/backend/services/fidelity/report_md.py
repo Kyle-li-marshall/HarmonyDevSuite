@@ -209,11 +209,43 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
              f"缺失 {len(missing)} 个，多余 {len(extra)} 个\n")
 
     if missing:
-        L.append(f"缺失文本（参考端有、鸿蒙未实现）：{', '.join(missing[:10])}"
-                 f"{' ...' if len(missing) > 10 else ''}\n")
+        L.append(f"缺失文本（参考端有、鸿蒙未实现，共 {len(missing)} 个）：")
+        L.append("| # | 文本内容 | type | seq | parent | depth |")
+        L.append("|---|---|---|---|---|---|")
+        for idx, item in enumerate(missing[:10], 1):
+            if isinstance(item, dict):
+                txt = item.get("text", "?")
+                tp = item.get("type", "?")
+                seq = item.get("seq", "?")
+                parent = item.get("parent_seq", "?")
+                depth = item.get("depth", "?")
+            else:
+                txt = str(item)
+                tp = seq = parent = depth = "?"
+            L.append(f"| {idx} | {txt} | {tp} | {seq} | {parent} | {depth} |")
+        if len(missing) > 10:
+            L.append(f"\n> 仅列前 10 个，共 {len(missing)} 个缺失文本\n")
+        else:
+            L.append("")
     if extra:
-        L.append(f"多余文本（鸿蒙有、参考端没有）：{', '.join(extra[:10])}"
-                 f"{' ...' if len(extra) > 10 else ''}\n")
+        L.append(f"多余文本（鸿蒙有、参考端没有，共 {len(extra)} 个）：")
+        L.append("| # | 文本内容 | type | seq | parent | depth |")
+        L.append("|---|---|---|---|---|---|")
+        for idx, item in enumerate(extra[:10], 1):
+            if isinstance(item, dict):
+                txt = item.get("text", "?")
+                tp = item.get("type", "?")
+                seq = item.get("seq", "?")
+                parent = item.get("parent_seq", "?")
+                depth = item.get("depth", "?")
+            else:
+                txt = str(item)
+                tp = seq = parent = depth = "?"
+            L.append(f"| {idx} | {txt} | {tp} | {seq} | {parent} | {depth} |")
+        if len(extra) > 10:
+            L.append(f"\n> 仅列前 10 个，共 {len(extra)} 个多余文本\n")
+        else:
+            L.append("")
     if fuzzy:
         L.append("模糊匹配文本对：\n")
         L.append("| # | 参考文本 | 实现文本 | 相似度 |")
@@ -340,20 +372,41 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
     # ---- 2.5 未匹配节点 ----
     L.append("### 2.5 未匹配节点\n")
     if unf:
-        # 找面积最大的
-        max_unf = max(unf, key=lambda n: (n.get("w", 0) or 0) * (n.get("h", 0) or 0))
-        L.append(f"参考端缺失 {len(unf)} 个（最大：{_node_name(max_unf)} "
-                 f"{(max_unf.get('w',0) or 0):.0f}×{(max_unf.get('h',0) or 0):.0f} "
-                 f"d{max_unf.get('depth','?')}/{max_unf.get('type','?')} "
-                 f"seq={max_unf.get('seq','?')}）\n")
+        # 按面积降序排列，取 Top3
+        sorted_unf = sorted(unf, key=lambda n: (n.get("w", 0) or 0) * (n.get("h", 0) or 0), reverse=True)
+        L.append(f"参考端缺失 {len(unf)} 个，按面积 Top3：\n")
+        L.append("| # | 节点名 | 尺寸 | depth/type | seq | parent | 缺失类型 |")
+        L.append("|---|---|---|---|---|---|---|")
+        for idx, n in enumerate(sorted_unf[:3], 1):
+            w = n.get("w", 0) or 0
+            h = n.get("h", 0) or 0
+            tp = n.get("type", "?")
+            txt = n.get("text", "")
+            # 判定缺失类型
+            if tp in ("Image", "Icon", "Shape", "Path", "svg", "img"):
+                miss_type = "视觉组件"
+            elif tp == "Text" and txt:
+                miss_type = "文本"
+            elif tp in ("div", "Frame", "Row", "Column", "Stack"):
+                miss_type = "视觉容器" if n.get("backgroundColor") or n.get("borderRadius") else "布局容器(噪音)"
+            else:
+                miss_type = "其他"
+            L.append(f"| {idx} | {_node_name(n)} | {w:.0f}×{h:.0f} | d{n.get('depth','?')}/{tp} | "
+                     f"{n.get('seq','?')} | {n.get('parent_seq','?')} | {miss_type} |")
+        L.append("")
     else:
         L.append("参考端无未匹配项。\n")
     if unh:
-        max_unh = max(unh, key=lambda n: (n.get("w", 0) or 0) * (n.get("h", 0) or 0))
-        L.append(f"实现端多余 {len(unh)} 个（最大：{_node_name(max_unh)} "
-                 f"{(max_unh.get('w',0) or 0):.0f}×{(max_unh.get('h',0) or 0):.0f} "
-                 f"d{max_unh.get('depth','?')}/{max_unh.get('type','?')} "
-                 f"{_locator(max_unh)}）\n")
+        sorted_unh = sorted(unh, key=lambda n: (n.get("w", 0) or 0) * (n.get("h", 0) or 0), reverse=True)
+        L.append(f"实现端多余 {len(unh)} 个，按面积 Top3：\n")
+        L.append("| # | 节点名 | 尺寸 | depth/type | locator |")
+        L.append("|---|---|---|---|---|")
+        for idx, n in enumerate(sorted_unh[:3], 1):
+            w = n.get("w", 0) or 0
+            h = n.get("h", 0) or 0
+            L.append(f"| {idx} | {_node_name(n)} | {w:.0f}×{h:.0f} | "
+                     f"d{n.get('depth','?')}/{n.get('type','?')} | {_locator(n)} |")
+        L.append("")
     else:
         L.append("实现端无未匹配项。\n")
 
@@ -369,7 +422,15 @@ def write_diagnostic_report(r, out_dir, filename=None, range_label="过滤树(de
                           for k in sorted(set(list(fc.keys()) + list(hc.keys()))))
     L.append(f"S5: 类型差异: {type_diffs}")
     nf, nh = s6.get("nf", 0), s6.get("nh", 0)
-    L.append(f"S6: 节点数: 参考={nf} 实现={nh} 缺失={nf-nh}({(nf-nh)/nf*100 if nf else 0:.1f}%)\n")
+    miss = nf - nh if nf else 0
+    miss_rate = (miss / nf * 100) if nf else 0
+    if miss_rate > 30:
+        sev = "high"
+    elif miss_rate > 10:
+        sev = "medium"
+    else:
+        sev = "low"
+    L.append(f"S6: 节点数: 参考={nf} 实现={nh} 缺失={miss}({miss_rate:.1f}%) 严重级别={sev}\n")
 
     path.write_text("\n".join(L), encoding="utf-8")
     return path

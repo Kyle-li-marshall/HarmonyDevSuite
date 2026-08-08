@@ -195,6 +195,13 @@ description: 将 Figma 导出的静态 React/Tailwind 移动端 DOM 翻译为响
 - 自定义组件知识库按项目作用域读取；只使用用户提供目录或 ArkUI 工程内目录，不写入或读取已安装 plugin/skill 包内的用户知识库。
 - 不要把整页翻译成大量 `.position()`、`.offset()` 坐标。
 - 不要把导出的 React `absolute left/top` 机械翻译成 ArkUI 全页 `.position()`；先归纳区域、重复结构和高阶组件候选。
+- 定位策略优先级（从高到低）：
+  - 优先使用 `alignRules` + `offset` 做相对定位，让布局系统自动处理位置适配
+  - 悬浮元素（如 mini-player、FAB）用 `alignRules(Alignment.Bottom)` 锚定父容器底部 + `offset` 微调
+  - 常规流式内容用 `Row`、`Column`、`Flex` 的 `justifyContent` 和 `alignItems` 对齐
+  - 局部覆盖层用 `Stack` 对齐
+  - 只在以上方式确实无法表达时，才使用 `.position()` 绝对坐标，且必须注明原因
+- 禁止基于"渲染偏移"做坐标补偿。如果发现 `.position(X,Y)` 渲染结果与预期不符，应改用 `alignRules` 或 `offset` 相对定位，不要在 position 值上加减偏移量。
 - 先匹配自定义组件，再考虑 `WaterFlow`、`Swiper`、`Tabs`、`Grid`、`List`，最后考虑基础组件组装。
 - 不要在明显符合原生高阶组件的区域，用 `Row`、`Column`、`Stack` 手工拼出等价能力。
 - 如果高阶组件默认样式导致像素漂移，先显式覆盖宽高、padding、margin、indicator、barHeight、itemSpacing、背景、裁剪和安全区，再考虑降级。

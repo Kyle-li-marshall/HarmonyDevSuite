@@ -204,6 +204,81 @@ CONTAINER_AMBIGUOUS_LO, CONTAINER_AMBIGUOUS_HI = 0.10, 0.25
 # 绝对面积兜底阈值（下采样坐标系，像素数）：
 # 边界模糊区内，若内容绝对面积 >= 此值，判 visual_container
 CONTAINER_MIN_ABS_AREA = 300
+# 方案3兜底：父覆盖度与子节点最大覆盖度之差低于此值时，认为父容器无自身像素贡献
+CONTAINER_CHILD_COVERAGE_MARGIN = 0.05
+
+
+def _parse_style_props(node: dict) -> dict:
+    """从节点 attributes 中提取视觉样式属性，用于判断容器是否有自身视觉贡献。
+
+    支持两种节点结构：
+      - React/Figma 清洗后：node["attributes"]["backgroundColor"] 等
+      - Figma 扁平结构：node["backgroundColor"] 等
+
+    Returns:
+        {
+            "has_bg": bool,           # 是否有非透明背景色
+            "has_radius": bool,       # 是否有圆角
+            "has_border": bool,       # 是否有边框
+            "has_opacity": bool,      # 是否有透明度效果（< 1.0）
+        }
+    """
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else node
+
+    def _alpha_is_zero(color_str: str) -> bool:
+        """判断 ARGB 颜色字符串的 Alpha 通道是否为 00（完全透明）。
+
+        支持 #AARRGGBB 和 #RRGGBB（无 Alpha，视为不透明）格式。
+        """
+        if not color_str or not isinstance(color_str, str):
+            return True  # 无颜色值视为透明
+        hex_str = color_str.lstrip("#")
+        if len(hex_str) == 8:
+            return hex_str[:2].upper() == "00"
+        return False  # 6位无 Alpha 通道，视为不透明
+
+    bg = attrs.get("backgroundColor", "")
+    has_bg = not _alpha_is_zero(bg)
+
+    radius = attrs.get("borderRadius")
+    has_radius = False
+    if isinstance(radius, dict):
+        for k in ("topLeft", "topRight", "bottomLeft", "bottomRight"):
+            v = radius.get(k, "0")
+            try:
+                if float(v) > 0:
+                    has_radius = True
+                    break
+            except (ValueError, TypeError):
+                pass
+    elif isinstance(radius, (int, float)):
+        has_radius = radius > 0
+    elif isinstance(radius, str):
+        try:
+            has_radius = float(radius.rstrip("px")) > 0
+        except (ValueError, TypeError):
+            pass
+
+    border_width = attrs.get("borderWidth", "0")
+    has_border = False
+    try:
+        has_border = float(str(border_width).rstrip("px")) > 0
+    except (ValueError, TypeError):
+        pass
+
+    opacity = attrs.get("opacity", 1)
+    try:
+        opacity = float(opacity)
+    except (ValueError, TypeError):
+        opacity = 1.0
+    has_opacity = opacity < 1.0
+
+    return {
+        "has_bg": has_bg,
+        "has_radius": has_radius,
+        "has_border": has_border,
+        "has_opacity": has_opacity,
+    }
 
 
 def classify_node_role(
@@ -211,8 +286,10 @@ def classify_node_role(
     coverage: float,
     has_children: bool,
     bbox: tuple[float, float, float, float] | None = None,
+    style_props: dict | None = None,
+    max_child_coverage: float = 0.0,
 ) -> str:
-    """根据节点类型 + 覆盖度 + 是否有子节点 + bbox，判定节点的视觉角色。
+    """根据节点类型 + 覆盖度 + 是否有子节点 + bbox + 样式属性，判定节点的视觉角色。
 
     返回值：
       "visual_leaf"        — 视觉叶子，直接渲染像素（文字/图标/图片/形状）
@@ -220,16 +297,16 @@ def classify_node_role(
       "transparent"       — 透明布局容器，不渲染像素（纯布局包装）
       "noise"             — 噪音，覆盖度过低的叶子（空白图标/隐藏元素）
 
-    判定逻辑（类型感知 + 边界兜底）：
+    判定逻辑（方案1样式属性优先 + 方案3子节点覆盖度兜底）：
       - 叶子类型（Text/Image/Icon/Shape）：
           覆盖度 >= LEAF_MIN_COVERAGE → visual_leaf
           否则 → noise（丢弃）
       - 容器类型（div/Row/Column/Frame）：
-          覆盖度 >= CONTAINER_VISUAL_THRESHOLD → visual_container
-          覆盖度在 [0.10, 0.25) 边界模糊区：
-              内容绝对面积 >= CONTAINER_MIN_ABS_AREA → visual_container
-              否则 → transparent
-          覆盖度 < 0.10 → transparent
+          1. 方案1：样式属性有视觉意义（非透明背景/圆角/边框/透明度<1）→ visual_container
+          2. 方案1：样式属性全无视觉意义 → transparent（像素来自子节点渗透）
+          3. 方案3兜底（无样式属性数据时）：
+             父覆盖度 - 子节点最大覆盖度 < CONTAINER_CHILD_COVERAGE_MARGIN → transparent
+             否则按覆盖度阈值 + 边界模糊区判定
       - 其他类型：按是否有子节点回退
     """
     if node_type in LEAF_TYPES:
@@ -237,23 +314,26 @@ def classify_node_role(
         if node_type in INTERACTIVE_TEXT_TYPES:
             return "visual_leaf" if coverage >= INTERACTIVE_TEXT_MIN_COVERAGE else "noise"
         return "visual_leaf" if coverage >= LEAF_MIN_COVERAGE else "noise"
-    if node_type in CONTAINER_TYPES:
+
+    is_container = node_type in CONTAINER_TYPES
+    if is_container or has_children:
+        # 方案1：样式属性优先判定
+        if style_props:
+            if style_props["has_bg"] or style_props["has_radius"] or style_props["has_border"] or style_props["has_opacity"]:
+                return "visual_container"
+            # 样式属性全无视觉意义，且有子节点 → 透明布局容器
+            if has_children:
+                return "transparent"
+
+        # 方案3兜底：无样式属性时，用子节点覆盖度差值判定
+        if has_children and max_child_coverage > 0:
+            if coverage - max_child_coverage < CONTAINER_CHILD_COVERAGE_MARGIN:
+                return "transparent"
+
+        # 无样式属性且无法用子节点兜底时，回退到覆盖度阈值
         if coverage >= CONTAINER_VISUAL_THRESHOLD:
             return "visual_container"
         # 边界模糊区：用绝对面积兜底
-        if CONTAINER_AMBIGUOUS_LO <= coverage < CONTAINER_AMBIGUOUS_HI and bbox:
-            # 内容绝对面积 = bbox 面积 × 覆盖度（用下采样后的面积近似）
-            # 注意 coverage 是在下采样图上算的，bbox 是原坐标系，需统一
-            # 这里用 bbox 的原始面积 × 覆盖度，量级足够区分
-            x1, y1, x2, y2 = bbox
-            abs_area = (x2 - x1) * (y2 - y1) * coverage
-            if abs_area >= CONTAINER_MIN_ABS_AREA:
-                return "visual_container"
-        return "transparent"
-    # 未知类型：按是否有子节点回退
-    if has_children:
-        if coverage >= CONTAINER_VISUAL_THRESHOLD:
-            return "visual_container"
         if CONTAINER_AMBIGUOUS_LO <= coverage < CONTAINER_AMBIGUOUS_HI and bbox:
             x1, y1, x2, y2 = bbox
             abs_area = (x2 - x1) * (y2 - y1) * coverage
