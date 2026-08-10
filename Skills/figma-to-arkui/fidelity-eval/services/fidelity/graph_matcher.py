@@ -66,16 +66,19 @@ def _size_similarity(f, h):
 
 
 def _aspect_ratio_match(f, h):
-    """宽高比匹配度（[0,1]）。
-    
+    """宽高比匹配度（[0,1]），使用归一化坐标。
+
     用于区分"横幅文本 vs 小图标"和"小图标 vs 小图标"。
     横幅文本宽高比 ~20，小图标宽高比 ~1，差20倍→接近0分。
     两个小图标宽高比都接近1→接近1分。
+
+    使用归一化坐标 nw/nh 而非原始像素 w/h，避免两端分辨率不同
+    导致的非线性缩放干扰（如截图裁剪引起的坐标空间偏移）。
     """
-    fw = f.get("w") or 0
-    fh = f.get("h") or 0
-    hw = h.get("w") or 0
-    hh = h.get("h") or 0
+    fw = f.get("nw") or 0
+    fh = f.get("nh") or 0
+    hw = h.get("nw") or 0
+    hh = h.get("nh") or 0
     if fw <= 0 or fh <= 0 or hw <= 0 or hh <= 0:
         return 0.0
     fr = fw / fh
@@ -225,31 +228,108 @@ def _find_height_jump_ancestor(text_node, fnodes, f_parent, threshold=2.0):
 
 
 def build_candidates(fnodes, hnodes):
-    """构造候选对集合。
+    """构造候选对集合（空间分桶 + 文本倒排索引加速）。
+
+    将暴力 O(n×m) 枚举优化为 O(n×k)，k 为平均桶大小（约 3-5）。
+    通过三条索引路径构造候选：
+      1. 文本精确匹配：norm_text 倒排查表 O(1)
+      2. 文本模糊匹配：前3字符前缀索引筛选 + difflib 精确比较
+      3. 空间候选：10×10 网格 3×3 邻近桶查询
 
     Args:
         fnodes: Figma/React 节点列表
         hnodes: 鸿蒙节点列表
 
     Returns:
-        list[dict]: 候选对列表，每个含 f_seq, h_seq, s_attr, breakdown
+        list[dict]: 候选对列表，每个含 f_seq, h_seq, s_attr, f_node, h_node
     """
+    # ---- 索引 1：文本精确倒排 ----
+    h_text_exact = {}  # {norm_text: [hn, ...]}
+    for hn in hnodes:
+        if hn["nx"] is None or hn["depth"] < 1:
+            continue
+        ht = norm_text(hn.get("text") or "")
+        if ht:
+            h_text_exact.setdefault(ht, []).append(hn)
+
+    # ---- 索引 2：文本前缀倒排（前3字符，加速模糊匹配）----
+    h_text_prefix = {}  # {前3字符: [hn, ...]}
+    for hn in hnodes:
+        if hn["nx"] is None or hn["depth"] < 1:
+            continue
+        ht = norm_text(hn.get("text") or "")
+        if ht and len(ht) >= 3:
+            h_text_prefix.setdefault(ht[:3], []).append(hn)
+
+    # ---- 索引 3：空间分桶（10×10 网格，查询 3×3 邻近桶）----
+    GRID = 10
+    h_grid = {}  # {(gx, gy): [hn, ...]}
+    for hn in hnodes:
+        if hn["nx"] is None or hn["depth"] < 1:
+            continue
+        cx, cy = _node_center(hn)
+        gx, gy = int(cx * GRID), int(cy * GRID)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                h_grid.setdefault((gx + dx, gy + dy), []).append(hn)
+
     candidates = []
+    seen_pairs = set()
+
     for fn in fnodes:
         if fn["nx"] is None or fn["depth"] < 1:
             continue
-        for hn in hnodes:
-            if hn["nx"] is None or hn["depth"] < 1:
-                continue
-            if _is_candidate(fn, hn):
+        ft = norm_text(fn.get("text") or "")
+
+        # ---- 路径 1：文本精确匹配（O(1) 查表）----
+        if ft and ft in h_text_exact:
+            for hn in h_text_exact[ft]:
+                key = (fn["seq"], hn["seq"])
+                if key in seen_pairs:
+                    continue
+                seen_pairs.add(key)
                 s = _attr_similarity(fn, hn)
                 candidates.append({
-                    "f_seq": fn["seq"],
-                    "h_seq": hn["seq"],
-                    "s_attr": s,
-                    "f_node": fn,
-                    "h_node": hn,
+                    "f_seq": fn["seq"], "h_seq": hn["seq"],
+                    "s_attr": s, "f_node": fn, "h_node": hn,
                 })
+
+        # ---- 路径 2：文本模糊匹配（前缀筛选 + 精确 ratio）----
+        if ft and len(ft) >= 3:
+            prefix = ft[:3]
+            for hn in h_text_prefix.get(prefix, []):
+                key = (fn["seq"], hn["seq"])
+                if key in seen_pairs:
+                    continue
+                ht = norm_text(hn.get("text") or "")
+                if ft != ht and text_ratio(ft, ht) >= _TEXT_RATIO_MIN:
+                    seen_pairs.add(key)
+                    s = _attr_similarity(fn, hn)
+                    candidates.append({
+                        "f_seq": fn["seq"], "h_seq": hn["seq"],
+                        "s_attr": s, "f_node": fn, "h_node": hn,
+                    })
+
+        # ---- 路径 3：空间候选（仅当两端都无文本时，查 3×3 邻近桶）----
+        if not ft:
+            cx, cy = _node_center(fn)
+            gx, gy = int(cx * GRID), int(cy * GRID)
+            for hn in h_grid.get((gx, gy), []):
+                key = (fn["seq"], hn["seq"])
+                if key in seen_pairs:
+                    continue
+                ht = norm_text(hn.get("text") or "")
+                if not ht:  # 两端都无文本
+                    if _center_distance(fn, hn) <= _CENTER_DIST_MAX:
+                        if _aspect_ratio_match(fn, hn) >= _ASPECT_RATIO_MIN:
+                            if _type_compatibility(fn, hn) > 0:
+                                seen_pairs.add(key)
+                                s = _attr_similarity(fn, hn)
+                                candidates.append({
+                                    "f_seq": fn["seq"], "h_seq": hn["seq"],
+                                    "s_attr": s, "f_node": fn, "h_node": hn,
+                                })
+
     return candidates
 
 
@@ -265,6 +345,16 @@ _PARENT_BREAK_PENALTY = 0.5   # 父子断裂惩罚
 _MAX_ITERATIONS = 3           # 迭代轮数
 _IMPROVE_THRESHOLD = 0.01     # 接受交换的最小改善量
 _CONFIDENCE_THRESHOLD = 0.3   # 置信度下限
+
+# 空间邻域正则参数
+_SPATIAL_LAMBDA = 0.15        # 空间邻域正则权重
+_SPATIAL_NEAR_DIST = 0.1      # "近"的距离阈值（归一化空间）
+_SPATIAL_FAR_DIST = 0.3       # "远"的距离阈值
+_SPATIAL_NEAR_GAIN = 0.3      # 两端都近的奖励
+_SPATIAL_FAR_PENALTY = 0.2    # 一端近一端远的惩罚
+
+# 交换链最大深度（A→B→C 链深度为 2）
+_SWAP_CHAIN_MAX_DEPTH = 2
 
 
 def _struct_consistency(f, h, f2, h2, f_parent, h_parent):
@@ -301,6 +391,31 @@ def _struct_consistency(f, h, f2, h2, f_parent, h_parent):
     return 0.0
 
 
+def _spatial_consistency(f, h, f2, h2):
+    """算两对配对之间的空间邻域一致性。
+
+    如果 f 和 f2 在空间上很近，h 和 h2 也应很近；
+    如果 f 和 f2 在空间上很远，h 和 h2 也应远。
+    这利用空间上下文辅助匹配，对非兄弟但空间相邻的元素有效。
+
+    Returns:
+        float: 空间一致性分数（正值=奖励，负值=惩罚）
+    """
+    f_dist = _center_distance(f, f2)
+    h_dist = _center_distance(h, h2)
+
+    if f_dist < _SPATIAL_NEAR_DIST:
+        if h_dist < _SPATIAL_NEAR_DIST:
+            return _SPATIAL_NEAR_GAIN  # 两端都近，奖励
+        else:
+            return -_SPATIAL_FAR_PENALTY  # f 近但 h 远，惩罚
+
+    if f_dist > _SPATIAL_FAR_DIST and h_dist < _SPATIAL_NEAR_DIST:
+        return -_SPATIAL_FAR_PENALTY  # f 远但 h 近，惩罚
+
+    return 0.0
+
+
 def _build_parent_maps(fnodes, hnodes):
     """构建 {seq: parent_seq} 映射。"""
     f_parent = {}
@@ -314,12 +429,31 @@ def _build_parent_maps(fnodes, hnodes):
     return f_parent, h_parent
 
 
+def _pair_total_score(f_node, h_node, s_attr, pairing, f_parent, h_parent):
+    """计算一个配对在当前 pairing 上下文中的总 Score。
+
+    Score = s_attr + λ_struct × s_struct + λ_spatial × s_spatial
+    """
+    struct_sum = 0.0
+    spatial_sum = 0.0
+    for other_f_seq, other in pairing.items():
+        if other["f_node"]["seq"] == f_node["seq"]:
+            continue
+        struct_sum += _struct_consistency(
+            f_node, h_node, other["f_node"], other["h_node"], f_parent, h_parent
+        )
+        spatial_sum += _spatial_consistency(f_node, h_node, other["f_node"], other["h_node"])
+    n = max(1, len(pairing) - 1)
+    return s_attr + _STRUCT_LAMBDA * struct_sum / n + _SPATIAL_LAMBDA * spatial_sum / n
+
+
 def match_graph(fnodes, hnodes, raw_fnodes=None):
-    """图匹配优化：属性相似度 + 结构正则，迭代贪心。
+    """图匹配优化：属性相似度 + 结构正则 + 空间正则，迭代贪心 + 交换链。
 
     Args:
         fnodes: Figma/React 节点列表
         hnodes: 鸿蒙节点列表
+        raw_fnodes: 原始树节点列表（用于交互组件容器上溯）
 
     Returns:
         (leaf_pairs, container_pairs, unmatched_f, unmatched_h)
@@ -339,8 +473,12 @@ def match_graph(fnodes, hnodes, raw_fnodes=None):
     # 构建 parent 映射
     f_parent, h_parent = _build_parent_maps(fnodes, hnodes)
 
-    # Step 6.1: 初始解——每个 f 取 s_attr 最高的候选
-    # 按 s_attr 降序排，贪心分配（保证 1:1）
+    # 按 f_seq 分组候选，方便后续查询
+    candidates_by_f = {}
+    for c in candidates:
+        candidates_by_f.setdefault(c["f_seq"], []).append(c)
+
+    # Step 6.1: 初始解——按 s_attr 降序贪心分配（保证 1:1）
     candidates.sort(key=lambda c: c["s_attr"], reverse=True)
     used_f = set()
     used_h = set()
@@ -353,82 +491,100 @@ def match_graph(fnodes, hnodes, raw_fnodes=None):
         used_f.add(c["f_seq"])
         used_h.add(c["h_seq"])
 
-    # Step 6.2: 迭代优化
+    # Step 6.2: 迭代优化（含交换链 + 空间正则）
     for _ in range(_MAX_ITERATIONS):
         improved = False
-        # 对每个已配对的 f，尝试换一个 h，看总 Score 是否提升
         for f_seq, curr in list(pairing.items()):
-            curr_f_node = curr["f_node"]
-            curr_h_node = curr["h_node"]
+            curr_score = _pair_total_score(
+                curr["f_node"], curr["h_node"], curr["s_attr"],
+                pairing, f_parent, h_parent,
+            )
 
-            # 算当前配对的结构正则
-            curr_struct = 0.0
-            for other_f_seq, other in pairing.items():
-                if other_f_seq == f_seq:
-                    continue
-                curr_struct += _struct_consistency(
-                    curr_f_node, curr_h_node,
-                    other["f_node"], other["h_node"],
-                    f_parent, h_parent,
-                )
-
-            curr_score = curr["s_attr"] + _STRUCT_LAMBDA * curr_struct
-
-            # 尝试换一个 h
             best_swap = None
             best_score_gain = 0.0
 
-            for c in candidates:
-                if c["f_seq"] != f_seq:
-                    continue
+            for c in candidates_by_f.get(f_seq, []):
                 if c["h_seq"] == curr["h_seq"]:
                     continue
-                # 候选 h 必须未被占用，或占用它的 f 愿意放
                 if c["h_seq"] in used_h:
-                    # 找到当前占用这个 h 的 f
-                    other_f = None
-                    for of_seq, of_pair in pairing.items():
-                        if of_pair["h_seq"] == c["h_seq"]:
-                            other_f = of_seq
-                            break
-                    if other_f is None:
+                    # 尝试交换链：当前 h 被占用，检查占用方能否换到另一个 h
+                    chain = _try_swap_chain(
+                        f_seq, c["h_seq"], pairing, candidates_by_f,
+                        used_h, f_parent, h_parent, depth=0,
+                    )
+                    if chain is None:
                         continue
-                    # 简单策略：不抢占别人的 h（避免连锁交换）
+                    # 模拟执行交换链后计算总 Score
+                    saved_pairing = {fs: pairing[fs] for fs in chain}
+                    for fs, new_h_seq in chain.items():
+                        old_h = pairing[fs]["h_seq"]
+                        new_c = None
+                        for cand in candidates_by_f.get(fs, []):
+                            if cand["h_seq"] == new_h_seq:
+                                new_c = cand
+                                break
+                        if new_c:
+                            pairing[fs] = new_c
+                            used_h.discard(old_h)
+                            used_h.add(new_h_seq)
+                    new_score = _pair_total_score(
+                        c["f_node"], c["h_node"], c["s_attr"],
+                        pairing, f_parent, h_parent,
+                    )
+                    # 回滚
+                    for fs, saved in saved_pairing.items():
+                        pairing[fs] = saved
+                        used_h.discard(chain[fs])
+                        used_h.add(saved["h_seq"])
+                    gain = new_score - curr_score
+                    if gain > best_score_gain:
+                        best_score_gain = gain
+                        best_swap = c
                     continue
 
-                # 算换后结构正则
-                new_struct = 0.0
-                for other_f_seq, other in pairing.items():
-                    if other_f_seq == f_seq:
-                        continue
-                    new_struct += _struct_consistency(
-                        c["f_node"], c["h_node"],
-                        other["f_node"], other["h_node"],
-                        f_parent, h_parent,
-                    )
-
-                new_score = c["s_attr"] + _STRUCT_LAMBDA * new_struct
+                # h 未被占用，直接计算
+                new_score = _pair_total_score(
+                    c["f_node"], c["h_node"], c["s_attr"],
+                    pairing, f_parent, h_parent,
+                )
                 gain = new_score - curr_score
-
                 if gain > best_score_gain:
                     best_score_gain = gain
                     best_swap = c
 
             if best_swap and best_score_gain > _IMPROVE_THRESHOLD:
-                # 执行交换
-                used_h.discard(curr["h_seq"])
-                used_h.add(best_swap["h_seq"])
-                pairing[f_seq] = best_swap
+                # 执行交换（含可能的交换链）
+                if best_swap["h_seq"] in used_h:
+                    chain = _try_swap_chain(
+                        f_seq, best_swap["h_seq"], pairing, candidates_by_f,
+                        used_h, f_parent, h_parent, depth=0,
+                    )
+                    if chain:
+                        for fs, new_h_seq in chain.items():
+                            old_h = pairing[fs]["h_seq"]
+                            new_c = None
+                            for cand in candidates_by_f.get(fs, []):
+                                if cand["h_seq"] == new_h_seq:
+                                    new_c = cand
+                                    break
+                            if new_c:
+                                pairing[fs] = new_c
+                                used_h.discard(old_h)
+                                used_h.add(new_h_seq)
+                else:
+                    used_h.discard(curr["h_seq"])
+                    used_h.add(best_swap["h_seq"])
+                    pairing[f_seq] = best_swap
                 improved = True
 
         if not improved:
             break
 
-    # Step 6.3: 计算最终置信度
+    # Step 6.3: 计算最终置信度 + 低置信度过滤
     results = []
     for f_seq, c in pairing.items():
-        # 算结构正则
         struct_sum = 0.0
+        spatial_sum = 0.0
         for other_f_seq, other in pairing.items():
             if other_f_seq == f_seq:
                 continue
@@ -437,7 +593,17 @@ def match_graph(fnodes, hnodes, raw_fnodes=None):
                 other["f_node"], other["h_node"],
                 f_parent, h_parent,
             )
-        confidence = c["s_attr"] + _STRUCT_LAMBDA * struct_sum / max(1, len(pairing) - 1)
+            spatial_sum += _spatial_consistency(
+                c["f_node"], c["h_node"],
+                other["f_node"], other["h_node"],
+            )
+        n = max(1, len(pairing) - 1)
+        confidence = c["s_attr"] + _STRUCT_LAMBDA * struct_sum / n + _SPATIAL_LAMBDA * spatial_sum / n
+        # 低置信度过滤：丢弃低于阈值的配对，计入未匹配
+        if confidence < _CONFIDENCE_THRESHOLD:
+            used_f.discard(c["f_seq"])
+            used_h.discard(c["h_seq"])
+            continue
         results.append((c["f_node"], c["h_node"], "graph", confidence))
 
     # 交互组件容器上溯：TextArea/TextInput 已与参考端文本节点配对后，
@@ -445,7 +611,6 @@ def match_graph(fnodes, hnodes, raw_fnodes=None):
     # 让该父级也与 TextArea 配对，走正常 S1 合格判定。
     # 使用 raw_fnodes（原始树节点）查找，避免 transparent 容器被 denoised 路过滤后链断裂。
     raw_f_parent, _ = _build_parent_maps(raw_fnodes or [], [])
-    raw_node_map = {n["seq"]: n for n in (raw_fnodes or [])}
     # 构建已配对 fn 的 seq -> results 索引映射，用于检测容器上溯是否与已有配对冲突
     paired_fn_seq = {}
     for idx, (fn, hn, method, conf) in enumerate(results):
@@ -489,12 +654,74 @@ def match_graph(fnodes, hnodes, raw_fnodes=None):
         else:
             container_pairs.append((fn, hn, method, conf))
 
-    # 收集未匹配节点
-    matched_f = {c["f_seq"] for c in pairing.values()}
-    matched_h = {c["h_seq"] for c in pairing.values()}
+    # 收集未匹配节点（含低置信度过滤掉的节点）
+    matched_f = {fn["seq"] for fn, hn, _, _ in results}
+    matched_h = {hn["seq"] for fn, hn, _, _ in results}
     unf = [n for n in fnodes if n["seq"] not in matched_f
            and n["nx"] is not None and n["depth"] >= 1]
     unh = [n for n in hnodes if n["seq"] not in matched_h
            and n["nx"] is not None and n["depth"] >= 1]
 
     return leaf_pairs, container_pairs, unf, unh
+
+
+def _try_swap_chain(f_seq, target_h_seq, pairing, candidates_by_f,
+                    used_h, f_parent, h_parent, depth=0):
+    """尝试交换链：f_seq 想要 target_h_seq，但被 other_f 占用。
+
+    检查 other_f 能否换到另一个空闲 h，形成 A→B→C 链。
+    深度限制为 _SWAP_CHAIN_MAX_DEPTH，避免组合爆炸。
+
+    Returns:
+        dict {f_seq: new_h_seq, ...} 表示交换链，或 None 表示无法交换
+    """
+    if depth >= _SWAP_CHAIN_MAX_DEPTH:
+        return None
+
+    # 找到当前占用 target_h_seq 的 f
+    other_f = None
+    for of_seq, of_pair in pairing.items():
+        if of_pair["h_seq"] == target_h_seq:
+            other_f = of_seq
+            break
+
+    if other_f is None:
+        # target_h_seq 未被占用，直接交换
+        return {f_seq: target_h_seq}
+
+    # 为 other_f 找空闲的替代 h
+    curr_other = pairing[other_f]
+    curr_other_score = _pair_total_score(
+        curr_other["f_node"], curr_other["h_node"], curr_other["s_attr"],
+        pairing, f_parent, h_parent,
+    )
+
+    for c in candidates_by_f.get(other_f, []):
+        if c["h_seq"] == target_h_seq:
+            continue
+        if c["h_seq"] == curr_other["h_seq"]:
+            continue
+        if c["h_seq"] in used_h:
+            # 递归尝试更深层交换链
+            sub_chain = _try_swap_chain(
+                other_f, c["h_seq"], pairing, candidates_by_f,
+                used_h, f_parent, h_parent, depth + 1,
+            )
+            if sub_chain is not None:
+                # 验证交换后总 Score 是否提升
+                new_score = _pair_total_score(
+                    c["f_node"], c["h_node"], c["s_attr"],
+                    pairing, f_parent, h_parent,
+                )
+                if new_score > curr_other_score:
+                    return {f_seq: target_h_seq, **sub_chain}
+        else:
+            # 空闲 h，直接检查 Score 是否提升
+            new_score = _pair_total_score(
+                c["f_node"], c["h_node"], c["s_attr"],
+                pairing, f_parent, h_parent,
+            )
+            if new_score > curr_other_score:
+                return {f_seq: target_h_seq, other_f: c["h_seq"]}
+
+    return None

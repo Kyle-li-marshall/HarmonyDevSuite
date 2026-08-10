@@ -151,22 +151,25 @@ function buildLayoutTree() {
     const h = (v) => clamp(v).toString(16).padStart(2, '0').toUpperCase()
     return '#' + h(a * 255) + h(r) + h(g) + h(b)
   }
-  // oklab(L a b) → [r,g,b] sRGB (0..1)
+  // oklab(L a b) → [r,g,b] sRGB (0..255)
+  // 使用 W3C 标准 oklab→linear-sRGB 矩阵 (Björn Ottosson 原始公式)
   function oklabToSrgb(L, a, b) {
-    const l_ = L + 0.3963373777377674 * a + 0.21579964380218457 * b
-    const m_ = L - 0.10556134581565857 * a - 0.06385417277212995 * b
-    const s_ = L + 1.2942781004248514 * a - 1.7148750499798894 * b
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b
     const l = l_ ** 3
     const m = m_ ** 3
     const s = s_ ** 3
-    const r = 4.0767356934137285 * l - 3.3072160474641817 * m + 0.23088064902915592 * s
-    const g = -1.2687379415473742 * l + 2.6097573722692305 * m - 0.34101939791496157 * s
-    const bb = -0.0041962750238408055 * l - 0.7034253856453314 * m + 1.7076273728779737 * s
-    // linear → sRGB gamma
-    const gam = (c) =>
-      c <= 0.0031308049353532263
-        ? 12.92 * c
-        : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    const bb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    // linear → sRGB gamma (先 clamp 到 [0,1], 防止越界 oklab 颜色产生非法值)
+    const gam = (c) => {
+      const v = Math.max(0, Math.min(1, c))
+      return v <= 0.0031308049353532263
+        ? 12.92 * v
+        : 1.055 * Math.pow(v, 1 / 2.4) - 0.055
+    }
     return [gam(r) * 255, gam(g) * 255, gam(bb) * 255]
   }
   function resolveCssColor(css) {

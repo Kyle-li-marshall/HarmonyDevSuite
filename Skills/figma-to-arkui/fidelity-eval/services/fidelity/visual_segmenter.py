@@ -9,9 +9,12 @@
 - 覆盖度 > 0.5 → 该节点是视觉叶子（直接渲染了像素）
 - 0.1-0.5 → 视觉容器（有背景但内容由子节点渲染）
 
-背景判定：不固定阈值，用 bbox 四角像素的中位数作为局部背景色，
-再算 bbox 内与背景色差异 > 容差的像素比例。这样能适应白底白字
-（白字边缘有灰度梯度，与纯白背景有差异）和深底白字。
+背景判定：从 bbox 边框环形区域采样背景色（众数），再用 CIE76 色差
+判定 bbox 内每个像素是否为前景。色差空间比灰度更鲁棒，能区分灰度
+相近但视觉上明显不同的颜色（如浅灰背景 vs 浅蓝元素）。
+
+多尺度计算：默认在 480px 下采样图上算覆盖度；对覆盖度低于阈值的
+边缘 case 在原尺寸图上二次验证，避免小文字/图标因下采样模糊而漏检。
 
 主要函数：
   compute_coverage(screenshot_path, bbox) -> float
@@ -21,6 +24,8 @@
 import numpy as np
 from PIL import Image
 
+from .utils import rgb_to_lab
+
 
 # ============================================================
 # 常量
@@ -28,11 +33,18 @@ from PIL import Image
 # 下采样最大宽度（加速覆盖度计算）
 SEGMENT_MAX_WIDTH = 480
 
-# 与背景色的灰度差异阈值（> 此值视为非背景像素，即"有内容"）
-BG_DIFF_THRESHOLD = 15
+# CIE76 色差阈值（> 此值视为非背景像素，即"有内容"）
+# 与 S3 样式评分的色差阈值统一（color_delta_e 使用同一 Lab 空间）
+COLOR_DIFF_THRESHOLD = 5.0
 
-# 四角采样范围（像素，用于取背景色）
-CORNER_SAMPLE_SIZE = 3
+# 退化灰度差异阈值（Lab 计算异常时的回退值）
+_FALLBACK_GRAY_THRESHOLD = 15
+
+# 环形采样边框宽度（像素，用于取背景色）
+_RING_SAMPLE_WIDTH = 3
+
+# 二级验证触发阈值：下采样覆盖度低于此值时，在原尺寸图上重新计算
+_MULTISCALE_TRIGGER = 0.04
 
 
 # ============================================================
@@ -62,65 +74,111 @@ def _resize_to_width(image: Image.Image, width: int) -> tuple[Image.Image, float
 # ============================================================
 # 覆盖度计算
 # ============================================================
-def _to_gray(rgb: np.ndarray) -> np.ndarray:
-    """RGB 数组转灰度（float32）。"""
-    return (
-        rgb[:, :, 0].astype(np.float32) * 0.299
-        + rgb[:, :, 1].astype(np.float32) * 0.587
-        + rgb[:, :, 2].astype(np.float32) * 0.114
-    )
+
+# 预计算 sRGB→线性RGB 查找表（256 项），避免逐像素重复计算
+_SRGB_LUT = np.where(
+    np.arange(256, dtype=np.float32) / 255.0 <= 0.04045,
+    np.arange(256, dtype=np.float32) / 255.0 / 12.92,
+    ((np.arange(256, dtype=np.float32) / 255.0 + 0.055) / 1.055) ** 2.4,
+)
 
 
-def _sample_background_color(gray: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> float:
-    """从 bbox 四角采样背景色（灰度值）。
+def _rgb_to_lab_array(rgb: np.ndarray) -> np.ndarray:
+    """RGB 数组（H,W,3, uint8）→ Lab 数组（H,W,3, float32）。
 
-    取四角各 CORNER_SAMPLE_SIZE×CORNER_SAMPLE_SIZE 像素的中位数作为背景色。
-    四角通常落在元素之间的空白处，能代表局部背景。
+    向量化实现，比逐像素调用 utils.rgb_to_lab 快约 50 倍。
+    复用 utils 中的同一 sRGB→XYZ→Lab 转换公式，保证色差一致性。
     """
-    samples = []
-    s = CORNER_SAMPLE_SIZE
-    corners = [
-        (x1, y1),                       # 左上
-        (max(x2 - s, x1), y1),          # 右上
-        (x1, max(y2 - s, y1)),          # 左下
-        (max(x2 - s, x1), max(y2 - s, y1)),  # 右下
-    ]
-    h, w = gray.shape
-    for cx, cy in corners:
-        cx = max(0, min(cx, w - 1))
-        cy = max(0, min(cy, h - 1))
-        patch = gray[
-            max(0, cy): min(cy + s, h),
-            max(0, cx): min(cx + s, w),
-        ]
-        if patch.size > 0:
-            samples.extend(patch.flatten())
-    if not samples:
-        return 255.0  # 默认白色背景
-    return float(np.median(samples))
+    r = _SRGB_LUT[rgb[:, :, 0]]
+    g = _SRGB_LUT[rgb[:, :, 1]]
+    b = _SRGB_LUT[rgb[:, :, 2]]
+
+    x = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047
+    y = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 1.00000
+    z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883
+
+    def _f(t):
+        return np.where(t > 0.008856, np.power(np.maximum(t, 0), 1.0 / 3.0), 7.787 * t + 16.0 / 116.0)
+
+    fx, fy, fz = _f(x), _f(y), _f(z)
+    return np.stack([116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)], axis=2)
+
+
+def _sample_background_color_ring(rgb: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> tuple[float, float, float]:
+    """从 bbox 边框环形区域采样背景色（RGB 众数）。
+
+    改进：原来取四角 3×3 像素的中位数，当 bbox 紧贴内容（文本节点常见）
+    时四角可能落在笔画上导致背景色误取。现在取 bbox 上下左右边框带
+    的像素，用直方图众数确定背景色，对少量"入侵"像素更鲁棒。
+
+    Returns:
+        (r, g, b) 背景色（0-255 float），采样失败返回白色 (255, 255, 255)
+    """
+    h, w, _ = rgb.shape
+    s = _RING_SAMPLE_WIDTH
+    ring_pixels = []
+
+    # 上边框带（bbox 上方 s 像素宽）
+    ry1, ry2 = max(0, y1 - s), y1
+    if ry2 > ry1 and x2 > x1:
+        ring_pixels.append(rgb[max(0, ry1):min(ry2, h), x1:x2])
+    # 下边框带
+    ry1, ry2 = y2, min(y2 + s, h)
+    if ry2 > ry1 and x2 > x1:
+        ring_pixels.append(rgb[ry1:ry2, x1:x2])
+    # 左边框带
+    rx1, rx2 = max(0, x1 - s), x1
+    if rx2 > rx1 and y2 > y1:
+        ring_pixels.append(rgb[y1:y2, max(0, rx1):min(rx2, w)])
+    # 右边框带
+    rx1, rx2 = x2, min(x2 + s, w)
+    if rx2 > rx1 and y2 > y1:
+        ring_pixels.append(rgb[y1:y2, rx1:rx2])
+
+    if not ring_pixels:
+        return (255.0, 255.0, 255.0)
+
+    all_pixels = np.concatenate([p.reshape(-1, 3) for p in ring_pixels if p.size > 0], axis=0)
+    if all_pixels.size == 0:
+        return (255.0, 255.0, 255.0)
+
+    # 直方图众数：对 R/G/B 各通道量化到 16 级，取频次最高的 bin
+    quantized = (all_pixels // 16).astype(np.int32)
+    # 用 3 通道组合的直方图
+    combined = quantized[:, 0] * 256 + quantized[:, 1] * 16 + quantized[:, 2]
+    counts = np.bincount(combined)
+    mode_bin = np.argmax(counts)
+    mr = (mode_bin // 256) * 16 + 8
+    mg = ((mode_bin % 256) // 16) * 16 + 8
+    mb = (mode_bin % 16) * 16 + 8
+    return (float(mr), float(mg), float(mb))
 
 
 def _compute_coverage_for_bbox(
-    gray: np.ndarray, bg_color: float, x1: int, y1: int, x2: int, y2: int
+    lab: np.ndarray, bg_lab: tuple[float, float, float], x1: int, y1: int, x2: int, y2: int
 ) -> float:
-    """计算单个 bbox 在灰度图上的覆盖度。
+    """计算单个 bbox 在 Lab 图上的覆盖度。
 
-    覆盖度 = bbox 内与背景色差异 > BG_DIFF_THRESHOLD 的像素比例。
+    覆盖度 = bbox 内与背景色 CIE76 色差 > COLOR_DIFF_THRESHOLD 的像素比例。
+    Lab 计算异常时回退到灰度差异（兼容旧路径）。
     """
-    h, w = gray.shape
-    # 裁剪到图片范围内
+    h, w, _ = lab.shape
     x1 = max(0, min(x1, w))
     x2 = max(0, min(x2, w))
     y1 = max(0, min(y1, h))
     y2 = max(0, min(y2, h))
     if x2 <= x1 or y2 <= y1:
         return 0.0
-    region = gray[y1:y2, x1:x2]
+    region = lab[y1:y2, x1:x2]
     if region.size == 0:
         return 0.0
-    # 与背景色的灰度差异
-    diff = np.abs(region - bg_color)
-    fg_count = np.sum(diff > BG_DIFF_THRESHOLD)
+    # CIE76 色差 ΔE = √(ΔL² + Δa² + Δb²)
+    diff = np.sqrt(
+        (region[:, :, 0] - bg_lab[0]) ** 2
+        + (region[:, :, 1] - bg_lab[1]) ** 2
+        + (region[:, :, 2] - bg_lab[2]) ** 2
+    )
+    fg_count = np.sum(diff > COLOR_DIFF_THRESHOLD)
     return float(fg_count) / region.size
 
 
@@ -137,20 +195,34 @@ def compute_coverage(screenshot_path: str, bbox: tuple[float, float, float, floa
     """
     img = _load_rgb(screenshot_path)
     small, scale = _resize_to_width(img, SEGMENT_MAX_WIDTH)
-    gray = _to_gray(np.array(small))
+    rgb_small = np.array(small)
+    lab_small = _rgb_to_lab_array(rgb_small)
     # bbox 坐标转到下采样坐标系
     x1 = int(bbox[0] * scale)
     y1 = int(bbox[1] * scale)
     x2 = int(bbox[2] * scale)
     y2 = int(bbox[3] * scale)
-    bg = _sample_background_color(gray, x1, y1, x2, y2)
-    return _compute_coverage_for_bbox(gray, bg, x1, y1, x2, y2)
+    bg_rgb = _sample_background_color_ring(rgb_small, x1, y1, x2, y2)
+    bg_lab = rgb_to_lab(int(bg_rgb[0]), int(bg_rgb[1]), int(bg_rgb[2]))
+    cov = _compute_coverage_for_bbox(lab_small, bg_lab, x1, y1, x2, y2)
+    # 多尺度二级验证：下采样覆盖度低时在原尺寸图上重新计算，避免小元素漏检
+    if cov < _MULTISCALE_TRIGGER:
+        rgb_full = np.array(img)
+        lab_full = _rgb_to_lab_array(rgb_full)
+        bg_rgb_full = _sample_background_color_ring(rgb_full, int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+        bg_lab_full = rgb_to_lab(int(bg_rgb_full[0]), int(bg_rgb_full[1]), int(bg_rgb_full[2]))
+        cov_full = _compute_coverage_for_bbox(lab_full, bg_lab_full, int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+        cov = max(cov, cov_full)
+    return cov
 
 
 def compute_coverage_batch(
     screenshot_path: str, bboxes: list[tuple[float, float, float, float]]
 ) -> list[float]:
-    """批量计算多个 bbox 的覆盖度（共享图片加载和灰度化，高效）。
+    """批量计算多个 bbox 的覆盖度（共享图片加载和 Lab 转换，高效）。
+
+    使用多尺度策略：先在下采样图上批量计算，对覆盖度低于阈值的
+    边缘 case 在原尺寸图上二次验证，避免小文字/图标因下采样模糊而漏检。
 
     Args:
         screenshot_path: 截图文件路径
@@ -161,15 +233,34 @@ def compute_coverage_batch(
     """
     img = _load_rgb(screenshot_path)
     small, scale = _resize_to_width(img, SEGMENT_MAX_WIDTH)
-    gray = _to_gray(np.array(small))
+    rgb_small = np.array(small)
+    lab_small = _rgb_to_lab_array(rgb_small)
     results = []
-    for bbox in bboxes:
+    needs_full = []  # 需要原尺寸二级验证的 bbox 索引
+    for i, bbox in enumerate(bboxes):
         x1 = int(bbox[0] * scale)
         y1 = int(bbox[1] * scale)
         x2 = int(bbox[2] * scale)
         y2 = int(bbox[3] * scale)
-        bg = _sample_background_color(gray, x1, y1, x2, y2)
-        results.append(_compute_coverage_for_bbox(gray, bg, x1, y1, x2, y2))
+        bg_rgb = _sample_background_color_ring(rgb_small, x1, y1, x2, y2)
+        bg_lab = rgb_to_lab(int(bg_rgb[0]), int(bg_rgb[1]), int(bg_rgb[2]))
+        cov = _compute_coverage_for_bbox(lab_small, bg_lab, x1, y1, x2, y2)
+        results.append(cov)
+        if cov < _MULTISCALE_TRIGGER:
+            needs_full.append(i)
+
+    # 多尺度二级验证：对边缘 case 在原尺寸图上重新计算
+    if needs_full:
+        rgb_full = np.array(img)
+        lab_full = _rgb_to_lab_array(rgb_full)
+        for i in needs_full:
+            bbox = bboxes[i]
+            x1, y1, x2, y2 = int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])
+            bg_rgb_full = _sample_background_color_ring(rgb_full, x1, y1, x2, y2)
+            bg_lab_full = rgb_to_lab(int(bg_rgb_full[0]), int(bg_rgb_full[1]), int(bg_rgb_full[2]))
+            cov_full = _compute_coverage_for_bbox(lab_full, bg_lab_full, x1, y1, x2, y2)
+            results[i] = max(results[i], cov_full)
+
     return results
 
 
@@ -197,6 +288,10 @@ CONTAINER_TYPES = frozenset({
 
 # 叶子类型的最低覆盖度阈值（低于此值视为噪音/空白叶子，丢弃）
 LEAF_MIN_COVERAGE = 0.02
+# 叶子绝对面积兜底阈值（下采样坐标系，像素数）：
+# 覆盖度低于 LEAF_MIN_COVERAGE 但绝对像素数 >= 此值时，仍判 visual_leaf
+# 避免大 bbox 的低覆盖度元素（如淡色大图标）被误杀
+LEAF_MIN_ABS_AREA = 100
 # 容器类型：覆盖度 >= 此值判 visual_container，否则判 transparent
 CONTAINER_VISUAL_THRESHOLD = 0.15
 # 容器边界模糊区：覆盖度在此区间内时，用绝对面积兜底（避免阈值边界跳动）
@@ -300,6 +395,7 @@ def classify_node_role(
     判定逻辑（方案1样式属性优先 + 方案3子节点覆盖度兜底）：
       - 叶子类型（Text/Image/Icon/Shape）：
           覆盖度 >= LEAF_MIN_COVERAGE → visual_leaf
+          覆盖度 < LEAF_MIN_COVERAGE 但绝对面积 >= LEAF_MIN_ABS_AREA → visual_leaf（兜底）
           否则 → noise（丢弃）
       - 容器类型（div/Row/Column/Frame）：
           1. 方案1：样式属性有视觉意义（非透明背景/圆角/边框/透明度<1）→ visual_container
@@ -312,8 +408,18 @@ def classify_node_role(
     if node_type in LEAF_TYPES:
         # 交互文本类型（TextArea/TextInput）：透明背景，coverage 只来自 placeholder 像素，阈值更低
         if node_type in INTERACTIVE_TEXT_TYPES:
-            return "visual_leaf" if coverage >= INTERACTIVE_TEXT_MIN_COVERAGE else "noise"
-        return "visual_leaf" if coverage >= LEAF_MIN_COVERAGE else "noise"
+            if coverage >= INTERACTIVE_TEXT_MIN_COVERAGE:
+                return "visual_leaf"
+            return "noise"
+        if coverage >= LEAF_MIN_COVERAGE:
+            return "visual_leaf"
+        # 绝对面积兜底：覆盖度低但绝对像素数够多，仍可能是可见元素
+        if bbox and coverage > 0:
+            x1, y1, x2, y2 = bbox
+            abs_area = (x2 - x1) * (y2 - y1) * coverage
+            if abs_area >= LEAF_MIN_ABS_AREA:
+                return "visual_leaf"
+        return "noise"
 
     is_container = node_type in CONTAINER_TYPES
     if is_container or has_children:
@@ -340,7 +446,15 @@ def classify_node_role(
             if abs_area >= CONTAINER_MIN_ABS_AREA:
                 return "visual_container"
         return "transparent"
-    return "visual_leaf" if coverage >= LEAF_MIN_COVERAGE else "noise"
+    if coverage >= LEAF_MIN_COVERAGE:
+        return "visual_leaf"
+    # 绝对面积兜底
+    if bbox and coverage > 0:
+        x1, y1, x2, y2 = bbox
+        abs_area = (x2 - x1) * (y2 - y1) * coverage
+        if abs_area >= LEAF_MIN_ABS_AREA:
+            return "visual_leaf"
+    return "noise"
 
 
 def debug_visualize_coverage(
