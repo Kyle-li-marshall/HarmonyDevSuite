@@ -6,14 +6,35 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { QuestionFilled, ArrowUp, FolderOpened, Document, RefreshLeft } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import api, { getScenarioGroups, createTask, startTask, getFeatureTreeSource, getFeatureTreeFromProject, getTask, getTaskArtifact, getEnvironmentConfig, getDevices, getHomeGraphStatus, installHomeGraph, getSkills, pullSkillStream } from '../api'
+import api, {
+  createTask,
+  getAndroidStudioMcpStatus,
+  getDevices,
+  getEnvironmentConfig,
+  getFeatureTreeFromProject,
+  getFeatureTreeSource,
+  getHomeGraphStatus,
+  getMcpLibrary,
+  getScenarioGroups,
+  getSkills,
+  getTask,
+  getTaskArtifact,
+  pullSkillStream,
+  startTask,
+} from '../api'
 import type { DeviceInfo } from '../api'
-import type { ScenarioGroup, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
+import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, PromptPreviewItem, ScenarioGroup } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import { benchmarkCases } from '../features/scenarios/benchmarkCases'
 import { isScenarioAvailable } from '../features/scenarios/availability'
+import { createEnvironmentConfigForm } from '../features/environment/environmentConfigModel'
+import {
+  buildEnvironmentReadiness,
+  countOnlineDevices,
+  environmentScenarioIdFor,
+} from '../features/environment/environmentReadiness'
 import {
   hasScenarioSpecialComponent,
   specialComponentForKey,
@@ -237,11 +258,12 @@ const deviceLoading = ref(false)
 const emulatorAvailable = ref(false)
 const emulatorDetail = ref('')
 const generatingFeatureTree = ref(false)
-const homeGraphLoading = ref(false)
-const homeGraphInstalling = ref(false)
-const homeGraphInstalled = ref(false)
-const homeGraphVersion = ref<string | null>(null)
-const homeGraphError = ref('')
+const environmentConfig = ref<EnvironmentConfig>(createEnvironmentConfigForm())
+const environmentReadinessLoading = ref(false)
+const homeGraphReady = ref(false)
+const mcpInstances = ref<McpInstance[]>([])
+const androidStudioMcpRunning = ref(false)
+const hdcAvailable = ref(false)
 const generatedTaskId = ref<string | null>(null)
 const workflowInputValues = ref<Record<string, unknown>>({})
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
@@ -442,48 +464,95 @@ const isAndroidToArktsScenario = computed(() => [
   'full-migration-android-to-arkts-benchmark',
   'incremental-android-to-arkts',
 ].includes(selectedScenario.value?.id))
-const usesHomeGraphScenario = computed(() => [
-  'full-migration-android-to-kmp',
-  'full-migration-android-to-kmp-validate-loop',
-  'full-migration-android-to-kmp-benchmark',
-  'incremental-android-to-kmp',
-  'android-to-kmp-e2e',
-  'full-migration-android-to-arkts',
-  'full-migration-android-to-arkts-benchmark',
-  'incremental-android-to-arkts',
-].includes(selectedScenario.value?.id))
 
-async function checkHomeGraph() {
-  if (!usesHomeGraphScenario.value) return
-  homeGraphLoading.value = true
-  homeGraphError.value = ''
+const requiredEnvironmentSkills = computed(() => {
+  const required = new Set<string>()
+  const inputs = selectedScenario.value?.pipeline?.inputs || {}
+  for (const node of selectedScenario.value?.pipeline?.nodes || []) {
+    if (!selectedNodeIds.value.has(node.id) || node.type !== 'agent') continue
+    let skill = workflowInputValues.value[`${node.id}_skill`]
+    if (!skill && typeof node.agent?.skill === 'string') {
+      const match = node.agent.skill.match(/^\$\{workflow\.inputs\.([^}]+)\}$/)
+      skill = match
+        ? (workflowInputValues.value[match[1]] ?? inputs[match[1]]?.default)
+        : node.agent.skill
+    }
+    if (typeof skill === 'string' && skill.trim()) required.add(skill.trim())
+  }
+  return [...required]
+})
+
+const selectedEnvironmentReadiness = computed(() => {
+  const readinessId = environmentScenarioIdFor(selectedScenario.value?.id)
+  if (!readinessId) return null
+  const readiness = buildEnvironmentReadiness({
+    config: environmentConfig.value,
+    agents: agentStatuses.value,
+    skillNames: localSkillNames.value,
+    homegraphReady: homeGraphReady.value,
+    mcpInstances: mcpInstances.value,
+    androidStudioMcpRunning: androidStudioMcpRunning.value,
+    hdcAvailable: hdcAvailable.value,
+    connectedDevices: countOnlineDevices(deviceList.value),
+    selectedAgentType: selectedAgent.value,
+    requiredSkillNames: requiredEnvironmentSkills.value,
+  })
+  return readiness.scenarios.find(item => item.id === readinessId) || null
+})
+
+const environmentPendingChecks = computed(() => (
+  selectedEnvironmentReadiness.value?.checks.filter(item => item.state !== 'ready') || []
+))
+
+const environmentStartBlocked = computed(() => (
+  selectedEnvironmentReadiness.value?.primaryState === 'missing'
+))
+
+function isPrimaryEnvironmentCheck(checkId: string): boolean {
+  return selectedEnvironmentReadiness.value?.primaryCheckIds.includes(checkId) ?? false
+}
+
+async function refreshEnvironmentReadiness() {
+  environmentReadinessLoading.value = true
   try {
-    const res = await getHomeGraphStatus()
-    homeGraphInstalled.value = res.data.installed && (res.data.compatible ?? true)
-    homeGraphVersion.value = res.data.version
-    homeGraphError.value = res.data.detail || ''
-  } catch (e: any) {
-    homeGraphInstalled.value = false
-    const detail = e.response?.data?.detail
-    homeGraphError.value = detail && detail !== 'Not Found' ? detail : ''
+    const [configResult, homegraphResult, mcpResult, androidStudioResult, deviceResult] = await Promise.allSettled([
+      getEnvironmentConfig(),
+      getHomeGraphStatus(),
+      getMcpLibrary(),
+      getAndroidStudioMcpStatus(),
+      getDevices(),
+    ])
+    if (configResult.status === 'fulfilled') environmentConfig.value = configResult.value.data
+    homeGraphReady.value = homegraphResult.status === 'fulfilled'
+      && homegraphResult.value.data.installed
+      && (homegraphResult.value.data.compatible ?? true)
+    mcpInstances.value = mcpResult.status === 'fulfilled' ? mcpResult.value.data.instances : []
+    androidStudioMcpRunning.value = androidStudioResult.status === 'fulfilled'
+      && androidStudioResult.value.data.running
+    if (deviceResult.status === 'fulfilled') {
+      hdcAvailable.value = deviceResult.value.data.hdc_available
+      const realDevices = (deviceResult.value.data.devices || []).map(device => ({
+        ...device,
+        is_emulator: device.is_emulator ?? false,
+      }))
+      const emulators = (deviceResult.value.data.emulators || []).filter(
+        emulator => !realDevices.some(device => device.device_sn === emulator.device_sn),
+      )
+      deviceList.value = [...realDevices, ...emulators]
+      emulatorAvailable.value = !!deviceResult.value.data.emulator_available
+      emulatorDetail.value = deviceResult.value.data.emulator_detail || ''
+    } else {
+      hdcAvailable.value = false
+    }
+    await loadSkills()
   } finally {
-    homeGraphLoading.value = false
+    environmentReadinessLoading.value = false
   }
 }
 
-async function installHomeGraphTool() {
-  homeGraphInstalling.value = true
-  homeGraphError.value = ''
-  try {
-    await installHomeGraph()
-    await checkHomeGraph()
-    ElMessage.success('HomeGraph 安装成功')
-  } catch (e: any) {
-    homeGraphError.value = e.response?.data?.detail || 'HomeGraph 安装失败'
-    ElMessage.error(homeGraphError.value)
-  } finally {
-    homeGraphInstalling.value = false
-  }
+function openEnvironmentConfig() {
+  showDialog.value = false
+  router.push({ name: 'config' })
 }
 
 // Project list from project management
@@ -1350,13 +1419,13 @@ onUnmounted(() => {
 
 onMounted(async () => {
   try {
-    const [scenarioRes, configRes] = await Promise.all([
+    const [scenarioRes] = await Promise.all([
       getScenarioGroups(),
-      getEnvironmentConfig().catch(() => null),
       loadProjectList(),
     ])
     groups.value = scenarioRes.data
-    const configuredRoot = configRes?.data?.platform?.kmp_benchmark?.workspace_root
+    await refreshEnvironmentReadiness()
+    const configuredRoot = environmentConfig.value.platform.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
     const selectId = route.query.select as string
     if (selectId) {
@@ -1365,8 +1434,6 @@ onMounted(async () => {
         if (s) { selectScenario(s); break }
       }
     }
-    loadDevices()
-    loadSkills()
   } catch (e) { console.error(e) }
   finally { loading.value = false }
 })
@@ -1420,7 +1487,7 @@ function selectScenario(s: any) {
     scheduleFeatureTreeLoad(false, 0)
   }
   showDialog.value = true
-  if (usesHomeGraphScenario.value) checkHomeGraph()
+  void refreshEnvironmentReadiness()
 }
 
 function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
@@ -1435,6 +1502,7 @@ async function loadDevices() {
       (e) => !realDevices.some((d) => d.device_sn === e.device_sn),
     )
     deviceList.value = [...realDevices, ...emulators]
+    hdcAvailable.value = res.data.hdc_available
     emulatorAvailable.value = !!res.data.emulator_available
     emulatorDetail.value = res.data.emulator_detail || ''
     // Surface emulator CLI failures so the user knows why the list may be empty.
@@ -1442,7 +1510,10 @@ async function loadDevices() {
     if (emuDetail && !res.data.emulator_available && !res.data.hdc_available) {
       ElMessage.warning(emuDetail)
     }
-  } catch { deviceList.value = [] }
+  } catch {
+    deviceList.value = []
+    hdcAvailable.value = false
+  }
   finally { deviceLoading.value = false }
 }
 
@@ -2026,25 +2097,43 @@ async function submitTask() {
             </div>
           </div>
         </el-form-item>
-        <el-form-item v-if="usesHomeGraphScenario" label="工程分析工具">
-          <div class="w-full min-h-12 rounded-md border border-[var(--border-card)] bg-white px-3 py-2 flex items-center gap-3">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 leading-none">
-                <span class="w-2 h-2 rounded-full shrink-0" :class="homeGraphInstalled ? 'bg-[var(--accent-green)]' : homeGraphLoading ? 'bg-[#94a3b8] animate-pulse' : 'bg-[#f59e0b]'" />
-                <span class="text-[12px] font-medium text-[var(--text-primary)]">HomeGraph</span>
-                <span class="text-[10px] text-[var(--text-muted)]">
-                  {{ homeGraphLoading ? '检查中' : homeGraphInstalled ? (homeGraphVersion || '已安装') : '未安装' }}
+        <el-form-item v-if="selectedEnvironmentReadiness" label="运行环境">
+          <div class="w-full rounded-lg border border-[var(--border-card)] bg-white overflow-hidden">
+            <div class="flex items-center justify-between gap-3 px-3 py-2.5 bg-[#f8fafc]">
+              <div class="flex items-center gap-2 min-w-0">
+                <span
+                  class="w-2 h-2 rounded-full shrink-0"
+                  :class="environmentStartBlocked ? 'bg-red-500' : environmentPendingChecks.length ? 'bg-[#f59e0b]' : 'bg-[var(--accent-green)]'"
+                />
+                <span class="text-[12px] font-medium text-[var(--text-primary)]">
+                  {{ environmentReadinessLoading ? '正在检测环境' : environmentStartBlocked ? `缺少 ${selectedEnvironmentReadiness.primaryMissing} 个启动必需项` : environmentPendingChecks.length ? '基础环境已就绪，完整验收仍需配置' : '运行环境已就绪' }}
                 </span>
               </div>
-              <div class="text-[10px] text-[var(--text-muted)] mt-1.5 leading-relaxed">
-                分析工程结构、调用链和业务关系，提升 KMP / ArkTS 转换准确度
+              <div class="flex items-center gap-1 shrink-0">
+                <el-button text size="small" :loading="environmentReadinessLoading" @click="refreshEnvironmentReadiness">重新检测</el-button>
+                <el-button v-if="environmentPendingChecks.length" text type="primary" size="small" @click="openEnvironmentConfig">去配置</el-button>
               </div>
-              <div v-if="homeGraphError" class="text-[10px] text-red-500 mt-1 truncate" :title="homeGraphError">{{ homeGraphError }}</div>
             </div>
-            <el-button v-if="!homeGraphInstalled && !homeGraphLoading" size="small" plain :loading="homeGraphInstalling" @click="installHomeGraphTool">
-              安装
-            </el-button>
-            <el-button v-else-if="homeGraphInstalled" text size="small" :loading="homeGraphLoading" @click="checkHomeGraph">重新检查</el-button>
+            <div v-if="environmentPendingChecks.length" class="divide-y divide-[var(--border-subtle)]">
+              <div v-for="check in environmentPendingChecks" :key="check.id" class="flex items-start gap-2 px-3 py-2">
+                <span
+                  class="mt-1 w-1.5 h-1.5 rounded-full shrink-0"
+                  :class="isPrimaryEnvironmentCheck(check.id) ? 'bg-red-500' : 'bg-[#f59e0b]'"
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-medium text-[var(--text-primary)]">{{ check.label }}</span>
+                    <span class="text-[9px] px-1.5 py-0.5 rounded" :class="isPrimaryEnvironmentCheck(check.id) ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-700'">
+                      {{ isPrimaryEnvironmentCheck(check.id) ? '启动必需' : '完整验收' }}
+                    </span>
+                  </div>
+                  <div class="text-[10px] text-[var(--text-muted)] mt-0.5">{{ check.detail }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="px-3 py-2 text-[10px] text-[var(--text-muted)]">
+              Coding Agent、Skills、开发工具和验收能力均已通过检测。
+            </div>
           </div>
         </el-form-item>
       </el-form>
@@ -2251,7 +2340,7 @@ async function submitTask() {
 
       <template #footer>
         <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="submitTask">{{ t('scenarios.createStart') }}</el-button>
+        <el-button type="primary" :disabled="environmentStartBlocked" @click="submitTask">{{ t('scenarios.createStart') }}</el-button>
       </template>
     </el-drawer>
 

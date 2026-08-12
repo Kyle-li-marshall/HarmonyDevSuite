@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildEnvironmentReadiness, countOnlineDevices } from '../src/features/environment/environmentReadiness'
+import {
+  buildEnvironmentReadiness,
+  countOnlineDevices,
+  environmentScenarioIdFor,
+} from '../src/features/environment/environmentReadiness'
 import { createEnvironmentConfigForm } from '../src/features/environment/environmentConfigModel'
 import type { AgentStatus, McpInstance } from '../src/types'
 
@@ -30,6 +34,14 @@ const readyMcp = (templateId: string): McpInstance => ({
 })
 
 describe('environment readiness', () => {
+  it('maps concrete migration scenarios to the shared environment model', () => {
+    expect(environmentScenarioIdFor('incremental-android-to-arkts')).toBe('arkts')
+    expect(environmentScenarioIdFor('incremental-android-to-kmp')).toBe('kmp')
+    expect(environmentScenarioIdFor('d2c-figma-to-arkui')).toBe('d2c-arkui')
+    expect(environmentScenarioIdFor('d2c-figma-to-composeui')).toBe('d2c-compose')
+    expect(environmentScenarioIdFor('cppcrash-analysis')).toBeNull()
+  })
+
   it('recognizes the online status returned by the HDC device API', () => {
     expect(countOnlineDevices([
       { status: 'online' },
@@ -93,6 +105,28 @@ describe('environment readiness', () => {
     expect(kmp.completeState).toBe('warning')
     expect(kmp.checks.some(item => item.id === 'homegraph-mcp')).toBe(false)
     expect(kmp.checks.some(item => item.id === 'homegraph')).toBe(true)
+    expect(kmp.primaryCheckIds).toContain('homegraph')
+  })
+
+  it('checks the selected agent and concrete scenario skills', () => {
+    const config = createEnvironmentConfigForm()
+    config.platform.tools.deveco_path = '/Applications/DevEco-Studio.app'
+    const result = buildEnvironmentReadiness({
+      config,
+      agents: [readyAgent],
+      skillNames: new Set(['incremental-skill']),
+      homegraphReady: true,
+      mcpInstances: [],
+      androidStudioMcpRunning: false,
+      hdcAvailable: false,
+      connectedDevices: 0,
+      selectedAgentType: 'deveco-coder',
+      requiredSkillNames: ['incremental-skill'],
+    })
+    const arkts = result.scenarios.find(item => item.id === 'arkts')!
+
+    expect(arkts.checks.find(item => item.id === 'coding-agent')?.state).toBe('missing')
+    expect(arkts.checks.find(item => item.id.startsWith('skills-'))?.state).toBe('ready')
   })
 
   it('reports blocking basics separately from full-validation recommendations', () => {
