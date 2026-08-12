@@ -22,7 +22,7 @@ const navItems = computed(() => [
   { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
   { name: 'mcp-library', icon: Connection, label: t('nav.mcpLibrary'), disabled: false },
   { name: 'history', icon: Document, label: t('nav.history'), disabled: false },
-  { name: 'config', icon: Setting, label: t('nav.config'), disabled: false },
+  { name: 'config', icon: Setting, label: t('nav.environment'), disabled: false },
 ])
 
 function navigate(name: string, disabled?: boolean) {

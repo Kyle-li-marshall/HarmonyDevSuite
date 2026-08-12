@@ -10,6 +10,7 @@ export default {
     vibeCoding: 'VibeCoding',
     history: 'History',
     config: 'Config',
+    environment: 'Environment',
   },
   common: {
     refresh: 'Refresh',

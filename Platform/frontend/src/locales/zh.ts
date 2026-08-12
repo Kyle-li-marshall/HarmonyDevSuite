@@ -10,6 +10,7 @@ export default {
     vibeCoding: '氛围编程',
     history: '历史',
     config: '配置',
+    environment: '环境准备',
   },
   common: {
     refresh: '刷新',
