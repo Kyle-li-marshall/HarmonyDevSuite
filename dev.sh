@@ -72,6 +72,27 @@ done
 check_prerequisites
 ensure_deps
 
+# 清理端口上可能残留的旧进程
+kill_port() {
+  local port=$1
+  local pids
+  pids=$(lsof -ti "tcp:${port}" 2>/dev/null || true)
+  if [ -z "$pids" ]; then return; fi
+  warn "端口 ${port} 被占用，正在清理旧进程..."
+  for pid in $pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  sleep 1
+  for pid in $pids; do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+}
+
+kill_port "$BACKEND_PORT"
+if [ "$BACKEND_ONLY" = false ] && [ "$PROD_MODE" = false ]; then
+  kill_port "$FRONTEND_PORT"
+fi
+
 if [ "$PROD_MODE" = true ]; then
   info "构建前端生产包..."
   npm --prefix "$FRONTEND_DIR" run build
@@ -96,7 +117,7 @@ cleanup() {
   done
   ok "所有服务已停止"
 }
-trap cleanup INT TERM
+trap cleanup EXIT INT TERM TSTP
 
 # 启动后端
 info "启动后端 → http://127.0.0.1:${BACKEND_PORT}"
