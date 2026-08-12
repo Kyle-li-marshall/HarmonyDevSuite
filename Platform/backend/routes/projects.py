@@ -23,6 +23,7 @@ from services.pipeline_service import PipelineService
 from utils.task_supervisor import TaskSupervisor
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
+HOMEGRAPH_PROJECT_TYPES = {"AOS", "HOS"}
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "projects.db"
@@ -507,8 +508,11 @@ async def get_project_homegraph(
     supervisor: TaskSupervisor = Depends(get_task_supervisor),
 ):
     project = _get_project_or_404(project_id)
-    if project.get("app_type") != "AOS":
-        raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
+    if project.get("app_type") not in HOMEGRAPH_PROJECT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="HomeGraph 索引仅适用于 Android 或 HarmonyOS 工程",
+        )
     return await asyncio.to_thread(
         get_index_status,
         project["path"],
@@ -523,8 +527,11 @@ async def update_project_homegraph(
     supervisor: TaskSupervisor = Depends(get_task_supervisor),
 ):
     project = _get_project_or_404(project_id)
-    if project.get("app_type") != "AOS":
-        raise HTTPException(status_code=400, detail="HomeGraph 索引仅适用于 Android 工程")
+    if project.get("app_type") not in HOMEGRAPH_PROJECT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="HomeGraph 索引仅适用于 Android 或 HarmonyOS 工程",
+        )
     try:
         return await asyncio.to_thread(
             update_index,

@@ -59,9 +59,17 @@ def _clean_output(value: str) -> str:
 
 def _project_root(project_path: str) -> Path:
     root = Path(project_path).expanduser().resolve()
-    markers = ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+    markers = (
+        "settings.gradle",
+        "settings.gradle.kts",
+        "build.gradle",
+        "build.gradle.kts",
+        "build-profile.json5",
+        "hvigorfile.ts",
+        "oh-package.json5",
+    )
     if not root.is_dir() or not any((root / marker).exists() for marker in markers):
-        raise ValueError("请选择包含 Gradle 配置的 Android 工程根目录")
+        raise ValueError("请选择 Android 或 HarmonyOS 工程根目录")
     return root
 
 

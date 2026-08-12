@@ -475,6 +475,40 @@ class TestSupervisorLifecycle(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_unregister_process_closes_async_callback_without_running_loop(self):
+        """Synchronous worker threads must not turn successful process exits
+        into request failures when the removal callback is asynchronous.
+        """
+        supervisor = TaskSupervisor()
+
+        async def on_removed(_task_id, _pid, _outcome, _owner, _started_at):
+            return None
+
+        supervisor.set_process_removed_callback(on_removed)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_new_session=sys.platform != "win32",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            supervisor.register_pid(
+                "threaded-command",
+                proc.pid,
+                name="homegraph-status",
+                owner="homegraph",
+            )
+            supervisor.unregister_process(
+                "threaded-command",
+                proc.pid,
+                COMPLETED,
+            )
+            self.assertEqual([], supervisor.list_managed("threaded-command"))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
 
 class TestGracefulShutdown(unittest.TestCase):
     def test_pipeline_cancel_supplies_canonical_task_directory_marker(self):
