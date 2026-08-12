@@ -62,6 +62,7 @@ const matrixSkillSeeds = [
   { name: 'hmos-cppcrash-analysis', description: '分析 Native 层 CppCrash 故障日志，结合信号、寄存器和调用栈定位根因。', homepage: 'https://gitcode.com/openharmony-skills/hmos-cppcrash-analysis' },
   { name: 'hmos-appfreeze-analysis', description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。', homepage: 'https://gitcode.com/openharmony-skills/hmos-appfreeze-analysis' },
   { name: 'deveco-studio-codelinter', description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。', homepage: 'https://gitcode.com/openharmony-skills/deveco-studio-codelinter' },
+  { name: 'hypersnap-stage2', description: '分析冷启动性能trace数据，定位启动各阶段瓶颈并输出优化建议。', homepage: 'https://gitcode.com/openharmony-skills/hypersnap-stage2' },
 ]
 
 async function loadSkills() {
@@ -219,6 +220,7 @@ const nativeOomFileInput = ref<HTMLInputElement | null>(null)
 const jsCrashFileInput = ref<HTMLInputElement | null>(null)
 const cppCrashFileInput = ref<HTMLInputElement | null>(null)
 const appFreezeFileInput = ref<HTMLInputElement | null>(null)
+const coldStartFileInput = ref<HTMLInputElement | null>(null)
 const sourceCodeFileInput = ref<HTMLInputElement | null>(null)
 const sourcemapFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
@@ -226,7 +228,7 @@ const browsePath = ref('')
 const browseItems = ref<{name: string; path: string; is_dir: boolean}[]>([])
 const browseParent = ref('')
 const browseLoading = ref(false)
-const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap' | 'fidelity' | 'skill'>('heap_snapshot')
+const folderPickerTarget = ref<'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'cold_start' | 'source_code' | 'sourcemap' | 'fidelity' | 'skill'>('heap_snapshot')
 const skillPickerNodeId = ref<string | null>(null)
 // File-picker mode: list files too and select a file path instead of a directory
 const filePickerMode = ref(false)
@@ -329,6 +331,8 @@ const form = ref({
   js_crash_log_path: '',
   cppcrash_log_path: '',
   appfreeze_log_path: '',
+  cold_start_trace_path: '',
+  app_package: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -374,6 +378,10 @@ const isCppCrashScenario = computed(() => hasScenarioSpecialComponent(
 const isAppFreezeScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'app-freeze-input',
+))
+const isColdStartScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'cold-start-input',
 ))
 const usesGenericWorkflowForm = computed(
   () => scenarioUsesGenericForm(selectedScenario.value?.id),
@@ -942,7 +950,7 @@ async function onHeapSnapshotFileChange(event: Event) {
   }
 }
 
-async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'source_code' | 'sourcemap') {
+async function openFolderPicker(target: 'heap_snapshot' | 'native_oom' | 'js_crash' | 'cppcrash' | 'appfreeze' | 'cold_start' | 'source_code' | 'sourcemap') {
   folderPickerTarget.value = target
   filePickerMode.value = false
   await browseTo('')
@@ -1000,6 +1008,8 @@ function selectAndCloseFolder() {
     form.value.cppcrash_log_path = path
   } else if (folderPickerTarget.value === 'appfreeze') {
     form.value.appfreeze_log_path = path
+  } else if (folderPickerTarget.value === 'cold_start') {
+    form.value.cold_start_trace_path = path
   } else if (folderPickerTarget.value === 'source_code') {
     form.value.source_code_path = path
   } else if (folderPickerTarget.value === 'sourcemap') {
@@ -1114,6 +1124,29 @@ async function onAppFreezeFileChange(event: Event) {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     form.value.appfreeze_log_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
+async function onColdStartFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.cold_start_trace_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await api.post('/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.cold_start_trace_path = res.data.path
     ElMessage.success(t('scenarios.imported', { name: file.name }))
   } catch (e: any) {
     ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
@@ -1281,7 +1314,15 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  const coldStartPrompt = isColdStartScenario.value
+    ? [
+        'COLD_START_ANALYSIS_INPUT:',
+        form.value.app_package ? `APP_PACKAGE: ${form.value.app_package}` : null,
+        form.value.cold_start_trace_path ? `TRACE_DATA_PATH: ${form.value.cold_start_trace_path}` : null,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1495,7 +1536,7 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
@@ -1512,6 +1553,9 @@ async function submitTask() {
   }
   if (isAppFreezeScenario.value && !form.value.appfreeze_log_path) {
     ElMessage.warning(t('scenarios.appFreezeLogRequired')); return
+  }
+  if (isColdStartScenario.value && !form.value.app_package && !form.value.cold_start_trace_path) {
+    ElMessage.warning(t('scenarios.coldStartInputRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1589,7 +1633,12 @@ async function submitTask() {
                 harmony_screenshot: form.value.harmony_screenshot || '',
                 harmony_inspector_tree: form.value.harmony_inspector_tree || '',
               }
-            : {}),
+            : isColdStartScenario.value
+              ? {
+                  app_package: form.value.app_package || '',
+                  cold_start_trace_path: form.value.cold_start_trace_path || '',
+                }
+              : {}),
         ...skillInputs,
       },
     }, locale.value))
@@ -1914,6 +1963,21 @@ async function submitTask() {
               <el-button size="small" @click="openFolderPicker('appfreeze')">{{ t('scenarios.selectDirectory') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.appFreezeDiagnosisHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isColdStartScenario">
+          <input ref="coldStartFileInput" type="file" accept=".trace,.json,.txt,.log" class="hidden" @change="onColdStartFileChange" />
+          <el-form-item :label="t('scenarios.appPackage')">
+            <el-input v-model="form.app_package" class="w-full" :placeholder="t('scenarios.appPackagePlaceholder')" />
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.appPackageHint') }}</p>
+          </el-form-item>
+          <el-form-item :label="t('scenarios.coldStartTracePath')">
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.cold_start_trace_path" class="flex-1" :placeholder="t('scenarios.coldStartTracePlaceholder')" />
+              <el-button size="small" @click="coldStartFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+              <el-button size="small" @click="openFolderPicker('cold_start')">{{ t('scenarios.selectDirectory') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.coldStartDiagnosisHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>

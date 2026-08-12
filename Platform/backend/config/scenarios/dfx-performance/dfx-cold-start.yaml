@@ -1,0 +1,111 @@
+scenario:
+  id: dfx-cold-start
+  name: 冷启动优化分析
+  icon: ⚡
+  color: '#7C3AED'
+  description: 输入包名/应用名（Skill自动抓取冷启动trace）或直接提供已抓取的trace文件，自动分析启动各阶段耗时、定位瓶颈并输出优化建议报告
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - app_package
+  - cold_start_trace
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      app_package:
+        type: text
+        required: false
+        ui:
+          label: 应用包名
+      cold_start_trace_path:
+        type: text
+        required: false
+        ui:
+          label: Trace文件路径
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      cold-start_skill:
+        type: text
+        required: true
+        default: hypersnap-stage2
+        ui:
+          component: skill-select
+          label: 冷启动优化分析 Skill
+    nodes:
+    - id: cold-start
+      name: 冷启动性能分析
+      description: trace抓取/解析→阶段拆分→耗时统计→瓶颈定位→优化建议报告
+      depends_on: []
+      inputs: {}
+      outputs:
+        diagnostic_report:
+          path: nodes/cold-start/outputs/diagnostic_report.md
+          type: text
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.cold-start_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: 'Node objective:
+
+        冷启动性能trace抓取/解析→阶段拆分→耗时统计→瓶颈定位→优化建议报告
+
+
+        App package: ${workflow.inputs.app_package}
+
+        Trace data path: ${workflow.inputs.cold_start_trace_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        将结构化诊断报告以 Markdown 格式写入: ${outputs.diagnostic_report}
+
+        报告格式要求:
+
+        # 冷启动优化分析报告
+
+        ## 1. 启动概述
+        - 应用包名:
+        - 启动类型:
+        - 总耗时:
+        - 关键指标:
+
+        ## 2. 阶段耗时分析
+        （各启动阶段的耗时拆解和占比，如 init→createWindow→loadPage→onPageShow 等）
+
+        ## 3. 瓶颈定位
+        （耗时最长的阶段、关键路径上的慢函数、主线程阻塞点等）
+
+        ## 4. 证据链
+        （trace数据中的关键时间戳、函数调用栈、线程状态等证据）
+
+        ## 5. 优化建议
+        （具体可执行的优化方案，含预期收益和代码示例）'
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
+        model:
+          enabled: false
