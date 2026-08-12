@@ -42,11 +42,12 @@ Resolve each value along the standard chain — **OS environment variable first,
 
 | Variable | config.json fallback | Purpose | Valid when |
 |---|---|---|---|
-| `HOMETRANS_MODEL_*` (`HOMETRANS_MODEL_API_KEY` / `HOMETRANS_MODEL_NAME` / `HOMETRANS_MODEL_BASE_URL`) | `autotest.unified_model.{api_key,name,base_url}`（provider 默认 openai，不导出环境变量；再兜底老版本 `GLM_API_KEY` → 智谱 GLM 端点） | 统一多模态模型（UI 对齐 + 自测共用），由 `ht init` 导出 | `HOMETRANS_MODEL_API_KEY` 非空（或 config.json 已配置，或老版本 `GLM_API_KEY` 已设置） |
+| `HARMONY_SUITE_UI_MODEL_*` (`HARMONY_SUITE_UI_MODEL_API_KEY` / `HARMONY_SUITE_UI_MODEL_NAME` / `HARMONY_SUITE_UI_MODEL_BASE_URL`) | HarmonyAINativeSUITE `ui_visual_alignment.multimodal_model` | Suite 内独立的 UI 视觉对齐模型 | 三项均非空 |
+| `HOMETRANS_MODEL_*` (`HOMETRANS_MODEL_API_KEY` / `HOMETRANS_MODEL_NAME` / `HOMETRANS_MODEL_BASE_URL`) | `autotest.unified_model.{api_key,name,base_url}`（provider 默认 openai，不导出环境变量；再兜底老版本 `GLM_API_KEY` → 智谱 GLM 端点） | 平台外独立运行时的兼容回退 | `HOMETRANS_MODEL_API_KEY` 非空（或 config.json 已配置，或老版本 `GLM_API_KEY` 已设置） |
 | `OHOS_SDK_PATH` | `env.OHOS_SDK_PATH` | HarmonyOS SDK ETS API reference (Step 3) | path exists on disk |
 | `HMS_SDK_PATH` | `env.HMS_SDK_PATH` | HMS SDK ETS API reference (Step 3) | path exists on disk |
 
-The model config is resolved automatically by `scripts/app_feature_verify.ts` (env → config.json), so you don't read it by hand — just confirm `HOMETRANS_MODEL_API_KEY` or `autotest.unified_model.api_key` is set. For `OHOS_SDK_PATH` / `HMS_SDK_PATH`, if both the env var and `~/.hometrans/config.json` are empty but `DEVECO_SDK_HOME` is set (env or `env.DEVECO_SDK_HOME` in config.json), derive them as `<DEVECO_SDK_HOME>/default/openharmony/ets` and `<DEVECO_SDK_HOME>/default/hms/ets`.
+The model config is resolved automatically by `scripts/app_feature_verify.ts`. Inside HarmonyAINativeSUITE, confirm the independent `HARMONY_SUITE_UI_MODEL_*` profile is complete. Outside the Suite it remains backward compatible with `HOMETRANS_MODEL_*`, then `~/.hometrans/config.json`. For `OHOS_SDK_PATH` / `HMS_SDK_PATH`, if both the env var and `~/.hometrans/config.json` are empty but `DEVECO_SDK_HOME` is set (env or `env.DEVECO_SDK_HOME` in config.json), derive them as `<DEVECO_SDK_HOME>/default/openharmony/ets` and `<DEVECO_SDK_HOME>/default/hms/ets`.
 
 For each value that is still missing/empty (or a path that does not exist) after both the env var and `~/.hometrans/config.json`, **stop and ask the user to provide a value**, then use what they give for this run. Suggest running `ht init` to persist them as machine environment variables for next time.
 

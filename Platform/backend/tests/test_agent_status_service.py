@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 from models.models import CodingAgentType
 from services.agent_status_service import AgentStatusInfo, AgentStatusService
@@ -24,6 +25,23 @@ class _FakeAgentStatusService(AgentStatusService):
 
     async def _fast_check_deveco_coder(self) -> AgentStatusInfo:
         return AgentStatusInfo(CodingAgentType.DEVECO_CODER, False, False)
+
+
+class _InstallCaptureService(_FakeAgentStatusService):
+    def __init__(self, supervisor: TaskSupervisor) -> None:
+        super().__init__(supervisor)
+        self.install_commands: list[tuple[str, ...]] = []
+
+    async def _run_install_command(
+        self,
+        *command: str,
+        timeout: float,
+    ) -> tuple[int, bytes]:
+        self.install_commands.append(command)
+        return 0, b"installed"
+
+    async def _fast_check_deveco_coder(self) -> AgentStatusInfo:
+        return AgentStatusInfo(CodingAgentType.DEVECO_CODER, True, True)
 
 
 class AgentStatusServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -60,6 +78,75 @@ class AgentStatusServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(0, returncode)
         self.assertEqual(b"ready\n", stdout)
+        self.assertEqual(
+            [],
+            supervisor.list_managed(service._SUPERVISOR_TASK_ID),
+        )
+
+    async def test_targeted_validation_bypasses_cached_preinstall_status(self):
+        service = _FakeAgentStatusService(TaskSupervisor(TaskRuntimeRegistry()))
+        service._cache["all"] = (
+            [
+                AgentStatusInfo(
+                    CodingAgentType.OPENCODE,
+                    False,
+                    False,
+                ).to_dict(),
+            ],
+            time.time(),
+        )
+
+        status = await service.check_status(CodingAgentType.OPENCODE)
+
+        self.assertTrue(status.ready)
+        self.assertNotIn("all", service._cache)
+
+    async def test_install_uses_current_opencode_package_and_file_backed_runner(self):
+        service = _InstallCaptureService(
+            TaskSupervisor(TaskRuntimeRegistry())
+        )
+        with patch(
+            "services.agent_status_service.shutil.which",
+            return_value="/usr/local/bin/npm",
+        ):
+            status = await service.install_agent(CodingAgentType.OPENCODE)
+
+        self.assertTrue(status.ready)
+        self.assertEqual(1, len(service.install_commands))
+        self.assertIn("opencode-ai", service.install_commands[0])
+        self.assertNotIn("opencode", service.install_commands[0])
+
+    async def test_deveco_install_uses_noninteractive_npm_flags(self):
+        service = _InstallCaptureService(
+            TaskSupervisor(TaskRuntimeRegistry())
+        )
+        with patch(
+            "services.agent_status_service.shutil.which",
+            return_value="/usr/local/bin/npm",
+        ):
+            status = await service.install_agent(
+                CodingAgentType.DEVECO_CODER
+            )
+
+        self.assertTrue(status.ready)
+        command = service.install_commands[0]
+        self.assertIn("@deveco/deveco-code", command)
+        self.assertIn("--no-audit", command)
+        self.assertIn("--no-fund", command)
+
+    async def test_install_runner_captures_output_and_releases_supervision(self):
+        supervisor = TaskSupervisor(TaskRuntimeRegistry())
+        service = AgentStatusService(supervisor)
+
+        returncode, output = await service._run_install_command(
+            sys.executable,
+            "-c",
+            "print('installed')",
+            timeout=2,
+        )
+
+        self.assertEqual(0, returncode)
+        self.assertEqual(b"installed\n", output)
         self.assertEqual(
             [],
             supervisor.list_managed(service._SUPERVISOR_TASK_ID),

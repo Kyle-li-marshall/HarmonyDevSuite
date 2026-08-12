@@ -229,7 +229,7 @@
 
 - 操作系统：**Windows** 是主要测试目标；macOS/Linux 上的核心命令（`hdc`、POSIX 工具链）也能跑，Skill 里涉及到的复制操作会按可用 shell 自适应
 - `hdc` 已安装并在 PATH 中
-- api_key 已配置（与 UI 对齐共用同一个多模态模型）。统一链路「环境变量 → config.json → 询问」：`self-test-runner.js` 跑用例前优先读 OS 环境变量 `HOMETRANS_MODEL_API_KEY`（由 `ht init` 导出），缺失时回落 `~/.hometrans/config.json` 的 `autotest.unified_model.api_key`；环境变量存在时会覆盖 config.json 里的对应字段。运行时由脚本读取整个 `autotest` 块、把 api_key/model/device 映射成 `AUTOTEST_*` 环境变量传给 `batch-launcher.js`（`new AutoTestAgent({...})` 构造器），不再需要 `config.yaml`
+- E2E api_key 已配置。HarmonyAINativeSUITE 将平台 AutoTest 的统一模型注入为 `HOMETRANS_MODEL_*`，与独立的 UI 视觉对齐模型分开；平台外运行时仍可回落 `~/.hometrans/config.json` 的 `autotest.unified_model`。运行时由脚本把配置映射成 `AUTOTEST_*` 环境变量传给 `batch-launcher.js`。
 - 鸿蒙真机通过 USB 连接，`hdc list targets` 能看到设备
 - 签名后的 `.hap` 文件（多模块应用：把 entry HAP + 应用内 HSP / feature HAP 一并传入；可以放进一个目录整目录传，也可以用逗号列出多个文件/目录，entry HAP 和 HSP 不在同一目录也行）
 

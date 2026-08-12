@@ -246,7 +246,7 @@ Find the `test-tools/autotest` directory using the **AutoTest Directory Locator*
 
 Set `<autotest_dir>` to the found path.
 
-The model config is shared with UI alignment and resolved along the standard chain — **env var → `~/.hometrans/config.json` → ask**. `ht autotest selftest run` reads it at run time (env `HOMETRANS_MODEL_API_KEY` overrides `autotest.unified_model.api_key`; legacy `TEST_API_KEY` still honored as a fallback) and maps the api_key/model/device fields into `AUTOTEST_*` env vars for the batch launcher — you do **not** create or edit any YAML. Just verify the api_key is usable: the `HOMETRANS_MODEL_API_KEY` (or legacy `TEST_API_KEY`) OS environment variable is set, **or** every model endpoint defined in the `autotest` block of `~/.hometrans/config.json` has a real (non-placeholder) `api_key`.
+The E2E model config is resolved along the standard chain — **env var → `~/.hometrans/config.json` → ask**. Inside HarmonyAINativeSUITE, `HOMETRANS_MODEL_*` comes from the shared platform AutoTest configuration and is separate from the UI visual-alignment profile. `ht autotest selftest run` maps the api_key/model/device fields into `AUTOTEST_*` env vars for the batch launcher — you do **not** create or edit any YAML. Just verify the E2E api_key is usable: the `HOMETRANS_MODEL_API_KEY` (or legacy `TEST_API_KEY`) OS environment variable is set, **or** every model endpoint defined in the `autotest` block of `~/.hometrans/config.json` has a real (non-placeholder) `api_key`.
 
 ```bash
 ht autotest selftest check-config

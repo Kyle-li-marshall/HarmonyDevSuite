@@ -55,7 +55,7 @@ class EnvironmentConfigServiceTests(unittest.TestCase):
             config["kmp_benchmark"],
         )
 
-    def test_ui_multimodal_capability_uses_platform_configuration(self):
+    def test_ui_multimodal_capability_uses_visual_alignment_model(self):
         configured = {
             "ui_visual_alignment": {
                 "multimodal_model": {
@@ -78,7 +78,7 @@ class EnvironmentConfigServiceTests(unittest.TestCase):
             )
 
         self.assertTrue(ready)
-        self.assertIn("configured", detail)
+        self.assertIn("UI visual alignment model", detail)
 
     def test_ui_multimodal_capability_explains_missing_first_run_config(self):
         missing = {
@@ -90,18 +90,10 @@ class EnvironmentConfigServiceTests(unittest.TestCase):
                 }
             }
         }
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
+        with patch.object(
             environment_config_service,
             "get_runtime_config",
             return_value=missing,
-        ), patch.object(
-            environment_config_service.Path,
-            "home",
-            return_value=Path(tmp),
-        ), patch.dict(
-            environment_config_service.os.environ,
-            {},
-            clear=True,
         ):
             ready, detail = (
                 environment_config_service.get_platform_capability_status(
@@ -111,7 +103,32 @@ class EnvironmentConfigServiceTests(unittest.TestCase):
 
         self.assertFalse(ready)
         self.assertIn("环境配置", detail)
+        self.assertIn("UI视觉对齐模型", detail)
         self.assertIn("仅生码与编译", detail)
+
+    def test_ui_multimodal_capability_is_not_ready_when_disabled(self):
+        disabled = {
+            "ui_visual_alignment": {
+                "multimodal_model": {
+                    "enabled": False,
+                    "name": "vision-model",
+                    "base_url": "https://example.test/v1",
+                    "api_key": "secret",
+                }
+            }
+        }
+        with patch.object(
+            environment_config_service,
+            "get_runtime_config",
+            return_value=disabled,
+        ):
+            ready, _detail = (
+                environment_config_service.get_platform_capability_status(
+                    "ui-multimodal-model"
+                )
+            )
+
+        self.assertFalse(ready)
 
 
 if __name__ == "__main__":

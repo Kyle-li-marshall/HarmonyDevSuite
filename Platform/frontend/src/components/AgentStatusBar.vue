@@ -49,7 +49,8 @@ async function handleInstall(agentType: CodingAgentType) {
     }
     emit('status-updated', agentStatuses.value)
   } catch (e: any) {
-    ElMessage.error(`Failed to install ${agentType}: ${e.message}`)
+    const detail = e.response?.data?.detail || e.message || 'unknown error'
+    ElMessage.error(`Failed to install ${agentType}: ${detail}`)
   } finally {
     installing.value[agentType] = false
   }

@@ -487,6 +487,7 @@ onMounted(loadConfig)
         <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
             <h3 class="text-[15px] font-semibold">{{ t('envConfig.autotestModel') }}</h3>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.autotestModelDesc') }}</p>
             <p v-if="form.paths?.autotest" class="text-[11px] text-[var(--text-muted)] mt-1 font-mono">{{ displayConfigPath(form.paths.autotest) }}</p>
           </div>
           <el-radio-group v-model="form.autotest.agent_mode" size="small">
@@ -495,8 +496,8 @@ onMounted(loadConfig)
           </el-radio-group>
         </div>
 
-        <div class="p-5 grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div class="model-panel">
+        <div class="p-5 grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div v-if="form.autotest.agent_mode === 'single'" class="model-panel">
             <div class="model-title">{{ t('envConfig.unifiedModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.unified_model.name" placeholder="glm-5.2" /></el-form-item>
@@ -506,7 +507,7 @@ onMounted(loadConfig)
             </el-form>
           </div>
 
-          <div class="model-panel">
+          <div v-if="form.autotest.agent_mode === 'layered'" class="model-panel">
             <div class="model-title">{{ t('envConfig.decisionModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.decision_model.name" placeholder="glm-5.2" /></el-form-item>
@@ -516,7 +517,7 @@ onMounted(loadConfig)
             </el-form>
           </div>
 
-          <div class="model-panel">
+          <div v-if="form.autotest.agent_mode === 'layered'" class="model-panel">
             <div class="model-title">{{ t('envConfig.executeModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.execute_model.name" placeholder="gui-plus-2026-02-26" /></el-form-item>

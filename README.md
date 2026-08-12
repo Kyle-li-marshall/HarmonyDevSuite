@@ -187,7 +187,8 @@ npm i -g @deveco/deveco-code
 | --- | --- | --- |
 | 文本用例 E2E 测试（Single） | `autotest.agent_mode: single`、`unified_model` | 单 Agent 完成测试决策与执行，必须填写模型名称、Base URL 和 API Key |
 | 文本用例 E2E 测试（Layered） | `autotest.agent_mode: layered`、`decision_model`、`execute_model` | Decision Agent 负责规划，Execute Agent 负责 GUI 操作；两个模型都需要可用的 API Key |
-| UI 视觉对齐/截图分析 | `ui_visual_alignment.multimodal_model` | 配置支持图片输入的多模态模型；关闭 `enabled` 后不会调用 |
+| UI 视觉对齐/截图分析 | `ui_visual_alignment.multimodal_model` | 独立配置支持图片输入的多模态模型 |
+| HomeTrans 真机自测 | `autotest.unified_model` | 与平台 Single 模式 AutoTest 共用同一套 E2E 模型配置 |
 | Figma URL 自动取图 | `figma.token` | 填写有目标设计文件读取权限的 Figma Personal Access Token |
 | Figma 手工素材模式 | 无需 Figma Token | 在场景中上传设计稿截图和布局树即可 |
 | HarmonyOS 真机测试 | `tools.hdc_path` | 指向 DevEco Studio SDK 中的 `hdc` 可执行文件 |
@@ -231,7 +232,7 @@ figma:
 - `hypium_mcp_startup_timeout_seconds`：Hypium MCP 启动超时时间，建议保持在 `30–120` 秒。
 - 页面配置中未展示的 `feature_tree`、`kmp_benchmark`、`arkts_benchmark`、`harmony_signing` 等高级路径仍可在 `runtime.yaml` 中维护。
 
-配置页面中的视觉模型与 Figma Token：
+配置页面中的视觉对齐模型、AutoTest/HomeTrans E2E 模型与 Figma Token：
 
 ![视觉模型与 Figma Token 配置](img/config-visual-figma.jpg)
 
@@ -243,7 +244,7 @@ figma:
 SubAgents/AutoTestAgent-master/AutoTest/config/config.local.yaml
 ```
 
-单层模式只使用 `unified_model`：
+单层模式只使用 `unified_model`；HomeTrans 真机自测也复用该配置，UI 视觉对齐使用上面的独立模型：
 
 ```yaml
 agent_mode: single
