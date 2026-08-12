@@ -65,6 +65,8 @@ class ScenarioService:
         self._ensure_loaded()
         groups: Dict[str, dict] = {}
         for scenario in self._scenarios.values():
+            if not scenario.listed:
+                continue
             group = scenario.group or scenario.category
             groups.setdefault(
                 group,
@@ -78,7 +80,11 @@ class ScenarioService:
 
     def list_scenarios(self) -> List[Scenario]:
         self._ensure_loaded()
-        return list(self._scenarios.values())
+        return [
+            scenario
+            for scenario in self._scenarios.values()
+            if scenario.listed
+        ]
 
     def get_scenario(self, scenario_id: str) -> Optional[Scenario]:
         self._ensure_loaded()

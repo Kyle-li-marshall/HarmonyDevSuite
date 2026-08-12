@@ -135,6 +135,14 @@ class ScenarioCatalog:
             raise ScenarioCatalogError(
                 f"{path}: scenario {scenario_id} enabled must be a boolean"
             )
+        if "listed" in scenario and not isinstance(scenario["listed"], bool):
+            raise ScenarioCatalogError(
+                f"{path}: scenario {scenario_id} listed must be a boolean"
+            )
+        if scenario.get("listed") is False and scenario.get("enabled", True):
+            raise ScenarioCatalogError(
+                f"{path}: unlisted scenario {scenario_id} must be disabled"
+            )
         if (
             scenario.get("enabled") is False
             and not str(scenario.get("availability_reason") or "").strip()

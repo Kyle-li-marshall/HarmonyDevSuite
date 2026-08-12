@@ -190,6 +190,7 @@ class Scenario(BaseModel):
     category: str
     group: str = ""
     enabled: bool = True
+    listed: bool = True
     availability_reason: Optional[str] = None
     supported_agents: List[str] = Field(default_factory=lambda: ["opencode"])
     inputs: List[str] = Field(default_factory=list)

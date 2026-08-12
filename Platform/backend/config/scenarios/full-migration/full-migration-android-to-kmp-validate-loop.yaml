@@ -6,6 +6,9 @@ scenario:
   description: 执行全量Android到KMP鸿蒙迁移与最终验证；节点内部完成必要修复，不生成或执行端到端测试
   category: 全量迁移
   group: full-migration
+  enabled: false
+  listed: false
+  availability_reason: 暂时下架
   supported_agents:
   - opencode
   - jiuwenswarm

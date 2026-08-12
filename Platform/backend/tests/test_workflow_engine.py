@@ -164,6 +164,30 @@ class TestScenarioCatalog(unittest.TestCase):
             self.assertTrue(catalog.is_enabled("enabled"))
             self.assertFalse(catalog.is_enabled("disabled"))
 
+    def test_unlisted_scenario_must_also_be_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            split = config / "scenarios"
+            split.mkdir()
+            scenario_yaml = _scenario_yaml("hidden").replace(
+                "  pipeline:\n",
+                "  listed: false\n  pipeline:\n",
+            )
+            (split / "hidden.yaml").write_text(
+                scenario_yaml,
+                encoding="utf-8",
+            )
+            (config / "scenarios.yaml").write_text(
+                "version: 1\nincludes:\n  - scenarios/**/*.yaml\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ScenarioCatalogError,
+                "unlisted scenario hidden must be disabled",
+            ):
+                ScenarioCatalog(config).load()
+
     def test_monolithic_root_definition_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp)

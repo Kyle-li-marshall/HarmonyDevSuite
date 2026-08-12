@@ -6,6 +6,9 @@ scenario:
   description: 选择benchmark case，自动准备Android源工程与KMP模板工程，按全量转换流程执行并评分
   category: 评测场景
   group: evaluation
+  enabled: false
+  listed: false
+  availability_reason: 暂时下架
   supported_agents:
   - opencode
   - jiuwenswarm
