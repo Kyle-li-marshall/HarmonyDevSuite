@@ -62,8 +62,10 @@ const D2C_ARKUI_SKILLS = [
 
 const D2C_COMPOSE_SKILLS = ['workflow-generalist']
 
-function configuredModel(model: { name?: string; base_url?: string; api_key_configured?: boolean } | undefined) {
-  return Boolean(model?.name?.trim() && model?.base_url?.trim() && model.api_key_configured)
+function configuredModel(
+  model: { enabled?: boolean; name?: string; base_url?: string; api_key_configured?: boolean } | undefined,
+) {
+  return Boolean(model?.enabled !== false && model?.name?.trim() && model?.base_url?.trim() && model.api_key_configured)
 }
 
 function check(
@@ -161,24 +163,29 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
   const visualModel = input.config.platform.ui_visual_alignment?.multimodal_model
   const visionCheck = check(
     'vision-model',
-    'UI 多模态模型',
+    'UI视觉对齐模型',
     configuredModel(visualModel),
     visualModel?.name || '已配置',
-    '完整视觉验收需要模型名、Base URL 和 API Key',
+    '完整视觉验收必须配置独立视觉模型',
     'vision',
-    'warning',
   )
-  const autotestReady = [
-    input.config.autotest.unified_model,
-    input.config.autotest.decision_model,
-    input.config.autotest.execute_model,
-  ].every(configuredModel)
-  const autotestCheck = check(
-    'autotest-models',
-    'AutoTest 模型',
-    autotestReady,
-    '统一、规划和执行模型均已配置',
-    '完整功能测试需要配置三类模型',
+  const e2eModelReady = input.config.autotest.agent_mode === 'layered'
+    ? [
+        input.config.autotest.unified_model,
+        input.config.autotest.decision_model,
+        input.config.autotest.execute_model,
+      ].every(configuredModel)
+    : configuredModel(input.config.autotest.unified_model)
+  const e2eModelCheck = check(
+    'e2e-models',
+    'E2E配置模型',
+    e2eModelReady,
+    input.config.autotest.agent_mode === 'layered'
+      ? '统一、规划和执行模型均已配置'
+      : '统一模型已配置',
+    input.config.autotest.agent_mode === 'layered'
+      ? '分层模式需要配置统一、规划和执行模型'
+      : '单模型模式需要配置统一模型',
     'autotest',
     'warning',
   )
@@ -229,7 +236,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         primaryLabel: '仅生码与编译', completeLabel: '完整 UI 与真机验收',
       },
       [agentCheck, skillsCheck(input.skillNames, ARKTS_SKILLS), homegraphCheck, devecoCheck],
-      [hdcCheck, deviceCheck, visionCheck, autotestCheck, homegraphMcpCheck, devecoMcpCheck],
+      [hdcCheck, deviceCheck, visionCheck, e2eModelCheck],
     ),
     scenario(
       {
@@ -238,7 +245,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         primaryLabel: '代码迁移与验证', completeLabel: '完整迁移与自动化测试',
       },
       [agentCheck, skillsCheck(input.skillNames, KMP_SKILLS), homegraphCheck],
-      [androidStudioMcpCheck, autotestCheck, hdcCheck, deviceCheck, homegraphMcpCheck],
+      [androidStudioMcpCheck, e2eModelCheck, hdcCheck, deviceCheck],
     ),
     scenario(
       {
@@ -247,7 +254,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         primaryLabel: '生成与构建', completeLabel: '完整还原度评测',
       },
       [agentCheck, skillsCheck(input.skillNames, D2C_ARKUI_SKILLS), figmaCheck, devecoCheck],
-      [devecoMcpCheck, visionCheck],
+      [visionCheck],
     ),
     scenario(
       {
@@ -256,7 +263,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         primaryLabel: 'UI 生成', completeLabel: '构建与视觉验证',
       },
       [agentCheck, skillsCheck(input.skillNames, D2C_COMPOSE_SKILLS), figmaCheck],
-      [androidStudioMcpCheck, visionCheck],
+      [visionCheck],
     ),
   ]
 
@@ -270,7 +277,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
     hdcCheck,
     deviceCheck,
     visionCheck,
-    autotestCheck,
+    e2eModelCheck,
     figmaCheck,
   ]
 

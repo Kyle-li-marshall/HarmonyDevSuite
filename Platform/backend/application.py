@@ -40,6 +40,7 @@ from services.pipeline_service import PipelineService
 from services.agent_adapters import AgentAdapterRegistry, build_agent_environment
 from services.agent_executor import AgentExecutor
 from services.environment_config_service import (
+    get_autotest_config,
     get_platform_capability_status,
     get_platform_config,
 )
@@ -149,6 +150,7 @@ class ApplicationContainer:
             environment_provider=lambda adapter_name: build_agent_environment(
                 adapter_name,
                 get_platform_config(),
+                autotest_config=get_autotest_config(),
                 suite_root=PROJECT_ROOT,
             ),
         )

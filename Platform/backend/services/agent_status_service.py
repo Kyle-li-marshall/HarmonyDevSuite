@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from models.models import CodingAgentType
@@ -95,11 +96,23 @@ class AgentStatusService:
     # ------------------------------------------------------------------ #
 
     async def check_status(self, agent_type: CodingAgentType) -> AgentStatusInfo:
-        results = await self.check_all()
-        for r in results:
-            if r.agent_type == agent_type:
-                return r
-        return AgentStatusInfo(agent_type, installed=False, ready=False, error="Unknown agent type")
+        if agent_type == CodingAgentType.OPENCODE:
+            result = await self._fast_check_opencode()
+        elif agent_type == CodingAgentType.JIUWENSWARM:
+            result = await self._fast_check_jiuwenswarm()
+        elif agent_type == CodingAgentType.DEVECO_CODER:
+            result = await self._fast_check_deveco_coder()
+        else:
+            return AgentStatusInfo(
+                agent_type,
+                installed=False,
+                ready=False,
+                error="Unknown agent type",
+            )
+        # A targeted validate must not leave the all-agent endpoint serving an
+        # older pre-install snapshot for another 30 seconds.
+        self._cache.pop("all", None)
+        return result
 
     async def check_all(self) -> List[AgentStatusInfo]:
         cached = self._cache.get("all")
@@ -206,6 +219,77 @@ class AgentStatusService:
                 process.pid,
                 outcome,
             )
+
+    async def _run_install_command(
+        self,
+        *command: str,
+        timeout: float,
+    ) -> tuple[int, bytes]:
+        """Run a package installer without waiting on inherited pipe handles.
+
+        npm postinstall scripts may spawn platform binaries that briefly retain
+        stdout/stderr after the npm parent exits. ``communicate()`` waits for
+        those inherited pipes to close and leaves the HTTP install request
+        spinning even though the CLI is already installed. A temporary log
+        file preserves diagnostics while ``process.wait()`` tracks only the
+        supervised installer process.
+        """
+        process_kwargs: dict[str, Any] = (
+            {
+                "creationflags": getattr(
+                    subprocess,
+                    "CREATE_NEW_PROCESS_GROUP",
+                    0,
+                )
+            }
+            if sys.platform == "win32"
+            else {"start_new_session": True}
+        )
+        with tempfile.TemporaryFile() as output_file:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=output_file,
+                stderr=output_file,
+                **process_kwargs,
+            )
+            self._task_supervisor.register_pid(
+                self._SUPERVISOR_TASK_ID,
+                process.pid,
+                name=f"install-{Path(command[0]).name}",
+                owner="agent-status",
+            )
+            outcome = FAILED
+            try:
+                try:
+                    returncode = await asyncio.wait_for(
+                        process.wait(),
+                        timeout=timeout,
+                    )
+                except asyncio.TimeoutError:
+                    outcome = TIMED_OUT
+                    await self._task_supervisor.terminate_process(
+                        self._SUPERVISOR_TASK_ID,
+                        process.pid,
+                    )
+                    raise
+                outcome = COMPLETED if returncode == 0 else FAILED
+                output_file.seek(0, os.SEEK_END)
+                output_size = output_file.tell()
+                output_file.seek(max(0, output_size - 16_384))
+                return returncode, output_file.read()
+            except asyncio.CancelledError:
+                outcome = CANCELLED
+                await self._task_supervisor.terminate_process(
+                    self._SUPERVISOR_TASK_ID,
+                    process.pid,
+                )
+                raise
+            finally:
+                self._task_supervisor.unregister_process(
+                    self._SUPERVISOR_TASK_ID,
+                    process.pid,
+                    outcome,
+                )
 
     # ------------------------------------------------------------------ #
     # opencode: check via  opencode --version
@@ -333,13 +417,14 @@ class AgentStatusService:
             if not npm_path:
                 return AgentStatusInfo(CodingAgentType.OPENCODE, installed=False, ready=False,
                                        error="npm not found")
-            returncode, stdout, _ = await self._run_command(
+            returncode, stdout = await self._run_install_command(
                 npm_path,
                 "install",
                 "-g",
-                "opencode",
+                "--no-audit",
+                "--no-fund",
+                "opencode-ai",
                 timeout=120,
-                merge_stderr=True,
             )
             output = stdout.decode("utf-8", errors="replace")
             if returncode == 0:
@@ -358,7 +443,7 @@ class AgentStatusService:
             if not conda_path:
                 return AgentStatusInfo(CodingAgentType.JIUWENSWARM, installed=False, ready=False,
                                        error="conda not found")
-            returncode, stdout, _ = await self._run_command(
+            returncode, stdout = await self._run_install_command(
                 conda_path,
                 "run",
                 "-n",
@@ -367,7 +452,6 @@ class AgentStatusService:
                 "install",
                 "jiuwenswarm",
                 timeout=180,
-                merge_stderr=True,
             )
             output = stdout.decode("utf-8", errors="replace")
             if returncode == 0:
@@ -386,13 +470,14 @@ class AgentStatusService:
             if not npm_path:
                 return AgentStatusInfo(CodingAgentType.DEVECO_CODER, installed=False, ready=False,
                                        error="npm not found")
-            returncode, stdout, _ = await self._run_command(
+            returncode, stdout = await self._run_install_command(
                 npm_path,
                 "install",
                 "-g",
+                "--no-audit",
+                "--no-fund",
                 "@deveco/deveco-code",
                 timeout=120,
-                merge_stderr=True,
             )
             output = stdout.decode("utf-8", errors="replace")
             if returncode == 0:

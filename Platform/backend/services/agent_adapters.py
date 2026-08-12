@@ -79,6 +79,11 @@ HOMETRANS_MODEL_ENV_FIELDS = {
     "base_url": "HOMETRANS_MODEL_BASE_URL",
     "api_key": "HOMETRANS_MODEL_API_KEY",
 }
+UI_MODEL_ENV_FIELDS = {
+    "name": "HARMONY_SUITE_UI_MODEL_NAME",
+    "base_url": "HARMONY_SUITE_UI_MODEL_BASE_URL",
+    "api_key": "HARMONY_SUITE_UI_MODEL_API_KEY",
+}
 DEVECO_COMPANION_COLOR_HEX = {
     "red": "#EF4444",
     "green": "#22C55E",
@@ -140,6 +145,7 @@ def build_agent_environment(
     adapter_name: str,
     runtime_config: Mapping[str, Any],
     *,
+    autotest_config: Optional[Mapping[str, Any]] = None,
     suite_root: Optional[Path] = None,
     scenario_id: Optional[str] = None,
 ) -> dict[str, str]:
@@ -152,21 +158,51 @@ def build_agent_environment(
     if suite_root is not None:
         env["SUITE_ROOT"] = str(suite_root)
     _prepend_android_platform_tools(env)
-    model = (
+    # Suite-launched agents use two explicit model sources: platform AutoTest
+    # for E2E and runtime.ui_visual_alignment for screenshot interpretation.
+    # Clear inherited model variables first so the two profiles cannot mix
+    # with shell-level HomeTrans overrides or with each other.
+    model_env_names = (
+        *HOMETRANS_MODEL_ENV_FIELDS.values(),
+        *UI_MODEL_ENV_FIELDS.values(),
+        DEVECO_UI_API_KEY_ENV,
+    )
+    for env_name in model_env_names:
+        env.pop(env_name, None)
+    e2e_model = (
+        (autotest_config or {}).get("unified_model")
+        if isinstance(autotest_config, Mapping)
+        else {}
+    ) or {}
+    complete_e2e_model = isinstance(e2e_model, Mapping) and all(
+        str(e2e_model.get(field) or "").strip()
+        for field in HOMETRANS_MODEL_ENV_FIELDS
+    )
+    if complete_e2e_model:
+        for field, env_name in HOMETRANS_MODEL_ENV_FIELDS.items():
+            value = str(e2e_model.get(field) or "").strip()
+            env[env_name] = value
+
+    visual_model = (
         (runtime_config.get("ui_visual_alignment") or {}).get(
             "multimodal_model"
         )
         or {}
     )
-    if bool(model.get("enabled", True)):
-        for field, env_name in HOMETRANS_MODEL_ENV_FIELDS.items():
-            value = str(model.get(field) or "").strip()
-            if value:
-                env[env_name] = value
-    if adapter_name == "deveco-coder":
-        api_key = str(model.get("api_key") or "").strip()
-        if bool(model.get("enabled", True)) and api_key:
-            env[DEVECO_UI_API_KEY_ENV] = api_key
+    complete_visual_model = (
+        isinstance(visual_model, Mapping)
+        and bool(visual_model.get("enabled", True))
+        and all(
+            str(visual_model.get(field) or "").strip()
+            for field in UI_MODEL_ENV_FIELDS
+        )
+    )
+    if complete_visual_model:
+        for field, env_name in UI_MODEL_ENV_FIELDS.items():
+            env[env_name] = str(visual_model.get(field) or "").strip()
+    if adapter_name == "deveco-coder" and complete_visual_model:
+        api_key = str(visual_model.get("api_key") or "").strip()
+        env[DEVECO_UI_API_KEY_ENV] = api_key
     if scenario_id in CANGJIE_SCENARIO_IDS:
         env.update(_cangjie_env(runtime_config, suite_root))
     return env
@@ -243,7 +279,7 @@ def sync_deveco_ui_verification_config(
     project_root: Path,
     runtime_config: Mapping[str, Any],
 ) -> tuple[str, Optional[Path]]:
-    """Merge the Suite-owned visual provider into DevEco project config."""
+    """Merge the Suite-owned visual alignment model into DevEco config."""
     root = Path(project_root).expanduser()
     config_path = root / ".deveco" / "deveco.jsonc"
     model = (
@@ -252,11 +288,14 @@ def sync_deveco_ui_verification_config(
         )
         or {}
     )
-    enabled = bool(model.get("enabled", True))
+    if not isinstance(model, Mapping):
+        model = {}
     model_name = str(model.get("name") or "").strip()
     base_url = str(model.get("base_url") or "").strip()
     api_key = str(model.get("api_key") or "").strip()
-    complete = enabled and bool(model_name and base_url and api_key)
+    complete = bool(model.get("enabled", True)) and bool(
+        model_name and base_url and api_key
+    )
 
     if config_path.exists():
         try:
@@ -655,9 +694,9 @@ class AgentAdapter:
         config_env_name: str = "OPENCODE_CONFIG_CONTENT",
     ) -> bool:
         """Register the configured visual model as an OpenCode-style subagent."""
-        model_name = environment.get("HOMETRANS_MODEL_NAME", "").strip()
-        base_url = environment.get("HOMETRANS_MODEL_BASE_URL", "").strip()
-        api_key = environment.get("HOMETRANS_MODEL_API_KEY", "").strip()
+        model_name = environment.get("HARMONY_SUITE_UI_MODEL_NAME", "").strip()
+        base_url = environment.get("HARMONY_SUITE_UI_MODEL_BASE_URL", "").strip()
+        api_key = environment.get("HARMONY_SUITE_UI_MODEL_API_KEY", "").strip()
         configured = [bool(model_name), bool(base_url), bool(api_key)]
         if not any(configured):
             return False

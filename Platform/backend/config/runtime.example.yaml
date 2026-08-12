@@ -20,7 +20,7 @@ ui_visual_alignment:
     enabled: true
     name: ""
     base_url: ""
-    api_key: ""
+    api_key_env: UI_VISUAL_MODEL_API_KEY
     provider: openai
     temperature: 0.1
     max_tokens: 4096

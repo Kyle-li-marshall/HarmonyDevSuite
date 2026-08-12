@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 import os
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict
@@ -260,40 +259,19 @@ def get_platform_capability_status(capability: str) -> tuple[bool, str]:
         )
         or {}
     )
-    if bool(model.get("enabled", True)):
-        missing = [
-            field
-            for field in ("name", "base_url", "api_key")
-            if not str(model.get(field) or "").strip()
-        ]
-        if not missing:
-            return True, "Platform multimodal model is configured"
-
-    if str(os.environ.get("HOMETRANS_MODEL_API_KEY") or "").strip():
-        return True, "HomeTrans multimodal model is configured via environment"
-    if str(os.environ.get("GLM_API_KEY") or "").strip():
-        return True, "HomeTrans legacy GLM multimodal model is configured"
-
-    hometrans_config = Path.home() / ".hometrans" / "config.json"
-    try:
-        payload = json.loads(hometrans_config.read_text(encoding="utf-8"))
-        configured_key = (
-            ((payload.get("autotest") or {}).get("unified_model") or {}).get(
-                "api_key"
-            )
-        )
-        if (
-            str(configured_key or "").strip()
-            and str(configured_key).strip() != "YOUR_API_KEY_HERE"
-        ):
-            return True, "HomeTrans multimodal model is configured"
-    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
-        pass
+    enabled = bool(model.get("enabled", True))
+    missing = [
+        field
+        for field in ("name", "base_url", "api_key")
+        if not str(model.get(field) or "").strip()
+    ]
+    if enabled and not missing:
+        return True, "UI visual alignment model is configured"
 
     return (
         False,
         "完整 UI 与真机验收需要多模态模型；请先在“环境配置 → "
-        "UI视觉对齐多模态模型”中填写模型名称、Base URL 和 API Key，"
+        "UI视觉对齐模型”中填写模型名称、Base URL 和 API Key，"
         "或者将验收模式改为“仅生码与编译”。",
     )
 

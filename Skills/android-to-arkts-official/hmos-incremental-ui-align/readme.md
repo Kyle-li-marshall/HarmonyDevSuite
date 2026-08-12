@@ -34,7 +34,7 @@ HarmonyOS-Android UI 自动对齐流水线。
    - 采集脚本 `page_capture.ts` 与寻路脚本 `app_feature_verify.ts` 均为 TypeScript 版，用 Node 直接运行（Node ≥ 22.18 或 ≥ 23.6，原生剥离类型，无需编译、零第三方依赖）。确认 `node --version` 即可，无需 Python / uv。
 
 3. **模型配置**（寻路导航用）
-   与自测共用同一个多模态模型：`ht init` 把模型四要素（api_key / name / base_url / provider）写入 `~/.hometrans/config.json` 的 `autotest.unified_model`，并导出为 `HOMETRANS_MODEL_*` 环境变量。脚本优先读环境变量，缺失时回落 config.json；都没有时兼容老版本的 `GLM_API_KEY`（走智谱 GLM 端点）。无需单独设置 API Key。
+   在 HarmonyAINativeSUITE 内使用独立的 `HARMONY_SUITE_UI_MODEL_*` 视觉模型；平台外独立运行时兼容 `HOMETRANS_MODEL_*`、`~/.hometrans/config.json` 和旧版 `GLM_API_KEY` 回退。
 
 4. **鸿蒙 SDK 路径**（给改码阶段查 API 用）
    取自 OS 环境变量 `OHOS_SDK_PATH` / `HMS_SDK_PATH`（为空时由 `DEVECO_SDK_HOME` 派生），由 `ht init` 写入机器环境变量；例如 DevEco Studio 自带的 `E:\DevEco Studio\sdk\default\openharmony\ets`。
@@ -55,7 +55,7 @@ HarmonyOS-Android UI 自动对齐流水线。
 
 **② 全局配置**（统一链路「环境变量 → `~/.hometrans/config.json` → 询问用户」，由 `ht init` 同时写入机器环境变量与 config.json，无需每次传）：
 
-- 模型配置 ← `HOMETRANS_MODEL_*` 环境变量（缺失时回落 `~/.hometrans/config.json` 的 `autotest.unified_model`；与自测共用同一个模型）
+- 模型配置 ← Suite 内使用独立的 `HARMONY_SUITE_UI_MODEL_*`；平台外兼容回落 `HOMETRANS_MODEL_*` 和 `~/.hometrans/config.json`
 - 鸿蒙 SDK ETS API 目录 ← 环境变量 `OHOS_SDK_PATH` / `HMS_SDK_PATH`（为空时由 `DEVECO_SDK_HOME` 派生为 `<DEVECO_SDK_HOME>/default/openharmony/ets`、`.../hms/ets`）
 
 > **Step 0.0** 会在执行前检查这些环境变量是否存在；缺失时会要求用户输入。
@@ -118,7 +118,7 @@ HarmonyOS-Android UI 自动对齐流水线。
 skill 会严格按 `SKILL.md` 里的流水线跑：
 
 ### Step 0 · 解析入参
-读取调用入参 `android_project_dir` / `harmony_project_dir` / `capture_output_dir`，并按统一链路「环境变量 → config.json → 询问」解析 `HOMETRANS_MODEL_*`（统一模型，回落 `~/.hometrans/config.json` 的 `autotest.unified_model`）与 `OHOS_SDK_PATH` / `HMS_SDK_PATH`（回落 config.json 的 `env.*`；**Step 0.0** 会先做存在性检查，两层都缺失才要求用户输入）。随后 **Step 0.1** 按两个工程目录自动解析两端的 App 显示名与包名（无需手动配置）。
+读取调用入参 `android_project_dir` / `harmony_project_dir` / `capture_output_dir`。Suite 内解析独立的 `HARMONY_SUITE_UI_MODEL_*` 视觉配置；平台外按兼容链路解析 `HOMETRANS_MODEL_*` / `~/.hometrans/config.json`。`OHOS_SDK_PATH` / `HMS_SDK_PATH` 仍回落 config.json 的 `env.*`；**Step 0.0** 会先做存在性检查。随后 **Step 0.1** 按两个工程目录自动解析两端的 App 显示名与包名（无需手动配置）。
 
 ### Step 1 · 双端页面采集
 1.1 解析你的需求，拆成一组「基础页」，每个基础页有 `android_nav_path` 和 `hmos_nav_path`

@@ -1074,11 +1074,11 @@ class AgentAdapterContractTests(unittest.TestCase):
                 mcp_configs=(),
                 options={
                     "env": {
-                        "HOMETRANS_MODEL_NAME": "vision-model",
-                        "HOMETRANS_MODEL_BASE_URL": (
+                        "HARMONY_SUITE_UI_MODEL_NAME": "vision-model",
+                        "HARMONY_SUITE_UI_MODEL_BASE_URL": (
                             "https://example.test/v1"
                         ),
-                        "HOMETRANS_MODEL_API_KEY": "secret",
+                        "HARMONY_SUITE_UI_MODEL_API_KEY": "secret",
                     }
                 },
             )
@@ -1134,11 +1134,11 @@ class AgentAdapterContractTests(unittest.TestCase):
                 mcp_configs=(),
                 options={
                     "env": {
-                        "HOMETRANS_MODEL_NAME": "vision-model",
-                        "HOMETRANS_MODEL_BASE_URL": (
+                        "HARMONY_SUITE_UI_MODEL_NAME": "vision-model",
+                        "HARMONY_SUITE_UI_MODEL_BASE_URL": (
                             "https://example.test/v1"
                         ),
-                        "HOMETRANS_MODEL_API_KEY": "",
+                        "HARMONY_SUITE_UI_MODEL_API_KEY": "",
                     }
                 },
             )
@@ -1242,20 +1242,21 @@ class AgentAdapterContractTests(unittest.TestCase):
                 self.assertEqual({"SAFE": "1"}, invocation.env)
             self.assertFalse((root / ".deveco/deveco.jsonc").exists())
 
-    def test_platform_visual_model_is_exposed_to_hometrans_for_all_agents(self):
-        runtime_config = {
-            "ui_visual_alignment": {
-                "multimodal_model": {
-                    "enabled": True,
-                    "name": "vision-model",
-                    "base_url": "https://example.test/v1",
-                    "api_key": "secret",
-                }
+    def test_autotest_unified_model_is_exposed_to_hometrans_for_all_agents(self):
+        autotest_config = {
+            "unified_model": {
+                "name": "vision-model",
+                "base_url": "https://example.test/v1",
+                "api_key": "secret",
             }
         }
 
         for adapter_name in ("opencode", "deveco-coder"):
-            env = build_agent_environment(adapter_name, runtime_config)
+            env = build_agent_environment(
+                adapter_name,
+                {},
+                autotest_config=autotest_config,
+            )
             self.assertEqual("vision-model", env["HOMETRANS_MODEL_NAME"])
             self.assertEqual(
                 "https://example.test/v1",
@@ -1264,14 +1265,77 @@ class AgentAdapterContractTests(unittest.TestCase):
             self.assertEqual("secret", env["HOMETRANS_MODEL_API_KEY"])
         self.assertNotIn(
             "HARMONY_SUITE_UI_API_KEY",
-            build_agent_environment("opencode", runtime_config),
+            build_agent_environment(
+                "opencode",
+                {},
+                autotest_config=autotest_config,
+            ),
+        )
+        self.assertNotIn(
+            "HARMONY_SUITE_UI_API_KEY",
+            build_agent_environment(
+                "deveco-coder",
+                {},
+                autotest_config=autotest_config,
+            ),
+        )
+
+    def test_visual_and_e2e_models_are_injected_separately(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "HOMETRANS_MODEL_NAME": "shell-model",
+                "HOMETRANS_MODEL_API_KEY": "shell-secret",
+            },
+            clear=False,
+        ):
+            env = build_agent_environment(
+                "opencode",
+                {
+                    "ui_visual_alignment": {
+                        "multimodal_model": {
+                            "name": "legacy-model",
+                            "base_url": "https://legacy.example/v1",
+                            "api_key": "legacy-secret",
+                        }
+                    }
+                },
+                autotest_config={
+                    "unified_model": {
+                        "name": "e2e-model",
+                        "base_url": "https://e2e.example/v1",
+                        "api_key": "e2e-secret",
+                    }
+                },
+            )
+
+        self.assertEqual("e2e-model", env["HOMETRANS_MODEL_NAME"])
+        self.assertEqual("e2e-secret", env["HOMETRANS_MODEL_API_KEY"])
+        self.assertEqual(
+            "legacy-model",
+            env["HARMONY_SUITE_UI_MODEL_NAME"],
         )
         self.assertEqual(
-            "secret",
-            build_agent_environment("deveco-coder", runtime_config)[
-                "HARMONY_SUITE_UI_API_KEY"
-            ],
+            "legacy-secret",
+            env["HARMONY_SUITE_UI_MODEL_API_KEY"],
         )
+
+    def test_incomplete_autotest_model_is_not_injected_into_unrelated_agents(self):
+        env = build_agent_environment(
+            "opencode",
+            {},
+            autotest_config={
+                "unified_model": {
+                    "name": "configured-name",
+                    "base_url": "https://example.test/v1",
+                    "api_key": "",
+                }
+            },
+        )
+
+        self.assertNotIn("HOMETRANS_MODEL_NAME", env)
+        self.assertNotIn("HOMETRANS_MODEL_BASE_URL", env)
+        self.assertNotIn("HOMETRANS_MODEL_API_KEY", env)
 
     def test_agent_environment_exposes_adb_from_android_home(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -15,7 +15,10 @@ from services.agent_adapters import (
 )
 from services.test_execution_service import TestExecutionService
 from utils.task_supervisor import TaskSupervisor
-from services.environment_config_service import get_platform_config
+from services.environment_config_service import (
+    get_autotest_config,
+    get_platform_config,
+)
 from services.homegraph_service import (
     is_homegraph_enabled_for_task,
     update_index,
@@ -1671,9 +1674,11 @@ def _prepare_vibe_server(
         )
     adapter = registry.get(agent_type.value)
     runtime_config = get_platform_config()
+    autotest_config = get_autotest_config()
     env = build_agent_environment(
         adapter.name,
         runtime_config,
+        autotest_config=autotest_config,
         suite_root=_Path(__file__).resolve().parents[3],
         scenario_id=scenario_id,
     )
@@ -1689,6 +1694,7 @@ def _prepare_vibe_server(
                     "cors": cors,
                     "env": env,
                     "runtime_config": runtime_config,
+                    "autotest_config": autotest_config,
                 },
             )
         )

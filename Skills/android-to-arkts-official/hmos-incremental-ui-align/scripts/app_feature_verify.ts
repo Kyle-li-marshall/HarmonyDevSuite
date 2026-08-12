@@ -755,13 +755,27 @@ function judgeReached(msg: string): boolean {
 // 模型配置加载（复刻 _load_model_config：env > config.json > GLM 兼容）
 // ---------------------------------------------------------------------------
 function loadModelConfig(cliApiKey: string): ModelConfig {
-  let apiKey = (cliApiKey || process.env.HOMETRANS_MODEL_API_KEY || '').trim();
-  let baseUrl = (process.env.HOMETRANS_MODEL_BASE_URL || '').trim();
-  let modelName = (process.env.HOMETRANS_MODEL_NAME || '').trim();
+  const suiteManaged = Boolean((process.env.SUITE_ROOT || '').trim());
+  let apiKey = (
+    cliApiKey
+    || process.env.HARMONY_SUITE_UI_MODEL_API_KEY
+    || (!suiteManaged ? process.env.HOMETRANS_MODEL_API_KEY : '')
+    || ''
+  ).trim();
+  let baseUrl = (
+    process.env.HARMONY_SUITE_UI_MODEL_BASE_URL
+    || (!suiteManaged ? process.env.HOMETRANS_MODEL_BASE_URL : '')
+    || ''
+  ).trim();
+  let modelName = (
+    process.env.HARMONY_SUITE_UI_MODEL_NAME
+    || (!suiteManaged ? process.env.HOMETRANS_MODEL_NAME : '')
+    || ''
+  ).trim();
   let temperature = 0.1;
 
   const configPath = path.join(os.homedir(), '.hometrans', 'config.json');
-  if (fs.existsSync(configPath)) {
+  if (!suiteManaged && fs.existsSync(configPath)) {
     try {
       const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
       const um = cfg?.autotest?.unified_model ?? {};
@@ -777,7 +791,9 @@ function loadModelConfig(cliApiKey: string): ModelConfig {
   if (apiKey) {
     return { baseUrl: baseUrl || 'http://localhost:8000/v1', apiKey, modelName, temperature };
   }
-  const glmKey = (process.env.GLM_API_KEY || '').trim();
+  const glmKey = !suiteManaged
+    ? (process.env.GLM_API_KEY || '').trim()
+    : '';
   if (glmKey) {
     return {
       baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
