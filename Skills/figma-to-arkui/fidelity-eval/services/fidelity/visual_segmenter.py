@@ -138,7 +138,11 @@ def _sample_background_color_ring(rgb: np.ndarray, x1: int, y1: int, x2: int, y2
     if not ring_pixels:
         return (255.0, 255.0, 255.0)
 
-    all_pixels = np.concatenate([p.reshape(-1, 3) for p in ring_pixels if p.size > 0], axis=0)
+    filtered = [p.reshape(-1, 3) for p in ring_pixels if p.size > 0]
+    if not filtered:
+        return (255.0, 255.0, 255.0)
+
+    all_pixels = np.concatenate(filtered, axis=0)
     if all_pixels.size == 0:
         return (255.0, 255.0, 255.0)
 
