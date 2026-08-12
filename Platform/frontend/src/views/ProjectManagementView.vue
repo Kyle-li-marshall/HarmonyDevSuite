@@ -197,8 +197,8 @@ async function loadProjects() {
 }
 
 async function loadHomegraphStatuses() {
-  const androidProjects = projects.value.filter(project => project.app_type === 'AOS')
-  await Promise.all(androidProjects.map(async project => {
+  const indexableProjects = projects.value.filter(project => ['AOS', 'HOS'].includes(project.app_type))
+  await Promise.all(indexableProjects.map(async project => {
     try {
       const res = await api.get(`/projects/${project.id}/homegraph`)
       homegraphStatuses.value[project.id] = res.data
@@ -796,7 +796,7 @@ function allLanguages(comp: any) {
 
           <el-table-column label="代码索引" width="150" resizable>
             <template #default="{ row }">
-              <div v-if="row.app_type === 'AOS'" class="flex items-center gap-2">
+              <div v-if="['AOS', 'HOS'].includes(row.app_type)" class="flex items-center gap-2">
                 <el-tag
                   size="small"
                   effect="plain"

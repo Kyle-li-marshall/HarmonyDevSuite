@@ -18,6 +18,29 @@ from utils.task_supervisor import TaskSupervisor
 
 
 class HomeGraphServiceTests(unittest.TestCase):
+    def test_project_root_accepts_android_and_harmonyos_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android = root / "android"
+            harmony = root / "harmony"
+            invalid = root / "invalid"
+            android.mkdir()
+            harmony.mkdir()
+            invalid.mkdir()
+            (android / "settings.gradle.kts").write_text("", encoding="utf-8")
+            (harmony / "build-profile.json5").write_text("{}", encoding="utf-8")
+
+            self.assertEqual(
+                android.resolve(),
+                homegraph_service._project_root(str(android)),
+            )
+            self.assertEqual(
+                harmony.resolve(),
+                homegraph_service._project_root(str(harmony)),
+            )
+            with self.assertRaisesRegex(ValueError, "Android 或 HarmonyOS"):
+                homegraph_service._project_root(str(invalid))
+
     def test_command_process_is_registered_and_reaped_by_supervisor(self):
         supervisor = TaskSupervisor()
         with (

@@ -302,7 +302,7 @@ class TaskSupervisor:
             # (e.g. shutdown paths) do not need broadcast delivery.
             close = getattr(awaitable, "close", None)
             if callable(close):
-                close(awaitable)
+                close()
             return
 
         async def _runner():
