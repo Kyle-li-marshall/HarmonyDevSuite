@@ -21,6 +21,7 @@ export interface ScenarioReadiness {
   completeLabel: string
   completeState: ReadinessState
   completeMissing: number
+  primaryCheckIds: string[]
   checks: ReadinessCheck[]
 }
 
@@ -33,6 +34,19 @@ export interface EnvironmentReadinessInput {
   androidStudioMcpRunning: boolean
   hdcAvailable: boolean
   connectedDevices: number
+  selectedAgentType?: string
+  requiredSkillNames?: string[]
+}
+
+export type EnvironmentScenarioId = 'arkts' | 'kmp' | 'd2c-arkui' | 'd2c-compose'
+
+export function environmentScenarioIdFor(scenarioId: string | undefined): EnvironmentScenarioId | null {
+  if (!scenarioId) return null
+  if (scenarioId === 'd2c-figma-to-arkui') return 'd2c-arkui'
+  if (scenarioId === 'd2c-figma-to-composeui') return 'd2c-compose'
+  if (scenarioId.includes('android-to-arkts')) return 'arkts'
+  if (scenarioId.includes('android-to-kmp') || scenarioId.startsWith('kmp-')) return 'kmp'
+  return null
 }
 
 export function countOnlineDevices(devices: Array<{ status?: string }>): number {
@@ -99,7 +113,7 @@ function skillsCheck(skillNames: Set<string>, required: string[]): ReadinessChec
 }
 
 function scenario(
-  base: Omit<ScenarioReadiness, 'primaryState' | 'primaryMissing' | 'completeState' | 'completeMissing' | 'checks'>,
+  base: Omit<ScenarioReadiness, 'primaryState' | 'primaryMissing' | 'completeState' | 'completeMissing' | 'primaryCheckIds' | 'checks'>,
   primaryChecks: ReadinessCheck[],
   completeOnlyChecks: ReadinessCheck[],
 ): ScenarioReadiness {
@@ -112,18 +126,24 @@ function scenario(
     primaryMissing,
     completeState: completeMissing === 0 ? 'ready' : 'warning',
     completeMissing,
+    primaryCheckIds: primaryChecks.map(item => item.id),
     checks: completeChecks,
   }
 }
 
 export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
   const readyAgents = input.agents.filter(agent => agent.ready)
+  const selectedReadyAgents = input.selectedAgentType
+    ? readyAgents.filter(agent => agent.agent_type === input.selectedAgentType)
+    : readyAgents
   const agentCheck = check(
     'coding-agent',
     'Coding Agent',
-    readyAgents.length > 0,
-    readyAgents.map(agent => agent.agent_type === 'deveco-coder' ? 'DevEco Code' : agent.agent_type).join('、'),
-    '未发现可用的 Coding Agent',
+    selectedReadyAgents.length > 0,
+    selectedReadyAgents.map(agent => agent.agent_type === 'deveco-coder' ? 'DevEco Code' : agent.agent_type).join('、'),
+    input.selectedAgentType
+      ? `当前选择的 ${input.selectedAgentType} 尚未就绪`
+      : '未发现可用的 Coding Agent',
     'agent',
   )
   const homegraphCheck = check(
@@ -235,7 +255,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         description: 'HomeTrans 代码、资源与 UI 迁移',
         primaryLabel: '仅生码与编译', completeLabel: '完整 UI 与真机验收',
       },
-      [agentCheck, skillsCheck(input.skillNames, ARKTS_SKILLS), homegraphCheck, devecoCheck],
+      [agentCheck, skillsCheck(input.skillNames, input.requiredSkillNames ?? ARKTS_SKILLS), homegraphCheck, devecoCheck],
       [hdcCheck, deviceCheck, visionCheck, e2eModelCheck],
     ),
     scenario(
@@ -244,7 +264,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         description: '分析、迁移、代码验证与功能测试',
         primaryLabel: '代码迁移与验证', completeLabel: '完整迁移与自动化测试',
       },
-      [agentCheck, skillsCheck(input.skillNames, KMP_SKILLS), homegraphCheck],
+      [agentCheck, skillsCheck(input.skillNames, input.requiredSkillNames ?? KMP_SKILLS), homegraphCheck],
       [androidStudioMcpCheck, e2eModelCheck, hdcCheck, deviceCheck],
     ),
     scenario(
@@ -253,7 +273,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         description: '设计稿解析、ArkUI 生成与还原度评测',
         primaryLabel: '生成与构建', completeLabel: '完整还原度评测',
       },
-      [agentCheck, skillsCheck(input.skillNames, D2C_ARKUI_SKILLS), figmaCheck, devecoCheck],
+      [agentCheck, skillsCheck(input.skillNames, input.requiredSkillNames ?? D2C_ARKUI_SKILLS), figmaCheck, devecoCheck],
       [visionCheck],
     ),
     scenario(
@@ -262,7 +282,7 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
         description: '设计稿解析、Compose UI 生成与验证',
         primaryLabel: 'UI 生成', completeLabel: '构建与视觉验证',
       },
-      [agentCheck, skillsCheck(input.skillNames, D2C_COMPOSE_SKILLS), figmaCheck],
+      [agentCheck, skillsCheck(input.skillNames, input.requiredSkillNames ?? D2C_COMPOSE_SKILLS), figmaCheck],
       [visionCheck],
     ),
   ]
