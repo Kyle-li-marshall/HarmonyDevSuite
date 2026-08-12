@@ -4,8 +4,8 @@ scenario:
   icon: 🔍
   color: '#6D28D9'
   description: 输入内存快照(.rawheap/.heapsnapshot)或快照目录，基于引用链分析进行七阶段诊断（含源码AST解析、并行SubAgent归因、修复建议），输出完整诊断报告
-  category: DFX智能定位&修复
-  group: dfx
+  category: DFX智能定位&修复（稳定性）
+  group: dfx-stability
   supported_agents:
   - opencode
   - jiuwenswarm
