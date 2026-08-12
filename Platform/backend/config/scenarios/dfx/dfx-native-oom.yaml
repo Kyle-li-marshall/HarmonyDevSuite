@@ -4,8 +4,8 @@ scenario:
   icon: 🔬
   color: '#059669'
   description: 输入Native内存泄漏采样数据目录(sample/smaps/profiler/kernel)，自动定位PSS/DMA/GPU泄漏根因并输出报告
-  category: DFX智能定位&修复
-  group: dfx
+  category: DFX智能定位&修复（稳定性）
+  group: dfx-stability
   supported_agents:
   - opencode
   - jiuwenswarm

@@ -4,8 +4,8 @@ scenario:
   icon: 🔍
   color: '#7C3AED'
   description: 输入内存快照(.rawheap/.heapsnapshot)或快照目录，自动诊断JS内存泄漏并输出报告
-  category: DFX智能定位&修复
-  group: dfx
+  category: DFX智能定位&修复（稳定性）
+  group: dfx-stability
   supported_agents:
   - opencode
   - jiuwenswarm

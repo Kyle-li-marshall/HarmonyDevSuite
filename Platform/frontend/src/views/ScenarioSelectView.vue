@@ -260,7 +260,8 @@ const groupLabels = computed<Record<string, string>>(() => ({
   'd2c': t('groupLabels.d2c'),
   'evaluation': t('groupLabels.evaluation'),
   'e2e-test': t('groupLabels.e2e-test'),
-  'dfx': t('groupLabels.dfx'),
+  'dfx-stability': t('groupLabels.dfx-stability'),
+  'dfx-performance': t('groupLabels.dfx-performance'),
   'custom': t('groupLabels.custom'),
 }))
 
