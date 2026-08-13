@@ -242,6 +242,7 @@ const jsCrashFileInput = ref<HTMLInputElement | null>(null)
 const cppCrashFileInput = ref<HTMLInputElement | null>(null)
 const appFreezeFileInput = ref<HTMLInputElement | null>(null)
 const coldStartFileInput = ref<HTMLInputElement | null>(null)
+const traceConvertFileInput = ref<HTMLInputElement | null>(null)
 const sourceCodeFileInput = ref<HTMLInputElement | null>(null)
 const sourcemapFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
@@ -355,6 +356,7 @@ const form = ref({
   appfreeze_log_path: '',
   cold_start_trace_path: '',
   app_package: '',
+  trace_file_path: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -404,6 +406,10 @@ const isAppFreezeScenario = computed(() => hasScenarioSpecialComponent(
 const isColdStartScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'cold-start-input',
+))
+const isTraceConvertScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'trace-convert-input',
 ))
 const usesGenericWorkflowForm = computed(
   () => scenarioUsesGenericForm(selectedScenario.value?.id),
@@ -1222,6 +1228,29 @@ async function onColdStartFileChange(event: Event) {
   }
 }
 
+async function onTraceConvertFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.trace_file_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await api.post('/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.trace_file_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
 async function onSourceCodeFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -1391,7 +1420,14 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  const traceConvertPrompt = isTraceConvertScenario.value
+    ? [
+        'TRACE_CONVERT_INPUT:',
+        `TRACE_FILE_PATH: ${form.value.trace_file_path}`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1607,7 +1643,7 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && !isTraceConvertScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
@@ -1627,6 +1663,9 @@ async function submitTask() {
   }
   if (isColdStartScenario.value && !form.value.app_package && !form.value.cold_start_trace_path) {
     ElMessage.warning(t('scenarios.coldStartInputRequired')); return
+  }
+  if (isTraceConvertScenario.value && !form.value.trace_file_path) {
+    ElMessage.warning(t('scenarios.traceFileRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1709,7 +1748,11 @@ async function submitTask() {
                   app_package: form.value.app_package || '',
                   cold_start_trace_path: form.value.cold_start_trace_path || '',
                 }
-              : {}),
+              : isTraceConvertScenario.value
+                ? {
+                    trace_file_path: form.value.trace_file_path || '',
+                  }
+                : {}),
         ...skillInputs,
       },
     }, locale.value))
@@ -2049,6 +2092,16 @@ async function submitTask() {
               <el-button size="small" @click="openFolderPicker('cold_start')">{{ t('scenarios.selectDirectory') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.coldStartDiagnosisHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isTraceConvertScenario">
+          <input ref="traceConvertFileInput" type="file" accept=".htrace,.ftrace,.trace" class="hidden" @change="onTraceConvertFileChange" />
+          <el-form-item :label="t('scenarios.traceFilePath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.trace_file_path" class="flex-1" :placeholder="t('scenarios.traceFilePlaceholder')" />
+              <el-button size="small" @click="traceConvertFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.traceFileHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>

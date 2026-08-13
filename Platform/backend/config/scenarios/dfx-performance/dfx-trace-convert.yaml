@@ -1,0 +1,91 @@
+scenario:
+  id: dfx-trace-convert
+  name: Trace文件转换db格式
+  icon: 🔄
+  color: '#0891B2'
+  description: 将鸿蒙 HarmonyOS trace 文件（.htrace、.ftrace）通过 trace_streamer 转换为可查询的 SQLite .db 格式，便于后续分析
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - trace_file
+  outputs:
+  - converted_db
+  pipeline:
+    inputs:
+      trace_file_path:
+        type: text
+        required: true
+        ui:
+          label: Trace文件路径
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      trace-convert_skill:
+        type: text
+        required: true
+        default: htrace-converter
+        ui:
+          component: skill-select
+          label: Trace转换 Skill
+    nodes:
+    - id: trace-convert
+      name: Trace格式转换
+      description: 检查trace_streamer环境→执行转换→输出SQLite .db文件
+      depends_on: []
+      inputs: {}
+      outputs:
+        converted_db:
+          path: nodes/trace-convert/outputs/converted.db
+          type: file
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.trace-convert_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |-
+
+        Node objective:
+
+        将 HarmonyOS trace 文件转换为 SQLite .db 格式
+
+
+        Trace file: ${workflow.inputs.trace_file_path}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        使用已加载的 htrace-converter Skill 执行以下步骤：
+
+        1. 检查 trace_streamer 是否可用（which trace_streamer_mac 或查找 trace_streamer_binary 目录）
+
+        2. 执行转换命令，将输入的 trace 文件转换为 .db 格式
+
+        3. 将转换后的 .db 文件复制到: ${outputs.converted_db}
+
+        输出文件路径: ${outputs.converted_db}
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.converted_db}
+        - type: non_empty_file
+          path: ${outputs.converted_db}
+        model:
+          enabled: false

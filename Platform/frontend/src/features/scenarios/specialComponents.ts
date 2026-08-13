@@ -17,6 +17,7 @@ export type ScenarioSpecialComponentKey =
   | 'cpp-crash-input'
   | 'app-freeze-input'
   | 'cold-start-input'
+  | 'trace-convert-input'
 
 const scenarioSpecialComponents: Readonly<
   Record<string, readonly ScenarioSpecialComponentKey[]>
@@ -33,6 +34,7 @@ const scenarioSpecialComponents: Readonly<
   'dfx-cppcrash': ['cpp-crash-input'],
   'dfx-appfreeze': ['app-freeze-input'],
   'dfx-cold-start': ['cold-start-input'],
+  'dfx-trace-convert': ['trace-convert-input'],
 }
 
 export function specialComponentsForScenario(
