@@ -265,6 +265,8 @@ export default {
     traceFilePlaceholder: '/path/to/trace.htrace',
     traceFileRequired: '请选择或填写 Trace 文件路径',
     traceFileHint: '支持 .htrace、.ftrace 格式的 HarmonyOS trace 文件',
+    memoryPeakHint: 'Skill将自动以事件模式抓取60秒内存数据，进行峰值分析、归因分析和泄漏检测',
+    memoryPeakPackageRequired: '请填写应用包名',
   },
   pipeline: {
     output: '输出',
@@ -511,6 +513,7 @@ export default {
     'dfx-jscrash': { name: 'JS Crash问题分析', description: '输入JS Crash faultlogger日志文件，自动定位Reason/Error根因、分析调用栈并输出修复建议报告', category: 'DFX智能定位&修复（稳定性）' },
     'dfx-cold-start': { name: '冷启动优化分析', description: '输入包名/应用名（Skill自动抓取冷启动trace）或直接提供已抓取的trace文件，自动分析启动各阶段耗时、定位瓶颈阶段并输出优化建议报告', category: 'DFX智能定位&修复（性能）' },
     'dfx-trace-convert': { name: 'Trace文件转换db格式', description: '将鸿蒙 HarmonyOS trace 文件（.htrace、.ftrace）通过 trace_streamer 转换为可查询的 SQLite .db 格式，便于后续分析', category: 'DFX智能定位&修复（性能）' },
+    'dfx-memory-peak': { name: '内存峰值与归因分析', description: '输入包名/应用名，Skill自动以事件模式抓取60秒内存数据，分析内存峰值、归因分配热点、检测内存泄漏并输出分析报告', category: 'DFX智能定位&修复（性能）' },
     'android-to-kmp-e2e': { name: '安卓逻辑 → KMP(包含功能E2E测试)', description: 'Android到KMP迁移 + 功能E2E集成测试', category: 'E2E测试' },
     'mixed': { name: '混合场景(自主编排)', description: '自主编排多场景组合，灵活配置转换节点', category: '自主编排' },
   },

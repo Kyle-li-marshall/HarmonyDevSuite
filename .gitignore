@@ -27,6 +27,9 @@ Platform/backend/data/
 Platform/backend/test_pipeline_outputs/
 Platform/backend/.deveco/
 Platform/backend/projects.db
+# Skill generated output data
+Skills/*/output/
+*.bak
 
 # Build artifacts
 *.tsbuildinfo

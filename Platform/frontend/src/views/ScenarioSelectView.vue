@@ -357,6 +357,7 @@ const form = ref({
   cold_start_trace_path: '',
   app_package: '',
   trace_file_path: '',
+  memory_app_package: '',
 })
 
 const benchmarkWorkspaceRoot = ref('Platform/backend/data/kmp-benchmark-runs')
@@ -410,6 +411,10 @@ const isColdStartScenario = computed(() => hasScenarioSpecialComponent(
 const isTraceConvertScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'trace-convert-input',
+))
+const isMemoryPeakScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'memory-peak-input',
 ))
 const usesGenericWorkflowForm = computed(
   () => scenarioUsesGenericForm(selectedScenario.value?.id),
@@ -1427,7 +1432,16 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  const memoryPeakPrompt = isMemoryPeakScenario.value
+    ? [
+        'MEMORY_PEAK_ANALYSIS_INPUT:',
+        `APP_PACKAGE: ${form.value.memory_app_package}`,
+        `CAPTURE_MODE: event (statistics_interval=0)`,
+        `CAPTURE_DURATION: 60s`,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${memoryPeakPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1643,7 +1657,7 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && !isTraceConvertScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && !isTraceConvertScenario.value && !isMemoryPeakScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
@@ -1666,6 +1680,9 @@ async function submitTask() {
   }
   if (isTraceConvertScenario.value && !form.value.trace_file_path) {
     ElMessage.warning(t('scenarios.traceFileRequired')); return
+  }
+  if (isMemoryPeakScenario.value && !form.value.memory_app_package) {
+    ElMessage.warning(t('scenarios.memoryPeakPackageRequired')); return
   }
   if (isUiFidelityScenario.value) {
     if (figmaInputMode.value === 'url' && !form.value.figma_url) {
@@ -1752,7 +1769,11 @@ async function submitTask() {
                 ? {
                     trace_file_path: form.value.trace_file_path || '',
                   }
-                : {}),
+                : isMemoryPeakScenario.value
+                  ? {
+                      app_package: form.value.memory_app_package || '',
+                    }
+                  : {}),
         ...skillInputs,
       },
     }, locale.value))
@@ -2102,6 +2123,12 @@ async function submitTask() {
               <el-button size="small" @click="traceConvertFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.traceFileHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isMemoryPeakScenario">
+          <el-form-item :label="t('scenarios.appPackage')" required>
+            <el-input v-model="form.memory_app_package" class="w-full" :placeholder="t('scenarios.appPackagePlaceholder')" />
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.memoryPeakHint') }}</p>
           </el-form-item>
         </template>
         <template v-else>

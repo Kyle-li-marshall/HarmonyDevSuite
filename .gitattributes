@@ -3,8 +3,15 @@ Skills/harmonyos-arkts-memory-leak-diagnosis/scripts/ByteFun-MemInsight/meminsig
 Skills/nativeleak-analysis/scripts/trace_streamer_linux filter=lfs diff=lfs merge=lfs -text
 Skills/nativeleak-analysis/scripts/trace_streamer_mac filter=lfs diff=lfs merge=lfs -text
 Skills/nativeleak-analysis/scripts/trace_streamer_windows.exe filter=lfs diff=lfs merge=lfs -text
+# harmonyos-memory-analyzer binaries
+Skills/harmonyos-memory-analyzer/tools/mac/trace_streamer filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/linux/trace_streamer filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/windows/trace_streamer.exe filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/trace_streamer_binary/trace_streamer_linux filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/trace_streamer_binary/trace_streamer_mac filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/trace_streamer_binary/trace_streamer_windows.exe filter=lfs diff=lfs merge=lfs -text
+Skills/harmonyos-memory-analyzer/tools/mac/trace_streamer.bak filter=lfs diff=lfs merge=lfs -text
 # Cangjie migration tool artifacts (added by feat/cangjie-integration).
 Skills/android-to-cangjie/hmos-cj-resources-convert/tools/apktool_3.0.1.jar filter=lfs diff=lfs merge=lfs -text
 # Generic LFS rule for cangjie test-tool wheels.
 SubAgents/hometrans-cj/tools/test-tools/*.whl filter=lfs diff=lfs merge=lfs -text
-

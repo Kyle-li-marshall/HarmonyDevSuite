@@ -265,6 +265,8 @@ export default {
     traceFilePlaceholder: '/path/to/trace.htrace',
     traceFileRequired: 'Please select or enter a trace file path',
     traceFileHint: 'Supports .htrace, .ftrace format HarmonyOS trace files',
+    memoryPeakHint: 'Skill will auto-capture 60s memory data in event mode for peak analysis, attribution analysis and leak detection',
+    memoryPeakPackageRequired: 'Please enter the app package name',
   },
   pipeline: {
     output: 'Output',
@@ -511,6 +513,7 @@ export default {
     'dfx-jscrash': { name: 'JS Crash Analysis', description: 'Input JS Crash faultlogger log file, auto-localize Reason/Error root cause, analyze call stack and output fix recommendation report', category: 'DFX Localization & Fix (Stability)' },
     'dfx-cold-start': { name: 'Cold Start Optimization Analysis', description: 'Input app package name (Skill auto-captures cold start trace) or provide a pre-captured trace file, auto-analyze startup phase timings, locate bottlenecks and output optimization report', category: 'DFX Localization & Fix (Performance)' },
     'dfx-trace-convert': { name: 'Trace to DB Converter', description: 'Convert HarmonyOS trace files (.htrace, .ftrace) to queryable SQLite .db format via trace_streamer for subsequent analysis', category: 'DFX Localization & Fix (Performance)' },
+    'dfx-memory-peak': { name: 'Memory Peak & Attribution Analysis', description: 'Input app package name, Skill auto-captures 60s memory data in event mode, analyzes memory peaks, attribution hotspots, detects leaks and outputs analysis report', category: 'DFX Localization & Fix (Performance)' },
     'android-to-kmp-e2e': { name: 'Android Logic → KMP (with Feature E2E Test)', description: 'Android to KMP migration + feature E2E integration test', category: 'E2E Test' },
     'mixed': { name: 'Mixed Scenario (Auto Orchestration)', description: 'Auto-orchestrated multi-scenario combination with flexible node configuration', category: 'Auto Orchestration' },
   },
