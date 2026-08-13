@@ -669,7 +669,8 @@ onMounted(loadConfig)
 .selected-readiness-title strong { font-size: 12px; color: var(--text-primary); }
 .selected-readiness-title span { margin-left: 8px; font-size: 10px; color: #a86600; }
 .selected-readiness-title .all-ready { color: #16834a; }
-.selected-readiness-title small { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #16834a; }
+.selected-readiness-title small { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #16834a; white-space: nowrap; }
+.selected-readiness-title small :deep(svg) { width: 1em; height: 1em; flex-shrink: 0; }
 
 .pending-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid #e3ebf7; }
 .pending-row { display: flex; align-items: center; gap: 9px; min-height: 58px; padding: 10px 14px; }
@@ -677,6 +678,7 @@ onMounted(loadConfig)
 .pending-row:nth-child(n + 3) { border-top: 1px solid #e3ebf7; }
 
 .ready-message { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-top: 1px solid #e3ebf7; font-size: 11px; color: #16834a; }
+.ready-message :deep(svg) { width: 1em; height: 1em; }
 
 .passed-checks {
   display: flex;
@@ -706,7 +708,10 @@ onMounted(loadConfig)
   color: #16834a;
   font-size: 10px;
   line-height: 1.2;
+  height: 20px;
+  white-space: nowrap;
 }
+.passed-check-chip :deep(svg) { width: 1em; height: 1em; flex-shrink: 0; }
 .check-icon { font-size: 17px; }
 .check-icon.ready { color: #22a861; }
 .check-icon.warning { color: #d88a13; }
