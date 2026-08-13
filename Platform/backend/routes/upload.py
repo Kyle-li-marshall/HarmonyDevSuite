@@ -27,11 +27,13 @@ _MAX_FILE_BYTES = 100 * 1024 * 1024
 # defence-in-depth — never trust the client-provided Content-Type alone.
 _ALLOWED_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp",
-    ".json", ".txt", ".md", ".csv",
+    ".json", ".txt", ".md", ".csv", ".log",
+    ".htrace", ".ftrace", ".trace",
 })
 _ALLOWED_MIME_PREFIXES = (
     "image/",
     "application/json",
+    "application/octet-stream",
     "text/plain",
     "text/markdown",
     "text/csv",
