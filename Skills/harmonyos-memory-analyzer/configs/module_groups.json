@@ -1,0 +1,65 @@
+{
+  "native_module_groups": [
+    {
+      "name": "Taro 框架",
+      "sos": ["libTaroHarmonyLibraryV8"]
+    },
+    {
+      "name": "TN 框架",
+      "sos": ["libJDSilkTaroNativeOH", "libtaro_native_core", "libSilkTaroKit", "libdong_worker"]
+    },
+    {
+      "name": "IJK 媒体",
+      "sos": ["libijksdl", "libavutil", "libijkplayer"]
+    },
+    {
+      "name": "ArkUI",
+      "sos": ["libace_napi", "libace_ndk", "libace_compatible"]
+    },
+    {
+      "name": "ArkTS 运行时",
+      "sos": ["libark_jsruntime", "stub.an"]
+    },
+    {
+      "name": "WebView",
+      "sos": ["libarkweb", "libxwebcore"]
+    },
+    {
+      "name": "系统基础设施",
+      "sos": ["ld-musl", "libc.so", "libc++_shared", "libc++."]
+    }
+  ],
+  "arkts_module_groups": [
+    {
+      "name": "JD 基础库",
+      "prefixes": ["@jd-oh/base-"]
+    },
+    {
+      "name": "JD 工具库",
+      "prefixes": ["@jd-oh/jd-", "@jd-oh/jdloginsdk", "@jd-oh/perflibrary"]
+    },
+    {
+      "name": "JD 安全",
+      "prefixes": ["@jr-risk/", "@jd-oh/security-tool"]
+    },
+    {
+      "name": "Taro/TN 框架",
+      "prefixes": ["@jd-oh/taro", "@jd-oh/silk"]
+    },
+    {
+      "name": "系统包",
+      "prefixes": ["@ohos/"]
+    },
+    {
+      "name": "第三方库",
+      "prefixes": ["@edi/", "@karbon/"]
+    }
+  ],
+  "thresholds": {
+    "native_total_large_kb": 1024,
+    "native_single_large_kb": 512,
+    "arkts_total_large_kb": 512,
+    "top_total_chains": 20,
+    "top_single_chains": 10
+  }
+}

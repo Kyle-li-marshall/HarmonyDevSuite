@@ -1,0 +1,124 @@
+scenario:
+  id: dfx-memory-peak
+  name: 内存峰值与归因分析
+  icon: 📊
+  color: '#DB2777'
+  description: 输入包名/应用名，Skill自动以事件模式抓取60秒内存数据，分析内存峰值、归因分配热点、检测内存泄漏并输出分析报告
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - app_package
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      app_package:
+        type: text
+        required: true
+        ui:
+          label: 应用包名
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      memory-peak_skill:
+        type: text
+        required: true
+        default: harmonyos-memory-analyzer
+        ui:
+          component: skill-select
+          label: 内存分析 Skill
+    nodes:
+    - id: memory-peak
+      name: 内存峰值与归因分析
+      description: 事件模式抓取60s内存数据→峰值计算→归因分析→泄漏检测→报告输出
+      depends_on: []
+      inputs: {}
+      outputs:
+        diagnostic_report:
+          path: nodes/memory-peak/outputs/diagnostic_report.md
+          type: text
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.memory-peak_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |-
+
+        Node objective:
+
+        使用事件模式（statistics_interval=0）抓取应用内存数据60秒，进行峰值分析与归因分析
+
+
+        App package: ${workflow.inputs.app_package}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        使用已加载的 harmonyos-memory-analyzer Skill 执行以下步骤：
+
+        1. 使用事件模式（hiprofiler_nativehook_event.txt 配置，statistics_interval=0）抓取应用 ${workflow.inputs.app_package} 的内存数据，持续 60 秒
+
+        2. 使用 trace_streamer 将抓取的 trace 文件转换为 .db 格式
+
+        3. 分析内存数据，包括：
+           - 峰值内存计算（配合 hidumper 系统级快照）
+           - 内存分配热点归因（按调用链路径聚合）
+           - 内存泄漏检测（alloc-free 不平衡分析）
+           - FD 泄漏检测
+           - 时间序列趋势分析
+
+        4. 参考专家经验模板（references/expert_patterns.md）匹配已知内存问题模式
+
+        将结构化分析报告以 Markdown 格式写入: ${outputs.diagnostic_report}
+
+        报告格式要求:
+
+        # 内存峰值与归因分析报告
+
+        ## 1. 分析概述
+        - 应用包名:
+        - 采集模式: 事件模式（statistics_interval=0）
+        - 采集时长: 60秒
+        - 峰值内存:
+        - 稳定态内存:
+
+        ## 2. 峰值分析
+        （内存峰值时间点、峰值构成分解、峰值与稳定态差值分析）
+
+        ## 3. 归因分析
+        （按调用链路径聚合的 Top-N 分配热点、SO 内存占用排名、ArkTS 内存占比）
+
+        ## 4. 泄漏检测
+        （alloc-free 不平衡的调用链、疑似泄漏对象、FD 泄漏检查结果）
+
+        ## 5. 时间序列趋势
+        （内存随时间变化曲线描述、关键拐点标注）
+
+        ## 6. 优化建议
+        （针对 Top-N 热点和泄漏点的具体优化方案，含代码示例和预期收益）'
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
+        model:
+          enabled: false
