@@ -494,7 +494,7 @@ scenario:
         model:
           enabled: false
     - id: report
-      name: HomeTrans迁移验收报告
+      name: 迁移验收报告
       description: 确定性汇总UI、SPEC、测试用例、审查、构建、HAP与真机测试证据
       depends_on:
       - migrate
