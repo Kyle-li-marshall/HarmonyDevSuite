@@ -52,9 +52,6 @@ function switchLang() {
 
       <!-- Navigation -->
       <nav class="flex-1 px-3 py-3">
-        <div class="mb-2 px-2">
-          <span class="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-wider">Navigation</span>
-        </div>
         <div
           v-for="item in navItems"
           :key="item.name"
