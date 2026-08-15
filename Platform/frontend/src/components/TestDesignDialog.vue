@@ -3,13 +3,22 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
+import { RefreshLeft } from '@element-plus/icons-vue'
 import type { TableInstance } from 'element-plus'
-import { createTask, startTask } from '../api'
+import {
+  createTask,
+  getSkills,
+  pullSkillStream,
+  startTask,
+} from '../api'
 import {
   assertTaskAgentSelection,
   buildStaticPromptPreview,
   withReportLanguage,
 } from '../features/tasks/taskRequest'
+import {
+  createWorkflowInputValues,
+} from '../features/scenarios/workflowForm'
 import api from '../api'
 import type { Scenario, CodingAgentType, AgentStatus, PromptPreviewItem } from '../types'
 
@@ -43,6 +52,122 @@ const e2ePrompt = ref('')
 const e2ePromptEdited = ref(false)
 const agentAvailable = ref(false)
 const agentPath = ref<string | null>(null)
+
+// Skill 下拉选择支持
+const availableSkills = ref<Array<{ name: string; description: string; source: string }>>([])
+const localSkillNames = ref<Set<string>>(new Set())
+const skillFilterQuery = ref('')
+const workflowInputValues = ref<Record<string, unknown>>({})
+const initialNodeSkills = ref<Record<string, string>>({})
+
+// Matrix 预设 skill（与 ScenarioSelectView 保持一致）
+const matrixSkillSeeds = [
+  { name: 'feature-checklist-gen', description: '从 Android 源码逆向生成功能树并输出功能清单。', homepage: 'https://gitcode.com/openharmony-skills/feature-checklist-gen' },
+  { name: 'testcase-gen', description: '基于功能清单生成测试意图并分流为四组。', homepage: 'https://gitcode.com/openharmony-skills/testcase-gen' },
+]
+
+async function loadSkills() {
+  try {
+    const res = await getSkills()
+    const skills: Array<{ name: string; description: string; source: string }> = []
+    const localNames = new Set<string>()
+    for (const cat of Object.values(res.data.categories || {})) {
+      for (const skill of (cat as any).skills || []) {
+        skills.push({
+          name: skill.name,
+          description: skill.description || '',
+          source: skill.source === 'matrix' ? 'Matrix' : skill.source === 'modelscope' ? 'ModelScope' : '本地',
+        })
+        localNames.add(skill.name)
+      }
+    }
+    localSkillNames.value = localNames
+    for (const seed of matrixSkillSeeds) {
+      if (!localNames.has(seed.name)) {
+        skills.push({ ...seed, source: 'Matrix' })
+      }
+    }
+    availableSkills.value = skills
+  } catch {
+    localSkillNames.value = new Set()
+    availableSkills.value = matrixSkillSeeds.map(s => ({ ...s, source: 'Matrix' }))
+  }
+}
+
+const filteredSkills = computed(() => {
+  const q = skillFilterQuery.value.toLowerCase().trim()
+  if (!q) return availableSkills.value
+  return availableSkills.value.filter(s =>
+    s.name.toLowerCase().includes(q) ||
+    s.description.toLowerCase().includes(q) ||
+    s.source.toLowerCase().includes(q),
+  )
+})
+
+function filterSkills(query: string) {
+  skillFilterQuery.value = query
+}
+
+// YAML 中声明的默认 Skill（排除 ${} 引用型）
+const nodeDefaultSkill = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const node of props.scenario?.pipeline?.nodes ?? []) {
+    const skill = node?.agent?.skill
+    if (typeof skill === 'string' && skill && !skill.includes('${')) {
+      map[node.id] = skill
+    }
+  }
+  return map
+})
+
+function updateNodeSkill(nodeId: string, skillName: string) {
+  workflowInputValues.value = {
+    ...workflowInputValues.value,
+    [`${nodeId}_skill`]: skillName,
+  }
+}
+
+function resetNodeSkill(nodeId: string) {
+  const def = nodeDefaultSkill.value[nodeId]
+    || initialNodeSkills.value[nodeId]
+  if (def) updateNodeSkill(nodeId, def)
+}
+
+// 从 pipeline.inputs 中收集 skill-select 类型的输入
+const skillSelectInputs = computed(() => {
+  const inputs = props.scenario?.pipeline?.inputs || {}
+  return Object.entries(inputs).filter(
+    ([, spec]) => (spec as any)?.ui?.component === 'skill-select',
+  )
+})
+
+async function ensureRemoteSkillsPulled(skillInputs: Record<string, unknown>): Promise<boolean> {
+  const notInstalled: Array<{ name: string; homepage: string }> = []
+  for (const value of Object.values(skillInputs)) {
+    const skillName = String(value || '')
+    if (!skillName) continue
+    const seed = matrixSkillSeeds.find(s => s.name === skillName)
+    if (!seed?.homepage) continue
+    if (!localSkillNames.value.has(skillName)) {
+      notInstalled.push({ name: seed.name, homepage: seed.homepage })
+    }
+  }
+  if (notInstalled.length === 0) return true
+  for (const { name, homepage } of notInstalled) {
+    try {
+      await pullSkillStream(
+        { platform: 'matrix', name, repository: homepage, force: false },
+        { onProgress: () => {} },
+      )
+    } catch (e: any) {
+      ElMessage.error(`拉取「${name}」失败: ${e?.message || '未知错误'}`)
+      return false
+    }
+  }
+  ElMessage.success(`${notInstalled.length} 个 Skill 已成功拉取到本地`)
+  await loadSkills()
+  return true
+}
 
 // 当前选中的安卓工程
 const selectedProject = computed(() => {
@@ -82,6 +207,14 @@ function nodeName(node: any): string {
 }
 
 function nodeDesc(node: any): string {
+  // 对于 agent 节点，如果用户选择了 skill，优先显示 skill 描述
+  if (node?.type === 'agent' && node?.id) {
+    const skillName = workflowInputValues.value[node.id + '_skill'] as string
+    if (skillName) {
+      const skill = availableSkills.value.find(s => s.name === skillName)
+      if (skill?.description) return skill.description
+    }
+  }
   if (node?.description) return node.description
   if (!node?.id) return ''
   return t(`nodeData.${node.id}.description`)
@@ -149,6 +282,27 @@ watch(visible, (v) => {
     e2ePromptEdited.value = false
     promptPreviewItems.value = []
     e2ePrompt.value = ''
+    // 初始化 workflow inputs（含 skill-select 默认值）
+    const pipelineInputs = props.scenario.pipeline?.inputs || {}
+    const baseValues = createWorkflowInputValues(pipelineInputs)
+    // 为 agent 节点填充 ${} 引用型 skill 的默认值
+    const nodeSkillDefaults: Record<string, string> = {}
+    for (const node of props.scenario.pipeline?.nodes ?? []) {
+      const skill = node?.agent?.skill
+      if (typeof skill === 'string' && skill && !skill.includes('${')) {
+        nodeSkillDefaults[`${node.id}_skill`] = skill
+      }
+    }
+    workflowInputValues.value = { ...baseValues, ...nodeSkillDefaults }
+    // 快照初始 Skill 值，用于"恢复默认"
+    const skillSnap: Record<string, string> = {}
+    for (const node of props.scenario.pipeline?.nodes ?? []) {
+      const val = workflowInputValues.value[`${node.id}_skill`] as string | undefined
+      if (val) skillSnap[node.id] = val
+    }
+    initialNodeSkills.value = skillSnap
+    // 加载 Skills 列表
+    loadSkills()
     // 加载项目空间站列表
     loadProjects()
     // 打开时立即预览提示词（用占位路径）
@@ -211,8 +365,8 @@ function getPromptItem(nodeId: string): PromptPreviewItem | undefined {
 
 function openPromptDialog(nodeId: string) {
   const node = props.scenario?.pipeline.nodes.find(n => n.id === nodeId)
-  // 没有 skill 的节点禁用提示词详情
-  if (!node?.skill) return
+  // 没有 agent.skill 的节点禁用提示词详情
+  if (!node?.agent?.skill) return
   const item = getPromptItem(nodeId)
   if (item) {
     currentPromptItem.value = item
@@ -224,7 +378,7 @@ function openPromptDialog(nodeId: string) {
 }
 
 function canOpenPrompt(row: any): boolean {
-  return Boolean(row.skill)
+  return row.type === 'agent' && Boolean(row.agent?.skill)
 }
 
 async function submit() {
@@ -247,6 +401,15 @@ async function submit() {
     const allIds = props.scenario.pipeline.nodes.map(n => n.id)
     const isAllSelected = allIds.every(id => selectedNodeIds.value.has(id))
     const selected_nodes = isAllSelected ? undefined : Array.from(selectedNodeIds.value)
+    // 收集 skill-select 类型的输入值
+    const pipelineInputs = props.scenario.pipeline?.inputs || {}
+    const skillInputs: Record<string, unknown> = {}
+    for (const [name, spec] of Object.entries(pipelineInputs)) {
+      if ((spec as any)?.ui?.component === 'skill-select' && workflowInputValues.value[name]) {
+        skillInputs[name] = workflowInputValues.value[name]
+      }
+    }
+    if (!(await ensureRemoteSkillsPulled(skillInputs))) return
     const res = await createTask(withReportLanguage({
       scenario_id: props.scenario.id,
       android_project_path: androidPath.value,
@@ -255,6 +418,7 @@ async function submit() {
       custom_prompt: e2ePrompt.value || undefined,
       selected_nodes,
       project_id: selectedProjectId.value,
+      workflow_inputs: { ...skillInputs },
     }, locale.value))
     assertTaskAgentSelection(requestedAgent, res.data)
     visible.value = false
@@ -324,9 +488,49 @@ async function submit() {
             <span class="text-[12px] font-medium text-[var(--text-primary)]">{{ nodeName(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="skill" label="Skill" width="140" show-overflow-tooltip>
+        <el-table-column label="Skill" width="230">
           <template #default="{ row }">
-            <span class="text-[11px] text-[var(--text-secondary)]">{{ row.skill }}</span>
+            <div v-if="row.type === 'agent' && row.agent?.skill" class="flex items-center skill-cell">
+              <el-select
+                :model-value="(workflowInputValues[row.id + '_skill'] as string) || ''"
+                size="small"
+                filterable
+                fit-input-width
+                :filter-method="filterSkills"
+                placeholder="搜索 Skill"
+                style="width: 180px"
+                @update:model-value="(v: string) => updateNodeSkill(row.id, v)"
+                @visible-change="(v: boolean) => { if (!v) skillFilterQuery = '' }"
+                @click.stop
+              >
+                <el-option
+                  v-for="skill in filteredSkills"
+                  :key="skill.name"
+                  :label="skill.name"
+                  :value="skill.name"
+                >
+                  <el-tooltip placement="right" effect="light" :show-after="200" :hide-after="0" :offset="16" :disabled="!skill.description" popper-class="skill-desc-popper">
+                    <template #content>
+                      <div style="max-width: 260px; font-size: 11px; line-height: 1.5; word-break: break-word;">{{ skill.description }}</div>
+                    </template>
+                    <div class="flex items-center" style="width: 150px; height: 100%;">
+                      <span class="text-[12px] truncate text-[var(--text-primary)]" style="max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ skill.name }}</span>
+                      <span class="ml-auto text-[7px] text-[var(--text-muted)] whitespace-nowrap">{{ skill.source }}</span>
+                    </div>
+                  </el-tooltip>
+                </el-option>
+              </el-select>
+              <el-button
+                size="small"
+                text
+                class="skill-action-btn"
+                title="恢复默认 Skill"
+                @click.stop="resetNodeSkill(row.id)"
+              >
+                <el-icon><RefreshLeft /></el-icon>
+              </el-button>
+            </div>
+            <span v-else class="text-[11px] text-[var(--text-muted)]">—</span>
           </template>
         </el-table-column>
         <el-table-column prop="description" :label="t('scenarios.nodeDesc')" min-width="200" show-overflow-tooltip>
@@ -402,4 +606,13 @@ textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
 textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 textarea::-webkit-scrollbar-track { background: #1a1a2e; }
+.skill-action-btn { padding: 4px; }
+.skill-cell { gap: 2px; }
+</style>
+
+<style>
+/* 全局样式：限制提示框宽度（teleport 内容在 scoped 外） */
+.skill-desc-popper { max-width: 280px !important; }
+.skill-desc-popper .el-popper__content { max-width: 260px !important; word-break: break-word; }
+.el-select-dropdown__item { padding-left: 8px !important; padding-right: 8px !important; }
 </style>

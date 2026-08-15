@@ -17,6 +17,10 @@ interface Project {
   function_tree: any | null
   function_tree_status: string
   function_tree_task_id: string | null
+  arch_map: string | null
+  arch_map_status: string
+  arch_map_task_id: string | null
+  arch_map_error: string | null
   created_at: number
   updated_at: number
 }
@@ -153,6 +157,54 @@ function stopTreePolling() {
   }
 }
 
+// --- Polling for generating arch map tasks ---
+let archMapPollTimer: ReturnType<typeof setInterval> | null = null
+
+async function pollGeneratingArchMaps() {
+  const generating = projects.value.filter(p => p.arch_map_status === 'generating')
+  if (generating.length === 0) return
+  // 只需重新加载工程列表，后端 list_projects 会自动验证状态
+  await loadProjects()
+}
+
+function startArchMapPolling() {
+  if (archMapPollTimer) return
+  archMapPollTimer = setInterval(pollGeneratingArchMaps, 5000)
+}
+
+function stopArchMapPolling() {
+  if (archMapPollTimer) {
+    clearInterval(archMapPollTimer)
+    archMapPollTimer = null
+  }
+}
+
+// --- Arch map generation ---
+const archMapGeneratingIds = ref<Set<string>>(new Set())
+
+async function generateArchMap(row: ProjectTableRow) {
+  const p = row as Project
+  archMapGeneratingIds.value.add(p.id)
+  try {
+    const res = await api.post(`/projects/${p.id}/generate-arch-map`)
+    const idx = projects.value.findIndex(item => item.id === p.id)
+    if (idx >= 0) {
+      projects.value[idx] = { ...projects.value[idx], ...res.data }
+    }
+    ElMessage.success('工程地图生成已启动')
+    startArchMapPolling()
+  } catch {
+    ElMessage.error('启动工程地图生成失败')
+  } finally {
+    archMapGeneratingIds.value.delete(p.id)
+  }
+}
+
+function openArchMap(row: ProjectTableRow) {
+  const p = row as Project
+  window.open(`/api/projects/${p.id}/arch-map/file`, '_blank')
+}
+
 const form = ref({
   name: '',
   path: '',
@@ -175,11 +227,13 @@ const filteredProjects = computed(() => {
 onMounted(async () => {
   await loadProjects()
   startTreePolling()
+  startArchMapPolling()
   pollPendingCompositions()
 })
 
 onUnmounted(() => {
   stopTreePolling()
+  stopArchMapPolling()
   if (compositionPollTimer) { clearInterval(compositionPollTimer); compositionPollTimer = null }
 })
 
@@ -705,6 +759,42 @@ function allLanguages(comp: any) {
             </template>
           </el-table-column>
 
+          <!-- Arch Map -->
+          <el-table-column label="工程地图" width="110" resizable>
+            <template #default="{ row }">
+              <div class="flex items-center gap-1">
+                <span
+                  v-if="row.arch_map_status === 'generating'"
+                  class="text-[11px] font-medium px-1.5 py-0.5 rounded text-blue-500 bg-blue-50 inline-flex items-center gap-1"
+                >
+                  <el-icon class="is-loading" :size="11"><Loading /></el-icon>
+                  生成中
+                </span>
+                <span
+                  v-else-if="row.arch_map_status === 'generated'"
+                  class="text-[11px] font-medium px-1.5 py-0.5 rounded text-purple-600 bg-purple-50"
+                >已生成</span>
+                <span
+                  v-else-if="row.arch_map_status === 'failed'"
+                  class="text-[11px] font-medium px-1.5 py-0.5 rounded text-red-500 bg-red-50"
+                  :title="row.arch_map_error || '生成失败'"
+                >失败</span>
+                <span
+                  v-else
+                  class="text-[11px] font-medium px-1.5 py-0.5 rounded text-gray-400 bg-gray-50"
+                >未生成</span>
+                <el-icon
+                  v-if="row.arch_map_status === 'generated'"
+                  class="text-purple-500 cursor-pointer hover:text-purple-700"
+                  :size="14"
+                  @click="openArchMap(row)"
+                >
+                  <View />
+                </el-icon>
+              </div>
+            </template>
+          </el-table-column>
+
           <!-- App Type -->
           <el-table-column label="应用类型" width="100" resizable>
             <template #default="{ row }">
@@ -851,6 +941,19 @@ function allLanguages(comp: any) {
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+                <div class="mx-1">
+                  <el-tooltip content="生成工程地图" placement="top">
+                    <el-button
+                      size="small"
+                      :icon="DataLine"
+                      circle
+                      class="!text-purple-600 !border-purple-300"
+                      :loading="archMapGeneratingIds.has(row.id)"
+                      :disabled="row.arch_map_status === 'generating'"
+                      @click="generateArchMap(row)"
+                    />
+                  </el-tooltip>
+                </div>
                 <div class="mx-1">
                   <el-tooltip content="更新成分" placement="top">
                     <el-button size="small" type="primary" :icon="DataLine" circle :loading="analyzingIds.has(row.id)" @click="reAnalyze(row)" />

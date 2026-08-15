@@ -25,6 +25,7 @@ SOURCE_METADATA_FILE = ".skill-source.json"
 REMOTE_PLATFORMS: Dict[str, Tuple[str, ...]] = {
     "matrix": ("gitcode.com",),
     "modelscope": ("modelscope.cn", "gitcode.com"),
+    "github": ("github.com",),
 }
 
 
