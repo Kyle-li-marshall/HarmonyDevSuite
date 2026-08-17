@@ -237,52 +237,105 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 def _kill_port_holders() -> None:
     """清理 5173-5180 端口残留进程。"""
-    if os.name != "nt":
-        return
-    for port in DEV_PORT_RANGE:
-        try:
-            conns = subprocess.run(
-                f'netstat -ano | findstr ":{port} " | findstr "LISTENING"',
-                shell=True,
-                capture_output=True,
-                text=True,
-            )
-            for line in conns.stdout.strip().splitlines():
-                parts = line.split()
-                if len(parts) >= 5:
-                    pid = parts[-1]
-                    subprocess.run(f'taskkill /PID {pid} /T /F', shell=True, capture_output=True)
-        except Exception:
-            pass
+    if os.name == "nt":
+        for port in DEV_PORT_RANGE:
+            try:
+                conns = subprocess.run(
+                    f'netstat -ano | findstr ":{port} " | findstr "LISTENING"',
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                )
+                for line in conns.stdout.strip().splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5:
+                        pid = parts[-1]
+                        subprocess.run(f'taskkill /PID {pid} /T /F', shell=True, capture_output=True)
+            except Exception:
+                pass
+    else:
+        for port in DEV_PORT_RANGE:
+            try:
+                result = subprocess.run(
+                    f'lsof -ti :{port}',
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                )
+                pids = result.stdout.strip().split()
+                for pid in pids:
+                    if pid:
+                        subprocess.run(f'kill {pid}', shell=True, capture_output=True)
+            except Exception:
+                pass
 
 
 def _wait_dev_server(project_dir: Path) -> Optional[str]:
-    """启动 dev server 并等待就绪，返回 URL。"""
+    """启动 dev server 并等待就绪，返回 URL。
+
+    通过读取 dev server stdout 检测实际端口，避免误连到其他残留 server。
+    """
+    import re
+    import threading
+    import queue as queue_mod
+    import urllib.request
+
+    stdout_kwargs: dict = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
     if os.name == "nt":
         proc = subprocess.Popen(
             ["cmd", "/c", "npm run dev"],
             cwd=str(project_dir),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            **stdout_kwargs,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     else:
         proc = subprocess.Popen(
             ["npm", "run", "dev"],
             cwd=str(project_dir),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            **stdout_kwargs,
             start_new_session=True,
         )
     _log(f"dev server PID: {proc.pid}")
 
+    # 后台线程读取 stdout，解析 Vite 输出的端口号
+    line_queue: queue_mod.Queue = queue_mod.Queue()
+    port_re = re.compile(r'localhost:(\d{4,5})')
+
+    def _stdout_reader() -> None:
+        try:
+            for line in iter(proc.stdout.readline, b''):
+                line_queue.put(line.decode("utf-8", errors="replace"))
+        finally:
+            proc.stdout.close()
+
+    reader = threading.Thread(target=_stdout_reader, daemon=True)
+    reader.start()
+
+    detected_port: Optional[int] = None
     url = None
+
     for _ in range(READY_TIMEOUT):
         time.sleep(1)
-        for port in DEV_PORT_RANGE:
-            try:
-                import urllib.request
 
+        # 从 stdout 提取端口
+        while not line_queue.empty():
+            try:
+                line = line_queue.get_nowait()
+                m = port_re.search(line)
+                if m:
+                    p = int(m.group(1))
+                    if p in DEV_PORT_RANGE:
+                        detected_port = p
+                        _log(f"从 dev server 输出检测到端口: {detected_port}")
+            except Exception:
+                break
+
+        # 优先检测已知的端口
+        ports_to_check = [detected_port] if detected_port else list(DEV_PORT_RANGE)
+        for port in ports_to_check:
+            if port is None:
+                continue
+            try:
                 req = urllib.request.Request(f"http://localhost:{port}/")
                 resp = urllib.request.urlopen(req, timeout=2)
                 if resp.status == 200:
@@ -353,6 +406,23 @@ def cmd_capture(args: argparse.Namespace) -> int:
             shutil.copy2(src, dst)
             copied[name] = dst.stat().st_size
             _log(f"复制 {name}: {copied[name]} bytes")
+
+    # 将布局树 JSON 内联到 layout-viewer.html，使其支持 file:// 直接打开
+    viewer_dst = output_dir / "layout-viewer.html"
+    tree_dst = output_dir / "layout-tree-arch-mobile.json"
+    if viewer_dst.exists() and tree_dst.exists():
+        viewer_html = _read_text_no_bom(viewer_dst)
+        tree_raw = _read_text_no_bom(tree_dst).strip()
+        # 转义 </ 防止 HTML script 标签提前闭合
+        tree_safe = tree_raw.replace("</", "<\\/")
+        old_fetch = "fetch('./layout-tree-arch-mobile.json')\n    .then(r => r.json())"
+        new_inline = f"Promise.resolve({tree_safe})"
+        if old_fetch in viewer_html:
+            viewer_html = viewer_html.replace(old_fetch, new_inline)
+            _write_text_no_bom(viewer_dst, viewer_html)
+            _log("layout-viewer.html 已内联 JSON, 支持 file:// 打开")
+        else:
+            _log("layout-viewer.html 未找到 fetch 调用, 跳过内联")
 
     result = {
         "capture_passed": code == 0,
