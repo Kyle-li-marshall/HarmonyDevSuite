@@ -502,7 +502,7 @@ scenario:
         model:
           enabled: false
     - id: report
-      name: HomeTrans增量迁移验收报告
+      name: 增量迁移验收报告
       description: 确定性汇总增量范围、UI、SPEC、测试用例、构建和真机测试证据
       depends_on:
       - migrate

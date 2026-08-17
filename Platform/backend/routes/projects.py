@@ -15,7 +15,9 @@ from application import (
     get_pipeline_service,
     get_scenario_service,
     get_task_supervisor,
+    get_skill_manager,
 )
+from services.skill_manager import SkillManager, SkillPullError
 from models.models import TaskRequest
 from services.scenario_service import ScenarioService
 from services.homegraph_service import get_index_status, update_index
@@ -78,6 +80,26 @@ def _init_db():
         conn.execute("ALTER TABLE projects ADD COLUMN project_category TEXT DEFAULT 'source'")
     except Exception:
         pass
+    # Add arch_map column (architecture map HTML path)
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN arch_map TEXT")
+    except Exception:
+        pass
+    # Add arch_map_status column (pending/generating/generated/failed)
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN arch_map_status TEXT DEFAULT 'pending'")
+    except Exception:
+        pass
+    # Add arch_map_task_id column
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN arch_map_task_id TEXT")
+    except Exception:
+        pass
+    # Add arch_map_error column (stores failure reason)
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN arch_map_error TEXT")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
     _DB_INITIALIZED = True
@@ -118,6 +140,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     # project_category: default source if null
     if not d.get("project_category"):
         d["project_category"] = "source"
+    # arch_map_status: default pending if null
+    if not d.get("arch_map_status"):
+        d["arch_map_status"] = "pending"
     return d
 
 
@@ -348,6 +373,29 @@ async def list_projects(
                 d["function_tree_status"] = "failed"
                 tree_status_updates.append((d["id"], "failed", None))
             # If task is created/running/paused, leave as generating (frontend will keep polling)
+        # --- Arch map status validation ---
+        if d.get("arch_map_status") == "generating":
+            arch_task_id = d.get("arch_map_task_id")
+            # Check if the background asyncio task is still alive
+            arch_task_running = False
+            if arch_task_id:
+                try:
+                    async_task = ps.task_supervisor.get_async_task(arch_task_id)
+                    if async_task and not async_task.done():
+                        arch_task_running = True
+                except Exception:
+                    pass
+            if not arch_task_running:
+                # Task finished or crashed — check if HTML was generated
+                arch_html = Path(d["path"]) / "doc" / "arch" / "arch_map.html"
+                if arch_html.exists():
+                    d["arch_map"] = str(arch_html)
+                    d["arch_map_status"] = "generated"
+                    d["updated_at"] = time.time()
+                    tree_status_updates.append((d["id"], "arch_generated", str(arch_html)))
+                else:
+                    d["arch_map_status"] = "failed"
+                    tree_status_updates.append((d["id"], "arch_failed", None))
         result.append(d)
     # Auto-migrate stale compositions — fire background tasks, don't block
     if needs_reanalyze:
@@ -361,7 +409,17 @@ async def list_projects(
     if tree_status_updates:
         conn = _get_db()
         for pid, status, tree_json in tree_status_updates:
-            if tree_json:
+            if status == "arch_generated" and tree_json:
+                conn.execute(
+                    "UPDATE projects SET arch_map = ?, arch_map_status = ?, arch_map_error = NULL, updated_at = ? WHERE id = ?",
+                    (tree_json, "generated", time.time(), pid),
+                )
+            elif status == "arch_failed":
+                conn.execute(
+                    "UPDATE projects SET arch_map_status = ?, updated_at = ? WHERE id = ?",
+                    ("failed", time.time(), pid),
+                )
+            elif tree_json:
                 conn.execute(
                     "UPDATE projects SET function_tree = ?, function_tree_status = ?, updated_at = ? WHERE id = ?",
                     (tree_json, status, time.time(), pid),
@@ -1015,3 +1073,416 @@ async def get_function_tree(
         "function_tree_status": project.get("function_tree_status", "pending"),
         "function_tree_task_id": project.get("function_tree_task_id"),
     }
+
+
+# ── 架构地图（archify 两阶段管道）──────────────────────────────
+
+import shutil
+import subprocess
+import sys as _sys
+import logging
+
+_logger = logging.getLogger("arch-map")
+_logger.setLevel(logging.DEBUG)
+_logger.propagate = False
+
+
+def _run_arch_map_generation(
+    project_path: str,
+    task_id: str,
+    supervisor: TaskSupervisor,
+    skill_manager: SkillManager,
+) -> dict:
+    """
+    两阶段管道：
+    1. 拉取 archify skill（复用 SkillManager.pull_skill）
+    2. spawn opencode → Agent 生成 JSON IR
+    3. CLI validate → 失败则反馈修复（最多 3 轮）
+    4. CLI deliver → 渲染 HTML
+    产物落到 <工程>/doc/arch/
+    日志落到 <平台>/data/arch_map_logs/<task_id>.log
+    """
+    # --- 产物目录 ---
+    arch_dir = Path(project_path) / "doc" / "arch"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = DATA_DIR / "arch_map_logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{task_id}.log"
+    spec_path = arch_dir / "arch_map_spec.json"
+    html_path = arch_dir / "arch_map.html"
+
+    # 清理旧产物
+    spec_path.unlink(missing_ok=True)
+    html_path.unlink(missing_ok=True)
+    log_path.unlink(missing_ok=True)
+
+    def _log(msg: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n"
+        _logger.info(f"[arch-map {task_id}] {msg}")
+        try:
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(line)
+        except Exception:
+            pass
+
+    _log(f"开始生成架构地图，工程: {project_path}, task: {task_id}")
+
+    # --- 确保 archify skill 已拉取 ---
+    archify_skill = None
+    try:
+        archify_skill = skill_manager.resolve("archify")
+    except Exception:
+        pass
+    if archify_skill is None:
+        _log("archify skill 未找到，尝试从 GitHub 拉取...")
+        try:
+            skill_manager.pull_skill(
+                platform="github",
+                name="archify",
+                repository="https://github.com/tt-a1i/archify.git",
+            )
+            archify_skill = skill_manager.resolve("archify")
+            _log(f"archify skill 拉取成功: {archify_skill.path}")
+        except SkillPullError as e:
+            _log(f"archify skill 拉取失败: {e}")
+            return {"success": False, "error": f"archify skill 拉取失败: {e}"}
+    if archify_skill is None:
+        _log("archify skill 拉取后仍未找到")
+        return {"success": False, "error": "archify skill 拉取后仍未找到"}
+
+    skill_dir = archify_skill.path
+    cli = ["node", str(skill_dir / "bin" / "archify.mjs")]
+    _log(f"archify CLI: {cli[0]} {cli[1]}")
+
+    # --- 阶段 1：Agent 生成 IR ---
+    # 复用 OpenCodeAdapter 正式注入 skill（SKILL.md + companion agents + MCP + env）
+    import threading
+    from services.agent_adapters import OpenCodeAdapter, AgentRequest
+
+    adapter = OpenCodeAdapter()
+    if not adapter.is_available():
+        _log("opencode 未安装（PATH 中未找到）")
+        return {"success": False, "error": "opencode 未安装"}
+
+    _log(f"opencode 路径: {adapter._require_executable('opencode')}")
+
+    base_prompt = (
+        "Analyze this repository, then use archify to create a high-level "
+        "runtime architecture diagram.\n\n"
+        f"Project path: {project_path}\n\n"
+        "Scope:\n"
+        "- entry points and long-running processes\n"
+        "- API, worker, database, cache and external services\n"
+        "- one primary request or data path\n"
+        "- authentication and trust boundaries\n\n"
+        "Constraints:\n"
+        "- do not infer services not present in source or configuration\n"
+        "- place supporting detail in cards instead of adding more edges\n\n"
+        f"Write ONLY the JSON IR specification to: {spec_path}\n"
+        "Do NOT run archify deliver or render commands yourself.\n"
+    )
+
+    def _build_invocation(session_id_arg: str | None = None):
+        """用 OpenCodeAdapter.prepare 构造调用，确保 skill 正式注入。"""
+        request = AgentRequest(
+            prompt=base_prompt,
+            working_dir=Path(project_path),
+            skill=archify_skill,
+            mcp_configs=(),
+            options={},
+            session_id=session_id_arg,
+            allowed_external_directories=(Path(project_path),),
+        )
+        return adapter.prepare(request)
+
+    # 验证 skill 注入是否正常（首轮测试调用）
+    _test_invocation = _build_invocation()
+    _log(f"SKILL.md 注入完成 (prompt 长度: {len(_test_invocation.stdin)} chars)")
+
+    # 基础 popen kwargs（env 在循环内每轮重新构造）
+    popen_kwargs: dict = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+    }
+    if _sys.platform == "win32":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    # session_id 用于复用对话（修复轮次续跑）
+    session_id = None
+
+    for attempt in range(3):
+        _log(f"阶段 1 - 轮 {attempt + 1}/3: spawn opencode 生成 IR...")
+
+        # 每轮用 _build_invocation 构造调用（确保 skill 注入 + session 续跑）
+        invocation = _build_invocation(session_id)
+        round_command = list(invocation.command)
+        # 替换 --dangerously-skip-permissions 为 --auto（当前 opencode 版本的正确参数）
+        if "--dangerously-skip-permissions" in round_command:
+            idx = round_command.index("--dangerously-skip-permissions")
+            round_command[idx] = "--auto"
+        round_prompt = invocation.stdin
+        round_env = dict(invocation.env)
+        # 重新叠加权限配置（_build_invocation 可能覆盖 env）
+        # opencode external_directory 需要路径 + 通配符
+        sep = os.sep
+        opencode_config = {
+            "permission": {
+                "edit": "allow",
+                "bash": "allow",
+                "webfetch": "allow",
+                "external_directory": {
+                    "*": "deny",
+                    f"{Path(project_path).resolve()}{sep}*": "allow",
+                },
+            },
+        }
+        round_env["OPENCODE_CONFIG_CONTENT"] = json.dumps(
+            opencode_config, ensure_ascii=False, separators=(",", ":")
+        )
+        if session_id:
+            _log(f"阶段 1 - 轮 {attempt + 1}: 复用 session {session_id}")
+
+        round_popen_kwargs = dict(popen_kwargs)
+        round_popen_kwargs["env"] = round_env
+
+        process = subprocess.Popen(round_command, **round_popen_kwargs)
+        supervisor.register_process(
+            task_id, process,
+            name="arch-map-agent", owner="project-analysis",
+        )
+
+        # 实时读取 stdout/stderr，逐行输出到日志
+        stdout_lines: list = []
+        stderr_lines: list = []
+
+        def _read_stdout():
+            try:
+                for line in iter(process.stdout.readline, ''):
+                    line = line.rstrip('\n\r')
+                    if line:
+                        stdout_lines.append(line)
+                        _log(f"agent: {line}")
+                        # 解析 sessionID
+                        try:
+                            val = json.loads(line)
+                            sid = val.get("sessionID") or val.get("sessionId")
+                            if isinstance(sid, str) and sid.strip():
+                                _round_session[0] = sid.strip()
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+            except Exception:
+                pass
+
+        def _read_stderr():
+            try:
+                for line in iter(process.stderr.readline, ''):
+                    line = line.rstrip('\n\r')
+                    if line:
+                        stderr_lines.append(line)
+                        _log(f"agent-err: {line}")
+            except Exception:
+                pass
+
+        _round_session = [None]
+        t_out = threading.Thread(target=_read_stdout, daemon=True)
+        t_err = threading.Thread(target=_read_stderr, daemon=True)
+        t_out.start()
+        t_err.start()
+
+        # 写入 prompt 到 stdin
+        try:
+            process.stdin.write(round_prompt)
+            process.stdin.close()
+        except Exception as e:
+            _log(f"阶段 1: 写入 stdin 失败: {e}")
+
+        # 等待进程结束，带超时
+        timed_out = False
+        try:
+            process.wait(timeout=1800)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _log("阶段 1: Agent 超时（1800s），终止进程")
+            if _sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                    capture_output=True, timeout=10,
+                )
+            else:
+                import signal as _sig
+                try:
+                    os.killpg(process.pid, _sig.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.wait()
+        finally:
+            t_out.join(timeout=5)
+            t_err.join(timeout=5)
+            if process.returncode is not None:
+                supervisor.unregister_process(
+                    task_id, process.pid,
+                    "timeout" if timed_out else ("completed" if process.returncode == 0 else "failed"),
+                )
+
+        if timed_out:
+            return {"success": False, "error": "Agent 分析超时"}
+
+        # 提取 session_id 供下轮复用
+        if _round_session[0]:
+            session_id = _round_session[0]
+            _log(f"阶段 1 - 轮 {attempt + 1}: 提取 session_id = {session_id}")
+
+        stdout = ''.join(stdout_lines)
+        stderr = ''.join(stderr_lines)
+
+        _log(f"阶段 1 - 轮 {attempt + 1}: opencode 退出码 {process.returncode}")
+
+        if not spec_path.exists() or spec_path.stat().st_size == 0:
+            _log(f"阶段 1 - 轮 {attempt + 1}: IR 文件未生成")
+            if attempt < 2:
+                base_prompt = (
+                    f"The previous attempt did not produce the JSON IR at {spec_path}.\n"
+                    f"Agent stderr: {stderr[:1000] if stderr else '(empty)'}\n\n"
+                    "Please analyze the repository and generate the JSON IR now.\n\n"
+                    + base_prompt
+                )
+                continue
+            return {"success": False, "error": "Agent 未生成 IR",
+                    "detail": stderr[:500] if stderr else None}
+
+        _log(f"阶段 1 - 轮 {attempt + 1}: IR 文件已生成 ({spec_path.stat().st_size} bytes)")
+
+        # 阶段 2a：validate
+        _log(f"阶段 2a - 轮 {attempt + 1}: CLI validate...")
+        validate_result = subprocess.run(
+            [*cli, "validate", "architecture", str(spec_path),
+             "--quality", "showcase", "--json"],
+            capture_output=True, text=True, timeout=60,
+        )
+        _log(f"阶段 2a - 轮 {attempt + 1}: validate 退出码 {validate_result.returncode}")
+        if validate_result.returncode == 0:
+            _log("阶段 2a: IR 校验通过")
+            break
+        _log(f"阶段 2a: IR 校验失败: {validate_result.stderr[:1000] if validate_result.stderr else '(无输出)'}")
+        if attempt < 2:
+            base_prompt = (
+                f"The architecture JSON IR at {spec_path} failed validation:\n\n"
+                f"{validate_result.stderr}\n\n"
+                "Fix the IR based on the validation errors. "
+                f"Write the fixed JSON to: {spec_path}\n"
+            )
+        else:
+            return {"success": False, "error": "IR 校验失败（3 轮）",
+                    "detail": validate_result.stderr[:1000]}
+
+    # 阶段 2b：deliver
+    _log("阶段 2b: CLI deliver 渲染 HTML...")
+    deliver_result = subprocess.run(
+        [*cli, "deliver", "architecture", str(spec_path),
+         str(html_path), "--quality", "showcase", "--json"],
+        capture_output=True, text=True, timeout=60,
+    )
+    _log(f"阶段 2b: deliver 退出码 {deliver_result.returncode}")
+    if deliver_result.returncode != 0:
+        _log(f"阶段 2b: 渲染失败: {deliver_result.stderr[:1000]}")
+        return {"success": False, "error": "CLI 渲染失败",
+                "detail": deliver_result.stderr[:1000]}
+
+    _log(f"架构地图生成完成: {html_path} ({html_path.stat().st_size} bytes)")
+    return {"success": True, "spec": str(spec_path), "html": str(html_path)}
+
+
+@router.post("/{project_id}/generate-arch-map")
+async def generate_arch_map(
+    project_id: str,
+    supervisor: TaskSupervisor = Depends(get_task_supervisor),
+    skill_manager: SkillManager = Depends(get_skill_manager),
+):
+    """启动两阶段架构地图生成管道（Agent 生成 IR → CLI 校验渲染）。"""
+    conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="工程不存在")
+    project = _row_to_dict(row)
+
+    arch_map_task_id = f"archmap-{int(time.time() * 1000):x}"
+    conn.execute(
+        "UPDATE projects SET arch_map_status = ?, arch_map_task_id = ?, arch_map_error = NULL, updated_at = ? WHERE id = ?",
+        ("generating", arch_map_task_id, time.time(), project_id),
+    )
+    conn.commit()
+    conn.close()
+
+    async def _run_and_update():
+        result = await asyncio.to_thread(
+            _run_arch_map_generation,
+            project["path"], arch_map_task_id, supervisor, skill_manager,
+        )
+        conn = _get_db()
+        if result.get("success"):
+            conn.execute(
+                "UPDATE projects SET arch_map = ?, arch_map_status = ?, arch_map_error = NULL, updated_at = ? WHERE id = ?",
+                (result["html"], "generated", time.time(), project_id),
+            )
+        else:
+            error_msg = result.get("error", "未知错误")
+            if result.get("detail"):
+                error_msg = f"{error_msg}: {result['detail'][:500]}"
+            conn.execute(
+                "UPDATE projects SET arch_map_status = ?, arch_map_error = ?, updated_at = ? WHERE id = ?",
+                ("failed", error_msg, time.time(), project_id),
+            )
+        conn.commit()
+        conn.close()
+
+    supervisor.submit(
+        arch_map_task_id, _run_and_update(),
+        name="arch_map_generation", owner="project-analysis",
+    )
+
+    project["arch_map_status"] = "generating"
+    project["arch_map_task_id"] = arch_map_task_id
+    return project
+
+
+@router.get("/{project_id}/arch-map")
+async def get_arch_map(project_id: str):
+    """获取架构地图状态。"""
+    conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="工程不存在")
+    project = _row_to_dict(row)
+    return {
+        "status": project.get("arch_map_status", "pending"),
+        "path": project.get("arch_map"),
+    }
+
+
+@router.get("/{project_id}/arch-map/file")
+async def get_arch_map_file(project_id: str):
+    """返回架构地图 HTML 文件。"""
+    conn = _get_db()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="工程不存在")
+    project = _row_to_dict(row)
+    arch_map_path = project.get("arch_map")
+    if not arch_map_path or not Path(arch_map_path).exists():
+        raise HTTPException(status_code=404, detail="架构地图不存在")
+    from fastapi.responses import FileResponse
+    return FileResponse(
+        str(arch_map_path),
+        filename="arch_map.html",
+        media_type="text/html",
+        content_disposition_type="inline",
+    )

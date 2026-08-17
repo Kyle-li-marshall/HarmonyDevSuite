@@ -334,6 +334,11 @@ class PipelineService:
             "platform_root": str(Path(__file__).resolve().parents[3]),
             "task_dir": str(self._task_repository.task_dir(task.id)),
         }
+        # 注入工程架构地图 JSON spec 路径（如果已生成），供后续场景消费
+        if task.android_project_path:
+            arch_map_spec = Path(task.android_project_path) / "doc" / "arch" / "arch_map_spec.json"
+            if arch_map_spec.exists():
+                merged["arch_map_path"] = str(arch_map_spec)
         # Auto-inject defaults for declared inputs the caller did not supply
         # (e.g. per-node skill overrides with a default in the YAML).
         for name, spec in (task.pipeline.inputs or {}).items():
