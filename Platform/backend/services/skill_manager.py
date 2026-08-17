@@ -507,10 +507,12 @@ class SkillManager:
                 f"Skill {skill_name!r} companion agent root escapes Skills directory"
             ) from exc
         if not companion_root.is_dir():
-            raise SkillCatalogError(
-                f"Skill {skill_name!r} companion agent root is not a directory: "
-                f"{companion_root}"
+            logger.warning(
+                "Skill %r companion agent root not found: %s "
+                "(companion agents disabled for this skill)",
+                skill_name, companion_root,
             )
+            return None, ()
         names = manifest.get("agents")
         if (
             not isinstance(names, list)
