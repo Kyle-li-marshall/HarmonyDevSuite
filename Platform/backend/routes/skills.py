@@ -25,7 +25,7 @@ from utils.safe_path import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
-SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "Skills"
+SKILLS_DIR = Path(__file__).resolve().parent.parent.parent.parent / ".skills"
 ROOT_CATEGORY = "__root__"
 
 
@@ -89,7 +89,7 @@ async def list_skills(
         category_entry = categories.setdefault(
             category,
             {
-                "name": "Root Skills" if category == ROOT_CATEGORY else category,
+                "name": "Root" if category == ROOT_CATEGORY else category,
                 "skills": [],
                 "skill_count": 0,
             },
@@ -120,7 +120,7 @@ async def pull_skill(
     req: PullSkillRequest,
     skill_manager: SkillManager = Depends(get_skill_manager),
 ):
-    """Pull a remote Skill from Matrix/ModelScope to the local Skills directory.
+    """Pull a remote Skill from Matrix/ModelScope to the local .skills/ directory.
 
     Returns an SSE stream with progress updates::
 

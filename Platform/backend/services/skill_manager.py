@@ -17,7 +17,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-SKILLS_DIR = PROJECT_ROOT / "Skills"
+SKILLS_DIR = PROJECT_ROOT / ".skills"
 
 SOURCE_METADATA_FILE = ".skill-source.json"
 
@@ -73,7 +73,7 @@ class SkillManager:
         """Atomically replace the catalog after a complete successful scan."""
         discovered: Dict[str, LoadedSkill] = {}
         if not self._skills_dir.is_dir():
-            logger.warning("Skills directory not found: %s", self._skills_dir)
+            logger.warning(".skills directory not found: %s", self._skills_dir)
             self._skills = discovered
             self._loaded = True
             return
@@ -126,7 +126,7 @@ class SkillManager:
         When *skill_name* is not found in the pre-loaded catalog but looks
         like an absolute or ``~``-prefixed path, attempt to load a
         ``SKILL.md`` from that directory on the fly.  This allows users to
-        point to ad-hoc skills outside ``Skills/`` without registering them.
+        point to ad-hoc skills outside ``.skills/`` without registering them.
         """
         if not self._loaded:
             self.load()
@@ -136,7 +136,7 @@ class SkillManager:
         return self._resolve_external_path(skill_name)
 
     def _resolve_external_path(self, skill_name: str) -> Optional[LoadedSkill]:
-        """Load a Skill from an arbitrary local path outside Skills/."""
+        """Load a Skill from an arbitrary local path outside .skills/."""
         if not skill_name or skill_name.startswith("${"):
             return None
         path = Path(skill_name).expanduser()
@@ -222,10 +222,10 @@ class SkillManager:
         force: bool = False,
         on_progress: Optional[Callable[[int, str], None]] = None,
     ) -> LoadedSkill:
-        """Pull a Skill from a remote platform to the local Skills directory.
+        """Pull a Skill from a remote platform to the local .skills/ directory.
 
         Clones the Git repository, copies the Skill content to
-        ``Skills/<platform>/<name>/``, writes a source metadata file, and
+        ``.skills/<platform>/<name>/``, writes a source metadata file, and
         reloads the catalog.  When *force* is True, an existing copy is
         removed first.  This is a user-initiated install, not a runtime
         download.
@@ -504,7 +504,7 @@ class SkillManager:
             companion_root.relative_to(skills_root)
         except ValueError as exc:
             raise SkillCatalogError(
-                f"Skill {skill_name!r} companion agent root escapes Skills directory"
+                f"Skill {skill_name!r} companion agent root escapes .skills directory"
             ) from exc
         if not companion_root.is_dir():
             logger.warning(

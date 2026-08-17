@@ -106,7 +106,7 @@ class TestSkillManager(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 SkillCatalogError,
-                "companion agent root escapes Skills directory",
+                "companion agent root escapes .skills directory",
             ):
                 SkillManager(sd).load()
 
