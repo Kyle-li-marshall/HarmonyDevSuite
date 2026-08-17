@@ -28,7 +28,7 @@ Platform/backend/test_pipeline_outputs/
 Platform/backend/.deveco/
 Platform/backend/projects.db
 # Skill generated output data
-Skills/*/output/
+.skills/*/output/
 *.bak
 
 # Build artifacts
@@ -46,5 +46,8 @@ Skills/*/output/
 .env.*
 !.env.example
 
-# Remote skills
-Skills/matrix
+# Skills install product (npm install + scripts/install_skills.js)
+.skills/
+
+# Remote skills pulled by SkillManager.pull_skill
+# (already covered by .skills/ above)

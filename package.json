@@ -1,0 +1,18 @@
+{
+  "name": "harmony-ainative-suite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HarmonyAINativeSUITE - 静态声明式流程编排器",
+  "dependencies": {
+    "harmony-skills-android-analysis": "^1.0.0",
+    "harmony-skills-android-to-arkts-ks": "^1.0.0",
+    "harmony-skills-android-to-arkts-official": "^1.0.0",
+    "harmony-skills-android-to-cangjie": "^1.0.0",
+    "harmony-skills-android-to-kmp": "^1.0.0",
+    "harmony-skills-figma-to-arkui": "^1.0.0",
+    "harmony-skills-intent-test": "^1.0.0",
+    "harmony-skills-performance": "^1.0.0",
+    "harmony-skills-stability": "^1.0.0",
+    "harmony-skills-standalone": "^1.0.1"
+  }
+}

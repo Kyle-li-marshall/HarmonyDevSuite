@@ -40,6 +40,15 @@ ensure_deps() {
     ok "后端依赖安装完成"
   fi
 
+  # 根 node_modules (skill npm 包)
+  if [ ! -d "$REPO_DIR/node_modules" ] || [ ! -d "$REPO_DIR/.skills" ]; then
+    info "安装 Skill npm 包..."
+    cd "$REPO_DIR"
+    npm install
+    node scripts/install_skills.js
+    ok "Skill 安装完成 → .skills/"
+  fi
+
   # 前端 node_modules
   if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
     info "首次运行: 安装前端依赖..."
