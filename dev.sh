@@ -9,7 +9,18 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$REPO_DIR/Platform/backend"
 FRONTEND_DIR="$REPO_DIR/Platform/frontend"
-VENV_PYTHON="$REPO_DIR/.venv/bin/python"
+
+# --- 跨平台 venv 路径 ---
+case "$OSTYPE" in
+  msys|win32|cygwin)
+    VENV_PYTHON="$REPO_DIR/.venv/Scripts/python.exe"
+    IS_WINDOWS=true
+    ;;
+  *)
+    VENV_PYTHON="$REPO_DIR/.venv/bin/python"
+    IS_WINDOWS=false
+    ;;
+esac
 
 # --- 颜色输出 ---
 RED='\033[0;31m'
@@ -61,9 +72,9 @@ ensure_deps() {
 BACKEND_PORT=21002
 FRONTEND_PORT=21001
 PORTS_FILE="$BACKEND_DIR/config/ports.yaml"
-if [ -f "$PORTS_FILE" ]; then
-  BACKEND_PORT=$(python3 -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['backend']['port'])" 2>/dev/null || echo 21002)
-  FRONTEND_PORT=$(python3 -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['frontend']['port'])" 2>/dev/null || echo 21001)
+if [ -f "$PORTS_FILE" ] && [ -f "$VENV_PYTHON" ]; then
+  BACKEND_PORT=$("$VENV_PYTHON" -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['backend']['port'])" 2>/dev/null || echo 21002)
+  FRONTEND_PORT=$("$VENV_PYTHON" -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['frontend']['port'])" 2>/dev/null || echo 21001)
 fi
 
 # --- 解析参数 ---
@@ -81,11 +92,22 @@ done
 check_prerequisites
 ensure_deps
 
+# 重新读取端口配置（确保 venv 已创建后可用）
+if [ -f "$PORTS_FILE" ]; then
+  BACKEND_PORT=$("$VENV_PYTHON" -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['backend']['port'])" 2>/dev/null || echo "$BACKEND_PORT")
+  FRONTEND_PORT=$("$VENV_PYTHON" -c "import yaml; print(yaml.safe_load(open('$PORTS_FILE'))['frontend']['port'])" 2>/dev/null || echo "$FRONTEND_PORT")
+fi
+
 # 清理端口上可能残留的旧进程
 kill_port() {
   local port=$1
   local pids
-  pids=$(lsof -ti "tcp:${port}" 2>/dev/null || true)
+  if command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -ti "tcp:${port}" 2>/dev/null || true)
+  else
+    # Windows: 使用 netstat 查找监听端口的 PID
+    pids=$(netstat -ano 2>/dev/null | grep -E ":${port}\s" | grep -iE "listen" | awk '{print $NF}' | sort -u || true)
+  fi
   if [ -z "$pids" ]; then return; fi
   warn "端口 ${port} 被占用，正在清理旧进程..."
   for pid in $pids; do
