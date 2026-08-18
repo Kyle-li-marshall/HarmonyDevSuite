@@ -106,7 +106,7 @@ class TestSkillManager(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 SkillCatalogError,
-                "companion agent root escapes Skills directory",
+                "companion agent root escapes .skills directory",
             ):
                 SkillManager(sd).load()
 
@@ -247,7 +247,7 @@ class TestSkillManager(unittest.TestCase):
             sm = SkillManager(Path(tmp) / "Skills")
             sm.load()
             with self.assertRaisesRegex(SkillPullError, "Unsupported remote platform"):
-                sm.pull_skill("github", "test", "https://gitcode.com/x/y")
+                sm.pull_skill("gitlab", "test", "https://gitcode.com/x/y")
 
     def test_pull_rejects_invalid_skill_name(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -98,7 +98,7 @@ class ApplicationSettings:
             config_dir=CONFIG_DIR,
             session_token_path=resolved_data_dir / ".session_token",
             env_path=PROJECT_ROOT / ".env",
-            skills_dir=PROJECT_ROOT / "Skills",
+            skills_dir=PROJECT_ROOT / ".skills",
         )
 
 
