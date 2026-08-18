@@ -6,7 +6,7 @@
   "dependencies": {
     "harmony-skills-android-analysis": "^1.0.0",
     "harmony-skills-android-to-arkts-ks": "^1.0.0",
-    "harmony-skills-android-to-arkts-official": "^1.0.0",
+    "harmony-skills-android-to-arkts-official": "^1.0.2",
     "harmony-skills-android-to-cangjie": "^1.0.0",
     "harmony-skills-android-to-kmp": "^1.0.0",
     "harmony-skills-figma-to-arkui": "^1.0.0",
