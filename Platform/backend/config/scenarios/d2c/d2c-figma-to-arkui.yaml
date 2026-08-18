@@ -71,6 +71,13 @@ scenario:
         ui:
           component: skill-select
           label: 截图评估 Skill
+      arkui-capture_skill:
+        type: text
+        required: true
+        default: arkui-capture
+        ui:
+          component: skill-select
+          label: ArkUI截图采集 Skill
     nodes:
     - id: figma-fetch
       name: Figma解析
@@ -305,6 +312,10 @@ scenario:
           path: ${nodes.figma-fetch.outputs.preview}
           type: file
           required: true
+        remediation_feedback:
+          path: ${remediation.feedback}
+          type: json
+          required: false
       outputs:
         result:
           path: nodes/arkui-capture/outputs/result.json
@@ -333,7 +344,7 @@ scenario:
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
-        skill: arkui-capture
+        skill: ${workflow.inputs.arkui-capture_skill}
         requires:
         - skill
         - structured_events
