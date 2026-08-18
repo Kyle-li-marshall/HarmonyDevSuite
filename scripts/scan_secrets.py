@@ -18,10 +18,6 @@ PATTERNS = {
     "OpenAI-style key": re.compile(rb"\bsk-[A-Za-z0-9_-]{32,}\b"),
     "Figma token": re.compile(rb"\bfigd_[A-Za-z0-9_-]{32,}\b"),
 }
-DOCUMENTATION_EXAMPLE_PREFIXES = (
-    "Skills/android-to-arkts-ks/",
-    "Skills/knowledge/harmonyos-references/",
-)
 
 
 def visible_files() -> list[Path]:
@@ -51,8 +47,6 @@ def main() -> int:
         if path.resolve() == SELF or not path.is_file():
             continue
         relative = path.relative_to(ROOT)
-        if relative.as_posix().startswith(DOCUMENTATION_EXAMPLE_PREFIXES):
-            continue
         if path.stat().st_size > 5 * 1024 * 1024:
             continue
         data = path.read_bytes()
