@@ -12,6 +12,11 @@
  * by other means (e.g. SkillManager.pull_skill for Matrix platform skills)
  * are preserved.
  *
+ * Security: each "files" entry is validated to ensure the resolved source
+ * path stays within the package directory and the resolved destination
+ * path stays within .skills/, preventing path-traversal attacks from
+ * malicious npm packages.
+ *
  * Usage:
  *   node scripts/install_skills.js
  */
@@ -24,6 +29,15 @@ const ROOT = path.resolve(__dirname, '..');
 const NODE_MODULES = path.join(ROOT, 'node_modules');
 const SKILLS_DIR = path.join(ROOT, '.skills');
 const PREFIX = 'harmony-skills-';
+
+/**
+ * Verify that *resolved* stays within *base* directory.
+ * Returns true if safe, false otherwise.
+ */
+function isWithin(resolved, base) {
+  const rel = path.relative(base, resolved);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 
 function findSkillPackages() {
   if (!fs.existsSync(NODE_MODULES)) {
@@ -71,10 +85,32 @@ function installPackage(pkgPath, pkgName) {
     console.warn(`WARN: ${pkgName} has no "files" array, skipping.`);
     return 0;
   }
+
+  // Resolve package root once for boundary checks (follows symlinks)
+  const pkgRoot = fs.realpathSync(pkgPath);
+
   let installed = 0;
   for (const item of files) {
-    const src = path.join(pkgPath, item);
-    const dest = path.join(SKILLS_DIR, item);
+    if (typeof item !== 'string' || item.length === 0) {
+      console.warn(`WARN: ${pkgName} has invalid files entry (non-string), skipping.`);
+      continue;
+    }
+
+    const src = path.resolve(pkgPath, item);
+    const dest = path.resolve(SKILLS_DIR, item);
+
+    // Security: reject path traversal — both src and dest must stay
+    // within their respective base directories.
+    const srcReal = fs.existsSync(src) ? fs.realpathSync(src) : src;
+    if (!isWithin(srcReal, pkgRoot)) {
+      console.error(`ERROR: ${pkgName} files entry "${item}" escapes package directory — skipping.`);
+      continue;
+    }
+    if (!isWithin(dest, SKILLS_DIR)) {
+      console.error(`ERROR: ${pkgName} files entry "${item}" escapes .skills/ directory — skipping.`);
+      continue;
+    }
+
     if (!fs.existsSync(src)) {
       console.warn(`WARN: ${pkgName} declares "${item}" but it does not exist.`);
       continue;
