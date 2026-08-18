@@ -1,3 +1,0 @@
-display_name: KMP UI Visual Aligner Node
-short_description: Add KMP screenshot capture, compare against Android screenshots, and apply targeted UI fixes.
-default_prompt: Align a migrated KMP screen against an Android reference screenshot using the standalone UI visual aligner node.

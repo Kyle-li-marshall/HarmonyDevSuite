@@ -1,4 +1,0 @@
-interface:
-  display_name: "KMP Migration Loop Orchestrator"
-  short_description: "Runtime-neutral two-loop Android to KMP migration"
-  default_prompt: "Use $kmp-migration-orchestrator to run a complete resumable Android-to-KMP migration across dependency-ordered slices."

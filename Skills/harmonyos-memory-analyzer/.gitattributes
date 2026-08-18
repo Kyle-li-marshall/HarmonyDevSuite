@@ -1,5 +1,0 @@
-*.sh text eol=lf
-*.py text eol=lf
-*.bat text eol=crlf
-*.json5 text eol=lf
-*.json text eol=lf
