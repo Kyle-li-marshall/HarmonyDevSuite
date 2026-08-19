@@ -302,7 +302,7 @@ execute_model:
 ---
 
 支持ATK、D2C、Android\-KMP混合工程等多场景一键迁移适配
-![image.png](https://raw.atomgit.com/user-images/assets/10074028/70941f18-97c3-4233-8825-56c9a2024cb5/image.png 'image.png')
+![image.png](https://raw.gitcode.com/user-images/assets/10639727/d592c8f6-82f3-4c59-865e-23f4ffad2944/image.png 'image.png')
 
 ![image.png](https://raw.atomgit.com/user-images/assets/10074028/9a090066-3dd1-46aa-a37b-203d0f813818/image.png 'image.png')
 
