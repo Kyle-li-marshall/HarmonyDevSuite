@@ -3,9 +3,11 @@
 
 **"SUITE is all you need， Harmony AI Native SUITE is all you needed\."**
 
-> 当前发布版本：`1.0.1`（唯一版本源：[pyproject.toml](pyproject.toml) 的 `[project].version`）
+> 当前发布版本：`1.0.2`（唯一版本源：[pyproject.toml](pyproject.toml) 的 `[project].version`）
 
 ### 🗞️ News
+
+🚀 2026\-08.15 — v1.0.2 基础能力支持：Skill管理；生码和迁移能力支持：D2C（Figma to ArkUI/Figma to ComposeUI）、DFX相关Skill、安卓转仓颉；优化了转KMP和转ArkTS的生码能力
 
 🚀 2026\-07.15 — v1.0.1 基础能力支持：工程管理、Vibe Coding；生码和迁移能力支持：ATKmp（增量）、ATArkTs（增量）、文本用例E2E执行
 
@@ -380,39 +382,39 @@ HarmonyAINativeSUITE
 | SUITE基础能力基座 | • 模型配置：支持SUITE依赖模型参数配置 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 工程管理：优化首页展示，呈现核心功能入口与推荐内容 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | SUITE基础能力基座 | • 氛围编程：Web页面直连opencode、deveco code，打通云端编程能力 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| SUITE基础能力基座 | • 技能库管理：支持SKILL增删改查、一键下载安装全流程管理 | v1.0.2 | 待发布|
+| SUITE基础能力基座 | • 技能库管理：支持SKILL增删改查、一键下载安装全流程管理 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span>|
 | SUITE基础能力基座 | • 节点自定义编排：支持基于节点维度进行自定义业务编排 | v1.1.0 | 待发布 |
 | 开发Loop能力 | • 全量ATKmp转换：支持全量安卓工程转KMP工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 全量ATArkTs转换：支持全量安卓工程转ArkTs工程 | v1.0.0 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 开发Loop：基于源代码智能分析，生成L1-LX多级功能清单树 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 工程增量转换：支持安卓工程增量转KMP工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • 工程增量转换：支持安卓工程增量转ArkTs工程 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 开发Loop能力 | • ATCangJie全量/增量转换：支持安卓工程转仓颉工程 | v1.0.2 | 待发布 |
-| 开发Loop能力 | • Figma转ComposeUI：设计稿一键生成ComposeUI代码 | v1.0.2 |待发布 |
-| 开发Loop能力 | • Figma转Ark-UI：设计稿一键生成鸿蒙Ark-UI代码 | v1.0.2 | 待发布 |
+| 开发Loop能力 | • ATCangJie全量/增量转换：支持安卓工程转仓颉工程 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 开发Loop能力 | • Figma转ComposeUI：设计稿一键生成ComposeUI代码 | v1.0.2 |<span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 开发Loop能力 | • Figma转Ark-UI：设计稿一键生成鸿蒙Ark-UI代码 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 | 开发Loop能力 | • ATRN全量/增量转换：支持安卓工程转RN工程（含三方库转换） | v1.0.3 | 待发布 |
 | 开发Loop能力 | • Figma转RN代码：设计稿一键生成RN前端代码 | v1.0.3 | 待发布 |
-| 开发Loop能力 | • Figma转CangJie-UI代码：设计稿一键生成仓颉UI代码 | v1.0.3 | 待发布 |
-| 开发Loop能力 | • 鸿蒙原生设备操控：提供鸿蒙原生设备操控MCP能力 | v1.0.3 | 待发布 |
-| 评测能力 | • 像素级页面还原度评测 | v1.0.2 | 待发布 |
-| 评测能力 | • 像素+布局级双维度页面还原度评测 | v1.0.2 | 待发布 |
-| 评测能力 | • 功能正确性评测：基于GUI用例实现自动化功能校验 | v1.0.3 | 待发布 |
-| 评测能力 | • 综合质量评测-稳定性：提供Testing稳定性测试能力 | v1.0.4 | 待发布 |
-| 评测能力 | • 综合质量评测-性能：提供Testing性能测试能力 | v1.0.4 | 待发布 |
-| 评测能力 | • 综合质量评测-UX：提供Testing UX体验测试能力 | v1.0.4 | 待发布 |
+| 开发Loop能力 | • Figma转CangJie-UI代码：设计稿一键生成仓颉UI代码 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 开发Loop能力 | • 鸿蒙原生设备操控：提供鸿蒙原生设备操控MCP能力 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 评测能力 | • 像素级页面还原度评测 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 评测能力 | • 像素+布局级双维度页面还原度评测 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 评测能力 | • 功能正确性评测：基于GUI用例实现自动化功能校验 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| 评测能力 | • 综合质量评测-稳定性：提供Testing稳定性测试能力 | v1.0.2 | 待发布 |
+| 评测能力 | • 综合质量评测-性能：提供Testing性能测试能力 | v1.0.2 | 待发布 |
+| 评测能力 | • 综合质量评测-UX：提供Testing UX体验测试能力 | v1.0.2 | 待发布 |
 | 测试Loop能力 | • 文本用例E2E执行：支持文本测试用例端到端自动化执行，打通测试闭环 | v1.0.1 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| 测试Loop能力 | • 支持自动生成测试用例 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持合并测试用例冗余步骤 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持测试用例标准化改写 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 用例执行脚本基于Memory+缓存优化，提升执行效率 | v1.0.2 | 待发布 |
-| 测试Loop能力 | • 支持视频播控等实时交互场景自动化操控 | v1.0.2 | 待发布 |
+| 测试Loop能力 | • 支持自动生成测试用例 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span>  |
+| 测试Loop能力 | • 支持合并测试用例冗余步骤 | v1.0.3 | 待发布 |
+| 测试Loop能力 | • 支持测试用例标准化改写 | v1.0.3 | 待发布 |
+| 测试Loop能力 | • 用例执行脚本基于Memory+缓存优化，提升执行效率 | v1.0.3 | 待发布 |
+| 测试Loop能力 | • 支持视频播控等实时交互场景自动化操控 | v1.0.3 | 待发布 |
 | 测试Loop能力 | • 测试结果智能归因：自动对测试问题进行归因分析 | v1.0.3 | 待发布 |
-| DFX Loop能力 | • ArkTS OOM问题分析：输入内存快照，自动诊断JS内存泄漏并输出报告 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| DFX Loop能力 | • ArkTS OOM问题分析（可结合源码）：七阶段深度诊断，支持源码AST解析、并行SubAgent归因、修复建议 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| DFX Loop能力 | • Native OOM问题分析：输入Native内存采样数据，定位PSS/DMA/GPU泄漏根因 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| DFX Loop能力 | • JS Crash问题分析：输入JS Crash日志，智能排查修复JS崩溃问题 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| DFX Loop能力 | • CPP Crash问题分析：输入CPP Crash日志，智能排查修复CPP崩溃问题 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
-| DFX Loop能力 | • AppFreeze问题分析：输入AppFreeze冻屏日志，定位线程堆栈/Binder/EventHandler根因 | v1.0.4 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • ArkTS OOM问题分析：输入内存快照，自动诊断JS内存泄漏并输出报告 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • ArkTS OOM问题分析（可结合源码）：七阶段深度诊断，支持源码AST解析、并行SubAgent归因、修复建议 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • Native OOM问题分析：输入Native内存采样数据，定位PSS/DMA/GPU泄漏根因 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • JS Crash问题分析：输入JS Crash日志，智能排查修复JS崩溃问题 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • CPP Crash问题分析：输入CPP Crash日志，智能排查修复CPP崩溃问题 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
+| DFX Loop能力 | • AppFreeze问题分析：输入AppFreeze冻屏日志，定位线程堆栈/Binder/EventHandler根因 | v1.0.2 | <span style="color:#009944;font-weight:bold">**已发布**</span> |
 
 
 ## 参与共建
