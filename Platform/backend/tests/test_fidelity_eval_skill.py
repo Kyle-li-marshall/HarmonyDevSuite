@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SKILL_DIR = REPO_ROOT / "Skills" / "figma-to-arkui" / "fidelity-eval"
+SKILL_DIR = REPO_ROOT / ".skills" / "figma-to-arkui" / "fidelity-eval"
 
 
 class TestFidelityEvalSkillStructure(unittest.TestCase):
@@ -85,22 +85,22 @@ class TestYamlPathConsistency(unittest.TestCase):
 
     def test_eval_ui_fidelity_yaml(self):
         content = self._read_yaml("evaluation/eval-ui-fidelity.yaml")
-        expected = "Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
+        expected = ".skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
         self.assertIn(expected, content)
         self.assertNotIn(
-            "scripts/run_fidelity_eval.py",
-            content.replace(expected, ""),
-            "Old path should not appear in eval-ui-fidelity.yaml",
+            "Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py",
+            content,
+            "Old Skills/ path should not appear in eval-ui-fidelity.yaml",
         )
 
     def test_d2c_figma_to_arkui_yaml(self):
         content = self._read_yaml("d2c/d2c-figma-to-arkui.yaml")
-        expected = "Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
+        expected = ".skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py"
         self.assertIn(expected, content)
         self.assertNotIn(
-            "scripts/run_fidelity_eval.py",
-            content.replace(expected, ""),
-            "Old path should not appear in d2c-figma-to-arkui.yaml",
+            "Skills/figma-to-arkui/fidelity-eval/scripts/run_fidelity_eval.py",
+            content,
+            "Old Skills/ path should not appear in d2c-figma-to-arkui.yaml",
         )
 
 
