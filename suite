@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# suite — HarmonyAINativeSUITE CLI wrapper
+# Usage:
+#   ./suite scenario list
+#   ./suite --json task create --scenario ... --agent opencode --source ... --target ...
+#   ./suite serve
+#   ./suite version
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
+BACKEND_DIR="$REPO_DIR/Platform/backend"
+
+exec uv run --directory "$BACKEND_DIR" python -m cli "$@"
