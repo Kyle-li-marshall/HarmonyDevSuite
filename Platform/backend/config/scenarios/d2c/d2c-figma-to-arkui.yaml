@@ -312,6 +312,10 @@ scenario:
           path: ${nodes.figma-fetch.outputs.preview}
           type: file
           required: true
+        react_screenshot:
+          path: ${nodes.react-preview.outputs.screenshot}
+          type: file
+          required: true
         remediation_feedback:
           path: ${remediation.feedback}
           type: json
@@ -359,16 +363,16 @@ scenario:
         - shell_project: ${inputs.shell_project}
         - ui_generate_result: ${inputs.ui_generate_result}
         - reference_preview (参考图，用于对齐采集宽高像素): ${inputs.reference_preview}
+        - react_screenshot (React 预览截图，拼接到 contact_sheet): ${inputs.react_screenshot}
 
         关键约束：
 
         - 本节点只负责采集截图和布局树，不修改源代码文件。 remediation 回边时重新采集即可，不要根据 feedback 修改任何 .ets 文件。
-
         - 截图前若无在线手机，自动检测并启动鸿蒙模拟器，优先选择正常手机类型（deviceType=phone，排除 tablet/tv/wearable/car）。
         - 仅关闭由本节点启动的模拟器；已有在线设备直接使用，不启动也不关闭。
         - 模拟器进程登记到 TaskSupervisor，采集完成/失败/取消/超时路径都要回收关闭。
         - 每轮产物写入 nodes/arkui-capture/attempts/<N>/，不覆盖历史轮次；节点根目录 outputs/ 作为当前轮投影。
-        - 把各轮截图纵向拼接成 contact_sheet，每张左上角标注“第 N 轮”。
+        - 执行 capture 子命令时传入 --figma-screenshot 和 --react-screenshot，使 contact_sheet 拼接顺序为：Figma 截图 → React 截图 → 第 1 轮 → 第 2 轮 → …
         - 更新 rounds-manifest.json（轮次、截图路径、布局树路径、时间戳、模拟器设备、是否成功）。
 
         将采集信息汇总写入 ${outputs.result}。
