@@ -207,7 +207,7 @@ def cmd_create(args, container) -> int:
         log(f"  Scenario: {task.scenario_id}")
         log(f"  Directory: {task_dir}")
         log(f"  Nodes: {', '.join(n.id for n in task.pipeline.nodes)}")
-        log(f"\nStart with: harmony-suite task start {task.id}")
+        log(f"\nStart with: suite task start {task.id}")
     return 0
 
 
