@@ -339,6 +339,222 @@ HarmonyAINativeSUITE
 | Cursor | `~/.cursor` 或 `cursor` CLI | `~/.cursor/skills` |
 | JiuwenSwarm | `~/.jiuwenswarm` 或 `jiuwenswarm-acp` / `jiuwenclaw-cli` CLI | `~/.jiuwenswarm/agent/workspace/skills` |
 
+## CLI 模式
+---
+
+HarmonyAINativeSUITE 支持通过命令行（CLI）直接调用全部能力，无需启动 Web 服务。CLI 模式与 Web 模式共享同一套服务层代码，适合脚本自动化和外部 Agent 集成。
+
+### 跨平台安装
+
+**前置条件**（与 Web 模式相同）：
+- Python 3.13+，[uv](https://docs.astral.sh/uv/)，Node.js 18+，npm
+- 至少一个编码 Agent（opencode / jiuwenswarm / deveco-coder）
+
+**Mac / Linux：**
+
+```bash
+# 克隆仓库后，一键安装所有依赖
+python suite.py --install
+
+# 或手动安装
+uv sync --all-groups
+npm install && node scripts/install_skills.js
+```
+
+**Windows：**
+
+```cmd
+REM 克隆仓库后，一键安装
+python suite.py --install
+
+REM 或使用 dev.bat 安装并启动
+dev.bat --backend
+```
+
+### CLI 快速开始
+
+```bash
+# Mac / Linux
+./suite scenario list                     # 列出所有可用场景
+./suite scenario show dfx-jscrash         # 查看场景详情
+./suite skill list                        # 列出已安装 Skill
+./suite agent list                        # 列出可用编码 Agent
+
+# 创建并启动任务
+./suite task create \
+  --scenario dfx-jscrash \
+  --agent opencode \
+  --source /path/to/android/project \
+  --target /path/to/output
+
+./suite task start task-xxxxxxxx          # 启动并实时输出
+
+# 查看任务状态和产物
+./suite task status task-xxxxxxxx
+./suite task artifacts task-xxxxxxxx
+
+# Windows 等价命令
+suite.bat scenario list
+suite.bat --json task create --scenario ... --agent ... --source ... --target ...
+```
+
+### Agent 集成
+
+CLI 支持 `--json` 全局标志，输出结构化 JSON，便于外部 Agent（Claude、Cursor 等）程序化调用：
+
+```bash
+# 生成 Agent 集成指南（Markdown 格式，包含所有命令、场景和 Skill 信息）
+./suite instructions --output AGENT_GUIDE.md
+
+# 外部 Agent 使用 --json 获取结构化输出
+./suite --json scenario list
+./suite --json task create --scenario dfx-jscrash --agent opencode \
+  --source /path/to/project --target /path/to/output
+# → {"status": "ok", "data": {"task_id": "task-abcd1234", ...}}
+
+./suite --json task status task-abcd1234
+# → {"status": "ok", "data": {"status": "completed", "nodes": [...]}}
+```
+
+**JSON 输出格式：**
+
+```json
+// 成功
+{"status": "ok", "data": { ... }}
+
+// 错误
+{"error": {"code": "TASK_NOT_FOUND", "message": "Task task-xxxx not found"}}
+```
+
+### 命令参考
+
+| 命令 | 说明 |
+| --- | --- |
+| `scenario list [--group <g>]` | 列出所有可用场景 |
+| `scenario show <id>` | 查看场景详情（节点、输入、输出） |
+| `task create --scenario --agent --source --target [options]` | 创建任务 |
+| `task start <task_id> [--no-follow] [--timeout <s>]` | 启动任务并等待完成 |
+| `task status <task_id>` | 查看任务状态和节点进度 |
+| `task list [--status <status>]` | 列出所有任务 |
+| `task cancel <task_id>` | 取消运行中的任务 |
+| `task resume <task_id>` | 从失败/取消恢复 |
+| `task artifacts <task_id> [--node <node_id>]` | 查看任务产物 |
+| `task stdout <task_id> <node_id> [--lines <n>]` | 查看节点 stdout |
+| `skill list` / `skill show <name>` | 列出/查看已安装 Skill |
+| `agent list` | 列出可用编码 Agent 及 capability |
+| `init` | 安装 `suite` 为全局命令（一次性配置） |
+| `instructions [--format agents\|markdown] [--output <file>]` | 生成 AGENTS.md 或集成指南 |
+| `serve [--port <port>]` | 启动 Web 服务模式 |
+| `version` | 输出版本号 |
+
+### CLI 与 Web 模式关系
+
+- **共享同一套服务**：CLI 和 Web 调用相同的 `ApplicationContainer`、`PipelineService`、`WorkflowEngine`，任务数据存储在同一目录
+- **CLI 不启动 HTTP 服务**：跳过 FastAPI 路由、中间件和前端 SPA，直接调用服务层
+- **任务互通**：CLI 创建的任务可在 Web 历史中查看，反之亦然（但不应同时运行）
+- **安装一次即可**：CLI 和 Web 共享同一套依赖和配置
+
+### opencode 接入指南
+
+opencode 是 Suite 默认支持的编码 Agent 之一。以下是三种接入方式，按使用场景选择：
+
+#### 方式一：Suite 编排，opencode 执行
+
+Suite CLI 作为编排器，按场景 DAG 自动为每个节点 spawn opencode 子进程，注入对应 Skill 和 Prompt。用户只需一条命令完成完整迁移流程：
+
+```bash
+# 1. 查看可用场景
+./suite scenario list
+
+# 2. 创建任务，指定 opencode 为执行 agent
+./suite task create \
+  --scenario full-migration-android-to-kmp \
+  --agent opencode \
+  --source /path/to/android/project \
+  --target /path/to/kmp/output
+
+# 3. 启动任务，实时查看 stdout 输出
+./suite task start task-xxxxxxxx
+
+# 4. 查看产物
+./suite task artifacts task-xxxxxxxx
+```
+
+此方式下，Suite 的 `WorkflowEngine` 会：
+- 按节点依赖顺序（DAG）逐个或并行启动 opencode 子进程
+- 为每个节点注入对应的 Skill 内容（`SKILL.md`）和渲染后的 Prompt
+- 自动执行门禁检查（输出文件存在性、JSON 校验等）
+- 支持门禁失败自动修复和 remediation 回边
+
+用户无需手动操作 opencode，全程由 Suite 编排。
+
+#### 方式二：opencode 自动发现 Suite CLI（推荐 Agent 集成方式）
+
+Suite CLI 可以生成 `AGENTS.md` 文件，opencode 会自动读取该文件并据此自主调用 Suite CLI 能力。用户只需一次性生成，之后在 opencode 中正常对话即可。
+
+**一次性配置：**
+
+```bash
+# 1. 将 suite 安装为全局命令（添加到 PATH，任意目录可用）
+./suite init
+# 按提示将 ~/.local/bin 加入 PATH（仅需一次）
+
+# 2. 生成 AGENTS.md（默认 format=agents），放到项目根目录
+suite instructions --output AGENTS.md
+
+# 或放到 opencode 全局配置目录（对所有项目生效）
+suite instructions --output ~/.config/opencode/AGENTS.md
+```
+
+生成的 `AGENTS.md` 包含：
+- **何时使用 Suite CLI** — 用户提到迁移、DFX、评估等关键词时自动触发
+- **如何调用每条命令** — 精确的命令语法和参数说明
+- **所有可用场景** — ID、名称、描述、输入参数、节点列表
+- **决策指南** — 根据用户请求关键词匹配对应场景
+- **JSON 输出格式** — 如何解析 `task_id` 和 `status`
+
+**日常使用（无需任何额外操作）：**
+
+```bash
+# 启动 opencode
+opencode
+
+# 然后直接对话，例如：
+# 用户: "帮我把 /path/to/android 项目迁移到鸿蒙"
+# opencode: （自动读取 AGENTS.md，发现 full-migration-android-to-kmp 场景，
+#            调用 ./suite --json task create --scenario ... --agent opencode ...，
+#            启动任务，轮询状态，返回结果）
+```
+
+> opencode 读取 `AGENTS.md` 后，会根据用户的需求自动决定何时调用 Suite CLI、使用哪个场景、传入什么参数，用户无需手动执行任何 Suite 命令。
+
+#### 方式三：Suite Skill 直接导入 opencode
+
+把 Suite 的 Skill 复制到 opencode 的 skill 目录，让 opencode 直接使用 Suite 的业务知识：
+
+```bash
+# 查看已安装的 Skill
+./suite skill list
+
+# 复制到 opencode skill 目录
+cp -r .skills/jscrash-analysis ~/.config/opencode/skills/
+
+# 查看 Skill 内容
+./suite skill show jscrash-analysis
+```
+
+复制后，opencode 在处理鸿蒙相关任务时可直接引用该 Skill 的 `SKILL.md` 内容。
+
+#### 三种方式对比
+
+| 方式 | 适用场景 | 优点 | 缺点 |
+| --- | --- | --- | --- |
+| 方式一：Suite 编排 | 完整迁移流程（多节点 DAG） | 全自动编排，门禁自动修复，无需手动操作 | 需按 Suite 场景流程执行 |
+| 方式二：AGENTS.md 自动发现 | Agent 自主决策何时调用 Suite | 一次配置永久生效，用户正常对话即可 | 依赖 agent 读取 AGENTS.md |
+| 方式三：Skill 导入 | 只需要 Skill 知识，不需要编排 | 最轻量，opencode 直接使用 | 无编排和门禁能力 |
+
+> 方式一和方式二可以组合使用：先生成 `AGENTS.md` 让 opencode 发现可用场景，opencode 调用 Suite CLI 创建任务后，Suite 内部再以方式一编排 opencode 执行各节点。
+
 ## 生成效果
 ---
 
