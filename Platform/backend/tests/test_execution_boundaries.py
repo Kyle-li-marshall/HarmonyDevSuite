@@ -152,7 +152,7 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             self.assertEqual(NodeRunStatus.SUCCEEDED, result.status)
-            self.assertTrue(any("[RUNNING]" in line for line in stdout))
+            self.assertFalse(any("[RUNNING]" in line for line in stdout))
             self.assertTrue(
                 any(event.get("type") == "agent_heartbeat" for event in events)
             )
@@ -635,11 +635,30 @@ class AgentAdapterContractTests(unittest.TestCase):
         step = adapter.parse_output(
             json.dumps({"type": "step_start", "part": {"type": "step-start"}})
         )
+        step_done = adapter.parse_output(
+            json.dumps(
+                {
+                    "type": "step_finish",
+                    "part": {
+                        "type": "step-finish",
+                        "tokens": {
+                            "input": 100,
+                            "output": 20,
+                            "reasoning": 50,
+                        },
+                    },
+                }
+            )
+        )
 
         self.assertEqual("Starting migration.", text.user_line)
         self.assertIsNotNone(text.raw_protocol)
-        self.assertIsNone(step.user_line)
+        self.assertEqual("[THINKING] Agent reasoning...", step.user_line)
         self.assertIsNotNone(step.raw_protocol)
+        self.assertEqual(
+            "[THINKING] Done (input: 100, output: 20, reasoning: 50 tokens)",
+            step_done.user_line,
+        )
 
     def test_subagent_task_protocol_becomes_safe_structured_event(self):
         adapter = OpenCodeAdapter(executable_resolver=lambda name: name)

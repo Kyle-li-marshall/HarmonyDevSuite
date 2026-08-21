@@ -693,12 +693,16 @@ class WorkflowEngine:
         (node_dir / "prompt.md").write_text(prompt, encoding="utf-8")
 
         async def stdout(line: str) -> None:
-            self._append_line(stdout_path, line)
-            await _notify(on_stdout, node_id, line)
+            timestamp = datetime.now().strftime("%H:%M:%S")
+            timed_line = f"[{timestamp}] {line}"
+            self._append_line(stdout_path, timed_line)
+            await _notify(on_stdout, node_id, timed_line)
 
         async def stderr(line: str) -> None:
-            self._append_line(stderr_path, line)
-            await _notify(on_stderr, node_id, line)
+            timestamp = datetime.now().strftime("%H:%M:%S")
+            timed_line = f"[{timestamp}] {line}"
+            self._append_line(stderr_path, timed_line)
+            await _notify(on_stderr, node_id, timed_line)
 
         async def event(value: Mapping[str, Any]) -> None:
             payload = dict(value)

@@ -585,8 +585,32 @@ class AgentAdapter:
                 raw_protocol=line,
             )
 
-        # step_start/step_finish and unknown protocol records are useful for
-        # diagnosis but too noisy for the normal user log.
+        if event_type == "step_start":
+            return AgentOutput(
+                user_line="[THINKING] Agent reasoning...",
+                raw_protocol=line,
+            )
+
+        if event_type == "step_finish":
+            part = value.get("part") or {}
+            if not isinstance(part, Mapping):
+                part = {}
+            tokens = part.get("tokens") or {}
+            if not isinstance(tokens, Mapping):
+                tokens = {}
+            input_t = tokens.get("input", 0)
+            output_t = tokens.get("output", 0)
+            reasoning_t = tokens.get("reasoning", 0)
+            return AgentOutput(
+                user_line=(
+                    f"[THINKING] Done (input: {input_t}, output: {output_t}, "
+                    f"reasoning: {reasoning_t} tokens)"
+                ),
+                raw_protocol=line,
+            )
+
+        # Other unknown protocol records are useful for diagnosis but too
+        # noisy for the normal user log.
         return AgentOutput(raw_protocol=line)
 
     @classmethod

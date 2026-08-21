@@ -193,6 +193,7 @@ class AgentExecutor:
         permission_error: Optional[str] = None
         extracted_sid: Optional[str] = None
         completed_child_sessions: set[str] = set()
+        stale_notified: set[str] = set()
         observed_child_updates: dict[str, Any] = {}
         status = NodeRunStatus.FAILED
         exit_code = None
@@ -314,6 +315,7 @@ class AgentExecutor:
                             if (
                                 not child_session_id
                                 or child_session_id in completed_child_sessions
+                                or child_session_id in stale_notified
                             ):
                                 continue
                             updated_at = child.get("updated_at")
@@ -334,6 +336,7 @@ class AgentExecutor:
                                     completed_child_sessions.add(
                                         child_session_id
                                     )
+                                    stale_notified.add(child_session_id)
                                     created_at = child.get("created_at")
                                     duration_seconds = None
                                     if isinstance(
@@ -423,13 +426,53 @@ class AgentExecutor:
                             "silence_seconds": round(silence, 1),
                         },
                     )
-                    await _call(on_stdout, f"[RUNNING] {message}")
                     last_heartbeat = now
 
             stdout_task = asyncio.create_task(_read_stdout())
             stderr_task = asyncio.create_task(_read_stderr())
             if on_stdout is not None or on_event is not None:
                 heartbeat_task = asyncio.create_task(_monitor_agent_progress())
+
+            # Generic progress file tailer: if the node declares a "progress"
+            # output of type "file", tail it and push new lines through
+            # on_stdout so they appear in the frontend Log tab in real time.
+            progress_tail_task: Optional[asyncio.Task] = None
+            progress_path_str = output_paths.get("progress", "")
+            if progress_path_str and on_stdout is not None:
+                progress_path = Path(progress_path_str)
+
+                async def _tail_progress_file(
+                    path: Path,
+                    pid: int,
+                ) -> None:
+                    """Tail a progress file and push lines through on_stdout."""
+                    import os as _os
+
+                    while not path.exists():
+                        # Stop if the agent process has exited
+                        if process.returncode is not None:
+                            return
+                        await asyncio.sleep(1)
+                    with open(path, "r", encoding="utf-8", errors="replace") as f:
+                        while True:
+                            line = f.readline()
+                            if line:
+                                text = line.rstrip("\n\r")
+                                if text:
+                                    await _call(on_stdout, text)
+                            else:
+                                if process.returncode is not None:
+                                    # Drain any remaining content
+                                    remaining = f.read()
+                                    for tail_line in remaining.splitlines():
+                                        if tail_line:
+                                            await _call(on_stdout, tail_line)
+                                    return
+                                await asyncio.sleep(0.5)
+
+                progress_tail_task = asyncio.create_task(
+                    _tail_progress_file(progress_path, process.pid)
+                )
             if timeout is None:
                 await process.wait()
             else:
@@ -456,6 +499,8 @@ class AgentExecutor:
                 stdout_task.cancel()
             if stderr_task:
                 stderr_task.cancel()
+            if progress_tail_task is not None:
+                progress_tail_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
@@ -466,6 +511,8 @@ class AgentExecutor:
                 stdout_task.cancel()
             if stderr_task:
                 stderr_task.cancel()
+            if progress_tail_task is not None:
+                progress_tail_task.cancel()
             if process is not None:
                 await self._terminate(task_id, process)
                 exit_code = process.returncode
@@ -474,6 +521,9 @@ class AgentExecutor:
             status = NodeRunStatus.FAILED
             error = f"{type(exc).__name__}: {exc}"
         finally:
+            if progress_tail_task is not None:
+                progress_tail_task.cancel()
+                await asyncio.gather(progress_tail_task, return_exceptions=True)
             if heartbeat_task is not None:
                 heartbeat_task.cancel()
                 await asyncio.gather(heartbeat_task, return_exceptions=True)

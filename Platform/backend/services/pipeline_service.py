@@ -725,6 +725,7 @@ class PipelineService:
         node = self._find_node_by_id(task_id, node_id)
         if not node:
             return
+        now = datetime.now()
         buffer = self._runtime_registry.get_stdout_buffer(task_id).setdefault(
             node_id,
             [],
@@ -741,6 +742,7 @@ class PipelineService:
                 "task_id": task_id,
                 "node_id": node_id,
                 "line": line,
+                "timestamp": now.isoformat(),
             },
         )
 

@@ -710,6 +710,15 @@ class TestExecutionService:
                 if pipeline_service:
                     await pipeline_service.write_node_stdout(task_id, node_id, text)
                 if broadcast_ws:
+                    from datetime import datetime as _dt
+                    _ts = _dt.now().strftime("%H:%M:%S")
+                    _timed = f"[{_ts}] {text}"
+                    await broadcast_ws(task_id, {
+                        "type": "stdout_line",
+                        "task_id": task_id,
+                        "node_id": node_id,
+                        "line": _timed,
+                    })
                     await broadcast_ws(task_id, {
                         "type": "test_execution_progress",
                         "task_id": task_id,
