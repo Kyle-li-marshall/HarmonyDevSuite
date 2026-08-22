@@ -1,18 +1,23 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import api from '../api'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
+import api, { getScenarioGroups, getProjects } from '../api'
 import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElDialog } from 'element-plus/es/components/dialog/index'
+import { useVibeChat } from '../composables/useVibeChat'
 import {
-  ArrowRight,
+  ArrowUp,
   ChatDotRound,
-  CircleCheck,
   CircleClose,
-  Clock,
   FolderOpened,
   Loading,
+  Plus,
   Refresh,
-  VideoPlay,
+  Search,
+  Setting,
+  VideoPause,
 } from '@element-plus/icons-vue'
+import type { ScenarioGroup, Scenario } from '../types'
 
 type VibeAgentType = 'deveco-coder' | 'opencode'
 
@@ -44,9 +49,27 @@ interface VibeHistoryTask {
   sessions: VibeSession[]
 }
 
+interface ProjectOption {
+  id: string
+  name: string
+  path: string
+}
+
 const VIBE_PORT = 21300
+const router = useRouter()
+
+const {
+  messages,
+  currentSessionId,
+  sending,
+  error: chatError,
+  sendMessage,
+  stopStreaming,
+  clearConversation,
+  loadConversation,
+} = useVibeChat()
+
 const vibeStarting = ref(false)
-const vibeStartingMessage = ref('')
 const vibeReady = ref(false)
 const vibeError = ref('')
 const vibePort = ref(VIBE_PORT)
@@ -58,22 +81,85 @@ const availableAgents = ref<VibeAgentOption[]>([
   { id: 'opencode', label: 'OpenCode', available: true },
 ])
 const historyLoading = ref(false)
-const historyOpen = ref(false)
 const historyTasks = ref<VibeHistoryTask[]>([])
-const selectedTaskId = ref('')
-const selectedSessionId = ref('')
-const activeSession = ref<VibeSession | null>(null)
 
-const selectedTask = computed(() =>
-  historyTasks.value.find(task => task.id === selectedTaskId.value) || null
+const searchQuery = ref('')
+const userInput = ref('')
+const selectedPermission = ref('read-write')
+const selectedModel = ref('')
+const modelList = ref<string[]>([])
+const modelLoading = ref(false)
+const projectList = ref<ProjectOption[]>([])
+const selectedProjectPath = ref('')
+const scenarioGroups = ref<ScenarioGroup[]>([])
+
+const folderPickerVisible = ref(false)
+const browsePath = ref('')
+const browseItems = ref<{ name: string; path: string; is_dir: boolean }[]>([])
+const browseParent = ref('')
+const browseLoading = ref(false)
+const messageListRef = ref<HTMLElement | null>(null)
+
+const hasMessages = computed(() => messages.value.length > 0)
+
+const isCustomPath = computed(() =>
+  selectedProjectPath.value &&
+  !projectList.value.some(p => p.path === selectedProjectPath.value),
 )
-const selectedSessions = computed(() => selectedTask.value?.sessions || [])
-const selectedSession = computed(() =>
-  selectedSessions.value.find(session => session.id === selectedSessionId.value) || null
+
+const allScenarios = computed<Scenario[]>(() =>
+  scenarioGroups.value.flatMap(g => g.scenarios).slice(0, 12),
 )
-const vibeWebUrl = computed(() => {
-  const base = `http://127.0.0.1:${vibePort.value}`
-  return activeSession.value ? `${base}${activeSession.value.web_path}` : base
+
+interface ProjectGroup {
+  name: string
+  path: string
+  sessionCount: number
+  lastTime: string
+}
+
+const projectGroups = computed<ProjectGroup[]>(() => {
+  const map = new Map<string, ProjectGroup>()
+  for (const task of historyTasks.value) {
+    const path = task.target_path
+    if (!path) continue
+    const name = path.split(/[\\/]/).pop() || path
+    const sessions = task.sessions || []
+    if (!map.has(path)) {
+      map.set(path, { name, path, sessionCount: 0, lastTime: task.created_at })
+    }
+    const group = map.get(path)!
+    group.sessionCount += sessions.length
+    if (task.created_at > group.lastTime) group.lastTime = task.created_at
+  }
+  return Array.from(map.values()).sort((a, b) => b.lastTime.localeCompare(a.lastTime))
+})
+
+interface FlatSession {
+  session: VibeSession
+  taskId: string
+  taskName: string
+}
+
+const filteredSessions = computed<FlatSession[]>(() => {
+  const q = searchQuery.value.toLowerCase().trim()
+  const result: FlatSession[] = []
+  for (const task of historyTasks.value) {
+    for (const session of task.sessions || []) {
+      if (!q || session.title.toLowerCase().includes(q) || session.directory.toLowerCase().includes(q)) {
+        result.push({
+          session,
+          taskId: task.id,
+          taskName: task.scenario_name || task.scenario_id || task.id,
+        })
+      }
+    }
+  }
+  return result.sort((a, b) => {
+    const ta = a.session.updated_at ?? 0
+    const tb = b.session.updated_at ?? 0
+    return (typeof ta === 'number' ? ta : 0) - (typeof tb === 'number' ? tb : 0)
+  })
 })
 
 function applyAgentState(data: any) {
@@ -85,29 +171,20 @@ function applyAgentState(data: any) {
   }
 }
 
-function shortDirectory(directory: string): string {
-  const parts = directory.split(/[\\/]/).filter(Boolean)
-  if (parts.length <= 3) return directory
-  return `…/${parts.slice(-3).join('/')}`
-}
-
-function formatHistoryTime(value: number | string | null): string {
+function formatRelativeTime(value: number | string | null): string {
   if (!value) return ''
   const date = typeof value === 'number' ? new Date(value) : new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
-}
-
-function statusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    created: '待执行',
-    running: '运行中',
-    paused: '已暂停',
-    completed: '已完成',
-    failed: '失败',
-    cancelled: '已取消',
-    interrupted: '已中断',
-  }
-  return labels[status] || status
+  if (Number.isNaN(date.getTime())) return ''
+  const now = Date.now()
+  const diff = now - date.getTime()
+  const minutes = Math.floor(diff / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days} 天前`
+  return date.toLocaleDateString()
 }
 
 async function loadHistory() {
@@ -116,70 +193,124 @@ async function loadHistory() {
   try {
     const res = await api.get('/vibe-coding/history')
     historyTasks.value = res.data.tasks || []
-    const currentTask = historyTasks.value.find(task => task.id === selectedTaskId.value)
-    if (!currentTask) {
-      selectedTaskId.value = historyTasks.value[0]?.id || ''
-    }
-    const currentSessions = (
-      historyTasks.value.find(task => task.id === selectedTaskId.value)?.sessions || []
-    )
-    if (!currentSessions.some(session => session.id === selectedSessionId.value)) {
-      selectedSessionId.value = currentSessions[0]?.id || ''
-    }
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '加载历史会话失败')
+  } catch {
+    // silently ignore
   } finally {
     historyLoading.value = false
   }
 }
 
-function selectHistoryTask() {
-  selectedSessionId.value = selectedSessions.value[0]?.id || ''
+async function loadProjectList() {
+  try {
+    const res = await getProjects()
+    projectList.value = res.data.map((p: any) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+    }))
+  } catch {
+    projectList.value = []
+  }
 }
 
-function restoreSession() {
-  const session = selectedSession.value
-  if (!session) {
-    ElMessage.warning('请选择要恢复的 Session')
+async function loadScenarioGroups() {
+  try {
+    const res = await getScenarioGroups()
+    scenarioGroups.value = res.data
+  } catch {
+    scenarioGroups.value = []
+  }
+}
+
+function handleSend() {
+  if (!userInput.value.trim() || sending.value) return
+  if (!selectedProjectPath.value) {
+    ElMessage.warning('请先选择项目')
     return
   }
-  targetPath.value = session.directory
-  activeSession.value = session
-  historyOpen.value = false
-  ElMessage.success(`已恢复：${session.title}`)
+  const text = userInput.value
+  userInput.value = ''
+  sendMessage(
+    text,
+    selectedProjectPath.value,
+    selectedAgentType.value,
+    selectedModel.value || undefined,
+  )
 }
 
-async function toggleHistory() {
-  historyOpen.value = !historyOpen.value
-  if (historyOpen.value) await loadHistory()
+function startNewConversation() {
+  clearConversation()
+}
+
+async function restoreSession(session: VibeSession) {
+  targetPath.value = session.directory
+  selectedProjectPath.value = session.directory
+  await loadConversation(session.id, selectedAgentType.value)
 }
 
 async function selectFolder() {
-  // Prompt user for path via window.prompt as fallback
-  const path = window.prompt('输入项目路径 (Project path):', targetPath.value)
-  if (path) {
-    targetPath.value = path.trim()
-    vibeError.value = ''
+  await browseTo('')
+  folderPickerVisible.value = true
+}
+
+async function browseTo(path: string) {
+  browseLoading.value = true
+  try {
+    const res = await api.get('/projects/browse', { params: { path } })
+    browsePath.value = res.data.current || ''
+    browseItems.value = res.data.items || []
+    browseParent.value = res.data.parent || ''
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '无法访问路径')
+  } finally {
+    browseLoading.value = false
   }
 }
 
-async function startVibe(restart = false) {
-  if (vibeStarting.value || (vibeReady.value && !restart)) return
-  if (!targetPath.value) {
-    ElMessage.warning('请先输入项目路径')
+function goUp() {
+  if (!browseParent.value) return
+  if (browseParent.value === '__root__') {
+    browseTo('')
+  } else {
+    browseTo(browseParent.value)
+  }
+}
+
+function selectFolderAndClose(path: string) {
+  if (path) {
+    selectedProjectPath.value = path
+    targetPath.value = path
+  }
+  folderPickerVisible.value = false
+}
+
+async function loadModels(agentType: string) {
+  modelLoading.value = true
+  try {
+    const res = await api.get(`/vibe-coding/models/${agentType}`)
+    modelList.value = res.data.models || []
+    if (modelList.value.length && !modelList.value.includes(selectedModel.value)) {
+      selectedModel.value = ''
+    }
+  } catch {
+    modelList.value = []
+  } finally {
+    modelLoading.value = false
+  }
+}
+
+async function startVibeForHistory() {
+  if (vibeStarting.value || vibeReady.value) return
+  if (!selectedProjectPath.value) {
+    ElMessage.warning('请先选择项目')
     return
   }
   vibeStarting.value = true
-  const selectedAgent = availableAgents.value.find(agent => agent.id === selectedAgentType.value)
-  vibeStartingMessage.value = restart
-    ? `正在切换到 ${selectedAgent?.label || selectedAgentType.value}…`
-    : `正在启动 ${selectedAgent?.label || selectedAgentType.value}…`
-  if (restart) vibeReady.value = false
   vibeError.value = ''
   try {
     const res = await api.post('/vibe-coding/start', {
       port: VIBE_PORT,
-      target_path: targetPath.value,
+      target_path: selectedProjectPath.value,
       agent_type: selectedAgentType.value,
     })
     if (res.data.status === 'ok') {
@@ -195,22 +326,7 @@ async function startVibe(restart = false) {
     vibeError.value = e?.response?.data?.detail || e?.message || '启动失败'
   } finally {
     vibeStarting.value = false
-    vibeStartingMessage.value = ''
   }
-}
-
-async function switchAgent(agent: VibeAgentOption) {
-  if (!agent.available || vibeStarting.value) return
-  if (selectedAgentType.value === agent.id && vibeReady.value) return
-
-  selectedAgentType.value = agent.id
-  activeSession.value = null
-  historyOpen.value = false
-  historyTasks.value = []
-  selectedTaskId.value = ''
-  selectedSessionId.value = ''
-  await startVibe(true)
-  if (vibeReady.value) ElMessage.success(`已切换到 ${agent.label}`)
 }
 
 async function stopVibe() {
@@ -219,12 +335,47 @@ async function stopVibe() {
   } catch {}
   vibeReady.value = false
   vibePid.value = null
-  activeSession.value = null
-  historyOpen.value = false
 }
 
+async function switchAgent(agent: VibeAgentOption) {
+  if (!agent.available || vibeStarting.value) return
+  if (selectedAgentType.value === agent.id) return
+  selectedAgentType.value = agent.id
+  clearConversation()
+  selectedModel.value = ''
+  await loadModels(agent.id)
+  if (vibeReady.value) {
+    await stopVibe()
+    await startVibeForHistory()
+  }
+}
+
+function navigateToSettings() {
+  router.push({ name: 'config' })
+}
+
+function navigateToScenarios() {
+  router.push({ name: 'scenarios' })
+}
+
+watch(() => messages.value.length, () => {
+  nextTick(() => {
+    if (messageListRef.value) {
+      messageListRef.value.scrollTop = messageListRef.value.scrollHeight
+    }
+  })
+})
+
+watch(() => messages.value[messages.value.length - 1]?.content, () => {
+  nextTick(() => {
+    if (messageListRef.value) {
+      messageListRef.value.scrollTop = messageListRef.value.scrollHeight
+    }
+  })
+})
+
 onMounted(async () => {
-  // Check if already running
+  await Promise.all([loadScenarioGroups(), loadProjectList(), loadModels(selectedAgentType.value)])
   try {
     const res = await api.get('/vibe-coding/status')
     applyAgentState(res.data)
@@ -234,26 +385,18 @@ onMounted(async () => {
       vibePid.value = res.data.pid || null
       vibeReady.value = true
       await loadHistory()
-      return
     }
   } catch {}
-  // Auto-start deveco serve with default path
-  await startVibe()
-})
-
-onUnmounted(() => {
-  // Don't stop on unmount — keep running in background
 })
 </script>
 
 <template>
-  <div class="h-full flex flex-col bg-[#1a1a2e]">
-    <!-- Toolbar -->
-    <div class="flex items-center gap-3 px-4 py-2.5 border-b border-white/10 bg-[#0f0f1e] flex-shrink-0">
-      <!-- Server info -->
+  <div class="vibe-layout">
+    <!-- Top bar: agent switcher -->
+    <header class="vibe-topbar">
       <div class="flex items-center gap-2.5 flex-shrink-0">
         <span class="vibe-brand">VibeCoding</span>
-        <div class="agent-switcher" data-testid="vibe-agent-switcher">
+        <div class="agent-switcher">
           <button
             v-for="agent in availableAgents"
             :key="agent.id"
@@ -266,7 +409,6 @@ onUnmounted(() => {
             ]"
             :disabled="!agent.available || vibeStarting"
             :title="agent.available ? `切换到 ${agent.label}` : `${agent.label} 未安装`"
-            :data-testid="`vibe-agent-${agent.id}`"
             @click="switchAgent(agent)"
           >
             <span class="agent-status-dot" />
@@ -276,179 +418,341 @@ onUnmounted(() => {
         <span v-if="vibeReady" class="server-meta">
           <span class="server-live-dot" />
           :{{ vibePort }}
-          <span v-if="vibePid" class="server-pid">PID {{ vibePid }}</span>
         </span>
       </div>
-      <button
-        v-if="!vibeReady"
-        class="min-w-0 max-w-[420px] flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-white/5 text-white/60 hover:bg-white/10 transition-colors"
-        :title="targetPath || '选择项目目录'"
-        @click="selectFolder"
-      >
-        <el-icon :size="13" class="flex-shrink-0"><FolderOpened /></el-icon>
-        <span class="text-xs truncate">{{ targetPath || '选择项目目录' }}</span>
-      </button>
-      <div v-if="vibeReady" class="relative">
-        <button
-          :class="['history-trigger', { active: historyOpen }]"
-          data-testid="vibe-history-toggle"
-          @click="toggleHistory"
-        >
-          <el-icon :size="13"><Clock /></el-icon>
-          历史记录
-          <span v-if="historyTasks.length" class="history-count">{{ historyTasks.length }}</span>
-        </button>
-        <div
-          v-if="historyOpen"
-          class="history-panel"
-          data-testid="vibe-history-panel"
-        >
-          <div class="history-panel-header">
-            <div>
-              <p class="history-title">继续之前的工作</p>
-              <p class="history-subtitle">从历史任务中恢复 Agent Session</p>
-            </div>
-            <button
-              class="history-refresh"
-              :disabled="historyLoading"
-              title="刷新历史会话"
-              @click="loadHistory"
-            >
-              <el-icon :class="{ 'animate-spin': historyLoading }"><Refresh /></el-icon>
-            </button>
-          </div>
-          <div v-if="historyLoading && !historyTasks.length" class="history-empty">
-            <el-icon class="animate-spin" :size="18"><Loading /></el-icon>
-            正在加载历史会话...
-          </div>
-          <div v-else-if="!historyTasks.length" class="history-empty">
-            <el-icon :size="20"><ChatDotRound /></el-icon>
-            暂无可恢复的历史 Session
-          </div>
-          <template v-else>
-            <label class="task-filter">
-              <span>任务</span>
-              <select
-                v-model="selectedTaskId"
-                data-testid="vibe-history-task-select"
-                @change="selectHistoryTask"
-              >
-                <option v-for="task in historyTasks" :key="task.id" :value="task.id">
-                  {{ task.scenario_name || task.scenario_id || task.id }} · {{ statusLabel(task.status) }}
-                </option>
-              </select>
-              <span v-if="selectedTask" class="task-time">{{ formatHistoryTime(selectedTask.created_at) }}</span>
-            </label>
-
-            <div class="session-list" data-testid="vibe-history-session-list">
-              <button
-                v-for="session in selectedSessions"
-                :key="session.id"
-                :class="['session-card', { selected: selectedSessionId === session.id }]"
-                :data-session-id="session.id"
-                @click="selectedSessionId = session.id"
-              >
-                <span class="session-icon">
-                  <el-icon v-if="selectedSessionId === session.id"><CircleCheck /></el-icon>
-                  <el-icon v-else><ChatDotRound /></el-icon>
-                </span>
-                <span class="session-card-body">
-                  <span class="session-card-title">{{ session.title }}</span>
-                  <span class="session-card-meta">
-                    {{ formatHistoryTime(session.updated_at) }}
-                    <span>·</span>
-                    {{ session.agent || 'Agent' }}
-                    <span v-if="session.model">· {{ session.model }}</span>
-                  </span>
-                  <span class="session-card-path" :title="session.directory">
-                    {{ shortDirectory(session.directory) }}
-                  </span>
-                </span>
-                <el-icon class="session-arrow"><ArrowRight /></el-icon>
-              </button>
-            </div>
-            <div class="history-panel-footer">
-              <span>{{ selectedSessions.length }} 个 Session</span>
-              <button
-                class="restore-button"
-                data-testid="vibe-history-restore"
-                :disabled="!selectedSession"
-                @click="restoreSession"
-              >
-                继续会话
-                <el-icon><ArrowRight /></el-icon>
-              </button>
-            </div>
-          </template>
-        </div>
-      </div>
-      <span
-        v-if="activeSession"
-        class="active-session-chip"
-        :title="activeSession.title"
-      >
-        <span class="active-session-dot" />
-        {{ activeSession.title }}
-      </span>
       <div class="flex-1" />
-      <!-- Status -->
       <span v-if="vibeStarting" class="text-amber-400 text-xs flex items-center gap-1">
         <el-icon class="animate-spin"><Loading /></el-icon>
-        {{ vibeStartingMessage }}
+        正在启动...
       </span>
-      <span v-else-if="vibeReady" class="text-green-400 text-xs">已连接</span>
-      <span v-else-if="vibeError" class="text-red-400 text-xs truncate max-w-[200px]" :title="vibeError">{{ vibeError }}</span>
-      <!-- Start/Stop button -->
-      <button
-        v-if="!vibeReady && !vibeStarting"
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-[#00d2ff]/20 text-[#00d2ff] hover:bg-[#00d2ff]/30 transition-colors"
-        @click="startVibe()"
-      >
-        <el-icon :size="13"><VideoPlay /></el-icon>
-        启动
-      </button>
       <button
         v-if="vibeReady"
         class="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
         @click="stopVibe"
       >
         <el-icon :size="13"><CircleClose /></el-icon>
-        停止
+        停止服务
       </button>
+    </header>
+
+    <!-- Body: sidebar + main -->
+    <div class="vibe-body">
+      <!-- Left sidebar -->
+      <aside class="vibe-sidebar">
+        <!-- Top: new conversation + search -->
+        <div class="sidebar-top">
+          <button class="new-conversation-btn" @click="startNewConversation">
+            <el-icon :size="14"><Plus /></el-icon>
+            新对话
+          </button>
+          <div class="search-box">
+            <el-icon :size="13" class="search-icon"><Search /></el-icon>
+            <input
+              v-model="searchQuery"
+              type="text"
+              placeholder="搜索历史对话"
+              class="search-input"
+            />
+          </div>
+        </div>
+
+        <!-- Project groups -->
+        <div class="sidebar-section">
+          <div class="section-title">项目</div>
+          <div v-if="!projectGroups.length" class="empty-hint">暂无项目</div>
+          <div v-else class="project-list">
+            <div
+              v-for="project in projectGroups"
+              :key="project.path"
+              class="project-item"
+              :title="project.path"
+            >
+              <el-icon :size="14" class="text-white/30"><FolderOpened /></el-icon>
+              <div class="project-info">
+                <span class="project-name">{{ project.name }}</span>
+                <span class="project-meta">
+                  {{ project.sessionCount }} 个会话 · {{ formatRelativeTime(project.lastTime) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- History sessions -->
+        <div class="sidebar-section sidebar-history">
+          <div class="section-title">
+            历史对话
+            <button
+              class="refresh-btn"
+              :disabled="historyLoading || vibeStarting"
+              title="刷新历史"
+              @click="vibeReady ? loadHistory() : startVibeForHistory()"
+            >
+              <el-icon :size="12" :class="{ 'animate-spin': historyLoading || vibeStarting }"><Refresh /></el-icon>
+            </button>
+          </div>
+          <div v-if="!vibeReady && !historyLoading" class="empty-hint">
+            <button class="load-history-btn" @click="startVibeForHistory">
+              <el-icon :size="14"><VideoPause /></el-icon>
+              启动服务加载历史
+            </button>
+          </div>
+          <div v-else-if="historyLoading && !filteredSessions.length" class="section-loading">
+            <el-icon class="animate-spin" :size="14"><Loading /></el-icon>
+            加载中...
+          </div>
+          <div v-else-if="!filteredSessions.length" class="empty-hint">
+            <el-icon :size="18" class="text-white/15"><ChatDotRound /></el-icon>
+            暂无历史对话
+          </div>
+          <div v-else class="session-list">
+            <button
+              v-for="item in filteredSessions"
+              :key="item.session.id"
+              :class="['session-item', { active: currentSessionId === item.session.id }]"
+              @click="restoreSession(item.session)"
+            >
+              <el-icon :size="13" class="session-icon"><ChatDotRound /></el-icon>
+              <div class="session-info">
+                <span class="session-title">{{ item.session.title }}</span>
+                <span class="session-time">{{ formatRelativeTime(item.session.updated_at) }}</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Settings at bottom -->
+        <div class="sidebar-bottom">
+          <button class="settings-btn" @click="navigateToSettings">
+            <el-icon :size="14"><Setting /></el-icon>
+            设置
+          </button>
+        </div>
+      </aside>
+
+      <!-- Right main area -->
+      <main class="vibe-main">
+        <!-- Welcome screen (no messages) -->
+        <div v-if="!hasMessages" class="welcome-screen">
+          <h1 class="welcome-title">我们应该做些什么？</h1>
+
+          <!-- Input box -->
+          <div class="input-container">
+            <div class="input-box">
+              <select v-model="selectedPermission" class="permission-select" title="权限">
+                <option value="read-only">只读</option>
+                <option value="read-write">读写</option>
+                <option value="full-access">完全访问</option>
+              </select>
+              <input
+                v-model="userInput"
+                type="text"
+                class="message-input"
+                placeholder="随心输入"
+                @keydown.enter="handleSend"
+              />
+              <select v-model="selectedModel" class="model-select" title="模型" :disabled="modelLoading">
+                <option value="">{{ modelLoading ? '加载中...' : '默认模型' }}</option>
+                <option v-for="m in modelList" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <button
+                class="send-button"
+                :disabled="!userInput.trim() || sending"
+                @click="handleSend"
+              >
+                <el-icon :size="16"><ArrowUp /></el-icon>
+              </button>
+            </div>
+            <div class="project-management">
+              <span class="project-label">当前项目</span>
+              <select v-model="selectedProjectPath" class="project-select">
+                <option value="">选择项目...</option>
+                <option v-if="isCustomPath" :value="selectedProjectPath">{{ selectedProjectPath }}</option>
+                <option v-for="p in projectList" :key="p.id" :value="p.path">
+                  {{ p.name }}
+                </option>
+              </select>
+              <button class="browse-btn" title="浏览其他路径" @click="selectFolder">
+                <el-icon :size="12"><FolderOpened /></el-icon>
+              </button>
+            </div>
+          </div>
+
+          <!-- Chat error -->
+          <div v-if="chatError" class="welcome-error">
+            <el-icon :size="20" class="text-red-400/60"><CircleClose /></el-icon>
+            <span>{{ chatError }}</span>
+          </div>
+
+          <!-- Scenario cards -->
+          <div class="scenario-section">
+            <div class="scenario-header">
+              <span>Suite 功能场景</span>
+              <button class="see-all-btn" @click="navigateToScenarios">查看全部 →</button>
+            </div>
+            <div class="scenario-grid">
+              <div
+                v-for="s in allScenarios"
+                :key="s.id"
+                class="scenario-card"
+                @click="navigateToScenarios"
+              >
+                <span class="scenario-icon" :style="{ background: s.color + '15', color: s.color }">{{ s.icon }}</span>
+                <div class="scenario-card-body">
+                  <span class="scenario-name">{{ s.name }}</span>
+                  <span class="scenario-desc">{{ s.description }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chat view (has messages) -->
+        <div v-else class="chat-view">
+          <!-- Message list -->
+          <div ref="messageListRef" class="message-list">
+            <div
+              v-for="msg in messages"
+              :key="msg.id"
+              :class="['message-row', msg.role]"
+            >
+              <div :class="['message-bubble', msg.role]">
+                <div class="message-content">{{ msg.content }}</div>
+                <div v-if="msg.streaming" class="streaming-indicator">
+                  <span class="dot" />
+                  <span class="dot" />
+                  <span class="dot" />
+                </div>
+              </div>
+            </div>
+            <div v-if="chatError" class="chat-error-banner">
+              <el-icon :size="14" class="text-red-400/60"><CircleClose /></el-icon>
+              <span>{{ chatError }}</span>
+            </div>
+          </div>
+
+          <!-- Bottom input bar -->
+          <div class="chat-input-bar">
+            <div class="input-box">
+              <select v-model="selectedPermission" class="permission-select" title="权限">
+                <option value="read-only">只读</option>
+                <option value="read-write">读写</option>
+                <option value="full-access">完全访问</option>
+              </select>
+              <input
+                v-model="userInput"
+                type="text"
+                class="message-input"
+                placeholder="随心输入"
+                :disabled="sending"
+                @keydown.enter="handleSend"
+              />
+              <select v-model="selectedModel" class="model-select" title="模型" :disabled="modelLoading">
+                <option value="">{{ modelLoading ? '加载中...' : '默认模型' }}</option>
+                <option v-for="m in modelList" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <button
+                v-if="sending"
+                class="stop-button"
+                title="停止生成"
+                @click="stopStreaming"
+              >
+                <el-icon :size="14"><VideoPause /></el-icon>
+              </button>
+              <button
+                v-else
+                class="send-button"
+                :disabled="!userInput.trim()"
+                @click="handleSend"
+              >
+                <el-icon :size="16"><ArrowUp /></el-icon>
+              </button>
+            </div>
+            <div class="chat-input-meta">
+              <span class="project-label">当前项目</span>
+              <select v-model="selectedProjectPath" class="project-select-sm">
+                <option value="">选择项目...</option>
+                <option v-if="isCustomPath" :value="selectedProjectPath">{{ selectedProjectPath }}</option>
+                <option v-for="p in projectList" :key="p.id" :value="p.path">
+                  {{ p.name }}
+                </option>
+              </select>
+              <button class="browse-btn" title="浏览其他路径" @click="selectFolder">
+                <el-icon :size="12"><FolderOpened /></el-icon>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
     </div>
 
-    <!-- Content area -->
-    <div class="flex-1 relative overflow-hidden">
-      <!-- Error state -->
-      <div v-if="vibeError && !vibeReady" class="absolute inset-0 flex flex-col items-center justify-center text-white/40 px-8">
-        <el-icon :size="48" class="text-red-400/60 mb-3"><CircleClose /></el-icon>
-        <p class="text-sm mb-2 text-red-400/80">VibeCoding 暂不可用</p>
-        <p class="text-xs text-white/30 mb-4 text-center max-w-md">{{ vibeError }}</p>
-        <button
-          class="px-4 py-2 rounded text-xs bg-[#00d2ff]/20 text-[#00d2ff] hover:bg-[#00d2ff]/30 transition-colors"
-          @click="startVibe()"
-        >
-          重试
-        </button>
+    <!-- Folder Picker Dialog -->
+    <ElDialog
+      v-model="folderPickerVisible"
+      title="选择项目目录"
+      width="560px"
+      :close-on-click-modal="false"
+      append-to-body
+      class="folder-picker-dialog"
+    >
+      <div v-loading="browseLoading" class="folder-picker">
+        <div class="folder-picker-bar">
+          <el-button size="small" :icon="ArrowUp" @click="goUp" :disabled="!browseParent" text />
+          <span class="folder-picker-path">{{ browsePath || '我的电脑' }}</span>
+        </div>
+        <div class="folder-picker-list">
+          <div
+            v-if="browseParent"
+            class="folder-picker-item folder-picker-parent"
+            @click="goUp"
+          >
+            <el-icon :size="14"><FolderOpened /></el-icon>
+            <span>..</span>
+          </div>
+          <div
+            v-for="item in browseItems"
+            :key="item.path"
+            class="folder-picker-item"
+            :class="{ active: browsePath === item.path }"
+            @click="browseTo(item.path)"
+          >
+            <el-icon :size="14"><FolderOpened /></el-icon>
+            <span>{{ item.name }}</span>
+          </div>
+          <div v-if="browseItems.length === 0 && !browseLoading" class="folder-picker-empty">
+            无子目录
+          </div>
+        </div>
       </div>
-      <!-- Idle state -->
-      <div v-else-if="!vibeReady && !vibeStarting" class="absolute inset-0 flex flex-col items-center justify-center text-white/30">
-        <el-icon :size="48" class="text-white/20 mb-3"><VideoPlay /></el-icon>
-        <p class="text-sm mb-1 text-white/50">VibeCoding</p>
-        <p class="text-xs text-white/20">输入项目路径后点击"启动"开始交互式编码</p>
-      </div>
-      <!-- iframe -->
-      <iframe
-        v-if="vibeReady"
-        :src="vibeWebUrl"
-        class="w-full h-full border-0"
-        allow="clipboard-read; clipboard-write; fullscreen"
-      ></iframe>
-    </div>
+      <template #footer>
+        <el-button @click="folderPickerVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!browsePath" @click="selectFolderAndClose(browsePath)">
+          选择此目录
+        </el-button>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <style scoped>
+.vibe-layout {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  background: #1a1a2e;
+}
+
+/* ── Top bar ── */
+.vibe-topbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0f0f1e;
+}
+
 .vibe-brand {
   color: #62e4ff;
   font-size: 13px;
@@ -478,7 +782,7 @@ onUnmounted(() => {
   font-size: 11px;
   font-weight: 550;
   cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .agent-option:hover:not(:disabled) {
@@ -489,7 +793,6 @@ onUnmounted(() => {
 .agent-option.active {
   color: #dffaff;
   background: rgba(0, 210, 255, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(0, 210, 255, 0.2);
 }
 
 .agent-option:disabled {
@@ -529,8 +832,7 @@ onUnmounted(() => {
   font-size: 10px;
 }
 
-.server-live-dot,
-.active-session-dot {
+.server-live-dot {
   width: 5px;
   height: 5px;
   flex-shrink: 0;
@@ -538,159 +840,226 @@ onUnmounted(() => {
   background: #31d98b;
 }
 
-.server-pid {
-  color: rgba(255, 255, 255, 0.23);
-}
-
-.history-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.045);
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 11px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.history-trigger:hover,
-.history-trigger.active {
-  border-color: rgba(0, 210, 255, 0.16);
-  background: rgba(0, 210, 255, 0.11);
-  color: #62e4ff;
-}
-
-.history-count {
-  min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 9px;
-  background: rgba(0, 210, 255, 0.12);
-  color: rgba(98, 228, 255, 0.75);
-  font-size: 9px;
-  line-height: 15px;
-  text-align: center;
-}
-
-.history-panel {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 9px);
-  left: 0;
-  width: 420px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  background: rgba(20, 20, 36, 0.98);
-  box-shadow: 0 22px 55px rgba(4, 6, 18, 0.42), 0 3px 12px rgba(4, 6, 18, 0.28);
-  backdrop-filter: blur(18px);
-}
-
-.history-panel-header {
+/* ── Body ── */
+.vibe-body {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 15px 16px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  flex: 1;
+  min-height: 0;
 }
 
-.history-title {
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.history-subtitle {
-  margin-top: 3px;
-  color: rgba(255, 255, 255, 0.34);
-  font-size: 10px;
-}
-
-.history-refresh {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.035);
-  color: rgba(255, 255, 255, 0.45);
-  cursor: pointer;
-}
-
-.history-refresh:hover:not(:disabled) {
-  border-color: rgba(0, 210, 255, 0.2);
-  color: #62e4ff;
-}
-
-.history-refresh:disabled { opacity: 0.4; }
-
-.history-empty {
+/* ── Sidebar ── */
+.vibe-sidebar {
   display: flex;
-  min-height: 150px;
+  width: 260px;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  background: #13132a;
+}
+
+.sidebar-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+
+.new-conversation-btn {
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  color: rgba(255, 255, 255, 0.32);
-  font-size: 11px;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid rgba(0, 210, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(0, 210, 255, 0.1);
+  color: #62e4ff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.task-filter {
+.new-conversation-btn:hover {
+  background: rgba(0, 210, 255, 0.18);
+  border-color: rgba(0, 210, 255, 0.3);
+}
+
+.search-box {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 12px 14px 8px;
-  padding: 8px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.035);
 }
 
-.task-filter > span:first-child {
-  color: rgba(255, 255, 255, 0.32);
-  font-size: 10px;
+.search-icon {
+  position: absolute;
+  left: 8px;
+  color: rgba(255, 255, 255, 0.25);
+  pointer-events: none;
 }
 
-.task-filter select {
-  min-width: 0;
-  flex: 1;
-  appearance: none;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.78);
+.search-input {
+  width: 100%;
+  padding: 6px 8px 6px 26px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.8);
   font-size: 11px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.search-input::placeholder {
+  color: rgba(255, 255, 255, 0.25);
+}
+
+.search-input:focus {
+  border-color: rgba(0, 210, 255, 0.25);
+}
+
+.sidebar-section {
+  padding: 8px 12px;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: rgba(255, 255, 255, 0.35);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.refresh-btn {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.25);
   cursor: pointer;
 }
 
-.task-time {
-  flex-shrink: 0;
+.refresh-btn:hover:not(:disabled) {
+  color: #62e4ff;
+}
+
+.refresh-btn:disabled {
+  opacity: 0.4;
+}
+
+.section-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  color: rgba(255, 255, 255, 0.25);
+  font-size: 11px;
+}
+
+.empty-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
+  color: rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+  text-align: center;
+}
+
+.load-history-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid rgba(0, 210, 255, 0.15);
+  border-radius: 6px;
+  background: rgba(0, 210, 255, 0.05);
+  color: #62e4ff;
+  font-size: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.load-history-btn:hover {
+  background: rgba(0, 210, 255, 0.12);
+}
+
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: default;
+  transition: background 0.14s ease;
+}
+
+.project-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.project-info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.project-name {
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 11px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-meta {
   color: rgba(255, 255, 255, 0.25);
   font-size: 9px;
 }
 
-.session-list {
+.sidebar-history {
   display: flex;
-  max-height: 282px;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
-  gap: 5px;
-  overflow-y: auto;
-  padding: 2px 14px 10px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.13) transparent;
+  overflow: hidden;
 }
 
-.session-card {
+.session-list {
   display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+}
+
+.session-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   width: 100%;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
+  padding: 7px 8px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -698,120 +1067,577 @@ onUnmounted(() => {
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 
-.session-card:hover {
+.session-item:hover {
   background: rgba(255, 255, 255, 0.04);
 }
 
-.session-card.selected {
+.session-item.active {
   border-color: rgba(0, 210, 255, 0.16);
   background: rgba(0, 210, 255, 0.075);
 }
 
 .session-icon {
-  display: grid;
-  width: 28px;
-  height: 28px;
   flex-shrink: 0;
-  place-items: center;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.35);
+  margin-top: 1px;
+  color: rgba(255, 255, 255, 0.25);
 }
 
-.session-card.selected .session-icon {
-  background: rgba(0, 210, 255, 0.12);
+.session-item.active .session-icon {
   color: #62e4ff;
 }
 
-.session-card-body {
+.session-info {
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
-.session-card-title {
+.session-title {
   overflow: hidden;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.7);
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.session-card-meta,
-.session-card-path {
-  overflow: hidden;
-  color: rgba(255, 255, 255, 0.3);
+.session-item.active .session-title {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.session-time {
+  color: rgba(255, 255, 255, 0.2);
   font-size: 9px;
+}
+
+.sidebar-bottom {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.settings-btn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* ── Main area ── */
+.vibe-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── Welcome screen ── */
+.welcome-screen {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 10vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+}
+
+.welcome-title {
+  margin-bottom: 28px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* ── Input box (shared) ── */
+.input-container {
+  display: flex;
+  width: 100%;
+  max-width: 680px;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.input-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.input-box:focus-within {
+  border-color: rgba(0, 210, 255, 0.25);
+  box-shadow: 0 0 0 3px rgba(0, 210, 255, 0.06);
+}
+
+.permission-select,
+.model-select {
+  max-width: 120px;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  cursor: pointer;
+  appearance: auto;
 }
 
-.session-card-meta {
-  display: flex;
-  gap: 4px;
+.permission-select:hover,
+.model-select:hover {
+  color: rgba(255, 255, 255, 0.7);
 }
 
-.session-card-path { color: rgba(255, 255, 255, 0.2); }
+.permission-select option,
+.model-select option {
+  background: #1a1a2e;
+  color: rgba(255, 255, 255, 0.8);
+}
 
-.session-arrow {
+.message-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 14px;
+}
+
+.message-input::placeholder {
+  color: rgba(255, 255, 255, 0.25);
+}
+
+.message-input:disabled {
+  opacity: 0.5;
+}
+
+.send-button {
+  display: grid;
   flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.16);
-  transition: transform 0.14s ease, color 0.14s ease;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: none;
+  border-radius: 10px;
+  background: rgba(0, 210, 255, 0.15);
+  color: #62e4ff;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
 }
 
-.session-card:hover .session-arrow,
-.session-card.selected .session-arrow {
-  color: rgba(98, 228, 255, 0.55);
-  transform: translateX(2px);
+.send-button:hover:not(:disabled) {
+  background: rgba(0, 210, 255, 0.25);
 }
 
-.history-panel-footer {
+.send-button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.stop-button {
+  display: grid;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: none;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.stop-button:hover {
+  background: rgba(239, 68, 68, 0.3);
+}
+
+/* ── Project management ── */
+.project-management {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.project-label {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 11px;
+}
+
+.project-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+  appearance: auto;
+  transition: border-color 0.15s ease;
+}
+
+.project-select:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.project-select option {
+  background: #1a1a2e;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.project-select-sm {
+  padding: 4px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  outline: none;
+  cursor: pointer;
+  appearance: auto;
+}
+
+.project-select-sm option {
+  background: #1a1a2e;
+}
+
+.browse-btn {
+  display: grid;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.browse-btn:hover {
+  border-color: rgba(0, 210, 255, 0.2);
+  color: #62e4ff;
+}
+
+/* ── Error ── */
+.welcome-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  color: rgba(239, 68, 68, 0.7);
+  font-size: 12px;
+}
+
+/* ── Scenario cards ── */
+.scenario-section {
+  width: 100%;
+  max-width: 680px;
+  margin-top: 40px;
+  padding-bottom: 40px;
+}
+
+.scenario-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.25);
-  font-size: 9px;
+  margin-bottom: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.restore-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border: 1px solid rgba(0, 210, 255, 0.2);
-  border-radius: 7px;
-  background: rgba(0, 210, 255, 0.13);
-  color: #62e4ff;
-  font-size: 10px;
-  font-weight: 620;
+.see-all-btn {
+  border: none;
+  background: transparent;
+  color: rgba(0, 210, 255, 0.6);
+  font-size: 11px;
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
-.restore-button:hover:not(:disabled) {
-  background: rgba(0, 210, 255, 0.2);
+.see-all-btn:hover {
+  color: #62e4ff;
 }
 
-.restore-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.35;
+.scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
 }
 
-.active-session-chip {
-  display: inline-flex;
-  max-width: 210px;
-  align-items: center;
-  gap: 6px;
+.scenario-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.scenario-card:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(0, 210, 255, 0.15);
+}
+
+.scenario-icon {
+  display: grid;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.scenario-card-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenario-name {
   overflow: hidden;
-  color: rgba(98, 228, 255, 0.58);
-  font-size: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 11px;
+  font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.active-session-dot { background: #62e4ff; }
+.scenario-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* ── Chat view ── */
+.chat-view {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+
+.message-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 24px 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+}
+
+.message-row {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.message-row.user {
+  justify-content: flex-end;
+}
+
+.message-row.assistant {
+  justify-content: flex-start;
+}
+
+.message-bubble {
+  max-width: 75%;
+  padding: 12px 16px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.message-bubble.user {
+  background: rgba(0, 210, 255, 0.12);
+  border: 1px solid rgba(0, 210, 255, 0.15);
+  color: rgba(255, 255, 255, 0.9);
+  border-bottom-right-radius: 4px;
+}
+
+.message-bubble.assistant {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  border-bottom-left-radius: 4px;
+}
+
+.message-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.streaming-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.streaming-indicator .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(0, 210, 255, 0.5);
+  animation: streaming-dot 1.4s ease-in-out infinite;
+}
+
+.streaming-indicator .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.streaming-indicator .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes streaming-dot {
+  0%, 60%, 100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.chat-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  color: rgba(239, 68, 68, 0.6);
+  font-size: 12px;
+}
+
+/* ── Chat input bar (bottom) ── */
+.chat-input-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.chat-input-bar .input-box {
+  max-width: 100%;
+}
+
+.chat-input-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+/* ── Folder Picker Dialog ── */
+.folder-picker-dialog :deep(.el-dialog__body) {
+  padding: 0 16px;
+}
+.folder-picker {
+  min-height: 300px;
+}
+.folder-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.folder-picker-path {
+  flex: 1;
+  font-family: monospace;
+  font-size: 12px;
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-picker-list {
+  border: 1px solid #2a2a3e;
+  border-radius: 8px;
+  max-height: 350px;
+  overflow-y: auto;
+}
+.folder-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+  border-bottom: 1px solid #1e1e30;
+  font-size: 13px;
+  color: #ccc;
+}
+.folder-picker-item:hover {
+  background: #1e1e30;
+}
+.folder-picker-item.active {
+  background: #1a2845;
+  color: #6ea8fe;
+}
+.folder-picker-parent {
+  color: #666;
+  font-style: italic;
+}
+.folder-picker-empty {
+  padding: 32px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #555;
+}
 </style>
