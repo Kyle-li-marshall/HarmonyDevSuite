@@ -10,15 +10,14 @@ import {
 
 
 describe('scenario special component registry', () => {
-  it('shares the feature-tree extension across both incremental migrations', () => {
-    for (const scenarioId of [
-      'incremental-android-to-kmp',
-      'incremental-android-to-arkts',
-    ]) {
-      expect(
-        hasScenarioSpecialComponent(scenarioId, 'feature-tree'),
-      ).toBe(true)
-    }
+  it('keeps the KMP feature tree without replacing the ArkTS workflow form', () => {
+    expect(
+      hasScenarioSpecialComponent('incremental-android-to-kmp', 'feature-tree'),
+    ).toBe(true)
+    expect(
+      hasScenarioSpecialComponent('incremental-android-to-arkts', 'feature-tree'),
+    ).toBe(false)
+    expect(scenarioUsesGenericForm('incremental-android-to-arkts')).toBe(true)
     expect(specialComponentsForScenario('unknown')).toEqual([])
   })
 
