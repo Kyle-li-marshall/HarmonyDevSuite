@@ -22,6 +22,8 @@ import {
 import { buildEnvironmentReadiness, countOnlineDevices } from '../features/environment/environmentReadiness'
 import type { ReadinessCheck, ScenarioReadiness } from '../features/environment/environmentReadiness'
 import type { AgentStatus, EnvironmentConfig, McpInstance, ModelRuntimeConfig } from '../types'
+import { Document } from '@element-plus/icons-vue'
+import CangjieSetupGuideDrawer from '../components/CangjieSetupGuideDrawer.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -42,6 +44,7 @@ const visionSection = ref<HTMLElement | null>(null)
 const autotestSection = ref<HTMLElement | null>(null)
 const figmaSection = ref<HTMLElement | null>(null)
 const toolsSection = ref<HTMLElement | null>(null)
+const cangjieGuideVisible = ref(false)
 
 const form = reactive<EnvironmentConfig>(createEnvironmentConfigForm())
 
@@ -415,9 +418,14 @@ onMounted(loadConfig)
       </section>
 
       <section v-if="form.platform.cangjie" class="bg-white border border-[var(--border-card)] rounded-lg shadow-sm">
-        <div class="px-5 py-4 border-b border-[var(--border-subtle)]">
-          <h3 class="text-[15px] font-semibold">{{ t('envConfig.cangjieTitle') }}</h3>
-          <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.cangjieDesc') }}</p>
+        <div class="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div>
+            <h3 class="text-[15px] font-semibold">{{ t('envConfig.cangjieTitle') }}</h3>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('envConfig.cangjieDesc') }}</p>
+          </div>
+          <el-button text size="small" @click="cangjieGuideVisible = true">
+            <el-icon class="mr-1"><Document /></el-icon>{{ t('envConfig.cangjieSetupGuide') }}
+          </el-button>
         </div>
         <div class="p-5">
           <el-form label-position="top">
@@ -533,6 +541,7 @@ onMounted(loadConfig)
         </el-collapse-item>
       </el-collapse>
     </div>
+    <CangjieSetupGuideDrawer v-model:visible="cangjieGuideVisible" />
   </div>
 </template>
 

@@ -140,6 +140,24 @@ def _prepend_android_platform_tools(environment: dict[str, str]) -> None:
 # scenarios keep their subprocess env untouched (zero impact on KMP/ArkTS).
 CANGJIE_SCENARIO_IDS: frozenset[str] = frozenset({"full-migration-android-to-cangjie"})
 
+# Cangjie skills that actually consume the codegraph MCP server (either via
+# the mcp__codegraph__codegraph_explore tool or the codegraph CLI). Only nodes
+# whose skill is in this set should let opencode load the global codegraph MCP
+# server; all other Cangjie nodes (ui-migrate/build/review-loop) inject a
+# project-level override disabling it, so parallel node starts don't all open
+# the same SQLite db and deadlock ("database is locked", see issue #13).
+# TODO(evolve): replace this hardcoded allowlist with frontmatter inference —
+# parse each SKILL.md's `allowed-tools` (mcp__codegraph__*) / body `codegraph`
+# references in skill_manager and expose as LoadedSkill.allowed_tools, then
+# judge per-skill instead of by name here. hmos-cj-convert-pipeline currently
+# lacks the allowed-tools frontmatter entry (it references codegraph only in
+# body prose), so a pure frontmatter rule would mis-judge it — until that
+# skill's frontmatter is amended, the allowlist below is authoritative.
+CANGJIE_CODEGRAPH_SKILLS: frozenset[str] = frozenset({
+    "hmos-cj-spec-generate",
+    "hmos-cj-convert-pipeline",
+})
+
 
 def build_agent_environment(
     adapter_name: str,

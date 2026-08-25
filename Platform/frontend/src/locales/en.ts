@@ -368,6 +368,8 @@ export default {
     figmaTokenHelp: 'Once configured here, you do not need to enter it again when running the UI Fidelity Evaluation. Leave blank to keep the current value.',
     cangjieTitle: 'Cangjie Migration',
     cangjieDesc: 'Local toolchain and secrets required by the Android-to-Cangjie full-migration scenario',
+    cangjieSetupGuide: 'Cangjie Setup Guide',
+    cangjieGuideLoadFailed: 'Failed to load setup guide; ensure public/guides/cangjie-setup.md exists',
     cangjieDevecoHome: 'DevEco Studio Path',
     cangjieDevecoCangjiePath: 'Cangjie SDK Path',
     cangjieStdxPath: 'Cangjie STDX Path',

@@ -27,6 +27,7 @@ import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, Prom
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
+import CangjieSetupGuideDrawer from '../components/CangjieSetupGuideDrawer.vue'
 import { benchmarkCases } from '../features/scenarios/benchmarkCases'
 import { isScenarioAvailable } from '../features/scenarios/availability'
 import { createEnvironmentConfigForm } from '../features/environment/environmentConfigModel'
@@ -269,6 +270,13 @@ const androidStudioMcpRunning = ref(false)
 const hdcAvailable = ref(false)
 const generatedTaskId = ref<string | null>(null)
 const workflowInputValues = ref<Record<string, unknown>>({})
+// Cangjie spec single-select (#17): user enters a spec directory, we list its
+// *.md files via /projects/browse (include_files), the user picks one and it
+// fills selected_spec_file. No pre-submit preview — artifacts/file requires a
+// task_id, so preview is left to NodeOutputBrowser after the task runs.
+const specBrowseDir = ref('')
+const specFiles = ref<Array<{ name: string; path: string }>>([])
+const specBrowseLoading = ref(false)
 let featureTreePollTimer: ReturnType<typeof setInterval> | null = null
 let featureTreeLoadTimer: ReturnType<typeof setTimeout> | null = null
 let featureTreeLoadSeq = 0
@@ -483,6 +491,38 @@ const isAndroidToArktsScenario = computed(() => [
   'full-migration-android-to-arkts-benchmark',
   'incremental-android-to-arkts',
 ].includes(selectedScenario.value?.id))
+const isCangjieScenario = computed(() => [
+  'full-migration-android-to-cangjie',
+  'incremental-android-to-cangjie',
+].includes(selectedScenario.value?.id))
+// Cangjie setup guide drawer (opened from the scenario-config drawer header
+// when a Cangjie scenario is selected).
+const cangjieGuideVisible = ref(false)
+// Cangjie: selected_spec_file is only needed when this task runs logic-coding.
+// Backend dependency_closure pulls logic-coding in when any of its downstream
+// (build/review-loop/test-loop) is selected, so "will run logic-coding" is
+// detected by checking any of the four ids in the user's raw selection.
+// Mirrors backend _validate_cangjie_spec_for_logic_coding (pipeline_service.py).
+const CANGJIE_SPEC_CONSUMERS = new Set(['logic-coding', 'build', 'review-loop', 'test-loop'])
+const needCangjieSpec = computed(() => {
+  if (!isCangjieScenario.value) return false
+  for (const id of CANGJIE_SPEC_CONSUMERS) {
+    if (selectedNodeIds.value.has(id)) return true
+  }
+  return false
+})
+// Conditional rendering of the selected_spec_file workflow input field (the
+// "选中的迁移规格文件" text box rendered by WorkflowInputForm). When a spec
+// is not needed, drop the field from the inputs copy passed to the form so
+// the form does not render it. Keeps the value in workflowInputValues (so
+// re-toggling logic-coding restores the prior value) — only visibility changes.
+// NOTE: pair with the SpecFilePicker v-if below; both gate on needCangjieSpec.
+const cangjieWorkflowInputs = computed(() => {
+  const inputs = selectedScenario.value?.pipeline?.inputs || {}
+  if (!isCangjieScenario.value || needCangjieSpec.value) return inputs
+  const { selected_spec_file, ...rest } = inputs as Record<string, any>
+  return rest
+})
 
 const requiredEnvironmentSkills = computed(() => {
   const required = new Set<string>()
@@ -1054,6 +1094,31 @@ async function openFidelityFilePicker(field: 'figma_screenshot' | 'figma_layout_
   folderPickerVisible.value = true
 }
 
+// Cangjie spec single-select: list *.md under the given directory.
+async function browseSpecFiles() {
+  const dir = specBrowseDir.value?.trim()
+  if (!dir) { specFiles.value = []; return }
+  specBrowseLoading.value = true
+  try {
+    const res = await api.get('/projects/browse', { params: { path: dir, include_files: true } })
+    specFiles.value = (res.data.items || [])
+      .filter((item: { name: string; path: string; is_dir: boolean }) => !item.is_dir && item.name.toLowerCase().endsWith('.md'))
+      .map((item: { name: string; path: string }) => ({ name: item.name, path: item.path }))
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || t('scenarios.browseFailed') || '无法访问路径')
+    specFiles.value = []
+  } finally {
+    specBrowseLoading.value = false
+  }
+}
+
+function pickSpec(path: string) {
+  workflowInputValues.value = {
+    ...workflowInputValues.value,
+    selected_spec_file: path,
+  }
+}
+
 async function browseTo(path: string) {
   browseLoading.value = true
   try {
@@ -1480,6 +1545,37 @@ watch([form, selectedAgent, selectedNodeIds, workflowInputValues], () => {
   if (showDialog.value) { e2ePromptEdited.value = false; schedulePromptPreview() }
 }, { deep: true })
 
+// Cangjie scenario: when the user selects ui-migrate in the same task
+// (full-chain mode), the backend auto-injects ui_migrate_result_path from the
+// in-run ui-migrate output; clear any stale hand-filled value and notify. In
+// segmented mode (ui-migrate not selected) the user fills it from the prior run.
+watch(selectedNodeIds, (nodes) => {
+  if (!isCangjieScenario.value) return
+  const set = nodes as Set<string>
+  if (set.has('ui-migrate')) {
+    if (workflowInputValues.value.ui_migrate_result_path) {
+      workflowInputValues.value = {
+        ...workflowInputValues.value,
+        ui_migrate_result_path: '',
+      }
+      ElMessage.info('已勾选 ui-migrate，UI迁移产物路径将由后端自动注入')
+    }
+  }
+})
+
+// Cangjie: when the spec picker is no longer needed (user deselected
+// logic-coding and its downstream), clear the stale browse state so that
+// re-toggling logic-coding does not show a file list for an old directory.
+// workflowInputValues.selected_spec_file itself is intentionally kept (so
+// re-toggling restores the picked value); only the directory listing cache
+// is cleared.
+watch(needCangjieSpec, (need) => {
+  if (!need) {
+    specFiles.value = []
+    specBrowseDir.value = ''
+  }
+})
+
 watch(showFeatureTreePicker, (visible) => {
   if (visible) loadFeatureTree()
 })
@@ -1615,6 +1711,16 @@ async function submitTask() {
       selectedScenario.value.pipeline?.inputs || {},
       workflowInputValues.value,
     )
+    // Cangjie: yaml declares selected_spec_file required:false (so ui-migrate+
+    // spec-generate-only runs can submit), but when logic-coding or its
+    // downstream is selected the spec is mandatory. Mirror the backend gate
+    // (_validate_cangjie_spec_for_logic_coding) for early UX feedback.
+    if (isCangjieScenario.value && needCangjieSpec.value) {
+      const spec = String(workflowInputValues.value.selected_spec_file ?? '').trim()
+      if (!spec) {
+        validationErrors.unshift('请选择“选中的迁移规格文件”（从 spec 目录单选一个 -SPEC.md）')
+      }
+    }
     if (validationErrors.length) {
       ElMessage.warning(validationErrors[0])
       return
@@ -1932,6 +2038,11 @@ async function submitTask() {
           </el-button>
         </div>
       </template>
+      <div v-if="isCangjieScenario" class="mb-4">
+        <el-button text size="small" @click="cangjieGuideVisible = true">
+          <el-icon class="mr-1"><Document /></el-icon>{{ t('envConfig.cangjieSetupGuide') }}
+        </el-button>
+      </div>
       <el-form label-width="220px">
         <div v-if="selectedScenario?.hint" class="rounded-lg border border-[var(--border-card)] bg-[#f8f9fb] p-3 mb-4">
           <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">{{ selectedScenario.hint }}</div>
@@ -2135,10 +2246,38 @@ async function submitTask() {
           <WorkflowInputForm
             v-if="usesGenericWorkflowForm"
             v-model="workflowInputValues"
-            :inputs="selectedScenario?.pipeline?.inputs || {}"
+            :inputs="cangjieWorkflowInputs"
           />
+          <el-form-item
+            v-if="usesGenericWorkflowForm && isCangjieScenario && needCangjieSpec"
+            label="选择迁移规格文件（从 spec 目录单选一个 -SPEC.md）"
+          >
+            <div class="w-full flex gap-2 items-center mb-2">
+              <el-input
+                v-model="specBrowseDir"
+                class="flex-1"
+                placeholder="spec 产出目录绝对路径（如 .../nodes/spec-generate/outputs/specs）"
+                @keyup.enter="browseSpecFiles"
+              />
+              <el-button size="small" :loading="specBrowseLoading" @click="browseSpecFiles">列出 .md</el-button>
+            </div>
+            <div v-if="specFiles.length" class="spec-file-list">
+              <el-radio-group
+                :model-value="String(workflowInputValues.selected_spec_file ?? '')"
+                @update:model-value="pickSpec(String($event))"
+              >
+                <el-radio
+                  v-for="f in specFiles"
+                  :key="f.path"
+                  :value="f.path"
+                  class="spec-file-radio"
+                >{{ f.name }}</el-radio>
+              </el-radio-group>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">选中后将填入"选中的迁移规格文件"字段；预览请等任务跑起来后在节点产物浏览器查看。</p>
+          </el-form-item>
           <template v-else>
-          <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.androidPath')" required>
+          <el-form-item v-if="!isTestExecutionScenario && !isCangjieScenario" :label="t('scenarios.androidPath')" required>
             <el-select
               v-if="useProjectDropdown"
               v-model="form.android_project_path"
@@ -2163,7 +2302,7 @@ async function submitTask() {
           <el-form-item v-if="isUiVisualAlignScenario" :label="t('scenarios.androidSourcePath')">
             <el-input v-model="form.android_source_project_path" :placeholder="t('scenarios.androidSourcePlaceholder')" />
           </el-form-item>
-          <el-form-item v-if="!isTestExecutionScenario" :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
+          <el-form-item v-if="!isTestExecutionScenario && !isCangjieScenario" :label="isUiVisualAlignScenario ? t('scenarios.kmpProjectPath') : t('scenarios.targetPath')" required>
             <el-select
               v-if="useProjectDropdown"
               v-model="form.target_project_path"
@@ -2488,6 +2627,8 @@ async function submitTask() {
       </template>
     </el-drawer>
 
+    <CangjieSetupGuideDrawer v-model:visible="cangjieGuideVisible" />
+
     <TestDesignDialog
       v-model="showTestDesignDialog"
       :scenario="selectedScenario"
@@ -2605,6 +2746,9 @@ textarea { scrollbar-width: thin; scrollbar-color: #444 #1a1a2e; }
 textarea::-webkit-scrollbar { width: 6px; }
 textarea::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
 textarea::-webkit-scrollbar-track { background: #1a1a2e; }
+.spec-file-list { max-height: 200px; overflow-y: auto; border: 1px solid var(--border-card); border-radius: 8px; padding: 10px 12px; background: #f8f9fb; }
+.spec-file-radio { display: flex; margin: 0 0 6px 0; height: auto; line-height: 1.4; }
+.spec-file-radio:last-child { margin-bottom: 0; }
 </style>
 
 <style>
