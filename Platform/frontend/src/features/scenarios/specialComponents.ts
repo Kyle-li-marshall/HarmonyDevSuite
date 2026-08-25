@@ -25,6 +25,7 @@ const scenarioSpecialComponents: Readonly<
 > = {
   'full-migration-android-to-kmp-benchmark': ['benchmark-case-selector'],
   'incremental-android-to-kmp': ['feature-tree'],
+  'incremental-android-to-arkts': ['feature-tree'],
   'e2e-test-execution': ['test-execution-input', 'device-selector'],
   'eval-ui-fidelity': ['fidelity-input'],
   'dfx-arkts-oom': ['heap-snapshot-input'],
@@ -54,6 +55,9 @@ export function hasScenarioSpecialComponent(
 export function scenarioUsesGenericForm(
   scenarioId: string | null | undefined,
 ): boolean {
+  // ArkTS keeps its declarative workflow inputs and adds the feature tree as
+  // an incremental-scope extension. The older KMP flow still owns its form.
+  if (scenarioId === 'incremental-android-to-arkts') return true
   return specialComponentsForScenario(scenarioId).length === 0
 }
 

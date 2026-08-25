@@ -10,13 +10,13 @@ import {
 
 
 describe('scenario special component registry', () => {
-  it('keeps the KMP feature tree without replacing the ArkTS workflow form', () => {
+  it('adds the feature tree without replacing the ArkTS workflow form', () => {
     expect(
       hasScenarioSpecialComponent('incremental-android-to-kmp', 'feature-tree'),
     ).toBe(true)
     expect(
       hasScenarioSpecialComponent('incremental-android-to-arkts', 'feature-tree'),
-    ).toBe(false)
+    ).toBe(true)
     expect(scenarioUsesGenericForm('incremental-android-to-arkts')).toBe(true)
     expect(specialComponentsForScenario('unknown')).toEqual([])
   })

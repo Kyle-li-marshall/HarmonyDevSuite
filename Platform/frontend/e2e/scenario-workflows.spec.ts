@@ -95,6 +95,9 @@ test('全量和增量 ArkTS 共用声明式表单且不渲染旧项目路径', a
     await expect(page.locator('[data-input="pages"]')).toHaveCount(1)
     await expect(page.getByPlaceholder('/path/to/android', { exact: true })).toHaveCount(0)
     await expect(page.getByPlaceholder('/path/to/harmonyos', { exact: true })).toHaveCount(0)
+    await expect(page.getByTestId('feature-tree-picker')).toHaveCount(
+      scenarioId === 'incremental-android-to-arkts' ? 1 : 0,
+    )
   }
 })
 
