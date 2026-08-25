@@ -15,7 +15,7 @@ export interface UseVibeChatOptions {
 }
 
 export function useVibeChat(_options: UseVibeChatOptions = {}) {
-  const messages = ref<ChatMessage[]>([]) as Ref<ChatMessage[]>
+  const messages = ref<ChatMessage[]>([])
   const currentSessionId = ref<string | null>(null)
   const sending = ref(false)
   const error = ref('')
@@ -25,6 +25,22 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
   function nextId(): string {
     msgSeq += 1
     return `msg-${Date.now()}-${msgSeq}`
+  }
+
+  /** Append content to a message and trigger reactivity by splice. */
+  function appendContent(msgId: string, text: string, prefix = '') {
+    const msg = messages.value.find(m => m.id === msgId)
+    if (!msg) return
+    if (msg.content === '') {
+      msg.content = prefix + text
+    } else {
+      msg.content += '\n' + (prefix ? prefix + text : text)
+    }
+    // Force reactivity by replacing the array element reference
+    const idx = messages.value.indexOf(msg)
+    if (idx >= 0) {
+      messages.value.splice(idx, 1, { ...msg })
+    }
   }
 
   async function sendMessage(
@@ -46,15 +62,15 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
     }
     messages.value.push(userMsg)
 
-    const assistantMsg: ChatMessage = {
-      id: nextId(),
+    const assistantId = nextId()
+    messages.value.push({
+      id: assistantId,
       role: 'assistant',
       content: '',
       events: [],
       timestamp: Date.now(),
       streaming: true,
-    }
-    messages.value.push(assistantMsg)
+    })
 
     sending.value = true
     error.value = ''
@@ -109,7 +125,7 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
           if (!jsonStr) continue
           try {
             const data = JSON.parse(jsonStr)
-            handleSSEEvent(data, assistantMsg)
+            handleSSEEvent(data, assistantId)
           } catch {
             // skip malformed JSON
           }
@@ -118,36 +134,35 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
     } catch (e: any) {
       if (e.name === 'AbortError') return
       error.value = e.message
-      if (assistantMsg.content === '') {
-        assistantMsg.content = `⚠️ ${e.message}`
-      }
+      appendContent(assistantId, e.message, '⚠️ ')
     } finally {
-      assistantMsg.streaming = false
+      const msg = messages.value.find(m => m.id === assistantId)
+      if (msg) {
+        msg.streaming = false
+        const idx = messages.value.indexOf(msg)
+        if (idx >= 0) messages.value.splice(idx, 1, { ...msg })
+      }
       sending.value = false
       abortController.value = null
     }
   }
 
-  function handleSSEEvent(data: any, assistantMsg: ChatMessage) {
+  function handleSSEEvent(data: any, assistantId: string) {
     switch (data.type) {
       case 'stdout':
-        if (assistantMsg.content === '') {
-          assistantMsg.content = data.content
-        } else {
-          assistantMsg.content += '\n' + data.content
-        }
+        appendContent(assistantId, data.content)
         break
       case 'event':
-        assistantMsg.events.push(data.content)
-        // Extract text content from structured events
-        const evt = data.content
-        if (evt && typeof evt === 'object') {
-          if (evt.type === 'text' && typeof evt.text === 'string') {
-            assistantMsg.content += (assistantMsg.content ? '\n' : '') + evt.text
-          } else if (evt.type === 'progress' && typeof evt.message === 'string') {
-            assistantMsg.content += (assistantMsg.content ? '\n' : '') + '🔄 ' + evt.message
-          } else if (evt.type === 'tool_use' && typeof evt.title === 'string') {
-            assistantMsg.content += (assistantMsg.content ? '\n' : '') + '🔧 ' + evt.title
+        {
+          const evt = data.content
+          if (evt && typeof evt === 'object') {
+            if (evt.type === 'text' && typeof evt.text === 'string') {
+              appendContent(assistantId, evt.text)
+            } else if (evt.type === 'progress' && typeof evt.message === 'string') {
+              appendContent(assistantId, evt.message, '🔄 ')
+            } else if (evt.type === 'tool_use' && typeof evt.title === 'string') {
+              appendContent(assistantId, evt.title, '🔧 ')
+            }
           }
         }
         break
@@ -174,6 +189,7 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
     const last = messages.value[messages.value.length - 1]
     if (last && last.streaming) {
       last.streaming = false
+      messages.value.splice(messages.value.length - 1, 1, { ...last })
     }
   }
 
@@ -202,6 +218,7 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
       const conv = data.conversation
       if (!conv || !Array.isArray(conv.messages)) return
 
+      const loaded: ChatMessage[] = []
       for (const msg of conv.messages) {
         const role = msg.role === 'user' ? 'user' : 'assistant'
         let text = ''
@@ -222,7 +239,7 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
           }
         }
 
-        messages.value.push({
+        loaded.push({
           id: nextId(),
           role,
           content: text,
@@ -231,6 +248,7 @@ export function useVibeChat(_options: UseVibeChatOptions = {}) {
           streaming: false,
         })
       }
+      messages.value = loaded
     } catch {
       // silently ignore — user can start a new conversation
     }

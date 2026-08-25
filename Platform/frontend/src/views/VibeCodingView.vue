@@ -28,25 +28,12 @@ interface VibeAgentOption {
 }
 
 interface VibeSession {
-  id: string
+  session_id: string
+  parent_session_id: string | null
   title: string
-  slug: string
-  directory: string
-  agent: string
-  model: string
+  agent_name: string
   created_at: number | null
   updated_at: number | null
-  web_path: string
-}
-
-interface VibeHistoryTask {
-  id: string
-  scenario_id: string | null
-  scenario_name: string | null
-  status: string
-  created_at: string
-  target_path: string
-  sessions: VibeSession[]
 }
 
 interface ProjectOption {
@@ -55,7 +42,6 @@ interface ProjectOption {
   path: string
 }
 
-const VIBE_PORT = 21300
 const router = useRouter()
 
 const {
@@ -69,11 +55,6 @@ const {
   loadConversation,
 } = useVibeChat()
 
-const vibeStarting = ref(false)
-const vibeReady = ref(false)
-const vibeError = ref('')
-const vibePort = ref(VIBE_PORT)
-const vibePid = ref<number | null>(null)
 const targetPath = ref('')
 const selectedAgentType = ref<VibeAgentType>('deveco-coder')
 const availableAgents = ref<VibeAgentOption[]>([
@@ -81,7 +62,7 @@ const availableAgents = ref<VibeAgentOption[]>([
   { id: 'opencode', label: 'OpenCode', available: true },
 ])
 const historyLoading = ref(false)
-const historyTasks = ref<VibeHistoryTask[]>([])
+const historySessions = ref<VibeSession[]>([])
 
 const searchQuery = ref('')
 const userInput = ref('')
@@ -90,6 +71,14 @@ const selectedModel = ref('')
 const modelList = ref<string[]>([])
 const modelLoading = ref(false)
 const projectList = ref<ProjectOption[]>([])
+const customProjectPaths = ref<string[]>([])
+const allProjects = computed(() => {
+  const existing = new Set(projectList.value.map(p => p.path))
+  const customs: ProjectOption[] = customProjectPaths.value
+    .filter(p => !existing.has(p))
+    .map((p, i) => ({ id: `custom-${i}`, name: p.split('/').pop() || p, path: p }))
+  return [...projectList.value, ...customs]
+})
 const selectedProjectPath = ref('')
 const scenarioGroups = ref<ScenarioGroup[]>([])
 
@@ -104,8 +93,21 @@ const hasMessages = computed(() => messages.value.length > 0)
 
 const isCustomPath = computed(() =>
   selectedProjectPath.value &&
-  !projectList.value.some(p => p.path === selectedProjectPath.value),
+  !allProjects.value.some(p => p.path === selectedProjectPath.value),
 )
+
+function loadCustomPaths() {
+  try {
+    const raw = localStorage.getItem('vibe_custom_paths')
+    if (raw) customProjectPaths.value = JSON.parse(raw)
+  } catch {}
+}
+
+function saveCustomPath(path: string) {
+  if (!path || customProjectPaths.value.includes(path)) return
+  customProjectPaths.value = [path, ...customProjectPaths.value].slice(0, 20)
+  localStorage.setItem('vibe_custom_paths', JSON.stringify(customProjectPaths.value))
+}
 
 const allScenarios = computed<Scenario[]>(() =>
   scenarioGroups.value.flatMap(g => g.scenarios).slice(0, 12),
@@ -114,52 +116,21 @@ const allScenarios = computed<Scenario[]>(() =>
 interface ProjectGroup {
   name: string
   path: string
-  sessionCount: number
-  lastTime: string
 }
 
-const projectGroups = computed<ProjectGroup[]>(() => {
-  const map = new Map<string, ProjectGroup>()
-  for (const task of historyTasks.value) {
-    const path = task.target_path
-    if (!path) continue
-    const name = path.split(/[\\/]/).pop() || path
-    const sessions = task.sessions || []
-    if (!map.has(path)) {
-      map.set(path, { name, path, sessionCount: 0, lastTime: task.created_at })
-    }
-    const group = map.get(path)!
-    group.sessionCount += sessions.length
-    if (task.created_at > group.lastTime) group.lastTime = task.created_at
-  }
-  return Array.from(map.values()).sort((a, b) => b.lastTime.localeCompare(a.lastTime))
-})
+const projectGroups = computed<ProjectGroup[]>(() =>
+  allProjects.value.map(p => ({ name: p.name, path: p.path })),
+)
 
 interface FlatSession {
   session: VibeSession
-  taskId: string
-  taskName: string
 }
 
 const filteredSessions = computed<FlatSession[]>(() => {
   const q = searchQuery.value.toLowerCase().trim()
-  const result: FlatSession[] = []
-  for (const task of historyTasks.value) {
-    for (const session of task.sessions || []) {
-      if (!q || session.title.toLowerCase().includes(q) || session.directory.toLowerCase().includes(q)) {
-        result.push({
-          session,
-          taskId: task.id,
-          taskName: task.scenario_name || task.scenario_id || task.id,
-        })
-      }
-    }
-  }
-  return result.sort((a, b) => {
-    const ta = a.session.updated_at ?? 0
-    const tb = b.session.updated_at ?? 0
-    return (typeof ta === 'number' ? ta : 0) - (typeof tb === 'number' ? tb : 0)
-  })
+  return historySessions.value
+    .filter(s => !q || (s.title || '').toLowerCase().includes(q))
+    .map(session => ({ session }))
 })
 
 function applyAgentState(data: any) {
@@ -188,13 +159,15 @@ function formatRelativeTime(value: number | string | null): string {
 }
 
 async function loadHistory() {
-  if (!vibeReady.value || historyLoading.value) return
+  if (historyLoading.value) return
   historyLoading.value = true
   try {
-    const res = await api.get('/vibe-coding/history')
-    historyTasks.value = res.data.tasks || []
+    const res = await api.get('/vibe-coding/history', {
+      params: { agent_type: selectedAgentType.value },
+    })
+    historySessions.value = res.data.tasks || []
   } catch {
-    // silently ignore
+    historySessions.value = []
   } finally {
     historyLoading.value = false
   }
@@ -222,6 +195,15 @@ async function loadScenarioGroups() {
   }
 }
 
+function autoGrowTextarea(e: Event) {
+  const el = e.target as HTMLTextAreaElement
+  el.style.height = 'auto'
+  const maxH = 210 // ~10 lines at 21px line-height
+  const h = Math.min(el.scrollHeight, maxH)
+  el.style.height = h + 'px'
+  el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
+}
+
 function handleSend() {
   if (!userInput.value.trim() || sending.value) return
   if (!selectedProjectPath.value) {
@@ -230,6 +212,12 @@ function handleSend() {
   }
   const text = userInput.value
   userInput.value = ''
+  // reset textarea height after send
+  nextTick(() => {
+    document.querySelectorAll<HTMLTextAreaElement>('.chat-input-textarea').forEach(el => {
+      el.style.height = 'auto'
+    })
+  })
   sendMessage(
     text,
     selectedProjectPath.value,
@@ -243,9 +231,7 @@ function startNewConversation() {
 }
 
 async function restoreSession(session: VibeSession) {
-  targetPath.value = session.directory
-  selectedProjectPath.value = session.directory
-  await loadConversation(session.id, selectedAgentType.value)
+  await loadConversation(session.session_id, selectedAgentType.value)
 }
 
 async function selectFolder() {
@@ -280,6 +266,7 @@ function selectFolderAndClose(path: string) {
   if (path) {
     selectedProjectPath.value = path
     targetPath.value = path
+    saveCustomPath(path)
   }
   folderPickerVisible.value = false
 }
@@ -299,63 +286,106 @@ async function loadModels(agentType: string) {
   }
 }
 
-async function startVibeForHistory() {
-  if (vibeStarting.value || vibeReady.value) return
-  if (!selectedProjectPath.value) {
-    ElMessage.warning('请先选择项目')
-    return
-  }
-  vibeStarting.value = true
-  vibeError.value = ''
-  try {
-    const res = await api.post('/vibe-coding/start', {
-      port: VIBE_PORT,
-      target_path: selectedProjectPath.value,
-      agent_type: selectedAgentType.value,
-    })
-    if (res.data.status === 'ok') {
-      applyAgentState(res.data)
-      vibePort.value = res.data.port || VIBE_PORT
-      vibePid.value = res.data.pid || null
-      vibeReady.value = true
-      await loadHistory()
-    } else {
-      vibeError.value = res.data.detail || '启动失败'
-    }
-  } catch (e: any) {
-    vibeError.value = e?.response?.data?.detail || e?.message || '启动失败'
-  } finally {
-    vibeStarting.value = false
-  }
-}
-
-async function stopVibe() {
-  try {
-    await api.post('/vibe-coding/stop', {})
-  } catch {}
-  vibeReady.value = false
-  vibePid.value = null
-}
-
 async function switchAgent(agent: VibeAgentOption) {
-  if (!agent.available || vibeStarting.value) return
+  if (!agent.available) return
   if (selectedAgentType.value === agent.id) return
   selectedAgentType.value = agent.id
   clearConversation()
   selectedModel.value = ''
-  await loadModels(agent.id)
-  if (vibeReady.value) {
-    await stopVibe()
-    await startVibeForHistory()
-  }
+  await Promise.all([loadModels(agent.id), loadHistory()])
 }
 
 function navigateToSettings() {
   router.push({ name: 'config' })
 }
 
-function navigateToScenarios() {
-  router.push({ name: 'scenarios' })
+function useScenario(s: Scenario) {
+  const lines: string[] = []
+  lines.push(`请使用「${s.name}」场景能力帮我处理。`)
+  if (s.description) lines.push(`场景说明：${s.description}`)
+  lines.push('')
+  const inputs = s.inputs || []
+  if (inputs.length) {
+    lines.push('请提供以下信息：')
+    for (const key of inputs) {
+      const label = inputLabelMap[key] || key
+      lines.push(`- ${label}：[请填入${inputPlaceholder(key)}]`)
+    }
+  } else {
+    lines.push('请描述你的具体需求：')
+  }
+  if (s.hint) {
+    lines.push('')
+    lines.push(`注意：${s.hint}`)
+  }
+  userInput.value = lines.join('\n')
+  nextTick(() => {
+    const el = document.querySelector<HTMLTextAreaElement>('.chat-input-textarea')
+    if (el) {
+      el.focus()
+      // select the first placeholder
+      const match = el.value.match(/\[请填入.*?\]/)
+      if (match) {
+        el.setSelectionRange(match.index!, match.index! + match[0].length)
+      } else {
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      }
+      el.style.height = 'auto'
+      el.style.height = Math.min(el.scrollHeight, 210) + 'px'
+    }
+  })
+}
+
+function inputPlaceholder(key: string): string {
+  const hints: Record<string, string> = {
+    figma_url: 'Figma设计文件链接',
+    figma_design: 'Figma设计文件链接',
+    shell_project: '目标壳工程路径',
+    appfreeze_log: 'appfreeze日志文件路径',
+    heap_snapshot: 'heap snapshot文件路径',
+    cppcrash_log: 'cppcrash日志文件路径',
+    js_crash_log: 'js_crash日志文件路径',
+    native_memory_data: 'Native内存数据文件路径',
+    app_package: '应用包名',
+    cold_start_trace: '冷启动trace文件路径',
+    trace_file: 'trace文件路径',
+    android_project: '安卓工程路径',
+    android_app: '安卓应用路径',
+    harmony_app: '鸿蒙应用路径',
+    harmony_project: '鸿蒙工程路径',
+    prd: 'PRD文档路径或内容',
+    design: '设计稿路径或链接',
+    kmp_project: 'KMP工程路径',
+    android_reference_screenshot: '安卓参考截图路径',
+    test_cases: '测试用例文件路径',
+    requirement_description: '需求描述',
+  }
+  return hints[key] || key
+}
+
+const inputLabelMap: Record<string, string> = {
+  figma_url: 'Figma链接',
+  figma_design: 'Figma设计',
+  shell_project: '壳工程',
+  appfreeze_log: 'AppFreeze日志',
+  heap_snapshot: 'Heap Snapshot',
+  cppcrash_log: 'CPP Crash日志',
+  js_crash_log: 'JS Crash日志',
+  native_memory_data: 'Native内存数据',
+  app_package: '应用包名',
+  cold_start_trace: '冷启动Trace',
+  trace_file: 'Trace文件',
+  android_project: '安卓工程',
+  android_app: '安卓应用',
+  harmony_app: '鸿蒙应用',
+  harmony_project: '鸿蒙工程',
+  prd: 'PRD',
+  design: '设计稿',
+  kmp_project: 'KMP工程',
+  android_reference_screenshot: '安卓参考截图',
+  test_cases: '测试用例',
+  requirement_description: '需求描述',
 }
 
 watch(() => messages.value.length, () => {
@@ -375,17 +405,17 @@ watch(() => messages.value[messages.value.length - 1]?.content, () => {
 })
 
 onMounted(async () => {
-  await Promise.all([loadScenarioGroups(), loadProjectList(), loadModels(selectedAgentType.value)])
+  loadCustomPaths()
+  await Promise.all([
+    loadScenarioGroups(),
+    loadProjectList(),
+    loadModels(selectedAgentType.value),
+    loadHistory(),
+  ])
   try {
     const res = await api.get('/vibe-coding/status')
     applyAgentState(res.data)
     targetPath.value = res.data.default_target_path || ''
-    if (res.data.status === 'running') {
-      vibePort.value = res.data.port || VIBE_PORT
-      vibePid.value = res.data.pid || null
-      vibeReady.value = true
-      await loadHistory()
-    }
   } catch {}
 })
 </script>
@@ -404,10 +434,9 @@ onMounted(async () => {
               'agent-option',
               {
                 active: selectedAgentType === agent.id,
-                switching: vibeStarting && selectedAgentType === agent.id,
               },
             ]"
-            :disabled="!agent.available || vibeStarting"
+            :disabled="!agent.available"
             :title="agent.available ? `切换到 ${agent.label}` : `${agent.label} 未安装`"
             @click="switchAgent(agent)"
           >
@@ -415,24 +444,8 @@ onMounted(async () => {
             {{ agent.label }}
           </button>
         </div>
-        <span v-if="vibeReady" class="server-meta">
-          <span class="server-live-dot" />
-          :{{ vibePort }}
-        </span>
       </div>
       <div class="flex-1" />
-      <span v-if="vibeStarting" class="text-amber-400 text-xs flex items-center gap-1">
-        <el-icon class="animate-spin"><Loading /></el-icon>
-        正在启动...
-      </span>
-      <button
-        v-if="vibeReady"
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
-        @click="stopVibe"
-      >
-        <el-icon :size="13"><CircleClose /></el-icon>
-        停止服务
-      </button>
     </header>
 
     <!-- Body: sidebar + main -->
@@ -470,9 +483,7 @@ onMounted(async () => {
               <el-icon :size="14" class="text-white/30"><FolderOpened /></el-icon>
               <div class="project-info">
                 <span class="project-name">{{ project.name }}</span>
-                <span class="project-meta">
-                  {{ project.sessionCount }} 个会话 · {{ formatRelativeTime(project.lastTime) }}
-                </span>
+                <span class="project-meta">{{ project.path }}</span>
               </div>
             </div>
           </div>
@@ -484,20 +495,14 @@ onMounted(async () => {
             历史对话
             <button
               class="refresh-btn"
-              :disabled="historyLoading || vibeStarting"
+              :disabled="historyLoading"
               title="刷新历史"
-              @click="vibeReady ? loadHistory() : startVibeForHistory()"
+              @click="loadHistory"
             >
-              <el-icon :size="12" :class="{ 'animate-spin': historyLoading || vibeStarting }"><Refresh /></el-icon>
+              <el-icon :size="12" :class="{ 'animate-spin': historyLoading }"><Refresh /></el-icon>
             </button>
           </div>
-          <div v-if="!vibeReady && !historyLoading" class="empty-hint">
-            <button class="load-history-btn" @click="startVibeForHistory">
-              <el-icon :size="14"><VideoPause /></el-icon>
-              启动服务加载历史
-            </button>
-          </div>
-          <div v-else-if="historyLoading && !filteredSessions.length" class="section-loading">
+          <div v-if="historyLoading && !filteredSessions.length" class="section-loading">
             <el-icon class="animate-spin" :size="14"><Loading /></el-icon>
             加载中...
           </div>
@@ -508,8 +513,8 @@ onMounted(async () => {
           <div v-else class="session-list">
             <button
               v-for="item in filteredSessions"
-              :key="item.session.id"
-              :class="['session-item', { active: currentSessionId === item.session.id }]"
+              :key="item.session.session_id"
+              :class="['session-item', { active: currentSessionId === item.session.session_id }]"
               @click="restoreSession(item.session)"
             >
               <el-icon :size="13" class="session-icon"><ChatDotRound /></el-icon>
@@ -544,13 +549,14 @@ onMounted(async () => {
                 <option value="read-write">读写</option>
                 <option value="full-access">完全访问</option>
               </select>
-              <input
+              <textarea
                 v-model="userInput"
-                type="text"
-                class="message-input"
+                class="message-input chat-input-textarea"
                 placeholder="随心输入"
-                @keydown.enter="handleSend"
-              />
+                rows="1"
+                @keydown.enter.exact.prevent="handleSend"
+                @input="autoGrowTextarea"
+              ></textarea>
               <select v-model="selectedModel" class="model-select" title="模型" :disabled="modelLoading">
                 <option value="">{{ modelLoading ? '加载中...' : '默认模型' }}</option>
                 <option v-for="m in modelList" :key="m" :value="m">{{ m }}</option>
@@ -568,8 +574,8 @@ onMounted(async () => {
               <select v-model="selectedProjectPath" class="project-select">
                 <option value="">选择项目...</option>
                 <option v-if="isCustomPath" :value="selectedProjectPath">{{ selectedProjectPath }}</option>
-                <option v-for="p in projectList" :key="p.id" :value="p.path">
-                  {{ p.name }}
+                <option v-for="p in allProjects" :key="p.id" :value="p.path">
+                  {{ p.name }}（{{ p.path }}）
                 </option>
               </select>
               <button class="browse-btn" title="浏览其他路径" @click="selectFolder">
@@ -588,14 +594,14 @@ onMounted(async () => {
           <div class="scenario-section">
             <div class="scenario-header">
               <span>Suite 功能场景</span>
-              <button class="see-all-btn" @click="navigateToScenarios">查看全部 →</button>
+              <button class="see-all-btn" @click="router.push({ name: 'scenarios' })">查看全部 →</button>
             </div>
             <div class="scenario-grid">
               <div
                 v-for="s in allScenarios"
                 :key="s.id"
                 class="scenario-card"
-                @click="navigateToScenarios"
+                @click="useScenario(s)"
               >
                 <span class="scenario-icon" :style="{ background: s.color + '15', color: s.color }">{{ s.icon }}</span>
                 <div class="scenario-card-body">
@@ -639,14 +645,15 @@ onMounted(async () => {
                 <option value="read-write">读写</option>
                 <option value="full-access">完全访问</option>
               </select>
-              <input
+              <textarea
                 v-model="userInput"
-                type="text"
-                class="message-input"
+                class="message-input chat-input-textarea"
                 placeholder="随心输入"
                 :disabled="sending"
-                @keydown.enter="handleSend"
-              />
+                rows="1"
+                @keydown.enter.exact.prevent="handleSend"
+                @input="autoGrowTextarea"
+              ></textarea>
               <select v-model="selectedModel" class="model-select" title="模型" :disabled="modelLoading">
                 <option value="">{{ modelLoading ? '加载中...' : '默认模型' }}</option>
                 <option v-for="m in modelList" :key="m" :value="m">{{ m }}</option>
@@ -673,8 +680,8 @@ onMounted(async () => {
               <select v-model="selectedProjectPath" class="project-select-sm">
                 <option value="">选择项目...</option>
                 <option v-if="isCustomPath" :value="selectedProjectPath">{{ selectedProjectPath }}</option>
-                <option v-for="p in projectList" :key="p.id" :value="p.path">
-                  {{ p.name }}
+                <option v-for="p in allProjects" :key="p.id" :value="p.path">
+                  {{ p.name }}（{{ p.path }}）
                 </option>
               </select>
               <button class="browse-btn" title="浏览其他路径" @click="selectFolder">
@@ -1181,7 +1188,7 @@ onMounted(async () => {
 
 .input-box {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   padding: 6px 6px 6px 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1229,6 +1236,12 @@ onMounted(async () => {
   background: transparent;
   color: rgba(255, 255, 255, 0.85);
   font-size: 14px;
+  resize: none;
+  overflow-y: auto;
+  max-height: 210px;
+  line-height: 1.5;
+  font-family: inherit;
+  padding: 4px 0;
 }
 
 .message-input::placeholder {

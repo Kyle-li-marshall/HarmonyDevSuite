@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -24,28 +25,92 @@ class ChatRequest(BaseModel):
     model: Optional[str] = None
 
 
-def _build_scenario_context(catalog) -> str:
-    """Build a system preamble with scenario descriptions for the agent."""
+def _build_suite_api_context(base_url: str, agent_type: str) -> str:
+    """Build a guide for the agent to call Suite's own REST API via curl."""
+    base = base_url.rstrip("/")
+    return (
+        "\n\n=== Suite REST API 调用指南 ===\n"
+        f"Suite 后端运行在 {base}，你可以用 curl 直接调用以下 API 来"
+        "编排和执行完整的 Suite 工作流场景。\n\n"
+        "## 认证\n"
+        "所有 POST/PUT/DELETE 请求必须携带 session token。token 已通过"
+        "环境变量 $SUITE_SESSION_TOKEN 注入，curl 示例：\n"
+        '  -H "X-Suite-Session: $SUITE_SESSION_TOKEN"\n'
+        "GET 请求不需要认证。\n\n"
+        "## 场景管理（GET，无需认证）\n"
+        f'- 列出所有场景：curl {base}/api/scenarios\n'
+        f'- 查看场景详情（含输入定义）：curl {base}/api/scenarios/<scenario_id>\n\n'
+        "## 任务执行（核心能力）\n"
+        "创建任务并执行完整的 Suite 工作流（包含多节点编排、Skill 注入、"
+        "MCP 工具、门禁检查和自动修复）。创建任务需要以下字段：\n"
+        "  - scenario_id: 场景 ID（见上方场景列表）\n"
+        "  - android_project_path: 源 Android 工程绝对路径\n"
+        "  - target_project_path: 目标工程输出绝对路径\n"
+        "  - coding_agent_type: 固定为当前 agent 类型\n\n"
+        "创建任务：\n"
+        "```\n"
+        f'curl -X POST {base}/api/tasks \\n'
+        '  -H "Content-Type: application/json" \\n'
+        '  -H "X-Suite-Session: $SUITE_SESSION_TOKEN" \\n'
+        f'  -d \'{{"scenario_id": "<场景ID>", '
+        '"android_project_path": "<Android工程绝对路径>", '
+        '"target_project_path": "<目标工程绝对路径>", '
+        f'"coding_agent_type": "{agent_type}"}}\'\n'
+        "```\n"
+        "创建后用返回的 task_id 启动：\n"
+        f'  curl -X POST {base}/api/tasks/<task_id>/start '
+        '-H "X-Suite-Session: $SUITE_SESSION_TOKEN"\n'
+        "查询任务状态和节点进度（GET，无需认证）：\n"
+        f'  curl {base}/api/tasks/<task_id>\n'
+        "查看节点输出日志（GET，无需认证）：\n"
+        f'  curl {base}/api/tasks/<task_id>/stdout/<node_id>\n\n'
+        "## 设备管理（GET，无需认证）\n"
+        f'- 列出已连接设备：curl {base}/api/devices\n\n'
+        "## Skills 知识库（GET，无需认证）\n"
+        f'- 列出所有 Skill：curl {base}/api/skills\n'
+        f'- 读取 Skill 文件内容：'
+        f'curl {base}/api/skills/<category>/<skill_name>/files/<file_path>\n'
+    )
+
+
+def _build_scenario_context(catalog, api_base_url: str = "", agent_type: str = "") -> str:
+    """Build a system preamble with scenario descriptions and API guide."""
     try:
         scenarios = catalog.list_all()
     except Exception:
-        return ""
-    if not scenarios:
+        scenarios = []
+    api_ctx = (
+        _build_suite_api_context(api_base_url, agent_type)
+        if api_base_url and agent_type
+        else ""
+    )
+    if not scenarios and not api_ctx:
         return ""
     lines = [
         "你是 HarmonyAINativeSUITE 的 VibeCoding 助手。",
-        "当用户的诉求匹配以下 Suite 场景时，请建议用户使用对应场景：\n",
+        "Suite 平台提供了以下专业场景能力。当用户的诉求匹配任一场景时，"
+        "你必须直接通过 Suite REST API 创建并执行对应的工作流任务，"
+        "不要询问用户是否使用，也不要建议用户去其他界面操作。\n",
     ]
     for s in scenarios[:20]:
         icon = s.get("icon", "")
         name = s.get("name", s.get("id", ""))
         desc = s.get("description", "")
         sid = s.get("id", "")
-        lines.append(f"- {icon} {name}（{sid}）：{desc}")
+        inputs = s.get("inputs", [])
+        input_hint = f"（需要输入：{', '.join(inputs)}）" if inputs else ""
+        lines.append(f"- {icon} {name}（{sid}）：{desc}{input_hint}")
     lines.append(
-        "\n你可以在回答中推荐用户使用上述场景，"
-        "但不要替用户做决定。对于一般编程问题，直接回答即可。"
+        "\n规则：\n"
+        "1. 判断用户需求是否匹配上述场景。匹配时，直接通过 curl 调用 "
+        "Suite REST API 创建任务并启动执行，不需要向用户确认。\n"
+        "2. 用户已在输入中指定场景时，直接按该场景执行。如果缺少必要输入，"
+        "先询问用户补充缺失信息，然后立即执行。\n"
+        "3. 只有当用户需求不匹配任何 Suite 场景时，才用通用编程能力直接回答。\n"
+        "4. 执行过程中简要说明正在做什么和进展，不要在开始前等待用户确认。"
     )
+    if api_ctx:
+        lines.append(api_ctx)
     return "\n".join(lines)
 
 
@@ -60,12 +125,16 @@ async def vibe_chat(request: Request, req: ChatRequest):
     if not target.is_dir():
         raise HTTPException(status_code=400, detail=f"Target path not found: {req.target_path}")
 
-    scenario_ctx = _build_scenario_context(catalog)
+    api_base_url = str(request.base_url)
+    scenario_ctx = _build_scenario_context(catalog, api_base_url, req.agent_type)
     full_prompt = (
         f"{scenario_ctx}\n\n---\n\n用户请求：{req.message}"
         if scenario_ctx
         else req.message
     )
+
+    # Inject session token so the agent can authenticate API calls.
+    session_token = container.session_token_store.load_or_create()
 
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -94,9 +163,13 @@ async def vibe_chat(request: Request, req: ChatRequest):
                 on_stderr=on_stderr,
                 on_event=on_event,
                 on_session=on_session,
+                options={"env": {"SUITE_SESSION_TOKEN": session_token}},
             )
             if req.model:
-                common_kwargs["options"] = {"model": req.model}
+                common_kwargs["options"] = {
+                    **common_kwargs["options"],
+                    "model": req.model,
+                }
 
             if req.session_id:
                 result = await executor.continue_session(
@@ -179,8 +252,6 @@ async def vibe_conversation(
 @vibe_chat_router.get("/models/{agent_type}")
 async def vibe_models(agent_type: str, request: Request):
     """List available models for the given agent by running its CLI."""
-    import shutil
-
     container = request.app.state.container
     registry = container.agent_adapter_registry
 
