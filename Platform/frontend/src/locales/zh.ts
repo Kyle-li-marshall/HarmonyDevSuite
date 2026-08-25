@@ -368,6 +368,8 @@ export default {
     figmaTokenHelp: '在此处填写后，运行页面还原度评测时无需重复输入；留空保存将保持原值。',
     cangjieTitle: '仓颉（Cangjie）迁移',
     cangjieDesc: '安卓转仓颉全量迁移场景所需的本地工具链与密钥配置',
+    cangjieSetupGuide: '仓颉配置指导',
+    cangjieGuideLoadFailed: '配置指导加载失败，请确认 public/guides/cangjie-setup.md 存在',
     cangjieDevecoHome: 'DevEco Studio 路径',
     cangjieDevecoCangjiePath: 'Cangjie SDK 路径',
     cangjieStdxPath: 'Cangjie STDX 路径',

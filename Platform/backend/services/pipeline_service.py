@@ -235,6 +235,9 @@ class PipelineService:
                 else None
             ),
         )
+        self._apply_cangjie_dynamic_dependencies(task)
+        self._validate_cangjie_spec_for_logic_coding(task)
+        self._disable_cangjie_codegraph_for_non_consumer_nodes(task)
         self._validate_task_paths(task)
         try:
             self._task_repository.ensure_task_dir(task)
@@ -344,7 +347,151 @@ class PipelineService:
         for name, spec in (task.pipeline.inputs or {}).items():
             if name not in merged and isinstance(spec, dict) and "default" in spec:
                 merged[name] = spec["default"]
+        self._inject_cangjie_upstream_outputs(task, merged)
         return merged
+
+    # --- Cangjie dynamic dependency + upstream-output injection ---
+    # Path2 design (review PASS, experiment-verified): logic-dev declares
+    # depends_on:[] in YAML so the closure does not force-pull ui-migrate on
+    # "downstream-only" runs (segmented mode, user fills ui_migrate_result_path
+    # with the prior run's artifact). When the user also selects ui-migrate in
+    # the same task (full-chain mode), we rewrite logic-dev.depends_on to
+    # [ui-migrate] so the engine waits for ui-migrate to SUCCEEDED before
+    # resolving logic-dev inputs — otherwise they run concurrently and the
+    # backend-injected ui-migrate output path does not exist yet (silent FAIL).
+    # Guarded by scenario_id so KMP/ArkTS scenarios are untouched (zero blast
+    # radius, verified).
+    _CANGJIE_SCENARIO_ID = "full-migration-android-to-cangjie"
+
+    def _apply_cangjie_dynamic_dependencies(self, task: TaskExecution) -> None:
+        if task.scenario_id != self._CANGJIE_SCENARIO_ID:
+            return
+        selected = set(task.selected_node_ids or [])
+        target_deps = ["ui-migrate"] if "ui-migrate" in selected else []
+        for node in task.pipeline.nodes:
+            if node.id == "logic-dev":
+                node.depends_on = list(target_deps)
+
+    def _disable_cangjie_codegraph_for_non_consumer_nodes(
+        self, task: TaskExecution
+    ) -> None:
+        # Root-cause fix for issue #13 ("database is locked"): the global
+        # ~/.config/opencode/opencode.jsonc registers the codegraph MCP server
+        # with enabled:true, so EVERY opencode process — including nodes that
+        # never touch codegraph — boots a codegraph MCP server that opens the
+        # same SQLite db. When nodes run in parallel (ui-migrate + spec-generate
+        # both depend_on:[]) the servers contend for the db write lock and the
+        # non-consumer node is killed with "database is locked" exit 1.
+        #
+        # This injects a project-level override into each non-consumer node's
+        # agent.mcp so _materialize_mcp_config writes
+        # {"mcp":{"codegraph":{"type":"local","command":[...],"enabled":false}}}
+        # into the node's working_dir/.opencode/opencode.json, which opencode
+        # deep-merges over the global config (verified by experiment: a
+        # project-level {"enabled":false} disables the server while preserving
+        # the global command). Consumer nodes (spec-generate / convert-pipeline)
+        # are left untouched so the global enabled:true still loads codegraph.
+        #
+        # Guarded by scenario_id so KMP/ArkTS scenarios are untouched. The
+        # allowlist CANGJIE_CODEGRAPH_SKILLS lives in agent_adapters.
+        if task.scenario_id != self._CANGJIE_SCENARIO_ID:
+            return
+        # Local import to avoid a circular import at module load
+        # (agent_adapters imports nothing from services; pipeline_service is
+        # imported widely). The constant is module-level in agent_adapters.
+        from services.agent_adapters import CANGJIE_CODEGRAPH_SKILLS
+        disable_entry = {
+            "name": "codegraph",
+            "command": ["codegraph", "serve", "--mcp"],
+            "enabled": False,
+        }
+        for node in task.pipeline.nodes:
+            if node.type != "agent" or not node.agent:
+                continue
+            skill_ref = str(node.agent.get("skill") or "")
+            # The cangjie yaml declares each node's skill as a
+            # ${workflow.inputs.<name>_skill} reference whose default lives in
+            # pipeline.inputs.<name>_skill.default. Resolve the reference here
+            # so the allowlist check sees the actual skill name (e.g.
+            # hmos-cj-batch-ui-align), not the literal "${workflow.inputs...}".
+            # If the reference can't be resolved (no matching input default),
+            # fall back to the literal string.
+            if skill_ref.startswith("${workflow.inputs.") and skill_ref.endswith("}"):
+                input_name = skill_ref[len("${workflow.inputs."):-1]
+                input_spec = (task.pipeline.inputs or {}).get(input_name)
+                if isinstance(input_spec, dict) and input_spec.get("default"):
+                    skill_ref = str(input_spec["default"])
+            if skill_ref in CANGJIE_CODEGRAPH_SKILLS:
+                continue  # consumer node — keep codegraph enabled
+            # Non-consumer node: inject the disable override. agent is a
+            # Dict[str, Any] at the model layer (schema forbids `mcp` on the
+            # agent object, but that check only runs at yaml-load time via
+            # workflow_compiler, not here at create_task mutation time).
+            existing_mcp = node.agent.get("mcp")
+            if isinstance(existing_mcp, list) and existing_mcp:
+                # Preserve any explicit yaml mcp entries; append the disable
+                # so an explicit same-named entry would take precedence via
+                # last-wins in _materialize_mcp_config's dict assignment.
+                if not any(
+                    str(item.get("name")) == "codegraph"
+                    for item in existing_mcp
+                    if isinstance(item, dict)
+                ):
+                    existing_mcp.append(disable_entry)
+            elif isinstance(existing_mcp, dict):
+                # dict form — set the codegraph key to disabled
+                existing_mcp["codegraph"] = {
+                    "type": "local",
+                    "command": disable_entry["command"],
+                    "enabled": False,
+                }
+                node.agent["mcp"] = existing_mcp
+            else:
+                node.agent["mcp"] = [disable_entry]
+
+    def _validate_cangjie_spec_for_logic_coding(self, task: TaskExecution) -> None:
+        # Backend gate for selected_spec_file. The workflow-layer
+        # selected_spec_file is required:false because ui-migrate+spec-generate-
+        # only runs must be able to submit without a spec (their dependency
+        # closure does not contain logic-coding). But when logic-coding IS in
+        # the run set (user selected logic-coding, or any of its downstream
+        # build/review-loop/test-loop which closure pulls in), a spec is
+        # mandatory — logic-coding ARG3 consumes ${workflow.inputs.selected_spec_file}.
+        # Static on selected_set (unlike ui_migrate_result_path which is
+        # logically conditional on segmented mode); the front-end
+        # needCangjieSpec mirrors this for UX, this is the authoritative gate.
+        if task.scenario_id != self._CANGJIE_SCENARIO_ID:
+            return
+        node_ids = {n.id for n in task.pipeline.nodes}
+        if "logic-coding" not in node_ids:
+            return  # logic-coding not in this run → spec not required
+        spec = ""
+        if task.workflow_inputs:
+            spec = str(task.workflow_inputs.get("selected_spec_file") or "").strip()
+        if not spec:
+            raise ValueError(
+                "已勾选 logic-coding（或其下游 build/review-loop/test-loop）"
+                "但未提供 selected_spec_file：请先在上一轮任务跑 spec-generate "
+                "产出 specs，再在本任务单选一个 -SPEC.md 填入"
+            )
+
+    def _inject_cangjie_upstream_outputs(self, task: TaskExecution, merged: dict) -> None:
+        # Full-chain mode: when ui-migrate is selected this run, inject the
+        # deterministic in-run ui-migrate output path into ui_migrate_result_path
+        # so logic-dev (rewritten to depends_on:[ui-migrate]) reads the freshly
+        # produced file after ui-migrate SUCCEEDED. Segmented mode (ui-migrate
+        # not selected) leaves it for the user to fill from the prior run.
+        if task.scenario_id != self._CANGJIE_SCENARIO_ID:
+            return
+        selected = set(task.selected_node_ids or [])
+        if "ui-migrate" not in selected:
+            return
+        if "ui_migrate_result_path" in merged and merged["ui_migrate_result_path"]:
+            return  # user-supplied value wins
+        task_dir = self._task_repository.task_dir(task.id)
+        merged["ui_migrate_result_path"] = str(
+            task_dir / "nodes" / "ui-migrate" / "outputs" / "result.json"
+        )
 
     def _preflight_declarative_task(self, task: TaskExecution) -> None:
         self._require_declarative_task(task)
