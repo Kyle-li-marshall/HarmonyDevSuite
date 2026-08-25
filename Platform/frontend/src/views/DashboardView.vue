@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getTasks, getScenarioGroups } from '../api'
 import type { TaskSummary, ScenarioGroup } from '../types'
-import { isScenarioAvailable } from '../features/scenarios/availability'
+import { isScenarioAvailable, isScenarioGroupVisible } from '../features/scenarios/availability'
 import ScenarioSelectView from './ScenarioSelectView.vue'
 
 const { t } = useI18n()
@@ -31,10 +31,12 @@ const stats = computed(() => ({
   failed: tasks.value.filter(t => t.status === 'failed').length,
 }))
 
+const visibleGroups = computed(() => groups.value.filter(group => isScenarioGroupVisible(group.group)))
+
 const activeScenario = computed(() => {
   const selectedId = typeof route.query.select === 'string' ? route.query.select : ''
   if (!selectedId) return null
-  for (const group of groups.value) {
+  for (const group of visibleGroups.value) {
     const scenario = group.scenarios.find(item => item.id === selectedId)
     if (scenario) return scenario
   }
@@ -194,7 +196,7 @@ function taskScenarioName(task: TaskSummary): string {
       </div>
 
       <!-- Scenario groups -->
-      <section v-for="g in groups" :key="g.group" class="mb-8">
+      <section v-for="g in visibleGroups" :key="g.group" class="mb-8">
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
           <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>

@@ -29,7 +29,7 @@ import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import CangjieSetupGuideDrawer from '../components/CangjieSetupGuideDrawer.vue'
 import { benchmarkCases } from '../features/scenarios/benchmarkCases'
-import { isScenarioAvailable } from '../features/scenarios/availability'
+import { isScenarioAvailable, isScenarioGroupVisible } from '../features/scenarios/availability'
 import { createEnvironmentConfigForm } from '../features/environment/environmentConfigModel'
 import {
   buildEnvironmentReadiness,
@@ -1684,7 +1684,7 @@ onMounted(async () => {
       props.embedded ? Promise.resolve(null) : getScenarioGroups(),
       loadProjectList(),
     ])
-    if (scenarioRes) groups.value = scenarioRes.data
+    if (scenarioRes) groups.value = scenarioRes.data.filter(group => isScenarioGroupVisible(group.group))
     await refreshEnvironmentReadiness()
     const configuredRoot = environmentConfig.value.platform.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot

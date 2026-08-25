@@ -1,5 +1,13 @@
 import type { Scenario } from '../../types'
 
+const HIDDEN_SCENARIO_GROUPS = new Set([
+  'incremental-feature',
+])
+
+export function isScenarioGroupVisible(group: string): boolean {
+  return !HIDDEN_SCENARIO_GROUPS.has(group)
+}
+
 export function isScenarioAvailable(
   scenario: Pick<Scenario, 'enabled'>,
 ): boolean {
