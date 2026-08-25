@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 from services.skill_manager import LoadedSkill
 from tools.agent_session_store import (
     list_agent_child_sessions,
+    list_agent_sessions,
     load_agent_session_conversation,
 )
 from tools.files import atomic_write_json_object, atomic_write_text, read_jsonc_object
@@ -674,6 +675,12 @@ class AgentAdapter:
             database_path,
             parent_session_id,
         )
+
+    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
+        database_path = self.session_database_path()
+        if database_path is None:
+            return []
+        return list_agent_sessions(database_path, limit=limit)
 
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)

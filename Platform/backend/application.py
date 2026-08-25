@@ -305,6 +305,7 @@ def create_app(
     from routes.scenarios import router as scenarios_router
     from routes.tasks import router as tasks_router
     from routes.tasks import vibe_router as vibe_coding_router
+    from routes.vibe_chat import vibe_chat_router
     from routes.stdout import router as stdout_router
     from routes.websocket import router as ws_router
     from routes.agents import router as agents_router
@@ -317,8 +318,8 @@ def create_app(
     from routes.mcp_library import router as mcp_library_router
 
     for r in (
-        scenarios_router, tasks_router, vibe_coding_router, stdout_router,
-        ws_router, agents_router, skills_router, subagents_router,
+        scenarios_router, tasks_router, vibe_coding_router, vibe_chat_router,
+        stdout_router, ws_router, agents_router, skills_router, subagents_router,
         devices_router, config_router, projects_router, upload_router,
         mcp_library_router,
     ):
