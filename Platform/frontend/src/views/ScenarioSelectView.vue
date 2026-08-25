@@ -23,7 +23,7 @@ import api, {
   startTask,
 } from '../api'
 import type { DeviceInfo } from '../api'
-import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, PromptPreviewItem, ScenarioGroup } from '../types'
+import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, PromptPreviewItem, Scenario, ScenarioGroup } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
@@ -55,12 +55,24 @@ import {
 import { normalizeFeatureTree } from '../utils/featureTree'
 import type { FeatureTreeNode } from '../utils/featureTree'
 
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+  scenario?: Scenario | null
+}>(), {
+  embedded: false,
+  scenario: null,
+})
+const emit = defineEmits<{
+  closed: []
+}>()
+
 const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const groups = ref<ScenarioGroup[]>([])
 const selectedScenario = ref<any>(null)
 const showDialog = ref(false)
+const drawerContentReady = ref(false)
 const drawerFullscreen = ref(false)
 const showTestDesignDialog = ref(false)
 const loading = ref(true)
@@ -618,9 +630,22 @@ function openEnvironmentConfig() {
 }
 
 function handleScenarioDrawerClosed() {
+  if (props.embedded && route.name === 'dashboard') {
+    emit('closed')
+    return
+  }
   if (route.name === 'scenarios') {
     router.replace({ name: 'dashboard' })
   }
+}
+
+function handleScenarioDrawerOpened() {
+  window.requestAnimationFrame(() => {
+    if (!showDialog.value) return
+    drawerContentReady.value = true
+    schedulePromptPreview()
+    void refreshEnvironmentReadiness()
+  })
 }
 
 // Project list from project management
@@ -1620,9 +1645,32 @@ watch(figmaInputMode, () => {
 })
 
 watch(showDialog, (v) => {
-  if (v) { e2ePromptEdited.value = false; schedulePromptPreview() }
-  else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
+  if (v) {
+    drawerContentReady.value = false
+    e2ePromptEdited.value = false
+  } else {
+    drawerContentReady.value = false
+    promptPreviewItems.value = []
+    e2ePrompt.value = ''
+    e2ePromptEdited.value = false
+  }
 })
+
+watch(showTestDesignDialog, (visible, wasVisible) => {
+  if (props.embedded && wasVisible && !visible && route.name === 'dashboard') {
+    emit('closed')
+  }
+})
+
+watch(() => props.scenario, (scenario) => {
+  if (scenario) {
+    if (scenario.id !== selectedScenario.value?.id || !showDialog.value) {
+      selectScenario(scenario, false)
+    }
+  } else if (showDialog.value) {
+    showDialog.value = false
+  }
+}, { immediate: true })
 
 onUnmounted(() => {
   stopFeatureTreeLoadingTimer()
@@ -1633,15 +1681,15 @@ onUnmounted(() => {
 onMounted(async () => {
   try {
     const [scenarioRes] = await Promise.all([
-      getScenarioGroups(),
+      props.embedded ? Promise.resolve(null) : getScenarioGroups(),
       loadProjectList(),
     ])
-    groups.value = scenarioRes.data
+    if (scenarioRes) groups.value = scenarioRes.data
     await refreshEnvironmentReadiness()
     const configuredRoot = environmentConfig.value.platform.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
     const selectId = route.query.select as string
-    if (selectId) {
+    if (!props.scenario && selectId) {
       for (const g of groups.value) {
         const s = g.scenarios.find(sc => sc.id === selectId)
         if (s) { selectScenario(s); break }
@@ -1655,7 +1703,7 @@ function isScenarioDisabled(s: any): boolean {
   return !isScenarioAvailable(s)
 }
 
-function selectScenario(s: any) {
+function selectScenario(s: any, refreshReadiness = true) {
   if (isScenarioDisabled(s)) return
   selectedScenario.value = s
   if (s.id === 'e2e-test-design') {
@@ -1700,7 +1748,7 @@ function selectScenario(s: any) {
     scheduleFeatureTreeLoad(false, 0)
   }
   showDialog.value = true
-  void refreshEnvironmentReadiness()
+  if (refreshReadiness) void refreshEnvironmentReadiness()
 }
 
 function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
@@ -1930,7 +1978,16 @@ async function submitTask() {
 </script>
 
 <template>
-  <div class="p-8 max-w-[1400px] mx-auto animate-fade-in">
+  <AgentStatusBar
+    v-if="embedded && scenario"
+    class="hidden"
+    :selected-agent="selectedAgent"
+    @select="onAgentSelect"
+    @status-updated="onStatusUpdated"
+  />
+
+  <div :class="embedded ? '' : 'p-8 max-w-[1400px] mx-auto animate-fade-in'">
+    <template v-if="!embedded">
     <div class="mb-8">
       <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
       <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('scenarios.description') }}</p>
@@ -2021,8 +2078,9 @@ async function submitTask() {
         </div>
       </section>
     </div>
+    </template>
 
-    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer" @closed="handleScenarioDrawerClosed">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer" @opened="handleScenarioDrawerOpened" @closed="handleScenarioDrawerClosed">
       <template #header>
         <div class="flex items-center justify-between w-full pr-2">
           <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: scenarioName(selectedScenario) }) }}</span>
@@ -2064,6 +2122,11 @@ async function submitTask() {
           </el-button>
         </div>
       </template>
+      <div v-if="!drawerContentReady" class="h-full min-h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+        <span class="inline-block w-4 h-4 mr-2 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin" />
+        {{ t('common.loading') || '加载配置…' }}
+      </div>
+      <div v-else>
       <div v-if="isCangjieScenario" class="mb-4">
         <el-button text size="small" @click="cangjieGuideVisible = true">
           <el-icon class="mr-1"><Document /></el-icon>{{ t('envConfig.cangjieSetupGuide') }}
@@ -2647,6 +2710,7 @@ async function submitTask() {
         <span>{{ t('scenarios.promptGenerating') }}</span>
       </div>
     </el-dialog>
+      </div>
 
       <template #footer>
         <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>

@@ -10,9 +10,7 @@ import { toggleLocale } from './locales'
 const router = useRouter()
 const route = useRoute()
 const { t, locale } = useI18n()
-const activeMenu = computed(() => (
-  route.name === 'scenarios' ? 'dashboard' : route.name as string
-))
+const activeMenu = computed(() => route.name as string)
 const aboutVisible = ref(false)
 const appVersion = __APP_VERSION__
 
