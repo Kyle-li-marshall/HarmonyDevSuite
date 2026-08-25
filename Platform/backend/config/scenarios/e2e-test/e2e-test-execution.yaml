@@ -18,10 +18,10 @@ scenario:
     inputs:
       android_project_path:
         type: path
-        required: true
+        required: false
       target_project_path:
         type: path
-        required: true
+        required: false
       agent_adapter:
         type: text
         required: true
@@ -62,6 +62,10 @@ scenario:
           path: nodes/case-exec/outputs/result.json
           type: json
           required: true
+        progress:
+          path: nodes/case-exec/outputs/progress.log
+          type: file
+          required: false
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}
@@ -79,6 +83,8 @@ scenario:
         Authorized target: ${workflow.inputs.target_project_path}
 
         User context: ${workflow.inputs.custom_prompt}
+
+        Progress file: ${outputs.progress}
 
         Write a truthful JSON result to: ${outputs.result}
 

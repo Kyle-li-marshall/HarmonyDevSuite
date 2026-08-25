@@ -239,6 +239,7 @@ export interface WsMessage {
   outcome?: string | null
   feedback_path?: string | null
   remediation_states?: Record<string, unknown>
+  timestamp?: string
 }
 
 export interface WsNodeInit {
