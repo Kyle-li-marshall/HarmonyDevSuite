@@ -2243,39 +2243,40 @@ async function submitTask() {
           </el-form-item>
         </template>
         <template v-else>
-          <WorkflowInputForm
-            v-if="usesGenericWorkflowForm"
-            v-model="workflowInputValues"
-            :inputs="cangjieWorkflowInputs"
-          />
-          <el-form-item
-            v-if="usesGenericWorkflowForm && isCangjieScenario && needCangjieSpec"
-            label="选择迁移规格文件（从 spec 目录单选一个 -SPEC.md）"
-          >
-            <div class="w-full flex gap-2 items-center mb-2">
-              <el-input
-                v-model="specBrowseDir"
-                class="flex-1"
-                placeholder="spec 产出目录绝对路径（如 .../nodes/spec-generate/outputs/specs）"
-                @keyup.enter="browseSpecFiles"
-              />
-              <el-button size="small" :loading="specBrowseLoading" @click="browseSpecFiles">列出 .md</el-button>
-            </div>
-            <div v-if="specFiles.length" class="spec-file-list">
-              <el-radio-group
-                :model-value="String(workflowInputValues.selected_spec_file ?? '')"
-                @update:model-value="pickSpec(String($event))"
-              >
-                <el-radio
-                  v-for="f in specFiles"
-                  :key="f.path"
-                  :value="f.path"
-                  class="spec-file-radio"
-                >{{ f.name }}</el-radio>
-              </el-radio-group>
-            </div>
-            <p class="text-[12px] text-[var(--text-muted)] mt-1">选中后将填入"选中的迁移规格文件"字段；预览请等任务跑起来后在节点产物浏览器查看。</p>
-          </el-form-item>
+          <template v-if="usesGenericWorkflowForm">
+            <WorkflowInputForm
+              v-model="workflowInputValues"
+              :inputs="cangjieWorkflowInputs"
+            />
+            <el-form-item
+              v-if="isCangjieScenario && needCangjieSpec"
+              label="选择迁移规格文件（从 spec 目录单选一个 -SPEC.md）"
+            >
+              <div class="w-full flex gap-2 items-center mb-2">
+                <el-input
+                  v-model="specBrowseDir"
+                  class="flex-1"
+                  placeholder="spec 产出目录绝对路径（如 .../nodes/spec-generate/outputs/specs）"
+                  @keyup.enter="browseSpecFiles"
+                />
+                <el-button size="small" :loading="specBrowseLoading" @click="browseSpecFiles">列出 .md</el-button>
+              </div>
+              <div v-if="specFiles.length" class="spec-file-list">
+                <el-radio-group
+                  :model-value="String(workflowInputValues.selected_spec_file ?? '')"
+                  @update:model-value="pickSpec(String($event))"
+                >
+                  <el-radio
+                    v-for="f in specFiles"
+                    :key="f.path"
+                    :value="f.path"
+                    class="spec-file-radio"
+                  >{{ f.name }}</el-radio>
+                </el-radio-group>
+              </div>
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">选中后将填入"选中的迁移规格文件"字段；预览请等任务跑起来后在节点产物浏览器查看。</p>
+            </el-form-item>
+          </template>
           <template v-else>
           <el-form-item v-if="!isTestExecutionScenario && !isCangjieScenario" :label="t('scenarios.androidPath')" required>
             <el-select

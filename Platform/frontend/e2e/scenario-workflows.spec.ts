@@ -80,6 +80,17 @@ test('通用场景由 Catalog 驱动并渲染通用输入表单', async ({ page 
   await expect(drawer).toHaveScreenshot('generic-workflow-drawer.png')
 })
 
+test('ArkTS 通用表单不重复渲染旧项目路径输入', async ({ page }) => {
+  await stabilizeLocalEnvironment(page)
+  await page.goto('/scenarios?select=full-migration-android-to-arkts')
+
+  await expect(page.locator('.workflow-input-form')).toBeVisible()
+  await expect(page.locator('[data-input="android_project_path"]')).toHaveCount(1)
+  await expect(page.locator('[data-input="target_project_path"]')).toHaveCount(1)
+  await expect(page.getByPlaceholder('/path/to/android', { exact: true })).toHaveCount(0)
+  await expect(page.getByPlaceholder('/path/to/harmonyos', { exact: true })).toHaveCount(0)
+})
+
 test('特殊测试流程渲染专用输入并可刷新设备', async ({ page }) => {
   const environment = await stabilizeLocalEnvironment(page)
   await page.goto('/scenarios?select=e2e-test-execution')
