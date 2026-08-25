@@ -617,6 +617,12 @@ function openEnvironmentConfig() {
   router.push({ name: 'config' })
 }
 
+function handleScenarioDrawerClosed() {
+  if (route.name === 'scenarios') {
+    router.replace({ name: 'dashboard' })
+  }
+}
+
 // Project list from project management
 interface ProjectOption {
   id: string
@@ -2016,7 +2022,7 @@ async function submitTask() {
       </section>
     </div>
 
-    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer" @closed="handleScenarioDrawerClosed">
       <template #header>
         <div class="flex items-center justify-between w-full pr-2">
           <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: scenarioName(selectedScenario) }) }}</span>

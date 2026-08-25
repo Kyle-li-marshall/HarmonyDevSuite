@@ -3,21 +3,22 @@ import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  HomeFilled, FolderOpened, Grid, Document, Collection, Setting, Cpu, Connection,
+  HomeFilled, FolderOpened, Document, Collection, Setting, Cpu, Connection,
 } from '@element-plus/icons-vue'
 import { toggleLocale } from './locales'
 
 const router = useRouter()
 const route = useRoute()
 const { t, locale } = useI18n()
-const activeMenu = computed(() => route.name as string)
+const activeMenu = computed(() => (
+  route.name === 'scenarios' ? 'dashboard' : route.name as string
+))
 const aboutVisible = ref(false)
 const appVersion = __APP_VERSION__
 
 const navItems = computed(() => [
   { name: 'dashboard', icon: HomeFilled, label: t('nav.dashboard'), disabled: false },
   { name: 'project-management', icon: FolderOpened, label: t('nav.projectManagement'), disabled: false },
-  { name: 'scenarios', icon: Grid, label: t('nav.scenarios'), disabled: false },
   { name: 'vibe-coding', icon: Cpu, label: t('nav.vibeCoding'), disabled: false },
   { name: 'skills', icon: Collection, label: t('nav.skills'), disabled: false },
   { name: 'mcp-library', icon: Connection, label: t('nav.mcpLibrary'), disabled: false },
