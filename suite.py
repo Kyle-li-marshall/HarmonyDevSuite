@@ -67,6 +67,18 @@ def popen(cmd: list[str], cwd: Path | None = None) -> subprocess.Popen:
     )
 
 
+def skills_need_sync() -> bool:
+    """Return whether npm-distributed Skills need reinstalling."""
+    result = subprocess.run(
+        ["node", "scripts/install_skills.js", "--check"],
+        cwd=str(REPO_DIR),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        shell=IS_WINDOWS,
+    )
+    return result.returncode != 0
+
+
 def ensure_deps() -> None:
     """Install all dependencies if not present."""
     # Backend venv
@@ -77,9 +89,10 @@ def ensure_deps() -> None:
     else:
         run(["uv", "sync", "--all-groups"], cwd=REPO_DIR)
 
-    # Skill npm packages
-    if not (REPO_DIR / "node_modules").exists() or not (REPO_DIR / ".skills").exists():
-        info("Installing Skill npm packages...")
+    # Skill npm packages. The installer state fingerprints package.json and
+    # package-lock.json so an existing but stale .skills/ is refreshed.
+    if skills_need_sync():
+        info("Installing or updating Skill npm packages...")
         run(["npm", "install"], cwd=REPO_DIR)
         run(["node", "scripts/install_skills.js"], cwd=REPO_DIR)
         ok("Skills installed -> .skills/")

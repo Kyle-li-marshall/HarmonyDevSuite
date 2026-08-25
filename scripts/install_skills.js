@@ -24,11 +24,47 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const NODE_MODULES = path.join(ROOT, 'node_modules');
 const SKILLS_DIR = path.join(ROOT, '.skills');
+const INSTALL_STATE_FILE = path.join(SKILLS_DIR, '.install-state.json');
+const INSTALL_STATE_VERSION = 1;
+const DEPENDENCY_FILES = ['package.json', 'package-lock.json'];
 const PREFIX = 'harmony-skills-';
+
+function dependencyFingerprint() {
+  const files = {};
+  for (const name of DEPENDENCY_FILES) {
+    const file = path.join(ROOT, name);
+    files[name] = fs.existsSync(file)
+      ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+      : null;
+  }
+  return { version: INSTALL_STATE_VERSION, files };
+}
+
+function installStateIsCurrent() {
+  if (!fs.existsSync(NODE_MODULES) || !fs.existsSync(SKILLS_DIR)
+      || !fs.existsSync(INSTALL_STATE_FILE)) {
+    return false;
+  }
+  try {
+    const state = JSON.parse(fs.readFileSync(INSTALL_STATE_FILE, 'utf-8'));
+    return JSON.stringify(state.fingerprint) === JSON.stringify(dependencyFingerprint());
+  } catch {
+    return false;
+  }
+}
+
+function writeInstallState(total) {
+  const state = {
+    fingerprint: dependencyFingerprint(),
+    installedSkillDirectories: total,
+  };
+  fs.writeFileSync(INSTALL_STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+}
 
 /**
  * Verify that *resolved* stays within *base* directory.
@@ -129,6 +165,10 @@ function installPackage(pkgPath, pkgName) {
 }
 
 function main() {
+  if (process.argv.includes('--check')) {
+    process.exit(installStateIsCurrent() ? 0 : 1);
+  }
+
   const packages = findSkillPackages();
   if (packages.length === 0) {
     console.error('ERROR: No harmony-skills-* packages found in node_modules/.');
@@ -146,6 +186,7 @@ function main() {
       total += count;
     }
   }
+  writeInstallState(total);
   console.log(`Done: ${total} skill(s) installed to .skills/`);
 }
 

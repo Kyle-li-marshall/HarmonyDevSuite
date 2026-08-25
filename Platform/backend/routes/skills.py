@@ -82,8 +82,9 @@ async def list_skills(
 ):
     """List the same immutable Skill catalog used by compilers and adapters."""
     categories: dict[str, dict] = {}
+    skills_root = SKILLS_DIR.resolve()
     for loaded in skill_manager.loaded_skills():
-        relative = loaded.path.relative_to(SKILLS_DIR)
+        relative = loaded.path.resolve().relative_to(skills_root)
         category = ROOT_CATEGORY if len(relative.parts) == 1 else relative.parts[0]
         description = _extract_skill_description(loaded.instructions)
         category_entry = categories.setdefault(
