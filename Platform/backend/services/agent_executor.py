@@ -77,6 +77,17 @@ class AgentExecutor:
             session_id,
         )
 
+    async def list_sessions(
+        self,
+        agent_adapter_name: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        adapter = self._registry.get(agent_adapter_name)
+        return await asyncio.to_thread(
+            adapter.list_sessions,
+            limit,
+        )
+
     async def execute(
         self,
         agent_adapter_name: str,

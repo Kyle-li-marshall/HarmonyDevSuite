@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 from services.skill_manager import LoadedSkill
 from tools.agent_session_store import (
     list_agent_child_sessions,
+    list_agent_sessions,
     load_agent_session_conversation,
 )
 from tools.files import atomic_write_json_object, atomic_write_text, read_jsonc_object
@@ -139,6 +140,24 @@ def _prepend_android_platform_tools(environment: dict[str, str]) -> None:
 # trigger Cangjie env injection in build_agent_environment(); all other
 # scenarios keep their subprocess env untouched (zero impact on KMP/ArkTS).
 CANGJIE_SCENARIO_IDS: frozenset[str] = frozenset({"full-migration-android-to-cangjie"})
+
+# Cangjie skills that actually consume the codegraph MCP server (either via
+# the mcp__codegraph__codegraph_explore tool or the codegraph CLI). Only nodes
+# whose skill is in this set should let opencode load the global codegraph MCP
+# server; all other Cangjie nodes (ui-migrate/build/review-loop) inject a
+# project-level override disabling it, so parallel node starts don't all open
+# the same SQLite db and deadlock ("database is locked", see issue #13).
+# TODO(evolve): replace this hardcoded allowlist with frontmatter inference —
+# parse each SKILL.md's `allowed-tools` (mcp__codegraph__*) / body `codegraph`
+# references in skill_manager and expose as LoadedSkill.allowed_tools, then
+# judge per-skill instead of by name here. hmos-cj-convert-pipeline currently
+# lacks the allowed-tools frontmatter entry (it references codegraph only in
+# body prose), so a pure frontmatter rule would mis-judge it — until that
+# skill's frontmatter is amended, the allowlist below is authoritative.
+CANGJIE_CODEGRAPH_SKILLS: frozenset[str] = frozenset({
+    "hmos-cj-spec-generate",
+    "hmos-cj-convert-pipeline",
+})
 
 
 def build_agent_environment(
@@ -680,6 +699,12 @@ class AgentAdapter:
             database_path,
             parent_session_id,
         )
+
+    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
+        database_path = self.session_database_path()
+        if database_path is None:
+            return []
+        return list_agent_sessions(database_path, limit=limit)
 
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)

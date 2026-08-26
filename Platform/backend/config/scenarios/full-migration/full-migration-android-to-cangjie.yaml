@@ -22,6 +22,68 @@ scenario:
       target_project_path:
         type: path
         required: true
+      requirement_description_file:
+        type: file
+        required: true
+        ui:
+          label: 迁移需求文件
+          description: TXT/Markdown中每项需求由“标题行+描述”组成，需求之间空一行；XLSX、XLSM或CSV中每行是一项需求
+          placeholder: /absolute/path/to/REQ.txt
+          example_label: 查看 HomeTrans REQ.txt 示例
+          example: |
+            设置-用户界面-圆形播放封面（圆形支持旋转）
+            开关，默认关闭。打开后，在播放页以圆形展示封面，并且自动旋转。
+
+            设置-歌词-悬浮窗状态栏歌词
+            开关，默认关闭。打开前需要申请悬浮窗权限，打开后在悬浮窗滚动展示歌词。
+              1. 左右位置：默认 0%
+              2. 上下位置：默认 0px
+              3. 宽度：默认 150dp
+              4. 大小：默认 14dp
+      # required:false at the workflow layer — selected_spec_file is only
+      # needed when the task runs logic-coding (or its downstream build/
+      # review-loop/test-loop, which dependency-closure pulls into logic-coding).
+      # A node-selection-aware backend gate (_validate_cangjie_spec_for_logic_coding)
+      # enforces "non-empty when logic-coding is in the selected set"; the
+      # frontend (needCangjieSpec) also conditionally renders + validates.
+      # Keeping required:false here so ui-migrate+spec-generate-only runs can
+      # submit without a spec (the closure does not contain logic-coding).
+      selected_spec_file:
+        type: file
+        required: false
+        ui:
+          label: 选中的迁移规格文件
+          description: 从 spec-generate 产出的 specs 目录中单选一个 -SPEC.md 文件，作为 logic-coder 的 spec_file_path。仅当本任务勾选了 logic-coding（或其下游 build/review-loop/test-loop）时需要提供。
+          placeholder: /absolute/path/to/specs/feat-SPEC.md
+      ui_migrate_result_path:
+        type: text
+        required: false
+        default: ''
+        ui:
+          label: UI迁移产物路径（上轮）
+          description: 仅当本任务未勾选 ui-migrate 时需要填写，指向上轮 ui-migrate 产出的 result.json 绝对路径；勾选了 ui-migrate 时由后端自动注入，无需填写
+          placeholder: /path/to/prior-task/nodes/ui-migrate/outputs/result.json
+      max_review_rounds:
+        type: text
+        required: true
+        default: '2'
+        ui:
+          label: 代码审查最大轮数
+          description: convert-pipeline ARG7，正整数，默认 2
+      max_test_rounds:
+        type: text
+        required: true
+        default: '2'
+        ui:
+          label: 自测最大轮数
+          description: convert-pipeline ARG8，正整数，默认 2
+      skip_test:
+        type: text
+        required: false
+        default: 'false'
+        ui:
+          label: 跳过自测
+          description: convert-pipeline ARG9，true/false，无鸿蒙真机时设 true
       agent_adapter:
         type: text
         required: true
@@ -132,8 +194,16 @@ scenario:
       name: 需求规格生成
       description: 依据Android源码与需求描述，生成仓颉迁移规格（多份-SPEC.md + .trace）
       depends_on: []
-      inputs: {}
+      inputs:
+        requirement_description:
+          path: ${workflow.inputs.requirement_description_file}
+          type: file
+          required: true
       outputs:
+        specs:
+          path: nodes/spec-generate/outputs/specs
+          type: directory
+          required: true
         result:
           path: nodes/spec-generate/outputs/result.json
           type: json
@@ -150,6 +220,12 @@ scenario:
         依据Android源码与需求描述，生成仓颉迁移规格（多份 -SPEC.md + .trace）。
 
 
+        requirement_description_file: ${inputs.requirement_description}
+
+        android_project_dir: ${workflow.inputs.android_project_path}
+
+        spec_output_dir: ${outputs.specs}
+
         Authorized source: ${workflow.inputs.android_project_path}
 
         Authorized target: ${workflow.inputs.target_project_path}
@@ -161,6 +237,10 @@ scenario:
         '
       gates:
         quick:
+        - type: directory_exists
+          path: ${outputs.specs}
+        - type: glob
+          path: ${outputs.specs}/*.md
         - type: file_exists
           path: ${outputs.result}
         - type: json_valid
@@ -170,13 +250,12 @@ scenario:
     - id: logic-dev
       name: 逻辑上下文构建
       description: 基于UI迁移结果构建逻辑上下文，解析spec_file_path并准备编码输入
-      depends_on:
-      - ui-migrate
+      depends_on: []
       inputs:
         ui_migrate_result:
-          path: ${nodes.ui-migrate.outputs.result}
-          type: json
-          required: true
+          path: ${workflow.inputs.ui_migrate_result_path}
+          type: text
+          required: false
       outputs:
         result:
           path: nodes/logic-dev/outputs/result.json
@@ -226,6 +305,10 @@ scenario:
           type: json
           required: true
       outputs:
+        assets:
+          path: nodes/logic-coding/outputs/assets
+          type: directory
+          required: true
         result:
           path: nodes/logic-coding/outputs/result.json
           type: json
@@ -242,21 +325,40 @@ scenario:
         依据逻辑上下文与规格执行仓颉逻辑编码，产出 .cj 业务代码。
 
 
+        Execute the loaded hmos-cj-convert-pipeline Skill with these exact
+        positional values:
+
+        1 android_project_dir: ${workflow.inputs.android_project_path}
+
+        2 harmony_project_dir: ${workflow.inputs.target_project_path}
+
+        3 spec_file_path: ${workflow.inputs.selected_spec_file}
+
+        4 assets_output_path: ${outputs.assets}
+
+        7 max_rounds_review: ${workflow.inputs.max_review_rounds}
+
+        8 max_rounds_test: ${workflow.inputs.max_test_rounds}
+
+        9 skip_test: ${workflow.inputs.skip_test}
+
+        Upstream inputs:
+
+        - logic_dev_result: ${inputs.logic_dev_result}
+
         Authorized source: ${workflow.inputs.android_project_path}
 
         Authorized target: ${workflow.inputs.target_project_path}
 
         User context: ${workflow.inputs.custom_prompt}
 
-        Upstream inputs:
-
-        - logic_dev_result: ${inputs.logic_dev_result}
-
         Write a truthful JSON result to: ${outputs.result}
 
         '
       gates:
         quick:
+        - type: directory_exists
+          path: ${outputs.assets}
         - type: file_exists
           path: ${outputs.result}
         - type: json_valid

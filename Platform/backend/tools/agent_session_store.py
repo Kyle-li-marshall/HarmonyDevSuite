@@ -243,3 +243,48 @@ def list_agent_child_sessions(
         }
         for row in rows
     ]
+
+
+def list_agent_sessions(
+    database_path: Path,
+    *,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """List recent sessions from the agent's local store, newest first."""
+    resolved_database = database_path.expanduser().resolve()
+    if not resolved_database.is_file():
+        return []
+    try:
+        connection = sqlite3.connect(
+            f"file:{resolved_database}?mode=ro",
+            uri=True,
+            timeout=2,
+        )
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            """
+            SELECT id, parent_id, title, agent, time_created, time_updated
+            FROM session
+            ORDER BY time_updated DESC, time_created DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise AgentSessionStoreError(
+            f"cannot list agent sessions: {exc}"
+        ) from exc
+    finally:
+        if "connection" in locals():
+            connection.close()
+    return [
+        {
+            "session_id": row["id"],
+            "parent_session_id": row["parent_id"],
+            "title": row["title"],
+            "agent_name": row["agent"],
+            "created_at": row["time_created"],
+            "updated_at": row["time_updated"],
+        }
+        for row in rows
+    ]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import Optional, List, Dict, Any
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -2266,13 +2266,24 @@ async def stop_standalone_vibe_coding(
 
 
 @vibe_router.get("/history")
-async def standalone_vibe_coding_history(ps: PipelineService = Depends(get_pipeline_service)):
+async def standalone_vibe_coding_history(
+    request: Request,
+    ps: PipelineService = Depends(get_pipeline_service),
+    agent_type: str = "deveco-coder",
+):
     key = "_standalone"
     record = _vibe_record(ps.task_supervisor, key)
     metadata = (record.metadata or {}) if record else {}
     port = metadata.get("port")
     if not port:
-        return {"status": "stopped", "tasks": []}
+        # Server not running — list sessions directly from the agent's SQLite store
+        container = request.app.state.container
+        executor = container.agent_executor
+        try:
+            sessions = await executor.list_sessions(agent_type, limit=100)
+        except Exception:
+            sessions = []
+        return {"status": "ok", "tasks": sessions}
 
     try:
         raw_sessions = await asyncio.to_thread(_fetch_vibe_sessions, port)
