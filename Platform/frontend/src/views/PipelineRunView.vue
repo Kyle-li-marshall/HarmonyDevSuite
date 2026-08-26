@@ -58,10 +58,11 @@ function scenarioNameByObj(s: any): string {
 }
 
 function nodeName(node: any): string {
+  if (node?.name) return node.name
   if (!node?.id) return ''
   const key = `nodeData.${node.id}.name`
   if (te(key)) return t(key)
-  return node?.name || node.id
+  return node.id
 }
 
 const { messages, stdoutLines, nodeStatuses, nodeDurations, remediationStates, connected, taskStatus, processes, directExecutionReady, connect, disconnect } = usePipelineStream(taskIdRef as any)
