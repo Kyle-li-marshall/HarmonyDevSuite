@@ -23,13 +23,13 @@ import api, {
   startTask,
 } from '../api'
 import type { DeviceInfo } from '../api'
-import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, PromptPreviewItem, ScenarioGroup } from '../types'
+import type { AgentStatus, CodingAgentType, EnvironmentConfig, McpInstance, PromptPreviewItem, Scenario, ScenarioGroup } from '../types'
 import AgentStatusBar from '../components/AgentStatusBar.vue'
 import TestDesignDialog from '../components/TestDesignDialog.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import CangjieSetupGuideDrawer from '../components/CangjieSetupGuideDrawer.vue'
 import { benchmarkCases } from '../features/scenarios/benchmarkCases'
-import { isScenarioAvailable } from '../features/scenarios/availability'
+import { isScenarioAvailable, isScenarioGroupVisible } from '../features/scenarios/availability'
 import { createEnvironmentConfigForm } from '../features/environment/environmentConfigModel'
 import {
   buildEnvironmentReadiness,
@@ -55,16 +55,31 @@ import {
 import { normalizeFeatureTree } from '../utils/featureTree'
 import type { FeatureTreeNode } from '../utils/featureTree'
 
+const props = withDefaults(defineProps<{
+  embedded?: boolean
+  scenario?: Scenario | null
+  preferredAgent?: CodingAgentType
+}>(), {
+  embedded: false,
+  scenario: null,
+  preferredAgent: 'opencode',
+})
+const emit = defineEmits<{
+  closed: []
+  'agent-selected': [agentType: CodingAgentType]
+}>()
+
 const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const groups = ref<ScenarioGroup[]>([])
 const selectedScenario = ref<any>(null)
 const showDialog = ref(false)
+const drawerContentReady = ref(false)
 const drawerFullscreen = ref(false)
 const showTestDesignDialog = ref(false)
 const loading = ref(true)
-const selectedAgent = ref<CodingAgentType>('opencode')
+const selectedAgent = ref<CodingAgentType>(props.preferredAgent)
 const agentStatuses = ref<AgentStatus[]>([])
 const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
@@ -75,6 +90,14 @@ const localSkillNames = ref<Set<string>>(new Set())
 const skillFilterQuery = ref('')
 const pullProgress = ref<{ visible: boolean; percent: number; message: string; skillName: string }>({
   visible: false, percent: 0, message: '', skillName: '',
+})
+
+watch(() => props.preferredAgent, (agentType) => {
+  if (agentType !== selectedAgent.value) selectedAgent.value = agentType
+})
+
+watch(selectedAgent, (agentType) => {
+  emit('agent-selected', agentType)
 })
 
 const matrixSkillSeeds = [
@@ -491,6 +514,9 @@ const isAndroidToArktsScenario = computed(() => [
   'full-migration-android-to-arkts-benchmark',
   'incremental-android-to-arkts',
 ].includes(selectedScenario.value?.id))
+const isIncrementalArktsScenario = computed(
+  () => selectedScenario.value?.id === 'incremental-android-to-arkts',
+)
 const isCangjieScenario = computed(() => [
   'full-migration-android-to-cangjie',
   'incremental-android-to-cangjie',
@@ -612,6 +638,25 @@ async function refreshEnvironmentReadiness() {
 function openEnvironmentConfig() {
   showDialog.value = false
   router.push({ name: 'config' })
+}
+
+function handleScenarioDrawerClosed() {
+  if (props.embedded && route.name === 'dashboard') {
+    emit('closed')
+    return
+  }
+  if (route.name === 'scenarios') {
+    router.replace({ name: 'dashboard' })
+  }
+}
+
+function handleScenarioDrawerOpened() {
+  window.requestAnimationFrame(() => {
+    if (!showDialog.value) return
+    drawerContentReady.value = true
+    schedulePromptPreview()
+    void refreshEnvironmentReadiness()
+  })
 }
 
 // Project list from project management
@@ -780,11 +825,20 @@ const allNodesSelected = computed(() => {
 })
 
 const showFeatureTreePicker = computed(() => {
-  return hasScenarioSpecialComponent(
+  const enabled = hasScenarioSpecialComponent(
     selectedScenario.value?.id,
     'feature-tree',
   )
-    && selectedNodeIds.value.has('scope-bind')
+  if (!enabled) return false
+  return isIncrementalArktsScenario.value
+    || selectedNodeIds.value.has('scope-bind')
+})
+
+const featureTreeAndroidProjectPath = computed(() => {
+  if (usesGenericWorkflowForm.value) {
+    return String(workflowInputValues.value.android_project_path ?? '').trim()
+  }
+  return form.value.android_project_path?.trim() || ''
 })
 
 const featureTreeProps = { label: 'label', children: 'children' }
@@ -887,7 +941,7 @@ async function loadFeatureTree(force = false, requestedSeq?: number) {
   featureTreeError.value = ''
   try {
     // Prefer the Android project path if provided — search test_pipeline_outputs for the latest feature_tree.json
-    const androidPath = form.value.android_project_path?.trim()
+    const androidPath = featureTreeAndroidProjectPath.value
     if (androidPath) {
       try {
         const res = await getFeatureTreeFromProject(androidPath, locale.value)
@@ -926,13 +980,13 @@ async function loadFeatureTree(force = false, requestedSeq?: number) {
 
 // Watch locale: reload feature tree when language switches (EN/ZH feature_tree.json)
 watch(locale, () => {
-  if (showFeatureTreePicker.value && form.value.android_project_path?.trim()) {
+  if (showFeatureTreePicker.value && featureTreeAndroidProjectPath.value) {
     scheduleFeatureTreeLoad(true, 0)
   }
 })
 
 // Watch android_project_path: reload feature tree for incremental migration scenarios.
-watch(() => form.value.android_project_path, (newPath) => {
+watch(featureTreeAndroidProjectPath, (newPath) => {
   if (!showFeatureTreePicker.value) return
   if (!newPath?.trim()) {
     // Path cleared — reset tree state
@@ -956,7 +1010,7 @@ function stopFeatureTreePolling() {
 }
 
 async function generateFeatureTree() {
-  const androidPath = form.value.android_project_path?.trim()
+  const androidPath = featureTreeAndroidProjectPath.value
   const project = sourceProjects.value.find(item => item.path === androidPath)
   if (!project) {
     ElMessage.warning(t('scenarios.selectSourceProjectFirst'))
@@ -1364,6 +1418,10 @@ function stopFeatureTreeLoadingTimer() {
 
 function onFeatureCheck(_node: FeatureTreeNode, checked: any) {
   selectedFeatureKeys.value = (checked?.checkedKeys || []) as string[]
+  if (showDialog.value) {
+    e2ePromptEdited.value = false
+    schedulePromptPreview()
+  }
 }
 
 function buildFeatureSelectionPrompt() {
@@ -1393,7 +1451,9 @@ function buildFeatureSelectionPrompt() {
     })),
     sourceFiles: selectedSourceFiles.value,
     featureCount: selectedLeafFeatures.value.length,
-    notes: 'Generated by HarmonyAINativeSUITE feature tree picker. Use this as the authoritative incremental KMP migration scope.',
+    notes: isIncrementalArktsScenario.value
+      ? 'Generated by HarmonyAINativeSUITE feature tree picker. Use this as the authoritative incremental ArkTS migration scope.'
+      : 'Generated by HarmonyAINativeSUITE feature tree picker. Use this as the authoritative incremental KMP migration scope.',
   }
   return [
     '',
@@ -1403,7 +1463,9 @@ function buildFeatureSelectionPrompt() {
     JSON.stringify(contract, null, 2),
     '```',
     '',
-    'Use selectedSubtrees as the migration intent: include ancestorContext as required page/navigation/container context, and implement/validate every descendant leaf listed in expandedFeatures. Do not migrate unrelated sibling leaves unless they are required shared dependencies.',
+    isIncrementalArktsScenario.value
+      ? 'Use selectedSubtrees as the strict ArkTS migration intent. Limit UI, resources, SPEC, logic changes, and validation to expandedFeatures plus required ancestor/shared context. Do not reinitialize the existing HarmonyOS project or migrate unrelated sibling features.'
+      : 'Use selectedSubtrees as the migration intent: include ancestorContext as required page/navigation/container context, and implement/validate every descendant leaf listed in expandedFeatures. Do not migrate unrelated sibling leaves unless they are required shared dependencies.',
   ].join('\n')
 }
 
@@ -1594,9 +1656,32 @@ watch(figmaInputMode, () => {
 })
 
 watch(showDialog, (v) => {
-  if (v) { e2ePromptEdited.value = false; schedulePromptPreview() }
-  else { promptPreviewItems.value = []; e2ePrompt.value = ''; e2ePromptEdited.value = false }
+  if (v) {
+    drawerContentReady.value = false
+    e2ePromptEdited.value = false
+  } else {
+    drawerContentReady.value = false
+    promptPreviewItems.value = []
+    e2ePrompt.value = ''
+    e2ePromptEdited.value = false
+  }
 })
+
+watch(showTestDesignDialog, (visible, wasVisible) => {
+  if (props.embedded && wasVisible && !visible && route.name === 'dashboard') {
+    emit('closed')
+  }
+})
+
+watch(() => props.scenario, (scenario) => {
+  if (scenario) {
+    if (scenario.id !== selectedScenario.value?.id || !showDialog.value) {
+      selectScenario(scenario, false)
+    }
+  } else if (showDialog.value) {
+    showDialog.value = false
+  }
+}, { immediate: true })
 
 onUnmounted(() => {
   stopFeatureTreeLoadingTimer()
@@ -1607,15 +1692,15 @@ onUnmounted(() => {
 onMounted(async () => {
   try {
     const [scenarioRes] = await Promise.all([
-      getScenarioGroups(),
+      props.embedded ? Promise.resolve(null) : getScenarioGroups(),
       loadProjectList(),
     ])
-    groups.value = scenarioRes.data
+    if (scenarioRes) groups.value = scenarioRes.data.filter(group => isScenarioGroupVisible(group.group))
     await refreshEnvironmentReadiness()
     const configuredRoot = environmentConfig.value.platform.kmp_benchmark?.workspace_root
     if (configuredRoot) benchmarkWorkspaceRoot.value = configuredRoot
     const selectId = route.query.select as string
-    if (selectId) {
+    if (!props.scenario && selectId) {
       for (const g of groups.value) {
         const s = g.scenarios.find(sc => sc.id === selectId)
         if (s) { selectScenario(s); break }
@@ -1629,7 +1714,7 @@ function isScenarioDisabled(s: any): boolean {
   return !isScenarioAvailable(s)
 }
 
-function selectScenario(s: any) {
+function selectScenario(s: any, refreshReadiness = true) {
   if (isScenarioDisabled(s)) return
   selectedScenario.value = s
   if (s.id === 'e2e-test-design') {
@@ -1674,7 +1759,7 @@ function selectScenario(s: any) {
     scheduleFeatureTreeLoad(false, 0)
   }
   showDialog.value = true
-  void refreshEnvironmentReadiness()
+  if (refreshReadiness) void refreshEnvironmentReadiness()
 }
 
 function onAgentSelect(agentType: CodingAgentType) { selectedAgent.value = agentType }
@@ -1904,7 +1989,16 @@ async function submitTask() {
 </script>
 
 <template>
-  <div class="p-8 max-w-[1400px] mx-auto animate-fade-in">
+  <AgentStatusBar
+    v-if="embedded && scenario"
+    class="hidden"
+    :selected-agent="selectedAgent"
+    @select="onAgentSelect"
+    @status-updated="onStatusUpdated"
+  />
+
+  <div :class="embedded ? '' : 'p-8 max-w-[1400px] mx-auto animate-fade-in'">
+    <template v-if="!embedded">
     <div class="mb-8">
       <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('scenarios.title') }}</h2>
       <p class="text-[13px] text-[var(--text-secondary)] mt-1">{{ t('scenarios.description') }}</p>
@@ -1995,8 +2089,9 @@ async function submitTask() {
         </div>
       </section>
     </div>
+    </template>
 
-    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer">
+    <el-drawer v-model="showDialog" :title="t('scenarios.configure', { name: scenarioName(selectedScenario) })" direction="rtl" :size="drawerFullscreen ? '100%' : '800px'" :close-on-click-modal="true" class="scenario-config-drawer" @opened="handleScenarioDrawerOpened" @closed="handleScenarioDrawerClosed">
       <template #header>
         <div class="flex items-center justify-between w-full pr-2">
           <span class="text-[16px] font-medium text-[var(--text-primary)] truncate">{{ t('scenarios.configure', { name: scenarioName(selectedScenario) }) }}</span>
@@ -2038,6 +2133,11 @@ async function submitTask() {
           </el-button>
         </div>
       </template>
+      <div v-if="!drawerContentReady" class="h-full min-h-[360px] flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+        <span class="inline-block w-4 h-4 mr-2 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin" />
+        {{ t('common.loading') || '加载配置…' }}
+      </div>
+      <div v-else>
       <div v-if="isCangjieScenario" class="mb-4">
         <el-button text size="small" @click="cangjieGuideVisible = true">
           <el-icon class="mr-1"><Document /></el-icon>{{ t('envConfig.cangjieSetupGuide') }}
@@ -2243,39 +2343,40 @@ async function submitTask() {
           </el-form-item>
         </template>
         <template v-else>
-          <WorkflowInputForm
-            v-if="usesGenericWorkflowForm"
-            v-model="workflowInputValues"
-            :inputs="cangjieWorkflowInputs"
-          />
-          <el-form-item
-            v-if="usesGenericWorkflowForm && isCangjieScenario && needCangjieSpec"
-            label="选择迁移规格文件（从 spec 目录单选一个 -SPEC.md）"
-          >
-            <div class="w-full flex gap-2 items-center mb-2">
-              <el-input
-                v-model="specBrowseDir"
-                class="flex-1"
-                placeholder="spec 产出目录绝对路径（如 .../nodes/spec-generate/outputs/specs）"
-                @keyup.enter="browseSpecFiles"
-              />
-              <el-button size="small" :loading="specBrowseLoading" @click="browseSpecFiles">列出 .md</el-button>
-            </div>
-            <div v-if="specFiles.length" class="spec-file-list">
-              <el-radio-group
-                :model-value="String(workflowInputValues.selected_spec_file ?? '')"
-                @update:model-value="pickSpec(String($event))"
-              >
-                <el-radio
-                  v-for="f in specFiles"
-                  :key="f.path"
-                  :value="f.path"
-                  class="spec-file-radio"
-                >{{ f.name }}</el-radio>
-              </el-radio-group>
-            </div>
-            <p class="text-[12px] text-[var(--text-muted)] mt-1">选中后将填入"选中的迁移规格文件"字段；预览请等任务跑起来后在节点产物浏览器查看。</p>
-          </el-form-item>
+          <template v-if="usesGenericWorkflowForm">
+            <WorkflowInputForm
+              v-model="workflowInputValues"
+              :inputs="cangjieWorkflowInputs"
+            />
+            <el-form-item
+              v-if="isCangjieScenario && needCangjieSpec"
+              label="选择迁移规格文件（从 spec 目录单选一个 -SPEC.md）"
+            >
+              <div class="w-full flex gap-2 items-center mb-2">
+                <el-input
+                  v-model="specBrowseDir"
+                  class="flex-1"
+                  placeholder="spec 产出目录绝对路径（如 .../nodes/spec-generate/outputs/specs）"
+                  @keyup.enter="browseSpecFiles"
+                />
+                <el-button size="small" :loading="specBrowseLoading" @click="browseSpecFiles">列出 .md</el-button>
+              </div>
+              <div v-if="specFiles.length" class="spec-file-list">
+                <el-radio-group
+                  :model-value="String(workflowInputValues.selected_spec_file ?? '')"
+                  @update:model-value="pickSpec(String($event))"
+                >
+                  <el-radio
+                    v-for="f in specFiles"
+                    :key="f.path"
+                    :value="f.path"
+                    class="spec-file-radio"
+                  >{{ f.name }}</el-radio>
+                </el-radio-group>
+              </div>
+              <p class="text-[12px] text-[var(--text-muted)] mt-1">选中后将填入"选中的迁移规格文件"字段；预览请等任务跑起来后在节点产物浏览器查看。</p>
+            </el-form-item>
+          </template>
           <template v-else>
           <el-form-item v-if="!isTestExecutionScenario && !isCangjieScenario" :label="t('scenarios.androidPath')" required>
             <el-select
@@ -2423,7 +2524,7 @@ async function submitTask() {
 
       <!-- 功能树选择面板（全宽，与执行节点表格同布局） -->
       <Transition name="feature-tree-panel">
-      <div v-if="showFeatureTreePicker" class="mt-4">
+      <div v-if="showFeatureTreePicker" class="mt-4" data-testid="feature-tree-picker">
         <div class="flex items-center justify-between gap-2 mb-2">
           <div class="flex items-center gap-2">
             <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('scenarios.selectMigrationPages') }}</span>
@@ -2620,6 +2721,7 @@ async function submitTask() {
         <span>{{ t('scenarios.promptGenerating') }}</span>
       </div>
     </el-dialog>
+      </div>
 
       <template #footer>
         <el-button @click="showDialog = false">{{ t('common.cancel') }}</el-button>

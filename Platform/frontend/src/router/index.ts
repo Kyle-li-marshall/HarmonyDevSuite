@@ -1,8 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import type { RouteRecordRaw } from 'vue-router'
 
-const routes = [
+const routes: RouteRecordRaw[] = [
   { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
-  { path: '/scenarios', name: 'scenarios', component: () => import('../views/ScenarioSelectView.vue') },
+  {
+    path: '/scenarios',
+    name: 'scenarios',
+    redirect: to => ({ name: 'dashboard', query: to.query }),
+  },
   { path: '/run/:taskId', name: 'pipeline', component: () => import('../views/PipelineRunView.vue'), props: true },
   { path: '/skills', name: 'skills', component: () => import('../views/SkillEditorView.vue') },
   { path: '/mcp-library', name: 'mcp-library', component: () => import('../views/McpLibraryView.vue') },

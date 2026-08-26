@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onActivated, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getTasks, getScenarioGroups } from '../api'
-import type { TaskSummary, ScenarioGroup } from '../types'
-import { isScenarioAvailable } from '../features/scenarios/availability'
+import type { CodingAgentType, TaskSummary, ScenarioGroup } from '../types'
+import { isScenarioAvailable, isScenarioGroupVisible } from '../features/scenarios/availability'
+import AgentStatusBar from '../components/AgentStatusBar.vue'
+import ScenarioSelectView from './ScenarioSelectView.vue'
 
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const tasks = ref<TaskSummary[]>([])
 const groups = ref<ScenarioGroup[]>([])
+const selectedAgent = ref<CodingAgentType>('opencode')
 const loading = ref(true)
 let refreshTimer: number | null = null
 
@@ -29,6 +33,18 @@ const stats = computed(() => ({
   failed: tasks.value.filter(t => t.status === 'failed').length,
 }))
 
+const visibleGroups = computed(() => groups.value.filter(group => isScenarioGroupVisible(group.group)))
+
+const activeScenario = computed(() => {
+  const selectedId = typeof route.query.select === 'string' ? route.query.select : ''
+  if (!selectedId) return null
+  for (const group of visibleGroups.value) {
+    const scenario = group.scenarios.find(item => item.id === selectedId)
+    if (scenario) return scenario
+  }
+  return null
+})
+
 onMounted(() => {
   loadData()
   refreshTimer = window.setInterval(loadData, 5000)
@@ -44,7 +60,13 @@ function isScenarioDisabled(s: any): boolean {
 function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
 function goToScenario(s: any) {
   if (isScenarioDisabled(s)) return
-  router.push({ name: 'scenarios', query: { select: s.id } })
+  router.push({ name: 'dashboard', query: { ...route.query, select: s.id } })
+}
+
+function closeScenarioConfig() {
+  const query = { ...route.query }
+  delete query.select
+  router.replace({ name: 'dashboard', query })
 }
 
 function formatDuration(seconds: number | null): string {
@@ -114,7 +136,11 @@ function taskScenarioName(task: TaskSummary): string {
 </script>
 
 <template>
-  <div class="p-8 max-w-[1400px] mx-auto animate-fade-in">
+  <div
+    class="p-8 max-w-[1400px] mx-auto animate-fade-in"
+    data-testid="dashboard-view"
+    :data-selected-scenario="activeScenario?.id || ''"
+  >
     <!-- Page header -->
     <div class="mb-8">
       <h2 class="text-[20px] font-semibold text-[var(--text-primary)]">{{ t('dashboard.title') }}</h2>
@@ -171,8 +197,14 @@ function taskScenarioName(task: TaskSummary): string {
         </div>
       </div>
 
+      <AgentStatusBar
+        class="mb-10"
+        :selected-agent="selectedAgent"
+        @select="selectedAgent = $event"
+      />
+
       <!-- Scenario groups -->
-      <section v-for="g in groups" :key="g.group" class="mb-8">
+      <section v-for="g in visibleGroups" :key="g.group" class="mb-8">
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
           <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>
@@ -253,4 +285,12 @@ function taskScenarioName(task: TaskSummary): string {
       </section>
     </div>
   </div>
+
+  <ScenarioSelectView
+    embedded
+    :scenario="activeScenario"
+    :preferred-agent="selectedAgent"
+    @agent-selected="selectedAgent = $event"
+    @closed="closeScenarioConfig"
+  />
 </template>

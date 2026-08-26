@@ -46,10 +46,11 @@ const emit = defineEmits<{
 /* ── Helpers ── */
 
 function nodeName(node: PipelineNode | null | undefined): string {
+  if (node?.name) return node.name
   if (!node?.id) return ''
   const key = `nodeData.${node.id}.name`
   if (te(key)) return t(key)
-  return node?.name || node.id
+  return node.id
 }
 
 function getStatus(node: PipelineNode): NodeStatus {

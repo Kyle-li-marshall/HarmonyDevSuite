@@ -86,10 +86,11 @@ function formatDuration(seconds: number | null): string {
 }
 
 function nodeName(node: PipelineNode | null | undefined): string {
+  if (node?.name) return node.name
   if (!node?.id) return ''
   const key = `nodeData.${node.id}.name`
   if (te(key)) return t(key)
-  return node?.name || node.id
+  return node.id
 }
 </script>
 
