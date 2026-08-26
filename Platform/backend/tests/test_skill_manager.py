@@ -1,6 +1,7 @@
 """Step 11 tests: authoritative Skill discovery and loading."""
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from services.skill_manager import (
     SkillPullError,
     SOURCE_METADATA_FILE,
 )
+from routes import skills as skill_routes
 
 
 class TestSkillManager(unittest.TestCase):
@@ -54,6 +56,29 @@ class TestSkillManager(unittest.TestCase):
             sm.load()
             self.assertIn("android-to-kmp", sm.list_all())
             self.assertTrue(sm.is_available("android-to-kmp"))
+
+    def test_list_route_supports_symlinked_skills_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "Skills"
+            skill = target / "migration" / "android-to-arkts"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("# ArkTS\n", encoding="utf-8")
+            link = root / ".skills"
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"symlinks are unavailable: {exc}")
+
+            manager = SkillManager(link)
+            manager.load()
+            with mock.patch.object(skill_routes, "SKILLS_DIR", link):
+                payload = asyncio.run(skill_routes.list_skills(manager))
+
+            self.assertEqual(
+                payload["categories"]["migration"]["skills"][0]["name"],
+                "android-to-arkts",
+            )
 
     def test_loads_declared_companion_agents_from_canonical_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:

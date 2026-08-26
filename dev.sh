@@ -51,9 +51,10 @@ ensure_deps() {
     ok "后端依赖安装完成"
   fi
 
-  # 根 node_modules (skill npm 包)
-  if [ ! -d "$REPO_DIR/node_modules" ] || [ ! -d "$REPO_DIR/.skills" ]; then
-    info "安装 Skill npm 包..."
+  # 根 node_modules (Skill npm 包)。安装状态包含 package.json 与
+  # package-lock.json 指纹，代码更新后会自动重新同步 .skills/。
+  if ! (cd "$REPO_DIR" && node scripts/install_skills.js --check >/dev/null 2>&1); then
+    info "安装或更新 Skill npm 包..."
     cd "$REPO_DIR"
     npm install
     node scripts/install_skills.js

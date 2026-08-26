@@ -5,6 +5,7 @@ import { getSkills, getSkillFiles, readSkillFile, writeSkillFile, downloadSkill,
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
+import { isTrustedExternalSkillSource } from '../features/skills/trustedSources'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bashLang from 'highlight.js/lib/languages/bash'
@@ -309,7 +310,7 @@ interface ExternalCatalogCache {
   skills: SkillWithMeta[]
 }
 
-const EXTERNAL_CACHE_VERSION = 5
+const EXTERNAL_CACHE_VERSION = 6
 const EXTERNAL_CACHE_DB = 'harmony-suite-skill-catalog'
 const EXTERNAL_CACHE_STORE = 'catalogs'
 const EXTERNAL_CACHE_KEY = 'external-skills'
@@ -799,7 +800,13 @@ async function fetchAllMatrixSkills() {
   }
 
   const uniqueSkills = new Map(skills.map(skill => [skill.id, skill]))
-  return { total: firstPage.total, skills: [...uniqueSkills.values()] }
+  const trustedSkills = [...uniqueSkills.values()].filter(skill =>
+    isTrustedExternalSkillSource({
+      developer: skill.owner?.cnName || skill.owner?.enName || skill.organization?.name,
+      externalId: skill.id,
+      repository: skill.repository || skill.sourceUrl,
+    }))
+  return { total: trustedSkills.length, skills: trustedSkills }
 }
 
 async function fetchModelScopeSkills(search: string) {
@@ -827,7 +834,14 @@ async function fetchHarmonyModelScopeSkills() {
   if (results.length === 0) throw new Error('ModelScope requests failed')
   const uniqueSkills = new Map<string, ModelScopeSkill>()
   for (const result of results) {
-    for (const skill of result.skills) uniqueSkills.set(skill.id, skill)
+    for (const skill of result.skills) {
+      if (!isTrustedExternalSkillSource({
+        developer: skill.developer,
+        externalId: skill.id,
+        repository: skill.source_url,
+      })) continue
+      uniqueSkills.set(skill.id, skill)
+    }
   }
   return {
     total: uniqueSkills.size,

@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import api, { getScenarioGroups, getProjects } from '../api'
+import { isScenarioGroupVisible } from '../features/scenarios/availability'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElDialog } from 'element-plus/es/components/dialog/index'
 import { useVibeChat } from '../composables/useVibeChat'
@@ -110,7 +111,10 @@ function saveCustomPath(path: string) {
 }
 
 const allScenarios = computed<Scenario[]>(() =>
-  scenarioGroups.value.flatMap(g => g.scenarios).slice(0, 12),
+  scenarioGroups.value
+    .filter(group => isScenarioGroupVisible(group.group))
+    .flatMap(group => group.scenarios)
+    .slice(0, 12),
 )
 
 interface ProjectGroup {
