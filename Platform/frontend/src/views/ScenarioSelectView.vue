@@ -58,12 +58,15 @@ import type { FeatureTreeNode } from '../utils/featureTree'
 const props = withDefaults(defineProps<{
   embedded?: boolean
   scenario?: Scenario | null
+  preferredAgent?: CodingAgentType
 }>(), {
   embedded: false,
   scenario: null,
+  preferredAgent: 'opencode',
 })
 const emit = defineEmits<{
   closed: []
+  'agent-selected': [agentType: CodingAgentType]
 }>()
 
 const { t, locale } = useI18n()
@@ -76,7 +79,7 @@ const drawerContentReady = ref(false)
 const drawerFullscreen = ref(false)
 const showTestDesignDialog = ref(false)
 const loading = ref(true)
-const selectedAgent = ref<CodingAgentType>('opencode')
+const selectedAgent = ref<CodingAgentType>(props.preferredAgent)
 const agentStatuses = ref<AgentStatus[]>([])
 const promptPreviewItems = ref<PromptPreviewItem[]>([])
 const promptPreviewLoading = ref(false)
@@ -87,6 +90,14 @@ const localSkillNames = ref<Set<string>>(new Set())
 const skillFilterQuery = ref('')
 const pullProgress = ref<{ visible: boolean; percent: number; message: string; skillName: string }>({
   visible: false, percent: 0, message: '', skillName: '',
+})
+
+watch(() => props.preferredAgent, (agentType) => {
+  if (agentType !== selectedAgent.value) selectedAgent.value = agentType
+})
+
+watch(selectedAgent, (agentType) => {
+  emit('agent-selected', agentType)
 })
 
 const matrixSkillSeeds = [

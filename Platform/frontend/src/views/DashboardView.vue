@@ -3,8 +3,9 @@ import { ref, computed, onMounted, onActivated, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getTasks, getScenarioGroups } from '../api'
-import type { TaskSummary, ScenarioGroup } from '../types'
+import type { CodingAgentType, TaskSummary, ScenarioGroup } from '../types'
 import { isScenarioAvailable, isScenarioGroupVisible } from '../features/scenarios/availability'
+import AgentStatusBar from '../components/AgentStatusBar.vue'
 import ScenarioSelectView from './ScenarioSelectView.vue'
 
 const { t } = useI18n()
@@ -12,6 +13,7 @@ const router = useRouter()
 const route = useRoute()
 const tasks = ref<TaskSummary[]>([])
 const groups = ref<ScenarioGroup[]>([])
+const selectedAgent = ref<CodingAgentType>('opencode')
 const loading = ref(true)
 let refreshTimer: number | null = null
 
@@ -195,6 +197,12 @@ function taskScenarioName(task: TaskSummary): string {
         </div>
       </div>
 
+      <AgentStatusBar
+        class="mb-10"
+        :selected-agent="selectedAgent"
+        @select="selectedAgent = $event"
+      />
+
       <!-- Scenario groups -->
       <section v-for="g in visibleGroups" :key="g.group" class="mb-8">
         <div class="flex items-center justify-between mb-4">
@@ -281,6 +289,8 @@ function taskScenarioName(task: TaskSummary): string {
   <ScenarioSelectView
     embedded
     :scenario="activeScenario"
+    :preferred-agent="selectedAgent"
+    @agent-selected="selectedAgent = $event"
     @closed="closeScenarioConfig"
   />
 </template>
