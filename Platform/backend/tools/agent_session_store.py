@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -44,6 +45,22 @@ def _normalize_part(
         return None
 
     normalized: dict[str, Any] = {"type": part_type or "unknown"}
+
+    # Extract duration from time {start, end} — for text/reasoning it's at
+    # the top level, for tool it's nested under state.time
+    time_obj = raw.get("time")
+    if not isinstance(time_obj, Mapping):
+        state_preview = raw.get("state")
+        if isinstance(state_preview, Mapping):
+            time_obj = state_preview.get("time")
+    if isinstance(time_obj, Mapping):
+        start_ms = time_obj.get("start")
+        end_ms = time_obj.get("end")
+        if isinstance(start_ms, (int, float)) and isinstance(end_ms, (int, float)):
+            normalized["duration_seconds"] = round(
+                max(float(end_ms) - float(start_ms), 0.0) / 1000, 3
+            )
+
     if part_type in {"text", "reasoning"}:
         text, truncated = _bounded_text(raw.get("text"))
         normalized["text"] = redact_text(text)
@@ -171,15 +188,51 @@ def load_agent_session_conversation(
         message_parts = parts_by_message.get(str(row["id"]), [])
         if not message_parts:
             continue
-        messages.append(
-            {
-                "id": str(row["id"]),
-                "role": str(raw_message.get("role") or "assistant"),
-                "agent": str(raw_message.get("agent") or session["agent"] or ""),
-                "created_at": row["time_created"],
-                "parts": message_parts,
-            }
-        )
+        # Convert SQLite time_created (epoch ms) to ISO timestamp
+        ts_raw = row["time_created"]
+        timestamp_str: Optional[str] = None
+        if isinstance(ts_raw, (int, float)):
+            timestamp_str = datetime.fromtimestamp(
+                ts_raw / 1000
+            ).astimezone().isoformat()
+        # Split a message into multiple list rows when it mixes reasoning/text
+        # with tool calls, so each tool gets its own clickable entry on the
+        # left side. Pure text/reasoning messages stay as a single row.
+        text_parts = [p for p in message_parts if p.get("type") in ("text", "reasoning")]
+        tool_parts = [p for p in message_parts if p.get("type") == "tool"]
+        other_parts = [p for p in message_parts if p.get("type") not in ("text", "reasoning", "tool")]
+        agent_name = str(raw_message.get("agent") or session["agent"] or "")
+        db_role = str(raw_message.get("role") or "assistant")
+        row_id = str(row["id"])
+        if text_parts or other_parts:
+            display_parts = text_parts + other_parts
+            first_dur = next(
+                (p.get("duration_seconds") for p in display_parts if p.get("duration_seconds") is not None),
+                None,
+            )
+            messages.append(
+                {
+                    "id": row_id,
+                    "role": db_role,
+                    "agent": agent_name,
+                    "created_at": row["time_created"],
+                    "timestamp": timestamp_str,
+                    "duration_seconds": first_dur,
+                    "parts": display_parts,
+                }
+            )
+        for idx, tp in enumerate(tool_parts):
+            messages.append(
+                {
+                    "id": f"{row_id}__tool_{idx}",
+                    "role": "tool",
+                    "agent": agent_name,
+                    "created_at": row["time_created"],
+                    "timestamp": timestamp_str,
+                    "duration_seconds": tp.get("duration_seconds"),
+                    "parts": [tp],
+                }
+            )
 
     raw_model = session["model"]
     try:

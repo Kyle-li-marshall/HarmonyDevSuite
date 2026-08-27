@@ -526,3 +526,73 @@ export interface McpLibraryData {
   instances: McpInstance[]
   bindings: McpBinding[]
 }
+
+// ── Node Session Trace ─────────────────────────────────────────────────
+
+export interface TracePart {
+  type: string
+  text?: string
+  truncated?: boolean
+  tool?: string
+  status?: string
+  title?: string
+  input?: unknown
+  output?: unknown
+  error?: unknown
+  input_truncated?: boolean
+  output_truncated?: boolean
+  duration_seconds?: number
+}
+
+export interface TraceMessage {
+  id: string
+  role: string
+  agent?: string
+  created_at?: string | number
+  timestamp?: string | null
+  duration_seconds?: number | null
+  step_id?: string
+  tokens?: { input: number; output: number; reasoning: number } | null
+  round?: number
+  tool_calls_count?: number
+  tool_calls_duration_seconds?: number
+  llm_steps_count?: number
+  llm_tokens?: { input: number; output: number; reasoning: number } | null
+  prompt?: string | null
+  prompt_skill?: string | null
+  parts: TracePart[]
+}
+
+export interface TracePrompt {
+  raw: string
+  loaded_skill: string | null
+  loaded_skill_path: string | null
+  companion_agents_available: string[]
+}
+
+export interface TraceTimings {
+  tool_calls_count?: number
+  tool_calls_duration_seconds?: number
+  llm_steps_count?: number
+  llm_tokens?: { input: number; output: number; reasoning: number }
+  session_id?: string
+}
+
+export interface NodeTrace {
+  node_id: string
+  node_type: string
+  adapter: string | null
+  session_id: string | null
+  started_at: string | null
+  finished_at: string | null
+  duration_seconds: number | null
+  exit_code: number | null
+  trace_source: 'agent_sqlite' | 'protocol_jsonl'
+  trace_completeness: 'full' | 'partial'
+  skills: { name: string; path: string }[]
+  mcp_servers: { name: string; enabled?: boolean }[]
+  companion_agents: { name: string; source: string }[]
+  timings: TraceTimings
+  prompt?: TracePrompt
+  messages: TraceMessage[]
+}

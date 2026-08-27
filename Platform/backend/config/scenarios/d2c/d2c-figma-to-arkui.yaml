@@ -285,6 +285,20 @@ scenario:
 
         - remediation_feedback: ${inputs.remediation_feedback}
 
+        修复指引（仅当 remediation_feedback 存在时生效）:
+
+        1. 从 feedback JSON 中读取 inputs.fidelity_score_result.content.issues 数组（如 content 被省略则按 inputs.fidelity_score_result.path 读取文件）
+        2. 按 priority_tier 升序 + severity 降序处理（tier 1 在前，tier 2 在后）
+        3. 对每个 issue（tier 1 和 tier 2 处理方式一致）:
+           - 若 issue 含 suggested_file 和 suggested_component，直接定位源码文件和组件
+           - 若 suggested_file 为 null，用 issue.locator 中的 debugLine（如 "Index.ets:45:12"）直接定位源码行号，或用 seq/parent 在 layout-tree-fixed.json 中查找节点反推源码位置
+           - 按 fix_direction 描述的修复方向调整代码
+           - 同 fix_group 的 issue 一次性处理，避免重复打开同一文件
+           - depends_on_fix 标记的 issue 需在其依赖修复完成后处理
+        4. severity=high 的 issue 必须修复（无论 tier 1 还是 tier 2）
+        5. 同 cluster 字段的问题一次性修复（同源根因）
+        6. 不要修复已不存在于当前 issues 中的问题（上一轮已修复的问题不会重复出现）
+
         Write a truthful JSON result to: ${outputs.result}
       gates:
         quick:
@@ -551,7 +565,30 @@ scenario:
            - 结构概要（S4/S5/S6）
         4. 运行 ui_score.py 对 reference_preview 和 impl_screenshot 做截图级像素评分
         5. 做模型语义区域推理（页面类型、区域划分、锚点检查、可比性）
-        6. 融合评分和问题选择（见 Skill 评分融合指引）
+        6. 截图问题交叉定位: 将每个语义区域与 metrics 中配对节点的归一化坐标 (ox/oy/ow/oh) 做交集，关联到布局树 locator（见 Skill 工作流步骤 7.5）
+        7. 融合评分和问题选择，分两步生成 issues:
+           - 7a. tier 1 精选（最多6个）：按修复优先级从布局评测不合格项中筛选高优先级问题，做源码验证、fix_direction 推理、fix_group 分组（截图≤2 + 布局树≤4）
+           - 7b. tier 2 全量提取（不限数量）：从 metrics.json 和 diagnostic_report.md 提取全部不合格项，同样做深度分析并填充推理字段:
+             - S1: dims.S1.top 中 ok=False 的全部记录，problem 用 vp 值描述偏差方向，metrics 含 dx_vp/dy_vp/dw_vp/dh_vp + ref_box + impl_box，fix_direction 推理偏差方向和修复方式，suggested_file/suggested_component 通过步骤 4 读源码验证
+             - S2: missing_nodes 和 extra_nodes 全部，fix_direction 指出需要补回或删除的文本
+             - S3 非文本: non_text_details 中 ok=False 全部子项，同源聚类合并，fix_direction 指出需要修改的属性和目标值
+             - S3 文本: text_details 中 ok=False 全部子项，同源聚类合并，fix_direction 指出需要修改的属性和目标值
+             - S4: 汇总为 1 条，fix_direction 标注结构问题
+             - S5/S6: 各汇总为 1 条，fix_direction 标注缺失类型
+             - 未匹配节点: unf 和 unh 按面积降序全部，fix_direction 指出需要补回或删除的组件
+           - 两个梯队数据结构完全一致，都含 fix_direction/suggested_file/suggested_component/fix_group/fix_order
+           - 合并写入 issues 数组，按 priority_tier 升序 + severity 降序排列
+
+        issues 输出要求:
+        - 分两个梯队，用 priority_tier 字段标记，两个梯队数据结构完全一致:
+          - tier 1（最多6个）: 精选高优先级问题
+          - tier 2（不限数量）: 全量提取全部不合格项，同样做深度分析
+        - 所有 issue（tier 1 和 tier 2）必须含 fix_direction/fix_group/fix_order，尽量含 suggested_file/suggested_component
+        - fix_direction: 描述偏差方向和预期修复方式（如"鸿蒙端偏上约15vp，需增大 offset y"），使下游修复 Agent 无需自行推断方向
+        - fix_group/fix_order: 同一区域或根因的 issue 归入同组，同组应一次性修复
+        - suggested_file/suggested_component: 基于步骤 4 读源码的结果尽量填充 .ets 文件路径和组件名，无法确定时设为 null
+        - locator 必须包含 debugLine（如有），格式为 "Index.ets:45:12 | seq=42/parent=37/d3/Row"
+        - 截图来源的 issue 也必须通过步骤 6 交叉定位关联 locator，无法关联时 locator 设为 null
 
         输出 JSON 格式写入 ${outputs.result}：
 
@@ -583,11 +620,17 @@ scenario:
               "source": "layout",
               "dimension": "S1",
               "area": "底部导航区域",
-              "problem": "底部导航容器位置偏差 Δy=0.045(约15vp)",
+              "problem": "底部导航容器位置偏差 Δy=15.0vp",
               "likely_code_area": "检查 BottomNavigation 的 bottom 定位和父容器高度",
-              "locator": "seq=42/parent=37/d3/Row",
-              "metrics": {"dx": 0.012, "dy": 0.045, "dw": 0.003, "dh": 0.008, "iou": 0.72},
-              "severity": "high"
+              "locator": "Index.ets:45:12 | seq=42/parent=37/d3/Row",
+              "metrics": {"dx_vp": 4.0, "dy_vp": 15.0, "dw_vp": 1.0, "dh_vp": 3.0, "iou": 0.72, "ref_box": [0.012, 0.92, 0.98, 0.08], "impl_box": [0.012, 0.875, 0.98, 0.08]},
+              "fix_direction": "鸿蒙端底部导航偏上约15vp，需将 offset y 增大约15vp 或改用 alignRules(Alignment.Bottom)",
+              "suggested_file": "entry/src/main/ets/pages/Index.ets",
+              "suggested_component": "BottomNavigation",
+              "fix_group": "A",
+              "fix_order": 1,
+              "severity": "high",
+              "priority_tier": 1
             },
             {
               "source": "layout",
@@ -595,16 +638,92 @@ scenario:
               "area": "卡片背景",
               "problem": "背景颜色偏差 ΔE=12.5",
               "likely_code_area": "检查卡片组件的 backgroundColor 属性",
-              "locator": "seq=18/parent=15/d2/Column",
+              "locator": "ProductCard.ets:23:8 | seq=18/parent=15/d2/Column",
               "metrics": {"delta_e": 12.5, "harmony_value": "#FF0000"},
-              "severity": "medium"
+              "fix_direction": "鸿蒙端背景色偏红，需将 backgroundColor 从 #FF0000 改为参考值 #E84026",
+              "suggested_file": "entry/src/main/ets/components/ProductCard.ets",
+              "suggested_component": "ProductCard",
+              "fix_group": "A",
+              "fix_order": 2,
+              "depends_on_fix": "A-1",
+              "severity": "medium",
+              "priority_tier": 1
             },
             {
               "source": "screenshot",
               "area": "顶部搜索栏",
               "problem": "搜索输入框过窄，查询文字被裁切",
               "likely_code_area": "检查搜索输入框宽度和内边距",
-              "severity": "medium"
+              "locator": "Index.ets:18:5 | seq=15/parent=12/d2/TextInput",
+              "metrics": {"text_overflow": true, "expected_width_ratio": 0.85, "actual_width_ratio": 0.65},
+              "fix_direction": "搜索框宽度不足，需增大 width 或减少 padding，预期宽度占比从 0.65 提升至 0.85",
+              "suggested_file": "entry/src/main/ets/pages/Index.ets",
+              "suggested_component": "SearchBar",
+              "fix_group": "B",
+              "fix_order": 1,
+              "severity": "medium",
+              "priority_tier": 1
+            },
+            {
+              "source": "layout",
+              "dimension": "S1",
+              "area": "商品列表第3项",
+              "problem": "位置偏差 Δy=11.0vp",
+              "locator": "ProductList.ets:67:15 | seq=25/parent=20/d3/Column",
+              "metrics": {"dx_vp": 0.0, "dy_vp": 11.0, "dw_vp": 0.0, "dh_vp": 2.0, "iou": 0.78, "ref_box": [0.005, 0.40, 0.30, 0.08], "impl_box": [0.005, 0.355, 0.30, 0.075]},
+              "fix_direction": "鸿蒙端偏上约11vp，需将 offset y 增大约11vp 或检查父容器 Column 的 justifyContent",
+              "suggested_file": "entry/src/main/ets/components/ProductList.ets",
+              "suggested_component": "ProductListItem",
+              "fix_group": "C",
+              "fix_order": 1,
+              "severity": "medium",
+              "priority_tier": 2
+            },
+            {
+              "source": "layout",
+              "dimension": "S2",
+              "area": "缺失文本",
+              "problem": "缺失文本「搜索」",
+              "locator": "Index.ets:12:3 | seq=5/parent=3/d2/Text",
+              "metrics": {"missing_text": "搜索"},
+              "fix_direction": "参考端有「搜索」文本但实现端缺失，需在 seq=5 的父容器中补回 Text 组件",
+              "suggested_file": "entry/src/main/ets/pages/Index.ets",
+              "suggested_component": null,
+              "fix_group": "D",
+              "fix_order": 1,
+              "severity": "high",
+              "priority_tier": 2
+            },
+            {
+              "source": "layout",
+              "dimension": "S3",
+              "area": "多处圆角",
+              "problem": "4个节点圆角均为999（参考值12.0），同源根因",
+              "locator": "Index.ets:30:8 | seq=5/...; Index.ets:35:8 | seq=8/...; Index.ets:40:8 | seq=12/...; Index.ets:45:8 | seq=15/...",
+              "metrics": {"f_val": 12.0, "h_val": 999.0, "count": 4, "ratio": "4/12"},
+              "cluster": {"id": "G1", "pattern": "cornerRadius=999", "total": 4, "ratio": "4/12"},
+              "fix_direction": "4个节点圆角均设为999（应为12.0），需将 borderRadius 从 999 改为 12",
+              "suggested_file": "entry/src/main/ets/pages/Index.ets",
+              "suggested_component": null,
+              "fix_group": "E",
+              "fix_order": 1,
+              "severity": "medium",
+              "priority_tier": 2
+            },
+            {
+              "source": "layout",
+              "dimension": "S6",
+              "area": "商品图片缺失",
+              "problem": "参考端有 Image 组件但实现端未渲染",
+              "locator": "ProductList.ets:55:12 | seq=7/parent=5/d2/Image",
+              "metrics": {"w": 80, "h": 80, "miss_type": "视觉组件"},
+              "fix_direction": "参考端有 Image 组件但实现端缺失，需在 seq=7 的父容器中补回 Image 组件",
+              "suggested_file": "entry/src/main/ets/components/ProductList.ets",
+              "suggested_component": "ProductListItem",
+              "fix_group": "F",
+              "fix_order": 1,
+              "severity": "high",
+              "priority_tier": 2
             }
           ]
         }
@@ -646,7 +765,7 @@ scenario:
       remediation:
         back_to: ui-generate
         label: 视觉不达标修复
-        max_rounds: 3
+        max_rounds: 4
         decision:
           output: result
           json_pointer: /verdict

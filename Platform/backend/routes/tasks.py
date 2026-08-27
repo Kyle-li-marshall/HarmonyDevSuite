@@ -34,6 +34,8 @@ import asyncio
 import json
 from pathlib import Path
 
+from services.trace_service import build_node_trace
+
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
 IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -1104,6 +1106,30 @@ async def get_processes(task_id: str, ps: PipelineService = Depends(get_pipeline
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     processes = ps.get_processes(task_id)
     return {"processes": [p.model_dump(mode="json") for p in processes]}
+
+
+@router.get("/{task_id}/trace/{node_id}")
+async def get_node_trace(
+    task_id: str,
+    node_id: str,
+    ps: PipelineService = Depends(get_pipeline_service),
+    registry: AgentAdapterRegistry = Depends(get_agent_adapter_registry),
+):
+    """Get session trace data for a node: messages, timings, skills, prompt."""
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    if _is_declarative_task(task):
+        task_root = _declarative_task_root(task)
+    elif task.assets_output_path:
+        workspace = Path(task.assets_output_path).expanduser().resolve()
+        task_root = workspace.parent if workspace.name == "workspace" else workspace
+    else:
+        raise HTTPException(status_code=404, detail="Task output path not configured")
+    node_dir = task_root / "nodes" / node_id
+    if not node_dir.is_dir():
+        raise HTTPException(status_code=404, detail=f"Node directory not found: {node_id}")
+    return build_node_trace(node_dir, adapter_registry=registry)
 
 
 def _get_fidelity_artifact_root(task: TaskExecution) -> Optional[Path]:
