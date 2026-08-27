@@ -8,7 +8,7 @@ export default {
     mcpLibrary: 'MCP Library',
     projectManagement: 'Projects',
     vibeCoding: 'VibeCoding',
-    history: 'History',
+    history: 'Task History',
     config: 'Config',
     environment: 'Environment',
   },

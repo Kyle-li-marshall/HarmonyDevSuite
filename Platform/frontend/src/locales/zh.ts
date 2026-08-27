@@ -8,7 +8,7 @@ export default {
     mcpLibrary: 'MCP 库',
     projectManagement: '工程管理',
     vibeCoding: '氛围编程',
-    history: '历史',
+    history: '历史任务',
     config: '配置',
     environment: '环境准备',
   },
