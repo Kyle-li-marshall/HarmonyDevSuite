@@ -43,6 +43,7 @@ export default {
     running: 'Running',
     completed: 'Completed',
     failed: 'Failed',
+    allScenarios: 'All Scenarios',
   },
   projects: {
     title: 'Workspace Management',

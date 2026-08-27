@@ -43,6 +43,7 @@ export default {
     running: '运行中',
     completed: '已完成',
     failed: '已失败',
+    allScenarios: '全部场景',
   },
   projects: {
     title: '空间站管理',
