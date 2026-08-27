@@ -17,6 +17,7 @@ import { useNodeOutputs } from '../composables/useNodeOutputs'
 import { useTaskLogs } from '../composables/useTaskLogs'
 import { useNodeEvents } from '../composables/useNodeEvents'
 import type { NodeProcessEvent } from '../composables/useNodeEvents'
+import { useNodeTrace } from '../composables/useNodeTrace'
 import {
   subagentSessionsFingerprint,
   useSubagentConversation,
@@ -103,6 +104,123 @@ const {
   activeEvents,
   replayJsonLines: replayNodeEventLines,
 } = useNodeEvents(messages, activeNodeId)
+const {
+  trace: activeTrace,
+  loading: traceLoading,
+  error: traceError,
+  isLive: traceIsLive,
+  reload: reloadTrace,
+} = useNodeTrace(taskIdRef as any, activeNodeId, computed(() =>
+  activeNodeId.value ? nodeStatuses.value[activeNodeId.value] : null,
+))
+const selectedTraceIdx = ref(0)
+const selectedTraceId = ref<string | null>(null)
+const collapsedRounds = ref<Set<number>>(new Set())
+
+const selectedTraceMsg = computed(() =>
+  activeTrace.value?.messages[selectedTraceIdx.value] ?? null,
+)
+
+// Build the visible list: hide messages inside collapsed rounds
+const visibleTraceMessages = computed(() => {
+  if (!activeTrace.value) return []
+  const msgs = activeTrace.value.messages
+  const result: { msg: typeof msgs[0]; originalIndex: number }[] = []
+  let currentRound: number | null = null
+  for (let i = 0; i < msgs.length; i++) {
+    const msg = msgs[i]
+    if (msg.role === 'round-separator') {
+      currentRound = msg.round ?? null
+      result.push({ msg, originalIndex: i })
+    } else if (currentRound !== null && collapsedRounds.value.has(currentRound)) {
+      // skip — round is collapsed
+    } else {
+      result.push({ msg, originalIndex: i })
+    }
+  }
+  return result
+})
+
+watch(() => activeTrace.value, () => {
+  // Preserve selected message by ID across refreshes
+  if (selectedTraceId.value && activeTrace.value) {
+    const idx = activeTrace.value.messages.findIndex(
+      m => m.id === selectedTraceId.value,
+    )
+    if (idx >= 0) {
+      selectedTraceIdx.value = idx
+    } else {
+      selectedTraceIdx.value = 0
+      selectedTraceId.value = activeTrace.value.messages[0]?.id ?? null
+    }
+  } else {
+    selectedTraceIdx.value = 0
+    selectedTraceId.value = activeTrace.value?.messages[0]?.id ?? null
+  }
+})
+
+function selectTraceByOriginalIdx(originalIdx: number) {
+  selectedTraceIdx.value = originalIdx
+  const msg = activeTrace.value?.messages[originalIdx]
+  selectedTraceId.value = msg?.id ?? null
+}
+
+function toggleRound(round: number) {
+  const next = new Set(collapsedRounds.value)
+  if (next.has(round)) next.delete(round)
+  else next.add(round)
+  collapsedRounds.value = next
+}
+
+function isRoundCollapsed(round: number) {
+  return collapsedRounds.value.has(round)
+}
+
+function traceSummary(msg: { parts: Array<{ type: string; text?: string; tool?: string; title?: string }> }): string {
+  const first = msg.parts.find(p => p.type === 'text')
+  if (first?.text) return first.text.slice(0, 120)
+  const tool = msg.parts.find(p => p.type === 'tool')
+  if (tool) return tool.title || tool.tool || ''
+  const reasoning = msg.parts.find(p => p.type === 'reasoning')
+  if (reasoning?.text) return reasoning.text.slice(0, 120)
+  return ''
+}
+
+function tracePartType(msg: { parts: Array<{ type: string }> }): string {
+  return msg.parts[0]?.type || 'unknown'
+}
+
+function tracePartStatus(msg: { parts: Array<{ type: string; status?: string }> }): string | undefined {
+  return msg.parts[0]?.status
+}
+
+function tracePartLabel(msg: { parts: Array<{ type: string; tool?: string }> }): string {
+  const p = msg.parts[0]
+  if (!p) return ''
+  if (p.type === 'tool') return p.tool || 'tool'
+  if (p.type === 'text') return 'text'
+  if (p.type === 'reasoning') return 'reasoning'
+  return p.type
+}
+
+function formatTraceTime(ts: string): string {
+  try {
+    const d = new Date(ts)
+    return d.toLocaleTimeString('en-GB', { hour12: false })
+  } catch {
+    return ts
+  }
+}
+
+function traceBorderClass(role: string): string {
+  switch (role) {
+    case 'system': return 'border-white/10'
+    case 'user': return 'border-blue-400/30'
+    case 'tool': return 'border-white/15'
+    default: return 'border-emerald-400/30'
+  }
+}
+
 const activePermissionRequest = computed(() => (
   [...activeEvents.value]
     .reverse()
@@ -351,6 +469,80 @@ const {
 function displayConversationValue(value: unknown): string {
   if (typeof value === 'string') return value
   return JSON.stringify(value, null, 2)
+}
+
+function traceFormatValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  return JSON.stringify(value, null, 2)
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds.toFixed(1)}s`
+  const m = Math.floor(seconds / 60)
+  const s = Math.round(seconds % 60)
+  return `${m}m${s}s`
+}
+
+function durationColorClass(seconds: number | null | undefined): string {
+  if (seconds == null) return 'text-white/40'
+  if (seconds >= 60) return 'text-red-400'
+  if (seconds >= 30) return 'text-amber-400'
+  return 'text-white/40'
+}
+
+function traceMessageClass(role: string): string {
+  switch (role) {
+    case 'system':
+      return 'rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2'
+    case 'user':
+      return 'rounded-lg border-l-2 border-blue-400/40 bg-blue-400/[0.03] px-3 py-2'
+    case 'tool':
+      return 'rounded-lg border border-white/8 bg-black/20 px-3 py-2'
+    default:
+      return 'rounded-lg border-l-2 border-emerald-400/40 bg-emerald-400/[0.03] px-3 py-2'
+  }
+}
+
+function traceRoleClass(role: string): string {
+  switch (role) {
+    case 'system':
+      return 'font-mono text-white/40'
+    case 'user':
+      return 'font-mono text-blue-300/70'
+    case 'tool':
+      return 'font-mono text-white/50'
+    default:
+      return 'font-mono text-emerald-300/70'
+  }
+}
+
+function traceToolMarker(status?: string): string {
+  switch (status) {
+    case 'completed':
+    case 'success':
+      return '✓'
+    case 'failed':
+    case 'error':
+      return '✗'
+    case 'running':
+    case 'pending':
+      return '→'
+    default:
+      return '•'
+  }
+}
+
+function traceToolStatusClass(status?: string): string {
+  switch (status) {
+    case 'completed':
+    case 'success':
+      return 'text-emerald-400'
+    case 'failed':
+    case 'error':
+      return 'text-red-400'
+    default:
+      return 'text-cyan-400'
+  }
 }
 
 watch(
@@ -884,6 +1076,231 @@ const statusBadgeStyle = computed(() => {
               <pre v-if="event.raw !== undefined" class="mt-1 whitespace-pre-wrap break-all text-white/50">{{ JSON.stringify(event.raw, null, 2) }}</pre>
             </li>
           </ol>
+        </div>
+
+        <!-- Tab content: session trace -->
+        <div
+          v-show="activeBottomTab === 'trace'"
+          class="flex min-h-0 flex-1 bg-[#161622]"
+          data-testid="node-trace-panel"
+        >
+          <!-- Loading -->
+          <div
+            v-if="traceLoading"
+            class="flex h-full w-full items-center justify-center text-[12px] text-white/35"
+          >
+            {{ t('pipelineRun.traceLoading') }}
+          </div>
+          <!-- Error -->
+          <div
+            v-else-if="traceError"
+            class="flex h-full w-full flex-col items-center justify-center gap-3 text-[12px] text-white/50"
+          >
+            <span class="text-red-400">{{ traceError }}</span>
+            <button
+              type="button"
+              class="rounded border border-white/15 px-3 py-1 text-[11px] text-white/60 hover:bg-white/5"
+              @click="reloadTrace()"
+            >{{ t('pipelineRun.traceRetry') }}</button>
+          </div>
+          <!-- Empty -->
+          <div
+            v-else-if="!activeTrace || !activeTrace.messages.length"
+            class="flex h-full w-full items-center justify-center text-[12px] text-white/35"
+          >
+            {{ t('pipelineRun.traceEmpty') }}
+          </div>
+          <!-- Trace content: left-right split -->
+          <template v-else>
+            <!-- Left: overview + message list -->
+            <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
+              <!-- Overview bar -->
+              <div class="flex flex-wrap items-center gap-1.5 border-b border-white/8 px-3 py-2">
+                <span
+                  v-if="activeTrace.adapter"
+                  class="rounded border border-cyan-400/20 bg-cyan-400/8 px-2 py-0.5 text-[10px] text-cyan-300"
+                >{{ activeTrace.adapter }}</span>
+                <span
+                  v-for="skill in activeTrace.skills"
+                  :key="skill.name"
+                  class="rounded border border-violet-400/20 bg-violet-400/8 px-2 py-0.5 text-[10px] text-violet-300"
+                >{{ skill.name }}</span>
+                <span
+                  v-for="mcp in activeTrace.mcp_servers"
+                  :key="mcp.name"
+                  :class="[
+                    'rounded border px-2 py-0.5 text-[10px]',
+                    mcp.enabled === false
+                      ? 'border-white/10 bg-white/5 text-white/30 line-through'
+                      : 'border-amber-400/20 bg-amber-400/8 text-amber-300',
+                  ]"
+                >{{ mcp.name }}</span>
+                <span
+                  v-for="ca in activeTrace.companion_agents"
+                  :key="ca.name"
+                  class="rounded border border-emerald-400/20 bg-emerald-400/8 px-2 py-0.5 text-[10px] text-emerald-300"
+                >{{ ca.name }}</span>
+                <span
+                  v-if="traceIsLive"
+                  class="inline-flex items-center gap-1 text-[10px] text-cyan-400"
+                >
+                  <span class="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  LIVE
+                </span>
+                <span
+                  v-if="activeTrace.duration_seconds != null"
+                  class="ml-auto font-mono text-[10px] text-white/40"
+                >{{ formatDuration(activeTrace.duration_seconds) }}</span>
+                <span
+                  v-if="activeTrace.trace_completeness === 'partial'"
+                  class="rounded border border-amber-400/20 bg-amber-400/5 px-1.5 py-0.5 text-[9px] text-amber-300/60"
+                  :title="t('pipelineRun.tracePartialHint')"
+                >{{ t('pipelineRun.tracePartial') }}</span>
+              </div>
+              <!-- Message list (one row per message, with round collapse) -->
+              <div class="min-h-0 flex-1 overflow-y-auto">
+                <template v-for="item in visibleTraceMessages" :key="item.msg.id">
+                  <!-- Round separator (clickable to fold/unfold) -->
+                  <div
+                    v-if="item.msg.role === 'round-separator'"
+                    class="flex cursor-pointer select-none items-center gap-2 border-y border-white/8 bg-white/[0.02] px-3 py-1.5 transition-colors hover:bg-white/[0.04]"
+                    @click="toggleRound(item.msg.round!)"
+                  >
+                    <svg
+                      :class="['h-3 w-3 shrink-0 transition-transform text-cyan-400/60', isRoundCollapsed(item.msg.round!) ? '' : 'rotate-90']"
+                      viewBox="0 0 12 12" fill="none"
+                    ><path d="M4 2L8 6L4 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span class="font-mono text-[10px] text-cyan-400/70">第 {{ item.msg.round }} 轮</span>
+                    <span
+                      v-if="item.msg.duration_seconds != null"
+                      :class="['font-mono text-[9px]', durationColorClass(item.msg.duration_seconds)]"
+                    >{{ formatDuration(item.msg.duration_seconds) }}</span>
+                    <span v-if="item.msg.tool_calls_count" class="font-mono text-[9px] text-amber-300/50">{{ item.msg.tool_calls_count }} tools</span>
+                    <span v-if="item.msg.llm_steps_count" class="font-mono text-[9px] text-white/30">{{ item.msg.llm_steps_count }} steps</span>
+                    <span v-if="item.msg.llm_tokens" class="font-mono text-[9px] text-white/20">in {{ item.msg.llm_tokens.input }} / out {{ item.msg.llm_tokens.output }}</span>
+                    <span
+                      v-if="item.msg.prompt"
+                      class="ml-auto shrink-0 cursor-pointer rounded border border-white/10 px-1.5 py-0.5 text-[9px] text-white/30 hover:text-white/60 hover:border-white/20"
+                      @click.stop="selectTraceByOriginalIdx(item.originalIndex)"
+                    >提示词</span>
+                  </div>
+                  <!-- Normal message row -->
+                  <button
+                    v-else
+                    type="button"
+                    :data-trace-idx="item.originalIndex"
+                    :class="[
+                      'flex w-full items-center gap-2 border-l-2 px-3 py-2 text-left text-[11px] transition-colors',
+                      selectedTraceIdx === item.originalIndex
+                        ? 'border-cyan-400 bg-cyan-400/8'
+                        : 'border-transparent hover:bg-white/[0.03]',
+                      traceBorderClass(item.msg.role),
+                    ]"
+                    @click="selectTraceByOriginalIdx(item.originalIndex)"
+                  >
+                    <span :class="item.msg.parts[0]?.status === 'failed' || item.msg.parts[0]?.status === 'error' ? 'text-red-400' : 'text-emerald-300/70'" class="w-20 shrink-0 font-mono">{{ item.msg.role }}</span>
+                    <span class="shrink-0 font-mono text-white/35">{{ tracePartLabel(item.msg) }}</span>
+                    <span class="min-w-0 flex-1 truncate text-white/50">{{ traceSummary(item.msg) }}</span>
+                    <span v-if="item.msg.timestamp" class="shrink-0 font-mono text-white/20">{{ formatTraceTime(item.msg.timestamp) }}</span>
+                    <span v-if="item.msg.duration_seconds != null" :class="['shrink-0 font-mono', durationColorClass(item.msg.duration_seconds)]">{{ item.msg.duration_seconds }}s</span>
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <!-- Right: detail panel -->
+            <div class="flex w-[480px] shrink-0 flex-col overflow-hidden border-l border-white/8">
+              <!-- Detail header -->
+              <div
+                v-if="selectedTraceMsg"
+                class="flex items-center gap-2 border-b border-white/8 px-3 py-2"
+              >
+                <span :class="traceRoleClass(selectedTraceMsg.role)" class="text-[12px] font-medium">{{ selectedTraceMsg.role }}</span>
+                <span v-if="selectedTraceMsg.agent" class="text-[11px] text-white/35">{{ selectedTraceMsg.agent }}</span>
+                <span v-if="selectedTraceMsg.step_id" class="text-[11px] text-white/25">· {{ selectedTraceMsg.step_id }}</span>
+                <span
+                  v-if="selectedTraceMsg.tokens"
+                  class="ml-auto font-mono text-[10px] text-white/30"
+                >in {{ selectedTraceMsg.tokens.input }} / out {{ selectedTraceMsg.tokens.output }} / reason {{ selectedTraceMsg.tokens.reasoning }}</span>
+              </div>
+              <!-- Detail content -->
+              <div class="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+                <template v-if="selectedTraceMsg">
+                  <!-- Round separator: show prompt -->
+                  <div v-if="selectedTraceMsg.role === 'round-separator' && selectedTraceMsg.prompt">
+                    <div class="mb-2 text-[11px] text-white/30">提示词
+                      <span v-if="selectedTraceMsg.prompt_skill" class="ml-1.5 text-violet-300/60">{{ selectedTraceMsg.prompt_skill }}</span>
+                    </div>
+                    <pre class="whitespace-pre-wrap break-all rounded border border-white/8 bg-white/[0.02] px-3 py-2 text-[10px] text-white/45 font-mono">{{ selectedTraceMsg.prompt }}</pre>
+                  </div>
+                  <template v-else>
+                  <div
+                    v-for="(part, pi) in selectedTraceMsg.parts"
+                    :key="pi"
+                    class="mb-2"
+                  >
+                    <!-- text -->
+                    <div v-if="part.type === 'text'" class="whitespace-pre-wrap break-words text-[12px] text-white/70">
+                      {{ part.text }}
+                    </div>
+                    <!-- reasoning -->
+                    <details
+                      v-else-if="part.type === 'reasoning'"
+                      class="rounded border border-violet-400/10 bg-violet-400/[0.03]" open
+                    >
+                      <summary class="cursor-pointer select-none px-2 py-1 text-[11px] text-violet-300/60 hover:text-violet-300/90">
+                        {{ t('pipelineRun.traceReasoning') }}
+                      </summary>
+                      <pre class="whitespace-pre-wrap break-words border-t border-violet-400/10 px-2 py-1.5 text-[11px] text-violet-200/50 font-mono">{{ part.text }}</pre>
+                    </details>
+                    <!-- tool -->
+                    <details
+                      v-else-if="part.type === 'tool'"
+                      class="rounded border border-white/8 bg-white/[0.02]" open
+                    >
+                      <summary class="flex cursor-pointer select-none items-center gap-1.5 px-2 py-1 text-[11px]">
+                        <span :class="traceToolStatusClass(part.status)">{{ traceToolMarker(part.status) }}</span>
+                        <span class="font-mono text-white/60">{{ part.tool }}</span>
+                        <span v-if="part.title" class="text-white/40">· {{ part.title }}</span>
+                        <span v-if="part.duration_seconds != null" :class="['ml-auto font-mono', durationColorClass(part.duration_seconds)]">{{ part.duration_seconds }}s</span>
+                      </summary>
+                      <div class="space-y-1 border-t border-white/8 px-2 py-1.5 text-[11px]">
+                        <div v-if="part.input">
+                          <span class="text-white/30">input:</span>
+                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.input) }}</pre>
+                        </div>
+                        <div v-if="part.output">
+                          <span class="text-white/30">output:</span>
+                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.output) }}</pre>
+                        </div>
+                        <div v-if="part.error">
+                          <span class="text-red-400/60">error:</span>
+                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-red-900/10 px-1.5 py-1 text-red-300/50 font-mono">{{ traceFormatValue(part.error) }}</pre>
+                        </div>
+                      </div>
+                    </details>
+                    <!-- error -->
+                    <div
+                      v-else-if="part.type === 'error'"
+                      class="rounded border border-red-400/15 bg-red-400/[0.05] px-2 py-1 text-[12px] text-red-300/70"
+                    >{{ part.text }}</div>
+                    <!-- unknown -->
+                    <details
+                      v-else
+                      class="rounded border border-white/5 bg-white/[0.01]" open
+                    >
+                      <summary class="cursor-pointer select-none px-2 py-1 text-[11px] text-white/30">{{ part.type }}</summary>
+                      <pre class="whitespace-pre-wrap break-all border-t border-white/5 px-2 py-1 text-[11px] text-white/40 font-mono">{{ JSON.stringify(part, null, 2) }}</pre>
+                    </details>
+                  </div>
+                </template>
+                </template>
+                <div v-else class="flex h-full items-center justify-center text-white/30">
+                  {{ t('pipelineRun.traceNoSelection') }}
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
 
         <!-- Tab content: nested coding-agent executions -->

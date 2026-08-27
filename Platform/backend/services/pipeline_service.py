@@ -825,6 +825,18 @@ class PipelineService:
                 "resume_from_node_id": pending_nodes[0].id,
             },
         )
+        # Broadcast node status reset so frontend can restart trace polling
+        for node in pending_nodes:
+            await self._broadcast_ws(
+                task_id,
+                {
+                    "type": "node_status_changed",
+                    "task_id": task_id,
+                    "node_id": node.id,
+                    "status": node.status.value,
+                    "duration_seconds": None,
+                },
+            )
         self.task_supervisor.submit(
             task_id,
             lambda: self._run_declarative_workflow(

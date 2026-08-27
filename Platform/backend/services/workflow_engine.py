@@ -5,6 +5,7 @@ import asyncio
 import glob
 import inspect
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,8 +16,15 @@ from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 from services.execution_types import NodeRunStatus
 from services.workflow_compiler import REFERENCE_RE, WorkflowCompiler
 
-REMEDIATION_CONTINUE_PROMPT = "根据以下内容继续完成任务：\n{feedback}"
-GATE_AUTO_FIX_PROMPT = "根据以下门禁失败信息继续修复并完成任务：\n{feedback}"
+REMEDIATION_CONTINUE_PROMPT = (
+    "上游节点已重新执行，输入文件内容可能已变化。"
+    "请重新读取上方所有输入文件（路径已渲染到 Prompt 中），"
+    "基于以下反馈继续完成任务：\n{feedback}"
+)
+GATE_AUTO_FIX_PROMPT = (
+    "请重新读取上方所有输入文件（路径已渲染到 Prompt 中），"
+    "根据以下门禁失败信息继续修复并完成任务：\n{feedback}"
+)
 REMEDIATION_FEEDBACK_MAX_BYTES = 1024 * 1024
 AGENT_PROCESS_RECOVERY_PROMPT = "继续执行"
 
@@ -592,6 +600,35 @@ class WorkflowEngine:
         events_path.touch(exist_ok=True)
         protocol_path.touch(exist_ok=True)
 
+        trace_meta: dict[str, Any] = {
+            "schema_version": 1,
+            "node_id": node_id,
+            "node_type": str(node.get("type") or ""),
+            "adapter": None,
+            "skill": None,
+            "session_id": None,
+            "started_at": datetime.now().astimezone().isoformat(),
+            "finished_at": None,
+            "exit_code": None,
+        }
+
+        def _finalize_trace_meta(exit_code: Optional[int] = None) -> None:
+            trace_meta["session_id"] = session_ids.get(node_id)
+            if exit_code is not None:
+                trace_meta["exit_code"] = exit_code
+                trace_meta["finished_at"] = datetime.now().astimezone().isoformat()
+            try:
+                self._write_json(node_dir / "trace-meta.json", trace_meta)
+                # Always write to the attempt directory so each round
+                # has its own trace-meta.json with accurate start/end times
+                attempt_meta_dir = node_dir / "attempts" / str(attempt_round)
+                attempt_meta_dir.mkdir(parents=True, exist_ok=True)
+                self._write_json(
+                    attempt_meta_dir / "trace-meta.json", trace_meta
+                )
+            except Exception:
+                pass
+
         try:
             resolved_inputs = self._resolve_inputs(
                 node,
@@ -606,6 +643,7 @@ class WorkflowEngine:
                 gates_dir / "preconditions.json",
                 {"passed": False, "error": str(exc)},
             )
+            _finalize_trace_meta()
             return WorkflowNodeStatus.BLOCKED, str(exc)
         self._write_json(
             gates_dir / "preconditions.json",
@@ -635,12 +673,62 @@ class WorkflowEngine:
         adapter: Optional[str] = None
         continued_session_id: Optional[str] = None
         restored_gate_retry = False
+        # On a fresh execution (round 1, not a gate-retry or remediation
+        # continuation), reset node log files so stale data from a previous
+        # failed run does not contaminate trace data after resuming from failed.
+        is_continuation = (
+            attempt_round > 1
+            or remediation_feedback_path is not None
+            or (
+                gate_retry_state is not None
+                and gate_retry_state.feedback_path is not None
+            )
+        )
+        if not is_continuation:
+            stdout_path.write_text("", encoding="utf-8")
+            stderr_path.write_text("", encoding="utf-8")
+            events_path.write_text("", encoding="utf-8")
+            protocol_path.write_text("", encoding="utf-8")
+        # Compute working_dir early so MCP servers can be collected for trace
+        working_dir = self._working_directory(workflow_inputs, task_dir)
         try:
             if node["type"] == "agent":
                 agent = node["agent"]
                 adapter = self._render(str(agent["adapter"]), variables)
                 raw_skill = agent.get("skill")
                 skill = self._render(str(raw_skill), variables) if raw_skill else None
+                trace_meta["adapter"] = adapter
+                trace_meta["skill"] = skill
+                # Collect MCP servers from node-level configs and agent config files
+                mcp_servers: list[dict[str, Any]] = []
+                mcp_list = agent.get("mcp") or ()
+                if mcp_list:
+                    for m in mcp_list:
+                        if isinstance(m, Mapping):
+                            mcp_servers.append(
+                                {"name": str(m.get("name") or m.get("id") or "mcp"), "enabled": True}
+                            )
+                # Also read from agent config files (global + project-level)
+                config_mcp = self._collect_mcp_servers(adapter, working_dir)
+                seen_names = {s["name"] for s in mcp_servers}
+                for cm in config_mcp:
+                    if cm["name"] not in seen_names:
+                        mcp_servers.append(cm)
+                        seen_names.add(cm["name"])
+                if mcp_servers:
+                    trace_meta["mcp_servers"] = mcp_servers
+                # Extract companion agents from skill
+                if skill:
+                    try:
+                        loaded = self._agent_executor._skills.resolve(skill)
+                        if loaded and loaded.companion_agents:
+                            trace_meta["companion_agents"] = [
+                                {"name": a.name} for a in loaded.companion_agents
+                            ]
+                    except Exception:
+                        pass
+                # Write trace-meta.json early so it's available during execution
+                _finalize_trace_meta()
                 candidate_session_id = session_ids.get(node_id)
                 if (
                     gate_retry_state is not None
@@ -651,7 +739,11 @@ class WorkflowEngine:
                     feedback = Path(gate_retry_state.feedback_path).read_text(
                         encoding="utf-8"
                     )
-                    prompt = GATE_AUTO_FIX_PROMPT.format(
+                    original_prompt = self._render(
+                        str(node.get("prompt") or ""),
+                        variables,
+                    )
+                    prompt = original_prompt + "\n\n---\n\n" + GATE_AUTO_FIX_PROMPT.format(
                         feedback=feedback
                     )
                     continued_session_id = candidate_session_id
@@ -665,7 +757,11 @@ class WorkflowEngine:
                     feedback = Path(remediation_feedback_path).read_text(
                         encoding="utf-8"
                     )
-                    prompt = REMEDIATION_CONTINUE_PROMPT.format(
+                    original_prompt = self._render(
+                        str(node.get("prompt") or ""),
+                        variables,
+                    )
+                    prompt = original_prompt + "\n\n---\n\n" + REMEDIATION_CONTINUE_PROMPT.format(
                         feedback=feedback
                     )
                     continued_session_id = candidate_session_id
@@ -681,6 +777,7 @@ class WorkflowEngine:
                 gates_dir / "preconditions.json",
                 {"passed": False, "error": str(exc)},
             )
+            _finalize_trace_meta()
             return WorkflowNodeStatus.BLOCKED, str(exc)
         if not restored_gate_retry:
             if gate_retry_state is not None:
@@ -750,7 +847,6 @@ class WorkflowEngine:
             await _notify(on_session, node_id, normalized)
 
         await _notify(on_status, node_id, WorkflowNodeStatus.RUNNING, None)
-        working_dir = self._working_directory(workflow_inputs, task_dir)
         try:
             if node["type"] == "agent":
                 agent = node["agent"]
@@ -818,6 +914,7 @@ class WorkflowEngine:
                 gates_dir / "execution.json",
                 {"passed": False, "status": "cancelled"},
             )
+            _finalize_trace_meta()
             return WorkflowNodeStatus.CANCELLED, "node execution cancelled"
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
@@ -825,6 +922,7 @@ class WorkflowEngine:
                 gates_dir / "execution.json",
                 {"passed": False, "status": "failed", "error": error},
             )
+            _finalize_trace_meta()
             return WorkflowNodeStatus.FAILED, error
 
         if result.session_id:
@@ -840,8 +938,10 @@ class WorkflowEngine:
             },
         )
         if result.status == NodeRunStatus.CANCELLED:
+            _finalize_trace_meta(result.exit_code)
             return WorkflowNodeStatus.CANCELLED, result.error
         if result.status == NodeRunStatus.BLOCKED:
+            _finalize_trace_meta(result.exit_code)
             return WorkflowNodeStatus.BLOCKED, result.error
         if result.status != NodeRunStatus.SUCCEEDED:
             # agent 子进程异常退出时，支持 session_continue 且已有 session 则续跑一次恢复
@@ -884,14 +984,17 @@ class WorkflowEngine:
                     },
                 )
                 if recovery.status == NodeRunStatus.CANCELLED:
+                    _finalize_trace_meta(recovery.exit_code)
                     return WorkflowNodeStatus.CANCELLED, recovery.error
                 if recovery.status != NodeRunStatus.SUCCEEDED:
+                    _finalize_trace_meta(recovery.exit_code)
                     return (
                         WorkflowNodeStatus.FAILED,
                         recovery.error or recovery.status.value,
                     )
                 result = recovery
             else:
+                _finalize_trace_meta(result.exit_code)
                 return (
                     WorkflowNodeStatus.FAILED,
                     result.error or result.status.value,
@@ -924,6 +1027,7 @@ class WorkflowEngine:
                         on_gate_retry,
                     )
                 self._snapshot_attempt(node_dir, attempt_round)
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.SUCCEEDED, None
 
             session_id = session_ids.get(node_id)
@@ -942,6 +1046,7 @@ class WorkflowEngine:
                         on_gate_retry,
                     )
                 self._snapshot_attempt(node_dir, attempt_round)
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, gate_error
 
             feedback_path = self._write_gate_failure_feedback(
@@ -968,6 +1073,7 @@ class WorkflowEngine:
                     on_gate_retry,
                 )
                 self._snapshot_attempt(node_dir, attempt_round)
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, (
                     f"gate_auto_fix_exhausted: {gate_error}"
                 )
@@ -991,7 +1097,13 @@ class WorkflowEngine:
             )
 
             feedback = Path(feedback_path).read_text(encoding="utf-8")
-            prompt = GATE_AUTO_FIX_PROMPT.format(feedback=feedback)
+            original_prompt = self._render(
+                str(node.get("prompt") or ""),
+                variables,
+            )
+            prompt = original_prompt + "\n\n---\n\n" + GATE_AUTO_FIX_PROMPT.format(
+                feedback=feedback
+            )
             (node_dir / "prompt.md").write_text(prompt, encoding="utf-8")
             try:
                 result = await self._agent_executor.continue_session(
@@ -1017,6 +1129,7 @@ class WorkflowEngine:
                     gates_dir / "execution.json",
                     {"passed": False, "status": "cancelled"},
                 )
+                _finalize_trace_meta()
                 return WorkflowNodeStatus.CANCELLED, "node execution cancelled"
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
@@ -1034,6 +1147,7 @@ class WorkflowEngine:
                     gate_retry_state,
                     on_gate_retry,
                 )
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, error
 
             if result.session_id:
@@ -1049,6 +1163,7 @@ class WorkflowEngine:
                 },
             )
             if result.status == NodeRunStatus.CANCELLED:
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.CANCELLED, result.error
             if result.status != NodeRunStatus.SUCCEEDED:
                 error = result.error or result.status.value
@@ -1058,6 +1173,7 @@ class WorkflowEngine:
                     gate_retry_state,
                     on_gate_retry,
                 )
+                _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, error
             gate_round += 1
 
@@ -1854,6 +1970,60 @@ class WorkflowEngine:
                 return Path(str(value)).expanduser().resolve()
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback
+
+    @staticmethod
+    def _collect_mcp_servers(
+        adapter: Optional[str],
+        working_dir: Path,
+    ) -> list[dict[str, Any]]:
+        """Collect MCP server names from agent config files.
+
+        Reads both the global opencode config and the project-level
+        .opencode/opencode.json to discover all MCP servers the agent
+        will have access to during execution.
+        """
+        servers: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        config_paths: list[Path] = []
+        if adapter == "opencode":
+            config_paths.append(
+                Path.home() / ".config" / "opencode" / "opencode.json"
+            )
+            config_paths.append(working_dir / ".opencode" / "opencode.json")
+        elif adapter == "deveco-coder":
+            config_paths.append(
+                Path.home() / ".config" / "deveco" / "deveco.jsonc"
+            )
+            config_paths.append(working_dir / ".deveco" / "deveco.jsonc")
+
+        for config_path in config_paths:
+            if not config_path.is_file():
+                continue
+            try:
+                raw = config_path.read_text(encoding="utf-8")
+                # Strip JSONC comments for deveco.jsonc
+                if config_path.suffix == ".jsonc":
+                    raw = re.sub(r"//.*?$", "", raw, flags=re.S)
+                    raw = re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
+                    raw = re.sub(r",\s*([}\]])", r"\1", raw)
+                config = json.loads(raw)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(config, dict):
+                continue
+            mcp = config.get("mcp")
+            if not isinstance(mcp, dict):
+                continue
+            for name, spec in mcp.items():
+                if isinstance(name, str) and name not in seen:
+                    seen.add(name)
+                    enabled = True
+                    if isinstance(spec, dict):
+                        enabled = bool(spec.get("enabled", True))
+                    servers.append({"name": name, "enabled": enabled})
+
+        return servers
 
     @staticmethod
     def _append_line(path: Path, line: str) -> None:

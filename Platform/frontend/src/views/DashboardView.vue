@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onActivated, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onActivated, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getTasks, getScenarioGroups } from '../api'
@@ -57,9 +57,7 @@ function isScenarioDisabled(s: any): boolean {
   return !isScenarioAvailable(s)
 }
 
-function goToTask(id: string) { router.push({ name: 'pipeline', params: { taskId: id } }) }
 function goToScenario(s: any) {
-  if (isScenarioDisabled(s)) return
   router.push({ name: 'dashboard', query: { ...route.query, select: s.id } })
 }
 
@@ -67,25 +65,6 @@ function closeScenarioConfig() {
   const query = { ...route.query }
   delete query.select
   router.replace({ name: 'dashboard', query })
-}
-
-function formatDuration(seconds: number | null): string {
-  if (!seconds) return '-'
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
-  return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`
-}
-
-function formatTime(dateStr: string): string {
-  const d = new Date(dateStr)
-  const now = new Date()
-  const diffMs = now.getTime() - d.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  if (diffMins < 1) return t('common.live')
-  if (diffMins < 60) return `${diffMins}m ago`
-  const diffHours = Math.floor(diffMins / 60)
-  if (diffHours < 24) return `${diffHours}h ago`
-  return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
 const statCards = computed(() => [
@@ -113,6 +92,32 @@ const agentLabels = computed<Record<string, string>>(() => ({
   'deveco-coder': t('agentLabels.deveco-coder'),
 }))
 
+const ALL_FILTER = '__all__'
+const selectedGroupFilter = ref<string>(ALL_FILTER)
+
+const filterTabs = computed(() => [
+  { key: ALL_FILTER, label: t('dashboard.allScenarios') },
+  ...visibleGroups.value.map(g => ({ key: g.group, label: groupLabels.value[g.group] || g.category })),
+])
+
+const filteredScenarios = computed(() => {
+  const list: { scenario: any; group: string }[] = []
+  for (const g of visibleGroups.value) {
+    if (selectedGroupFilter.value === ALL_FILTER || selectedGroupFilter.value === g.group) {
+      for (const s of g.scenarios) {
+        if (!isScenarioDisabled(s)) list.push({ scenario: s, group: g.group })
+      }
+    }
+  }
+  return list
+})
+
+watch(visibleGroups, (newVal) => {
+  if (selectedGroupFilter.value !== ALL_FILTER && !newVal.some(g => g.group === selectedGroupFilter.value)) {
+    selectedGroupFilter.value = ALL_FILTER
+  }
+})
+
 function scenarioName(s: any): string {
   if (!s?.id) return s?.name || ''
   return t(`scenarioData.${s.id}.name`, s.name || '')
@@ -121,17 +126,6 @@ function scenarioName(s: any): string {
 function scenarioDesc(s: any): string {
   if (!s?.id) return s?.description || ''
   return t(`scenarioData.${s.id}.description`, s.description || '')
-}
-
-function nodeName(node: any): string {
-  if (node?.name) return node.name
-  if (!node?.id) return ''
-  return t(`nodeData.${node.id}.name`)
-}
-
-function taskScenarioName(task: TaskSummary): string {
-  if (task.scenario_id) return t(`scenarioData.${task.scenario_id}.name`, task.scenario_name || '')
-  return task.scenario_name || task.id
 }
 </script>
 
@@ -149,19 +143,21 @@ function taskScenarioName(task: TaskSummary): string {
 
     <div v-if="loading" class="animate-pulse">
       <!-- Skeleton stat cards -->
-      <div class="grid grid-cols-4 gap-5 mb-10">
-        <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] px-6 py-5">
+      <div class="grid grid-cols-4 gap-4 mb-6">
+        <div v-for="i in 4" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] px-4 py-3">
           <div class="h-3 w-20 rounded bg-[#e8eaed] mb-2"></div>
-          <div class="h-8 w-12 rounded bg-[#eef0f2]"></div>
+          <div class="h-6 w-10 rounded bg-[#eef0f2]"></div>
         </div>
       </div>
-      <!-- Skeleton scenario groups -->
+      <!-- Skeleton scenario grid -->
       <div class="mb-8">
-        <div class="h-4 w-32 rounded bg-[#e8eaed] mb-4"></div>
-        <div class="grid grid-cols-4 gap-3">
-          <div v-for="i in 8" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-3">
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-lg bg-[#f2f3f5]"></div>
+        <div class="flex items-center gap-2 mb-4">
+          <div v-for="i in 4" :key="i" class="h-6 w-16 rounded-md bg-[#e8eaed]"></div>
+        </div>
+        <div class="grid grid-cols-6 gap-2.5">
+          <div v-for="i in 12" :key="i" class="bg-white rounded-lg border border-[var(--border-card)] p-2.5">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg bg-[#f2f3f5]"></div>
               <div class="flex-1 space-y-1.5">
                 <div class="h-3 w-20 rounded bg-[#e8eaed]"></div>
                 <div class="h-2 w-12 rounded bg-[#eef0f2]"></div>
@@ -170,119 +166,74 @@ function taskScenarioName(task: TaskSummary): string {
           </div>
         </div>
       </div>
-      <!-- Skeleton recent tasks -->
-      <div>
-        <div class="h-4 w-28 rounded bg-[#e8eaed] mb-4"></div>
-        <div class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
-          <div v-for="i in 5" :key="i" class="flex items-center px-5 py-3.5 border-b border-[var(--border-subtle)] last:border-0">
-            <div class="w-2 h-2 rounded-full bg-[#e8eaed]"></div>
-            <div class="flex-1 ml-3"><div class="h-3 w-40 rounded bg-[#e8eaed]"></div></div>
-            <div class="h-2 w-16 rounded bg-[#eef0f2]"></div>
-            <div class="h-2 w-10 rounded bg-[#eef0f2] ml-2"></div>
-            <div class="h-2 w-12 rounded bg-[#eef0f2] ml-5"></div>
-          </div>
-        </div>
-      </div>
     </div>
     <div v-else>
       <!-- Stat cards -->
-      <div class="grid grid-cols-4 gap-5 mb-10">
+      <div class="grid grid-cols-4 gap-4 mb-6">
         <div
           v-for="card in statCards"
           :key="card.label"
-          class="bg-white rounded-lg border border-[var(--border-card)] px-6 py-5 hover:shadow-[var(--shadow-md)] transition-shadow duration-200"
+          class="bg-white rounded-lg border border-[var(--border-card)] px-4 py-3 hover:shadow-[var(--shadow-md)] transition-shadow duration-200"
         >
-          <div class="text-[12px] text-[var(--text-muted)] font-medium mb-1">{{ card.label }}</div>
-          <div class="text-[32px] font-semibold leading-none" :style="{ color: card.color }">{{ card.value }}</div>
+          <div class="text-[11px] text-[var(--text-muted)] font-medium mb-0.5">{{ card.label }}</div>
+          <div class="text-[24px] font-semibold leading-none" :style="{ color: card.color }">{{ card.value }}</div>
         </div>
       </div>
 
       <AgentStatusBar
-        class="mb-10"
+        class="mb-6"
         :selected-agent="selectedAgent"
         @select="selectedAgent = $event"
       />
 
-      <!-- Scenario groups -->
-      <section v-for="g in visibleGroups" :key="g.group" class="mb-8">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ groupLabels[g.group] || g.category }}</h3>
-          <span class="text-[12px] text-[var(--text-muted)]">{{ g.scenarios.length }} scenarios</span>
-        </div>
-        <div class="grid grid-cols-4 gap-3">
-          <div
-            v-for="s in g.scenarios" :key="s.id"
-            @click="goToScenario(s)"
-            :class="['group relative rounded-lg transition-all duration-200 border bg-white overflow-visible', isScenarioDisabled(s) ? 'opacity-40 cursor-not-allowed border-[var(--border-card)]' : 'cursor-pointer border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)]']"
+      <!-- Scenario filter tabs + dense grid -->
+      <div class="mb-6">
+        <!-- Filter tabs -->
+        <div class="flex items-center gap-2 mb-4 flex-wrap">
+          <button
+            v-for="tab in filterTabs" :key="tab.key"
+            @click="selectedGroupFilter = tab.key"
+            :class="['px-3 py-1 rounded-md text-[12px] font-medium transition-colors duration-150', selectedGroupFilter === tab.key ? 'bg-[var(--accent-blue)] text-white' : 'bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]']"
           >
-            <div class="p-3 flex items-center gap-3">
-              <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-base leading-none overflow-hidden" :style="{ background: s.color + '15', color: s.color }">
-                {{ s.icon }}
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <!-- Dense scenario grid -->
+        <div class="grid grid-cols-6 gap-2.5">
+          <div
+            v-for="item in filteredScenarios" :key="item.scenario.id"
+            @click="goToScenario(item.scenario)"
+            class="group relative rounded-lg transition-all duration-200 border bg-white overflow-visible cursor-pointer border-[var(--border-card)] hover:border-[var(--accent-blue)] hover:shadow-[var(--shadow-md)]"
+          >
+            <div class="p-2.5 flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[15px] leading-none overflow-hidden" :style="{ background: item.scenario.color + '15', color: item.scenario.color }">
+                {{ item.scenario.icon }}
               </div>
               <div class="min-w-0 flex-1">
-                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(s) }}</h4>
-                <div class="flex items-center gap-1">
-                  <span class="text-[10px] text-[var(--text-muted)]">{{ s.pipeline.nodes.length }} nodes</span>
-                  <div class="flex gap-0.5 ml-auto">
-                    <span v-for="(node, i) in s.pipeline.nodes.slice(0, 6)" :key="i"
-                      class="w-1.5 h-1.5 rounded-full"
-                      :style="{ background: node.remediation ? '#9C27B0' : s.color + '60' }"
-                      :title="nodeName(node) + (node.remediation ? ' (loop)' : '')" />
-                    <span v-if="s.pipeline.nodes.length > 6" class="text-[8px] text-[var(--text-muted)]">+{{ s.pipeline.nodes.length - 6 }}</span>
-                  </div>
-                </div>
+                <h4 class="text-[12px] font-semibold text-[var(--text-primary)] truncate leading-tight mb-0.5">{{ scenarioName(item.scenario) }}</h4>
+                <span v-if="selectedGroupFilter === ALL_FILTER" class="block text-[9px] text-[var(--text-muted)] truncate overflow-hidden">{{ groupLabels[item.group] || item.group }}</span>
               </div>
             </div>
             <div class="absolute left-0 right-0 top-full z-20 mt-1 hidden group-hover:block">
-              <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left">
-                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(s) }}</p>
+              <div class="bg-white rounded-lg border border-[var(--border-card)] shadow-[var(--shadow-md)] p-3 text-left min-w-[220px]">
+                <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed mb-2">{{ scenarioDesc(item.scenario) }}</p>
                 <div class="flex flex-wrap gap-1 mb-1">
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ s.inputs.join(', ') || '-' }}</span>
-                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ s.outputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#f0f4ff] text-[var(--accent-blue)]">{{ t('scenarios.input') }}: {{ item.scenario.inputs.join(', ') || '-' }}</span>
+                  <span class="text-[9px] px-1 py-0.5 rounded bg-[#0fff4] text-[var(--accent-green)]">{{ t('scenarios.output') }}: {{ item.scenario.outputs.join(', ') || '-' }}</span>
                 </div>
                 <div class="flex flex-wrap gap-0.5 mt-1">
-                  <span v-for="agent in s.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
+                  <span v-for="agent in item.scenario.supported_agents" :key="agent" class="text-[9px] px-1 py-0.5 rounded bg-[#f7f8fa] text-[var(--text-muted)]">{{ agentLabels[agent] || agent }}</span>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </section>
 
-      <!-- Recent Tasks -->
-      <section>
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-[15px] font-semibold text-[var(--text-primary)]">{{ t('dashboard.recentTasks') }}</h3>
-          <span class="text-[12px] text-[var(--accent-blue)] cursor-pointer hover:underline" @click="router.push({ name: 'history' })">
-            {{ t('common.viewAll') || '查看全部 →' }}
-          </span>
+        <div v-if="filteredScenarios.length === 0" class="text-[var(--text-muted)] text-[13px] py-12 text-center">
+          {{ t('common.noData') }}
         </div>
-
-        <div v-if="tasks.length === 0" class="text-[var(--text-muted)] text-[13px] py-16 text-center bg-white rounded-lg border border-[var(--border-card)]">
-          {{ t('history.noTasks') }}
-        </div>
-
-        <div v-else class="bg-white rounded-lg border border-[var(--border-card)] overflow-hidden">
-          <div
-            v-for="task in tasks.slice(0, 8)" :key="task.id"
-            @click="goToTask(task.id)"
-            class="flex items-center px-5 py-3.5 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors border-b border-[var(--border-subtle)] last:border-0"
-          >
-            <span :class="['w-2 h-2 rounded-full shrink-0', task.status === 'running' ? 'bg-[var(--accent-cyan)] animate-pulse' : task.status === 'completed' ? 'bg-[var(--accent-green)]' : task.status === 'failed' ? 'bg-[var(--accent-red)]' : 'bg-[#c9cdd4]']" />
-            <div class="flex-1 min-w-0 ml-3">
-              <span class="text-[13px] text-[var(--text-primary)] font-medium">{{ taskScenarioName(task) }}</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-16 h-1 bg-[#f2f3f5] rounded-full overflow-hidden">
-                <div class="h-full rounded-full" :style="{ width: task.total_nodes ? `${(task.completed_nodes / task.total_nodes * 100)}%` : '0%', backgroundColor: task.status === 'completed' ? 'var(--accent-green)' : task.status === 'failed' ? 'var(--accent-red)' : 'var(--accent-cyan)' }" />
-              </div>
-              <span class="text-[11px] text-[var(--text-muted)] font-mono w-10 text-right">{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
-            </div>
-            <span class="text-[11px] text-[var(--text-muted)] font-mono w-16 text-right">{{ formatDuration(task.duration_seconds) }}</span>
-            <span class="text-[11px] text-[var(--text-muted)] w-16 text-right">{{ formatTime(task.created_at) }}</span>
-          </div>
-        </div>
-      </section>
+      </div>
     </div>
   </div>
 

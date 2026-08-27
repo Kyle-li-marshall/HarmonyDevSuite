@@ -3,7 +3,7 @@ import axios, {
   type AxiosError,
   type InternalAxiosRequestConfig,
 } from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget, NodeTrace } from '../types'
 import {
   getSessionToken,
   refreshSessionToken,
@@ -101,6 +101,8 @@ export const validateAgent = (agentType: CodingAgentType) => api.post<AgentStatu
 export function createStdoutSSEUrl(taskId: string, nodeId: string) {
   return `/api/tasks/${taskId}/stream/${nodeId}`
 }
+export const getNodeTrace = (taskId: string, nodeId: string) =>
+  api.get<NodeTrace>(`/tasks/${taskId}/trace/${nodeId}`)
 
 export const getTaskProcesses = (taskId: string) => api.get<{ processes: ProcessInfo[] }>(`/tasks/${taskId}/processes`)
 export const killTaskProcess = (taskId: string) => api.post<{ killed: number[]; count: number }>(`/tasks/${taskId}/kill-process`)

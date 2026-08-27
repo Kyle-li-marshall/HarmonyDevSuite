@@ -1010,9 +1010,9 @@ class TestWorkflowEngine(unittest.IsolatedAsyncioTestCase):
                     for _node_id, session_id, _message in executor.continue_calls
                 )
             )
-            prompt_prefix = GATE_AUTO_FIX_PROMPT.split("{feedback}", 1)[0]
+            prompt_suffix = GATE_AUTO_FIX_PROMPT.split("{feedback}", 1)[0]
             for _node_id, _session_id, message in executor.continue_calls:
-                self.assertTrue(message.startswith(prompt_prefix))
+                self.assertIn(prompt_suffix, message)
                 self.assertIn('"passed": false', message)
                 self.assertIn('"json_valid"', message)
 
@@ -1847,12 +1847,12 @@ class TestWorkflowEngineRemediation(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(feedback["verdict"], "NEEDS_FIX")
 
-            expected_prefix = REMEDIATION_CONTINUE_PROMPT.split(
+            expected_suffix = REMEDIATION_CONTINUE_PROMPT.split(
                 "{feedback}",
                 1,
             )[0]
             for node_id, _session_id, message in executor.continue_calls:
-                self.assertTrue(message.startswith(expected_prefix))
+                self.assertIn(expected_suffix, message)
                 self.assertIn('"NEEDS_FIX"', message)
                 self.assertIn('"status": "ok"', message)
                 self.assertEqual(

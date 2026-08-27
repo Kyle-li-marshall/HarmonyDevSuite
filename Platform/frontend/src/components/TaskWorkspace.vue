@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 export type TaskWorkspaceTab =
   | 'log'
   | 'event'
+  | 'trace'
   | 'agent'
   | 'gate'
   | 'skill'
@@ -34,6 +35,7 @@ let resizing = false
 const tabs: Array<{ id: TaskWorkspaceTab; label: string }> = [
   { id: 'log', label: 'pipelineRun.logOutput' },
   { id: 'event', label: 'pipelineRun.events' },
+  { id: 'trace', label: 'pipelineRun.trace' },
   { id: 'agent', label: 'pipelineRun.subagents' },
   { id: 'gate', label: 'pipelineRun.gates' },
   { id: 'skill', label: 'pipelineRun.skills' },
