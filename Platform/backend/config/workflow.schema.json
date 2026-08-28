@@ -314,6 +314,15 @@
             "minLength": 1
           },
           "uniqueItems": true
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "visual_verification": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": false
