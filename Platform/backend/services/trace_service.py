@@ -328,7 +328,12 @@ def _collect_multi_round_messages(
                 round_num = int(child.name)
             except ValueError:
                 continue
-            if (child / "protocol.jsonl").is_file():
+            # A round is valid if it has a protocol.jsonl (completed rounds)
+            # or at least a trace-meta.json (in-progress rounds where the
+            # protocol.jsonl mirror is still empty).
+            if (child / "protocol.jsonl").is_file() or (
+                child / "trace-meta.json"
+            ).is_file():
                 round_dirs.append((round_num, child))
     round_dirs.sort(key=lambda x: x[0])
 
@@ -349,7 +354,13 @@ def _collect_multi_round_messages(
         proto_path = round_dir / "protocol.jsonl"
         records, timings = _parse_protocol_jsonl(proto_path)
         if not records:
-            continue
+            # For in-progress rounds, the attempt's protocol.jsonl mirror
+            # may be empty. Fall back to the root protocol.jsonl which
+            # always reflects the current round's accumulated data.
+            if round_num == round_dirs[-1][0] and has_root:
+                records, timings = _parse_protocol_jsonl(root_protocol)
+            if not records:
+                continue
         # Delta: records whose part IDs are new since the previous round.
         # Each attempt's protocol.jsonl accumulates all prior rounds' data
         # (session continuation), so we only keep the new parts.

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -193,7 +193,7 @@ def load_agent_session_conversation(
         timestamp_str: Optional[str] = None
         if isinstance(ts_raw, (int, float)):
             timestamp_str = datetime.fromtimestamp(
-                ts_raw / 1000
+                ts_raw / 1000, tz=timezone.utc
             ).astimezone().isoformat()
         # Split a message into multiple list rows when it mixes reasoning/text
         # with tool calls, so each tool gets its own clickable entry on the

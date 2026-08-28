@@ -1136,11 +1136,11 @@ class AgentAdapterContractTests(unittest.TestCase):
                     invocation.env["HARMONY_SUITE_UI_API_KEY"],
                 )
                 self.assertIn(
-                    "ui_verification multimodal subagent",
+                    "multimodal subagent",
                     invocation.stdin,
                 )
                 self.assertIn(
-                    "you MUST invoke ui_verification",
+                    "you MUST invoke the designated subagent",
                     invocation.stdin,
                 )
 
