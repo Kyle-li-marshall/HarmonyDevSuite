@@ -112,6 +112,8 @@ scenario:
         requires:
         - skill
         - structured_events
+        options:
+          visual_verification: false
       prompt: |
         Node objective: 使用 figma-fetch-react skill，从 Figma 链接获取 React JSX 代码、参考截图和 Figma 元信息。
 
@@ -184,6 +186,8 @@ scenario:
         requires:
         - skill
         - structured_events
+        options:
+          visual_verification: false
       prompt: |
         Node objective: 使用 react-preview-setup skill，clone React 模板工程，接入 jsx 代码和资源，采集手机模式截图与布局树。
 
@@ -366,6 +370,8 @@ scenario:
         requires:
         - skill
         - structured_events
+        options:
+          visual_verification: false
       prompt: |
         Node objective: 使用 arkui-capture skill，在壳工程里采集与参考图同尺寸的实现截图和布局树，并维护各轮产物的隔离与拼接图。
 
@@ -587,7 +593,7 @@ scenario:
         - fix_direction: 描述偏差方向和预期修复方式（如"鸿蒙端偏上约15vp，需增大 offset y"），使下游修复 Agent 无需自行推断方向
         - fix_group/fix_order: 同一区域或根因的 issue 归入同组，同组应一次性修复
         - suggested_file/suggested_component: 基于步骤 4 读源码的结果尽量填充 .ets 文件路径和组件名，无法确定时设为 null
-        - locator 必须包含 debugLine（如有），格式为 "Index.ets:45:12 | seq=42/parent=37/d3/Row"
+        - locator 必须为结构化对象，含 file/line/column（从 debugLine 提取）/seq/parent_seq/depth/node_type/match_type
         - 截图来源的 issue 也必须通过步骤 6 交叉定位关联 locator，无法关联时 locator 设为 null
 
         输出 JSON 格式写入 ${outputs.result}：
@@ -638,7 +644,7 @@ scenario:
               "area": "卡片背景",
               "problem": "背景颜色偏差 ΔE=12.5",
               "likely_code_area": "检查卡片组件的 backgroundColor 属性",
-              "locator": "ProductCard.ets:23:8 | seq=18/parent=15/d2/Column",
+              "locator": {"file": "ProductCard.ets", "line": 23, "column": 8, "seq": 18, "parent_seq": 15, "depth": 2, "node_type": "Column", "match_type": "matched"},
               "metrics": {"delta_e": 12.5, "harmony_value": "#FF0000"},
               "fix_direction": "鸿蒙端背景色偏红，需将 backgroundColor 从 #FF0000 改为参考值 #E84026",
               "suggested_file": "entry/src/main/ets/components/ProductCard.ets",
@@ -654,7 +660,7 @@ scenario:
               "area": "顶部搜索栏",
               "problem": "搜索输入框过窄，查询文字被裁切",
               "likely_code_area": "检查搜索输入框宽度和内边距",
-              "locator": "Index.ets:18:5 | seq=15/parent=12/d2/TextInput",
+              "locator": {"file": "Index.ets", "line": 18, "column": 5, "seq": 15, "parent_seq": 12, "depth": 2, "node_type": "TextInput", "match_type": "matched"},
               "metrics": {"text_overflow": true, "expected_width_ratio": 0.85, "actual_width_ratio": 0.65},
               "fix_direction": "搜索框宽度不足，需增大 width 或减少 padding，预期宽度占比从 0.65 提升至 0.85",
               "suggested_file": "entry/src/main/ets/pages/Index.ets",
@@ -669,7 +675,7 @@ scenario:
               "dimension": "S1",
               "area": "商品列表第3项",
               "problem": "位置偏差 Δy=11.0vp",
-              "locator": "ProductList.ets:67:15 | seq=25/parent=20/d3/Column",
+              "locator": {"file": "ProductList.ets", "line": 67, "column": 15, "seq": 25, "parent_seq": 20, "depth": 3, "node_type": "Column", "match_type": "matched"},
               "metrics": {"dx_vp": 0.0, "dy_vp": 11.0, "dw_vp": 0.0, "dh_vp": 2.0, "iou": 0.78, "ref_box": [0.005, 0.40, 0.30, 0.08], "impl_box": [0.005, 0.355, 0.30, 0.075]},
               "fix_direction": "鸿蒙端偏上约11vp，需将 offset y 增大约11vp 或检查父容器 Column 的 justifyContent",
               "suggested_file": "entry/src/main/ets/components/ProductList.ets",
@@ -684,7 +690,7 @@ scenario:
               "dimension": "S2",
               "area": "缺失文本",
               "problem": "缺失文本「搜索」",
-              "locator": "Index.ets:12:3 | seq=5/parent=3/d2/Text",
+              "locator": {"file": "Index.ets", "line": 12, "column": 3, "seq": 5, "parent_seq": 3, "depth": 2, "node_type": "Text", "match_type": "matched"},
               "metrics": {"missing_text": "搜索"},
               "fix_direction": "参考端有「搜索」文本但实现端缺失，需在 seq=5 的父容器中补回 Text 组件",
               "suggested_file": "entry/src/main/ets/pages/Index.ets",
@@ -699,7 +705,12 @@ scenario:
               "dimension": "S3",
               "area": "多处圆角",
               "problem": "4个节点圆角均为999（参考值12.0），同源根因",
-              "locator": "Index.ets:30:8 | seq=5/...; Index.ets:35:8 | seq=8/...; Index.ets:40:8 | seq=12/...; Index.ets:45:8 | seq=15/...",
+              "locator": [
+                {"file": "Index.ets", "line": 30, "column": 8, "seq": 5, "parent_seq": null, "depth": 2, "node_type": null, "match_type": "matched"},
+                {"file": "Index.ets", "line": 35, "column": 8, "seq": 8, "parent_seq": null, "depth": 2, "node_type": null, "match_type": "matched"},
+                {"file": "Index.ets", "line": 40, "column": 8, "seq": 12, "parent_seq": null, "depth": 2, "node_type": null, "match_type": "matched"},
+                {"file": "Index.ets", "line": 45, "column": 8, "seq": 15, "parent_seq": null, "depth": 2, "node_type": null, "match_type": "matched"}
+              ],
               "metrics": {"f_val": 12.0, "h_val": 999.0, "count": 4, "ratio": "4/12"},
               "cluster": {"id": "G1", "pattern": "cornerRadius=999", "total": 4, "ratio": "4/12"},
               "fix_direction": "4个节点圆角均设为999（应为12.0），需将 borderRadius 从 999 改为 12",
@@ -715,7 +726,7 @@ scenario:
               "dimension": "S6",
               "area": "商品图片缺失",
               "problem": "参考端有 Image 组件但实现端未渲染",
-              "locator": "ProductList.ets:55:12 | seq=7/parent=5/d2/Image",
+              "locator": {"file": null, "line": null, "column": null, "seq": 7, "parent_seq": 5, "depth": 2, "node_type": "Image", "match_type": "unmatched_ref"},
               "metrics": {"w": 80, "h": 80, "miss_type": "视觉组件"},
               "fix_direction": "参考端有 Image 组件但实现端缺失，需在 seq=7 的父容器中补回 Image 组件",
               "suggested_file": "entry/src/main/ets/components/ProductList.ets",

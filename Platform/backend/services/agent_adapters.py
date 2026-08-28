@@ -966,21 +966,28 @@ class OpenCodeAdapter(AgentAdapter):
         self._materialize_companion_agents(request, ".opencode")
         self._materialize_mcp_config(request)
         environment = self._base_env(request)
-        visual_agent_available = self._inject_ui_verification_agent(
-            environment
-        )
         prompt = self._prompt_with_skill(request)
+        if request.options.get("visual_verification", True):
+            visual_agent_available = self._inject_ui_verification_agent(
+                environment
+            )
+        else:
+            visual_agent_available = False
         if visual_agent_available:
             prompt += (
-                "\n\nPlatform Capability Requirement: the ui_verification "
-                "multimodal subagent is available for screenshot and image "
-                "analysis. If the selected Skill requires visual comparison "
-                "or any PNG/JPEG screenshot is used as evidence, you MUST "
-                "invoke ui_verification before writing visual findings, "
-                "editing UI from those findings, or declaring the visual "
-                "work complete. Do not substitute XML, source-code, or "
-                "text-only model inference for screenshot interpretation. "
-                "Record the visual subagent's findings in the task evidence.\n"
+                "\n\nPlatform Capability Requirement: a multimodal "
+                "subagent (ui_verification) is available for screenshot "
+                "and image analysis. Use the task tool with subagent_type "
+                "\"ui_verification\" and pass detailed context in the prompt "
+                "field. If the selected Skill specifies a different "
+                "subagent name, follow the Skill's instruction instead. "
+                "If any PNG/JPEG screenshot is used as evidence, you MUST "
+                "invoke the designated subagent before writing visual "
+                "findings, editing UI from those findings, or declaring "
+                "the visual work complete. Do not substitute XML, "
+                "source-code, or text-only model inference for screenshot "
+                "interpretation. Record the visual subagent's findings in "
+                "the task evidence.\n"
             )
         return AgentInvocation(
             tuple(command),
@@ -1096,10 +1103,13 @@ class DevEcoCoderAdapter(AgentAdapter):
             environment["DEVECO_CONFIG_CONTENT"] = environment[
                 "OPENCODE_CONFIG_CONTENT"
             ]
-        visual_agent_available = self._inject_ui_verification_agent(
-            environment,
-            config_env_name="DEVECO_CONFIG_CONTENT",
-        )
+        if request.options.get("visual_verification", True):
+            visual_agent_available = self._inject_ui_verification_agent(
+                environment,
+                config_env_name="DEVECO_CONFIG_CONTENT",
+            )
+        else:
+            visual_agent_available = False
         self._inject_external_directory_permissions(
             environment,
             request.allowed_external_directories,
@@ -1108,15 +1118,19 @@ class DevEcoCoderAdapter(AgentAdapter):
         prompt = self._prompt_with_skill(request)
         if visual_agent_available:
             prompt += (
-                "\n\nPlatform Capability Requirement: the ui_verification "
-                "multimodal subagent is available for screenshot and image "
-                "analysis. If the selected Skill requires visual comparison "
-                "or any PNG/JPEG screenshot is used as evidence, you MUST "
-                "invoke ui_verification before writing visual findings, "
-                "editing UI from those findings, or declaring the visual "
-                "work complete. Do not substitute XML, source-code, or "
-                "text-only model inference for screenshot interpretation. "
-                "Record the visual subagent's findings in the task evidence.\n"
+                "\n\nPlatform Capability Requirement: a multimodal "
+                "subagent (ui_verification) is available for screenshot "
+                "and image analysis. Use the task tool with subagent_type "
+                "\"ui_verification\" and pass detailed context in the prompt "
+                "field. If the selected Skill specifies a different "
+                "subagent name, follow the Skill's instruction instead. "
+                "If any PNG/JPEG screenshot is used as evidence, you MUST "
+                "invoke the designated subagent before writing visual "
+                "findings, editing UI from those findings, or declaring "
+                "the visual work complete. Do not substitute XML, "
+                "source-code, or text-only model inference for screenshot "
+                "interpretation. Record the visual subagent's findings in "
+                "the task evidence.\n"
             )
         command = (
             executable,

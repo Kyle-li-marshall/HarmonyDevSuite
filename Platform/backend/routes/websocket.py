@@ -43,7 +43,15 @@ async def task_ws(
                 for n in task.pipeline.nodes
             ],
             "remediation_states": {
-                controller_id: state.model_dump(exclude_none=True)
+                controller_id: {
+                    "controller_node_id": controller_id,
+                    "back_to_node_id": state.back_to,
+                    "round": state.current_round,
+                    "max_rounds": state.max_rounds,
+                    "verdict": state.last_verdict,
+                    "status": state.status,
+                    "feedback_path": state.feedback_path,
+                }
                 for controller_id, state in task.remediation_states.items()
             } if task.remediation_states else {},
             "gate_retry_states": {

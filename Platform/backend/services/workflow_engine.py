@@ -626,6 +626,13 @@ class WorkflowEngine:
                 self._write_json(
                     attempt_meta_dir / "trace-meta.json", trace_meta
                 )
+                # Also mirror protocol.jsonl so trace_service can detect
+                # this round as valid even while the node is still running.
+                root_proto = node_dir / "protocol.jsonl"
+                if root_proto.exists():
+                    shutil.copy2(
+                        root_proto, attempt_meta_dir / "protocol.jsonl"
+                    )
             except Exception:
                 pass
 
@@ -676,6 +683,10 @@ class WorkflowEngine:
         # On a fresh execution (round 1, not a gate-retry or remediation
         # continuation), reset node log files so stale data from a previous
         # failed run does not contaminate trace data after resuming from failed.
+        # On a continuation (round > 1), first snapshot the previous round's
+        # files into attempts/<round-1>/ so they survive, then clear root
+        # logs so the current round's output stays isolated and does not
+        # mix with the previous round's appended content.
         is_continuation = (
             attempt_round > 1
             or remediation_feedback_path is not None
@@ -685,6 +696,16 @@ class WorkflowEngine:
             )
         )
         if not is_continuation:
+            stdout_path.write_text("", encoding="utf-8")
+            stderr_path.write_text("", encoding="utf-8")
+            events_path.write_text("", encoding="utf-8")
+            protocol_path.write_text("", encoding="utf-8")
+        else:
+            # Snapshot the previous round before clearing so its content
+            # is preserved in attempts/<round-1>/.  _snapshot_attempt is
+            # a no-op when attempt_round - 1 < 1 (e.g. gate-retry resume
+            # with attempt_round == 1), which is the correct behaviour.
+            self._snapshot_attempt(node_dir, attempt_round - 1)
             stdout_path.write_text("", encoding="utf-8")
             stderr_path.write_text("", encoding="utf-8")
             events_path.write_text("", encoding="utf-8")
