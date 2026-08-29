@@ -1184,6 +1184,23 @@ const statusBadgeStyle = computed(() => {
                       @click.stop="selectTraceByOriginalIdx(item.originalIndex)"
                     >提示词</span>
                   </div>
+                  <!-- Diagnostics row (adapter WARN/ERROR) -->
+                  <button
+                    v-else-if="item.msg.role === 'diagnostics'"
+                    type="button"
+                    :data-trace-idx="item.originalIndex"
+                    :class="[
+                      'flex w-full items-center gap-2 border-l-2 px-3 py-1.5 text-left text-[11px] transition-colors',
+                      selectedTraceIdx === item.originalIndex
+                        ? 'border-red-400 bg-red-400/8'
+                        : 'border-red-400/20 hover:bg-red-400/[0.03]',
+                    ]"
+                    @click="selectTraceByOriginalIdx(item.originalIndex)"
+                  >
+                    <span class="w-20 shrink-0 font-mono text-red-400/80">{{ item.msg.parts[0]?.status === 'error' ? 'ERROR' : 'WARN' }}</span>
+                    <span class="min-w-0 flex-1 truncate text-red-300/60">{{ item.msg.parts[0]?.text }}</span>
+                    <span v-if="item.msg.timestamp" class="shrink-0 font-mono text-white/20">{{ formatTraceTime(item.msg.timestamp) }}</span>
+                  </button>
                   <!-- Normal message row -->
                   <button
                     v-else
@@ -1284,6 +1301,14 @@ const statusBadgeStyle = computed(() => {
                       v-else-if="part.type === 'error'"
                       class="rounded border border-red-400/15 bg-red-400/[0.05] px-2 py-1 text-[12px] text-red-300/70"
                     >{{ part.text }}</div>
+                    <!-- diagnostic (adapter WARN/ERROR) -->
+                    <div
+                      v-else-if="part.type === 'diagnostic'"
+                      class="rounded border border-red-400/15 bg-red-400/[0.05] px-2 py-1.5"
+                    >
+                      <span :class="part.status === 'error' ? 'text-red-400 font-mono text-[10px]' : 'text-amber-400 font-mono text-[10px]'">{{ part.status === 'error' ? 'ERROR' : 'WARN' }}</span>
+                      <pre class="mt-1 whitespace-pre-wrap break-all text-[11px] text-red-300/60 font-mono">{{ part.text }}</pre>
+                    </div>
                     <!-- unknown -->
                     <details
                       v-else

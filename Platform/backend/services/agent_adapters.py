@@ -706,6 +706,21 @@ class AgentAdapter:
             return []
         return list_agent_sessions(database_path, limit=limit)
 
+    def extract_diagnostics(
+        self,
+        session_id: str,
+        *,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Return adapter-specific diagnostic entries (WARN/ERROR) for a session.
+
+        Each entry: {"level": "WARN"|"ERROR", "message": str, "timestamp": str|None}.
+        Base implementation returns empty list; adapters with internal
+        logs (e.g. OpenCode) override to surface snapshot failures, retries, etc.
+        """
+        return []
+
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)
         if not executable:
@@ -1004,6 +1019,107 @@ class OpenCodeAdapter(AgentAdapter):
             os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
         )
         return data_home / "opencode" / "opencode.db"
+
+    def _log_path(self) -> Optional[Path]:
+        data_home = Path(
+            os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        )
+        return data_home / "opencode" / "log" / "opencode.log"
+
+    def extract_diagnostics(
+        self,
+        session_id: str,
+        *,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Extract WARN/ERROR log lines for this session from opencode.log.
+
+        OpenCode logs use ``run=<hex>`` to group lines per session.
+        The session→run mapping is on the ``message=created id=<session>``
+        line; WARN/ERROR lines only carry ``run=<hex>`` (not the session id).
+        We scan twice: first find the run id, then filter WARN/ERROR by run.
+        """
+        import re as _re
+
+        log_path = self._log_path()
+        if log_path is None or not log_path.is_file():
+            return []
+        from datetime import datetime
+        bound_start: Optional[datetime] = None
+        bound_end: Optional[datetime] = None
+        if started_at:
+            try:
+                bound_start = datetime.fromisoformat(started_at)
+            except (ValueError, TypeError):
+                pass
+        if finished_at:
+            try:
+                bound_end = datetime.fromisoformat(finished_at)
+            except (ValueError, TypeError):
+                pass
+
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+
+        # Pass 1: find the run id for this session.
+        run_id: Optional[str] = None
+        run_re = _re.compile(r"run=([a-f0-9]+)")
+        for line in text.splitlines():
+            if session_id in line and "run=" in line:
+                m = run_re.search(line)
+                if m:
+                    run_id = m.group(1)
+                    break
+        if run_id is None:
+            return []
+
+        # Pass 2: collect WARN/ERROR lines matching this run id.
+        results: list[dict[str, Any]] = []
+        run_tag = f"run={run_id}"
+        for line in text.splitlines():
+            if run_tag not in line:
+                continue
+            if "level=WARN" not in line and "level=ERROR" not in line:
+                continue
+            level = "ERROR" if "level=ERROR" in line else "WARN"
+            # Extract timestamp
+            ts_str: Optional[str] = None
+            if "timestamp=" in line:
+                raw_ts = line.split("timestamp=", 1)[1].split(" ", 1)[0]
+                try:
+                    dt = datetime.fromisoformat(
+                        raw_ts.replace("Z", "+00:00")
+                    )
+                    ts_str = dt.isoformat()
+                    if bound_start and dt < bound_start:
+                        continue
+                    if bound_end and dt > bound_end:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+            # Extract message= field
+            message = ""
+            if 'message="' in line:
+                msg_start = line.index('message="') + 9
+                rest = line[msg_start:]
+                end = len(rest)
+                for ci, ch in enumerate(rest):
+                    if ch == '"':
+                        if ci > 0 and rest[ci - 1] == "\\":
+                            continue
+                        end = ci
+                        break
+                message = rest[:end].replace('\\"', '"')
+            elif "message=" in line:
+                message = line.split("message=", 1)[1].split(" ", 1)[0]
+            if message:
+                results.append(
+                    {"level": level, "message": message, "timestamp": ts_str}
+                )
+        return results
 
     def parse_session_id(self, line: str) -> Optional[str]:
         try:

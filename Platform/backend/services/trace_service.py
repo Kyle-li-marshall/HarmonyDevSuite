@@ -373,8 +373,10 @@ def _collect_multi_round_messages(
         }
         # Recompute timings for delta only
         delta_timings = _compute_timings_from_records(delta_records, timings)
-        # Load per-round prompt
-        round_prompt = _load_prompt(round_dir)
+        # Load per-round prompt: prefer attempt-local prompt.md, fall back
+        # to node-root prompt.md (available while the round is still running,
+        # before _snapshot_attempt copies it into attempts/<N>/).
+        round_prompt = _load_prompt(round_dir) or _load_prompt(node_dir)
         rounds_data.append((round_num, round_dir, delta_records, delta_timings, round_prompt))
 
     # Root protocol.jsonl is a projection of the final attempt — skip it
@@ -748,6 +750,30 @@ def build_node_trace(
                 )
             except (ValueError, TypeError):
                 pass
+
+    # 5. Extract adapter diagnostics (WARN/ERROR from internal logs)
+    if adapter_name and session_id:
+        try:
+            adapter = adapter_registry.get(adapter_name)
+            diagnostics = adapter.extract_diagnostics(
+                session_id,
+                started_at=meta.get("started_at"),
+                finished_at=meta.get("finished_at"),
+            )
+        except Exception:
+            diagnostics = []
+        if diagnostics:
+            for i, diag in enumerate(diagnostics):
+                messages.append({
+                    "id": f"diag_{i}",
+                    "role": "diagnostics",
+                    "timestamp": diag.get("timestamp"),
+                    "parts": [{
+                        "type": "diagnostic",
+                        "text": diag.get("message", ""),
+                        "status": str(diag.get("level", "WARN")).lower(),
+                    }],
+                })
 
     if prompt:
         result["prompt"] = prompt
