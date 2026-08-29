@@ -70,9 +70,9 @@ class TestOpenCodeDiagnostics(unittest.TestCase):
             result = adapter.extract_diagnostics(session_id)
 
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["level"], "WARN")
+        self.assertEqual(result[0]["level"], "warn")
         self.assertIn("snapshot", result[0]["message"])
-        self.assertEqual(result[1]["level"], "WARN")
+        self.assertEqual(result[1]["level"], "warn")
         self.assertIn("cleanup", result[1]["message"])
 
     def test_time_bounds_filter(self):
@@ -117,7 +117,10 @@ class TestOpenCodeDiagnostics(unittest.TestCase):
             result = adapter.extract_diagnostics(session_id)
 
         self.assertEqual(len(result), 1)
-        self.assertIn('"path"', result[0]["message"])
+        self.assertEqual(result[0]["level"], "error")
+        # Raw line is returned verbatim (no field parsing), so escaped
+        # quotes appear exactly as written in the log.
+        self.assertIn('error in \\"path\\" not found', result[0]["message"])
 
     def test_no_run_id_returns_empty(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -132,6 +135,59 @@ class TestOpenCodeDiagnostics(unittest.TestCase):
             result = adapter.extract_diagnostics(session_id)
 
         self.assertEqual(result, [])
+
+    def test_naive_bounds_do_not_raise_and_filter(self):
+        """Naive started_at/finished_at must not crash against aware log ts.
+
+        Log timestamps carry a Z suffix (aware UTC).  Passing naive bounds
+        previously raised TypeError on comparison; now bounds are
+        normalized to aware UTC first.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+            session_id = "ses_naive"
+            lines = [
+                f'timestamp=2026-08-28T00:30:00Z level=INFO run=ddd444 '
+                f'message=created id={session_id}',
+                f'timestamp=2026-08-28T00:31:00Z level=WARN run=ddd444 '
+                f'message="outside"',
+                f'timestamp=2026-08-28T00:35:00Z level=WARN run=ddd444 '
+                f'message="inside"',
+            ]
+            self._make_log(tmpdir, session_id, lines)
+            adapter = self._make_adapter(tmpdir)
+            # Naive bounds covering 00:35 UTC (naive values are treated
+            # as UTC deterministically, since production trace-meta.json
+            # timestamps always carry an explicit offset).
+            result = adapter.extract_diagnostics(
+                session_id,
+                started_at="2026-08-28T00:34:00",
+                finished_at="2026-08-28T00:36:00",
+            )
+
+        self.assertEqual(len(result), 1)
+        self.assertIn("inside", result[0]["message"])
+
+    def test_session_id_prefix_no_collision(self):
+        """ses_abc must not collect run ids from ses_abcdef lines."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+            lines = [
+                f'timestamp=2026-08-28T00:30:00Z level=INFO run=aaa111 '
+                f'message=created id=ses_abcdef',
+                f'timestamp=2026-08-28T00:30:05Z level=ERROR run=aaa111 '
+                f'message="belongs to abcdef"',
+                f'timestamp=2026-08-28T00:31:00Z level=INFO run=bbb222 '
+                f'message=created id=ses_abc',
+                f'timestamp=2026-08-28T00:31:05Z level=WARN run=bbb222 '
+                f'message="belongs to abc"',
+            ]
+            self._make_log(tmpdir, "ses_abc", lines)
+            adapter = self._make_adapter(tmpdir)
+            result = adapter.extract_diagnostics("ses_abc")
+
+        self.assertEqual(len(result), 1)
+        self.assertIn("belongs to abc", result[0]["message"])
 
 
 class TestRegistryDiagnosticsFallback(unittest.TestCase):

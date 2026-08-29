@@ -850,29 +850,39 @@ def build_node_trace(
                 for diag in diagnostics:
                     diag_ts = _parse_iso_ts(diag.get("timestamp"))
                     assigned_round = None
-                    for rn, (rb_start, rb_end) in round_bounds.items():
-                        if rb_start and rb_end and diag_ts:
-                            # Normalize both to naive UTC for comparison
-                            rb_s = rb_start.astimezone(timezone.utc).replace(tzinfo=None) if rb_start.tzinfo else rb_start
-                            rb_e = rb_end.astimezone(timezone.utc).replace(tzinfo=None) if rb_end.tzinfo else rb_end
-                            dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
-                            if rb_s <= dt_s <= rb_e:
-                                assigned_round = rn
-                                break
-                        elif not rb_start and not rb_end:
-                            assigned_round = rn
-                            break
-                    if assigned_round is None:
-                        # Assign to the last round if after all bounds,
-                        # or first round if before all bounds.
-                        all_ends = [rb[1] for rb in round_bounds.values() if rb[1]]
-                        if all_ends and diag_ts:
-                            dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
-                            max_end = max(rb.astimezone(timezone.utc).replace(tzinfo=None) if rb.tzinfo else rb for rb in all_ends)
-                            if dt_s > max_end:
-                                assigned_round = max(round_bounds.keys())
+                    # First try precise timestamp-based assignment
+                    if diag_ts:
+                        for rn, (rb_start, rb_end) in round_bounds.items():
+                            if rb_start and rb_end:
+                                # Normalize both to naive UTC for comparison
+                                rb_s = rb_start.astimezone(timezone.utc).replace(tzinfo=None) if rb_start.tzinfo else rb_start
+                                rb_e = rb_end.astimezone(timezone.utc).replace(tzinfo=None) if rb_end.tzinfo else rb_end
+                                dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
+                                if rb_s <= dt_s <= rb_e:
+                                    assigned_round = rn
+                                    break
                         if assigned_round is None:
-                            assigned_round = min(round_bounds.keys()) if round_bounds else 1
+                            # Fallback: assign to last round if after all
+                            # bounds, or first round if before all bounds.
+                            all_ends = [
+                                (rn, rb[1])
+                                for rn, rb in round_bounds.items()
+                                if rb[1]
+                            ]
+                            if all_ends:
+                                max_rn, max_end_val = max(
+                                    all_ends,
+                                    key=lambda x: x[1].astimezone(timezone.utc).replace(tzinfo=None) if x[1].tzinfo else x[1],
+                                )
+                                dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
+                                max_end_utc = max_end_val.astimezone(timezone.utc).replace(tzinfo=None) if max_end_val.tzinfo else max_end_val
+                                if dt_s > max_end_utc:
+                                    assigned_round = max_rn
+                    # If no timestamp or didn't match any bounds,
+                    # assign to the last round (most likely the
+                    # active round where diagnostics are generated).
+                    if assigned_round is None:
+                        assigned_round = max(round_bounds.keys()) if round_bounds else 1
                     for msg in messages:
                         if (
                             msg.get("role") == "round-separator"
