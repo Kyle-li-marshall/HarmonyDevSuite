@@ -692,17 +692,8 @@ class WorkflowEngine:
             gate_retry_state.last_error = None
             gate_retry_state.feedback_path = None
         remediation_feedback_path = self._remediation_feedback_for_node(
-            node_id, remediation_states or {}
+            node, remediation_states or {}
         )
-        # Only provide remediation feedback to the controller node and
-        # nodes that explicitly declare a remediation_feedback input
-        # referencing ${remediation.feedback}.  Other nodes in the region
-        # re-execute with fresh inputs and do not need the inlined feedback.
-        if remediation_feedback_path and not node.get("remediation") and not any(
-            "${remediation.feedback}" in str(spec.get("path") or "")
-            for spec in (node.get("inputs") or {}).values()
-        ):
-            remediation_feedback_path = ""
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},
             "nodes": {
@@ -1263,13 +1254,28 @@ class WorkflowEngine:
 
     @staticmethod
     def _remediation_feedback_for_node(
-        node_id: str,
+        node: Mapping[str, Any],
         remediation_states: Mapping[str, RemediationRuntimeState],
     ) -> str:
+        """Resolve the remediation feedback path for a node, if eligible.
+
+        Only the controller node (which declares the ``remediation`` block)
+        and nodes that explicitly declare an input referencing
+        ``${remediation.feedback}`` receive the feedback path.  Other nodes
+        in the region re-execute with fresh inputs and get an empty path.
+        """
+        node_id = str(node.get("id") or "")
+        path = ""
         for state in remediation_states.values():
             if state.feedback_path and node_id in state.region:
-                return state.feedback_path
-        return ""
+                path = state.feedback_path
+                break
+        if path and not node.get("remediation") and not any(
+            "${remediation.feedback}" in str(spec.get("path") or "")
+            for spec in (node.get("inputs") or {}).values()
+        ):
+            path = ""
+        return path
 
     def _supports_session_continue(self, adapter: str) -> bool:
         supports = getattr(
@@ -1728,16 +1734,8 @@ class WorkflowEngine:
     ) -> Dict[str, str]:
         remediation_states = remediation_states or {}
         remediation_feedback_path = self._remediation_feedback_for_node(
-            str(node.get("id") or ""), remediation_states
+            node, remediation_states
         )
-        # Mirror the guard in _execute_node: only the controller node and
-        # nodes that explicitly declare a remediation_feedback input get
-        # the path.
-        if remediation_feedback_path and not node.get("remediation") and not any(
-            "${remediation.feedback}" in str(spec.get("path") or "")
-            for spec in (node.get("inputs") or {}).values()
-        ):
-            remediation_feedback_path = ""
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},
             "nodes": {

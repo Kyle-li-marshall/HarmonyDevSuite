@@ -1045,17 +1045,36 @@ class OpenCodeAdapter(AgentAdapter):
         log_path = self._log_path()
         if log_path is None or not log_path.is_file():
             return []
-        from datetime import datetime
+        from datetime import datetime, timezone
+
+        def _normalize_bound(value: Optional[datetime]) -> Optional[datetime]:
+            """Normalize a bound to aware UTC.
+
+            Naive bounds are interpreted as UTC (deterministic; production
+            trace-meta.json timestamps always carry an explicit offset).
+            Mixing aware/naive datetimes in comparisons raises TypeError,
+            so both sides must be aware before comparing.
+            """
+            if value is None:
+                return None
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
         bound_start: Optional[datetime] = None
         bound_end: Optional[datetime] = None
         if started_at:
             try:
-                bound_start = datetime.fromisoformat(started_at)
+                bound_start = _normalize_bound(
+                    datetime.fromisoformat(started_at)
+                )
             except (ValueError, TypeError):
                 pass
         if finished_at:
             try:
-                bound_end = datetime.fromisoformat(finished_at)
+                bound_end = _normalize_bound(
+                    datetime.fromisoformat(finished_at)
+                )
             except (ValueError, TypeError):
                 pass
 
@@ -1067,10 +1086,13 @@ class OpenCodeAdapter(AgentAdapter):
         # Pass 1: find ALL run ids for this session.
         # OpenCode creates a new run id for each session continuation
         # (e.g. remediation rounds), so we must collect all of them.
+        # Use word-boundary matching to avoid prefix collisions between
+        # session IDs that share a common prefix (e.g. ses_abc vs ses_abcdef).
         run_re = _re.compile(r"run=([a-f0-9]+)")
+        session_re = _re.compile(r"\bid=" + _re.escape(session_id) + r"\b")
         run_ids: set[str] = set()
         for line in text.splitlines():
-            if session_id in line and "run=" in line:
+            if session_re.search(line) and "run=" in line:
                 m = run_re.search(line)
                 if m:
                     run_ids.add(m.group(1))
@@ -1094,7 +1116,7 @@ class OpenCodeAdapter(AgentAdapter):
                 try:
                     dt = datetime.fromisoformat(
                         raw_ts.replace("Z", "+00:00")
-                    )
+                    ).astimezone(timezone.utc)
                     ts_str = dt.isoformat()
                     if bound_start and dt < bound_start:
                         continue
