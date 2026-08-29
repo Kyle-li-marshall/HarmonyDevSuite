@@ -18,11 +18,20 @@ export function useNodeTrace(
   let currentLoadId = 0
   let pollTimer: ReturnType<typeof setInterval> | null = null
 
+  // isLive includes pending/ready so the watch triggers an initial
+  // load when a node transitions from cancelled→pending (cancel+resume).
+  // But shouldPoll only starts continuous polling for truly active states,
+  // avoiding wasteful requests on pending nodes waiting on upstream deps.
   const isLive = computed(() =>
     nodeStatus.value === 'in_progress' ||
     nodeStatus.value === 'running' ||
     nodeStatus.value === 'ready' ||
     nodeStatus.value === 'pending',
+  )
+
+  const shouldPoll = computed(() =>
+    nodeStatus.value === 'in_progress' ||
+    nodeStatus.value === 'running',
   )
 
   async function loadTrace() {
@@ -55,7 +64,7 @@ export function useNodeTrace(
   function startPolling() {
     if (pollTimer) return
     pollTimer = setInterval(() => {
-      if (isLive.value) loadTrace()
+      if (shouldPoll.value) loadTrace()
     }, POLL_INTERVAL_MS)
   }
 
@@ -73,24 +82,35 @@ export function useNodeTrace(
       stopPolling()
       trace.value = null
       loadTrace().then(() => {
-        if (isLive.value) startPolling()
+        if (shouldPoll.value) startPolling()
       })
     },
     { immediate: true },
   )
 
-  // Start/stop polling based on node status
+  // Clear stale data and reload when the node becomes live (e.g. after
+  // resuming from failed) or reaches a terminal state (final snapshot).
   watch(isLive, (live) => {
     if (live) {
       // Clear stale data and load fresh trace immediately when node
       // becomes live (e.g. after resuming from failed)
       trace.value = null
       loadTrace()
-      startPolling()
     } else {
       stopPolling()
       // Final load to get the complete trace
       loadTrace()
+    }
+  })
+
+  // Start/stop continuous polling independently of isLive so that
+  // pending/ready -> running transitions begin polling even though
+  // isLive stayed true throughout.
+  watch(shouldPoll, (polling) => {
+    if (polling) {
+      startPolling()
+    } else {
+      stopPolling()
     }
   })
 
