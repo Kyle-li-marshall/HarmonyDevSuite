@@ -177,22 +177,39 @@ class TestCollectMultiRoundCancelResume(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestComputeTimingsFromRecords(unittest.TestCase):
-    """_compute_timings_from_records uses fallback_timings for tokens."""
+    """_compute_timings_from_records sums per-step tokens, not fallback."""
 
-    def test_step_count_from_unique_step_ids(self):
+    def test_step_count_and_tokens_from_records(self):
+        """Tokens come from per-step record tokens, not fallback."""
         records = [
-            {"step_id": "s1", "parts": [{"type": "text", "text": "hello"}]},
-            {"step_id": "s1", "parts": [{"type": "tool", "duration_seconds": 1.5}]},
-            {"step_id": "s2", "parts": [{"type": "text", "text": "world"}]},
+            {"step_id": "s1", "tokens": {"input": 10, "output": 5, "reasoning": 0},
+             "parts": [{"type": "text", "text": "hello"}]},
+            {"step_id": "s1", "tokens": {"input": 10, "output": 5, "reasoning": 0},
+             "parts": [{"type": "tool", "duration_seconds": 1.5}]},
+            {"step_id": "s2", "tokens": {"input": 20, "output": 10, "reasoning": 5},
+             "parts": [{"type": "text", "text": "world"}]},
         ]
+        # Fallback has 100/50/10 — should NOT be used when step tokens exist
         fallback = {"llm_tokens": {"input": 100, "output": 50, "reasoning": 10}}
         result = _compute_timings_from_records(records, fallback)
         self.assertEqual(result["llm_steps_count"], 2)
         self.assertEqual(result["tool_calls_count"], 1)
         self.assertAlmostEqual(result["tool_calls_duration_seconds"], 1.5)
+        # s1 tokens (10+5+0) + s2 tokens (20+10+5) = 30+15+5
+        self.assertEqual(result["llm_tokens"]["input"], 30)
+        self.assertEqual(result["llm_tokens"]["output"], 15)
+        self.assertEqual(result["llm_tokens"]["reasoning"], 5)
+
+    def test_fallback_used_when_no_step_tokens(self):
+        """When records have no token info, fall back to fallback_timings."""
+        records = [
+            {"step_id": "s1", "tokens": None,
+             "parts": [{"type": "text", "text": "hello"}]},
+        ]
+        fallback = {"llm_tokens": {"input": 100, "output": 50, "reasoning": 10}}
+        result = _compute_timings_from_records(records, fallback)
         self.assertEqual(result["llm_tokens"]["input"], 100)
         self.assertEqual(result["llm_tokens"]["output"], 50)
-        self.assertEqual(result["llm_tokens"]["reasoning"], 10)
 
     def test_no_step_ids_gives_zero(self):
         records = [

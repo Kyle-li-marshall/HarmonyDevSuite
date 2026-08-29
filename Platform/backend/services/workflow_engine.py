@@ -1394,6 +1394,7 @@ class WorkflowEngine:
             "events.jsonl",
             "protocol.jsonl",
             "command.sh",
+            "trace-meta.json",
         ):
             src = node_dir / name
             if src.exists():

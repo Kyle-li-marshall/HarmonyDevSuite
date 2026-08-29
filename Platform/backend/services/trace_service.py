@@ -266,12 +266,17 @@ def _compute_timings_from_records(
     - tool_count / tool_duration: computed from parts (accurate)
     - llm_steps_count: number of unique step_ids in the records
       (matches _parse_protocol_jsonl's step_start counting)
-    - llm_tokens: from fallback_timings (step_finish events), since
-      per-record token fields may be None before step_finish arrives
+    - llm_tokens: sum of per-step tokens from records (deduplicated by
+      step_id).  Falls back to fallback_timings only when no per-step
+      tokens are available (e.g. in-progress rounds where step_finish
+      hasn't arrived yet).
     """
     tool_count = 0
     tool_duration = 0.0
     step_ids: set[str] = set()
+    # Collect tokens per step_id to avoid double-counting tokens from
+    # multiple records sharing the same step.
+    step_tokens: dict[str, dict[str, int]] = {}
     session_id = fallback_timings.get("session_id")
 
     for r in records:
@@ -287,18 +292,34 @@ def _compute_timings_from_records(
                     tool_duration += dur
         # Count unique step_ids as LLM steps (each step_start creates
         # a unique step_id shared by all records in that step)
-        step_id = r.get("step_id")
-        if step_id:
-            step_ids.add(step_id)
+        sid = r.get("step_id")
+        if sid:
+            step_ids.add(sid)
+            # Capture the step's tokens (set from step_finish events)
+            r_tokens = r.get("tokens")
+            if isinstance(r_tokens, Mapping) and any(
+                r_tokens.get(k) for k in ("input", "output", "reasoning")
+            ):
+                step_tokens[sid] = {
+                    "input": int(r_tokens.get("input", 0)),
+                    "output": int(r_tokens.get("output", 0)),
+                    "reasoning": int(r_tokens.get("reasoning", 0)),
+                }
 
-    # Use fallback tokens (from step_finish events) — they are
-    # accurate for the full protocol file.
-    raw_tokens = fallback_timings.get("llm_tokens") or {}
-    total_tokens: dict[str, int] = {
-        "input": int(raw_tokens.get("input", 0)),
-        "output": int(raw_tokens.get("output", 0)),
-        "reasoning": int(raw_tokens.get("reasoning", 0)),
-    }
+    if step_tokens:
+        total_tokens: dict[str, int] = {"input": 0, "output": 0, "reasoning": 0}
+        for tokens in step_tokens.values():
+            for k in total_tokens:
+                total_tokens[k] += tokens.get(k, 0)
+    else:
+        # Fall back to fallback_timings for in-progress rounds where
+        # step_finish hasn't arrived yet.
+        raw_tokens = fallback_timings.get("llm_tokens") or {}
+        total_tokens = {
+            "input": int(raw_tokens.get("input", 0)),
+            "output": int(raw_tokens.get("output", 0)),
+            "reasoning": int(raw_tokens.get("reasoning", 0)),
+        }
 
     result: dict[str, Any] = {
         "tool_calls_count": tool_count,
