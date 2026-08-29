@@ -1064,28 +1064,30 @@ class OpenCodeAdapter(AgentAdapter):
         except OSError:
             return []
 
-        # Pass 1: find the run id for this session.
-        run_id: Optional[str] = None
+        # Pass 1: find ALL run ids for this session.
+        # OpenCode creates a new run id for each session continuation
+        # (e.g. remediation rounds), so we must collect all of them.
         run_re = _re.compile(r"run=([a-f0-9]+)")
+        run_ids: set[str] = set()
         for line in text.splitlines():
             if session_id in line and "run=" in line:
                 m = run_re.search(line)
                 if m:
-                    run_id = m.group(1)
-                    break
-        if run_id is None:
+                    run_ids.add(m.group(1))
+        if not run_ids:
             return []
 
-        # Pass 2: collect WARN/ERROR lines matching this run id.
+        # Pass 2: collect WARN/ERROR lines matching any run id.
+        # Return the raw line as-is — no field parsing, the frontend
+        # shows the full context.
         results: list[dict[str, Any]] = []
-        run_tag = f"run={run_id}"
         for line in text.splitlines():
-            if run_tag not in line:
+            if not any(f"run={rid}" in line for rid in run_ids):
                 continue
             if "level=WARN" not in line and "level=ERROR" not in line:
                 continue
             level = "ERROR" if "level=ERROR" in line else "WARN"
-            # Extract timestamp
+            # Extract timestamp for round assignment
             ts_str: Optional[str] = None
             if "timestamp=" in line:
                 raw_ts = line.split("timestamp=", 1)[1].split(" ", 1)[0]
@@ -1100,25 +1102,9 @@ class OpenCodeAdapter(AgentAdapter):
                         continue
                 except (ValueError, TypeError):
                     pass
-            # Extract message= field
-            message = ""
-            if 'message="' in line:
-                msg_start = line.index('message="') + 9
-                rest = line[msg_start:]
-                end = len(rest)
-                for ci, ch in enumerate(rest):
-                    if ch == '"':
-                        if ci > 0 and rest[ci - 1] == "\\":
-                            continue
-                        end = ci
-                        break
-                message = rest[:end].replace('\\"', '"')
-            elif "message=" in line:
-                message = line.split("message=", 1)[1].split(" ", 1)[0]
-            if message:
-                results.append(
-                    {"level": level, "message": message, "timestamp": ts_str}
-                )
+            results.append(
+                {"level": level.lower(), "message": line, "timestamp": ts_str}
+            )
         return results
 
     def parse_session_id(self, line: str) -> Optional[str]:

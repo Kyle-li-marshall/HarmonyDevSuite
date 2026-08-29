@@ -21,7 +21,8 @@ export function useNodeTrace(
   const isLive = computed(() =>
     nodeStatus.value === 'in_progress' ||
     nodeStatus.value === 'running' ||
-    nodeStatus.value === 'ready',
+    nodeStatus.value === 'ready' ||
+    nodeStatus.value === 'pending',
   )
 
   async function loadTrace() {
