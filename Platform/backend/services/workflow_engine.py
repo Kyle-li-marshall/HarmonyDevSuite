@@ -640,6 +640,16 @@ class WorkflowEngine:
                 self._write_json(
                     attempt_meta_dir / "trace-meta.json", trace_meta
                 )
+                # When had_prior_snapshot, also write trace-meta.json to
+                # attempts/1/ so trace_service can detect round 1 as
+                # valid even though the snapshot didn't include it.
+                if had_prior_snapshot:
+                    prior_dir = node_dir / "attempts" / "1"
+                    prior_dir.mkdir(parents=True, exist_ok=True)
+                    if not (prior_dir / "trace-meta.json").is_file():
+                        self._write_json(
+                            prior_dir / "trace-meta.json", trace_meta
+                        )
                 # Only mirror protocol.jsonl to the attempt directory
                 # when the node has finished (exit_code is set).  Early
                 # calls during execution would otherwise overwrite a
@@ -715,7 +725,7 @@ class WorkflowEngine:
         # mix with the previous round's appended content.
         is_continuation = (
             attempt_round > 1
-            or remediation_feedback_path is not None
+            or bool(remediation_feedback_path)
             or (
                 gate_retry_state is not None
                 and gate_retry_state.feedback_path is not None

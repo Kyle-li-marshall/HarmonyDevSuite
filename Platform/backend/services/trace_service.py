@@ -865,15 +865,22 @@ def build_node_trace(
                             break
             else:
                 # No round-separators (e.g. single-round SQLite) —
-                # attach to first message's diagnostics field as fallback
+                # insert a synthetic round-1 separator at the front so
+                # the frontend can render the diagnostics badge.
                 if messages:
-                    messages[0].setdefault("diagnostics", [])
+                    sep: dict[str, Any] = {
+                        "id": "round_sep_1",
+                        "role": "round-separator",
+                        "round": 1,
+                        "parts": [],
+                    }
                     for diag in diagnostics:
-                        messages[0]["diagnostics"].append({
+                        sep.setdefault("diagnostics", []).append({
                             "level": str(diag.get("level", "WARN")).lower(),
                             "message": diag.get("message", ""),
                             "timestamp": diag.get("timestamp"),
                         })
+                    messages.insert(0, sep)
 
     if prompt:
         result["prompt"] = prompt
