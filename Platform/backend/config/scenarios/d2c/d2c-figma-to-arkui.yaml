@@ -334,10 +334,6 @@ scenario:
           path: ${nodes.react-preview.outputs.screenshot}
           type: file
           required: true
-        remediation_feedback:
-          path: ${remediation.feedback}
-          type: json
-          required: false
       outputs:
         result:
           path: nodes/arkui-capture/outputs/result.json
@@ -448,10 +444,6 @@ scenario:
           required: false
         figma_layout_tree:
           path: ${nodes.figma-fetch.outputs.metadata}
-          type: json
-          required: false
-        remediation_feedback:
-          path: ${remediation.feedback}
           type: json
           required: false
       outputs:

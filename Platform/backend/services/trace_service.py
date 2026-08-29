@@ -6,8 +6,9 @@ to assemble a complete session trace for the Trace Tab.
 from __future__ import annotations
 
 import json
+import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional, List
 
@@ -262,15 +263,21 @@ def _compute_timings_from_records(
 ) -> dict[str, Any]:
     """Recompute timings dict for a subset of records.
 
-    Tokens are stored per-step (copied to every record in that step), so
-    we deduplicate by step_id to avoid double-counting.
+    - tool_count / tool_duration: computed from parts (accurate)
+    - llm_steps_count: number of unique step_ids in the records
+      (matches _parse_protocol_jsonl's step_start counting)
+    - llm_tokens: sum of per-step tokens from records (deduplicated by
+      step_id).  Falls back to fallback_timings only when no per-step
+      tokens are available (e.g. in-progress rounds where step_finish
+      hasn't arrived yet).
     """
     tool_count = 0
     tool_duration = 0.0
-    step_count = 0
-    total_tokens: dict[str, int] = {"input": 0, "output": 0, "reasoning": 0}
+    step_ids: set[str] = set()
+    # Collect tokens per step_id to avoid double-counting tokens from
+    # multiple records sharing the same step.
+    step_tokens: dict[str, dict[str, int]] = {}
     session_id = fallback_timings.get("session_id")
-    seen_steps: set[str] = set()
 
     for r in records:
         parts = r.get("parts") or []
@@ -283,21 +290,41 @@ def _compute_timings_from_records(
                 dur = p.get("duration_seconds")
                 if isinstance(dur, (int, float)):
                     tool_duration += dur
-            elif ptype in ("text", "reasoning"):
-                step_count += 1
-        # Tokens are per-step, not per-record. Only count once per step_id.
-        step_id = r.get("step_id")
-        if step_id and step_id not in seen_steps:
-            seen_steps.add(step_id)
-            tokens = r.get("tokens")
-            if isinstance(tokens, Mapping):
-                for k in total_tokens:
-                    total_tokens[k] += int(tokens.get(k, 0))
+        # Count unique step_ids as LLM steps (each step_start creates
+        # a unique step_id shared by all records in that step)
+        sid = r.get("step_id")
+        if sid:
+            step_ids.add(sid)
+            # Capture the step's tokens (set from step_finish events)
+            r_tokens = r.get("tokens")
+            if isinstance(r_tokens, Mapping) and any(
+                r_tokens.get(k) for k in ("input", "output", "reasoning")
+            ):
+                step_tokens[sid] = {
+                    "input": int(r_tokens.get("input", 0)),
+                    "output": int(r_tokens.get("output", 0)),
+                    "reasoning": int(r_tokens.get("reasoning", 0)),
+                }
+
+    if step_tokens:
+        total_tokens: dict[str, int] = {"input": 0, "output": 0, "reasoning": 0}
+        for tokens in step_tokens.values():
+            for k in total_tokens:
+                total_tokens[k] += tokens.get(k, 0)
+    else:
+        # Fall back to fallback_timings for in-progress rounds where
+        # step_finish hasn't arrived yet.
+        raw_tokens = fallback_timings.get("llm_tokens") or {}
+        total_tokens = {
+            "input": int(raw_tokens.get("input", 0)),
+            "output": int(raw_tokens.get("output", 0)),
+            "reasoning": int(raw_tokens.get("reasoning", 0)),
+        }
 
     result: dict[str, Any] = {
         "tool_calls_count": tool_count,
         "tool_calls_duration_seconds": round(tool_duration, 3),
-        "llm_steps_count": step_count,
+        "llm_steps_count": len(step_ids),
         "llm_tokens": total_tokens,
     }
     if session_id:
@@ -308,7 +335,7 @@ def _compute_timings_from_records(
 def _collect_multi_round_messages(
     node_dir: Path,
     sqlite_messages: Optional[list[dict[str, Any]]] = None,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[int, tuple[Optional[datetime], Optional[datetime]]]]:
     """Collect records across all attempts + node root, with round separators.
 
     Scans attempts/<N>/ directories in order. For each round, if
@@ -316,7 +343,7 @@ def _collect_multi_round_messages(
     that round's time range (by created_at). Otherwise falls back to
     protocol.jsonl records. Inserts a round-separator between rounds.
 
-    Returns (merged_records, merged_timings).
+    Returns (merged_records, merged_timings, round_bounds).
     """
     attempts_dir = node_dir / "attempts"
     round_dirs: list[tuple[int, Path]] = []
@@ -373,18 +400,48 @@ def _collect_multi_round_messages(
         }
         # Recompute timings for delta only
         delta_timings = _compute_timings_from_records(delta_records, timings)
-        # Load per-round prompt
-        round_prompt = _load_prompt(round_dir)
+        # Load per-round prompt: prefer attempt-local prompt.md, fall back
+        # to node-root prompt.md (available while the round is still running,
+        # before _snapshot_attempt copies it into attempts/<N>/).
+        round_prompt = _load_prompt(round_dir) or _load_prompt(node_dir)
         rounds_data.append((round_num, round_dir, delta_records, delta_timings, round_prompt))
 
-    # Root protocol.jsonl is a projection of the final attempt — skip it
-    # to avoid duplicating the last round's data.
-    # (only used as fallback when there are no attempt dirs)
-    if not rounds_data and has_root:
-        records, timings = _parse_protocol_jsonl(root_protocol)
-        if records:
-            root_prompt = _load_prompt(node_dir)
-            rounds_data.append((1, node_dir, records, timings, root_prompt))
+    # Root protocol.jsonl contains the current/active round's data.
+    # When there are attempt dirs (previous rounds), root is a new round
+    # (e.g. after cancel + resume). When there are no attempt dirs, root
+    # is the only round.
+    if has_root:
+        root_records, root_timings = _parse_protocol_jsonl(root_protocol)
+        if root_records:
+            # Dedup against the last attempt's records to avoid
+            # duplication when root is a mirror of the final attempt.
+            root_dedup_keys = {
+                r.get("dedup_key", r["id"]) for r in root_records
+            }
+            if prev_dedup_keys and root_dedup_keys <= prev_dedup_keys:
+                pass  # root is a subset of attempt data — skip
+            else:
+                # Root has new data — add as a new round
+                next_round = (round_dirs[-1][0] + 1) if round_dirs else 1
+                delta_records = [
+                    r for r in root_records
+                    if r.get("dedup_key", r["id"]) not in prev_dedup_keys
+                ]
+                if delta_records:
+                    delta_timings = _compute_timings_from_records(
+                        delta_records, root_timings
+                    )
+                    root_prompt = _load_prompt(node_dir)
+                    rounds_data.append(
+                        (next_round, node_dir, delta_records,
+                         delta_timings, root_prompt)
+                    )
+        elif not rounds_data:
+            # No attempt data and no root data — nothing to show
+            pass
+    elif not rounds_data:
+        # No attempt dirs and no root protocol — nothing to show
+        pass
 
     # Collect time boundaries per round from protocol timestamps
     # to assign SQLite messages to the correct round.
@@ -454,6 +511,7 @@ def _collect_multi_round_messages(
     # Prefer trace-meta.json started_at/finished_at (includes platform prep
     # time before first protocol event), fall back to protocol timestamps.
     round_total_dur: dict[int, float] = {}
+    round_bounds: dict[int, tuple[Optional[datetime], Optional[datetime]]] = {}
     for round_num, round_dir in round_dirs:
         round_meta_path = node_dir / "attempts" / str(round_num) / "trace-meta.json"
         round_meta = _load_trace_meta(round_meta_path.parent)
@@ -467,28 +525,44 @@ def _collect_multi_round_messages(
                     round_total_dur[round_num] = round(
                         (end_dt - start_dt).total_seconds(), 1
                     )
+                    round_bounds[round_num] = (start_dt, end_dt)
                 except (ValueError, TypeError):
                     pass
-    # For single-round executions (no attempt dirs), use the root
-    # trace-meta.json which is the authoritative source.
-    if not round_dirs:
-        root_meta = _load_trace_meta(node_dir)
-        if root_meta:
-            started = root_meta.get("started_at")
-            finished = root_meta.get("finished_at")
-            if started and finished:
-                try:
-                    start_dt = datetime.fromisoformat(started)
+    # For single-round executions (no attempt dirs), or when root is
+    # an additional round (cancel + resume), use the root trace-meta.json.
+    root_meta = _load_trace_meta(node_dir)
+    if root_meta:
+        started = root_meta.get("started_at")
+        finished = root_meta.get("finished_at")
+        if started:
+            try:
+                start_dt = datetime.fromisoformat(started)
+                end_dt = None
+                if finished:
                     end_dt = datetime.fromisoformat(finished)
-                    round_total_dur[1] = round(
-                        (end_dt - start_dt).total_seconds(), 1
-                    )
-                except (ValueError, TypeError):
-                    pass
+                # Find the round number that corresponds to root
+                root_round_num = None
+                for rd in rounds_data:
+                    if rd[1] == node_dir:
+                        root_round_num = rd[0]
+                        break
+                if root_round_num is not None:
+                    if end_dt:
+                        round_total_dur[root_round_num] = round(
+                            (end_dt - start_dt).total_seconds(), 1
+                        )
+                    round_bounds[root_round_num] = (start_dt, end_dt)
+            except (ValueError, TypeError):
+                pass
     # Fallback: use protocol timestamp ranges for rounds without trace-meta
     for round_num, start, end in round_time_ranges:
         if round_num not in round_total_dur:
             round_total_dur[round_num] = round(end - start, 1)
+        if round_num not in round_bounds:
+            round_bounds[round_num] = (
+                datetime.fromtimestamp(start, tz=timezone.utc) if start else None,
+                datetime.fromtimestamp(end, tz=timezone.utc) if end else None,
+            )
 
     for round_num, _, proto_records, proto_timings, round_prompt in rounds_data:
         # Build per-round timings summary for the separator row
@@ -554,7 +628,7 @@ def _collect_multi_round_messages(
             sum(round_total_dur.values()), 1
         )
 
-    return merged_records, merged_timings
+    return merged_records, merged_timings, round_bounds
 
 
 def _load_trace_meta(node_dir: Path) -> Optional[dict[str, Any]]:
@@ -645,7 +719,7 @@ def build_node_trace(
         sqlite_messages = sqlite_conversation["messages"]
 
     # 4. Collect multi-round records, passing SQLite messages for full roles
-    multi_round_messages, multi_round_timings = _collect_multi_round_messages(
+    multi_round_messages, multi_round_timings, round_bounds = _collect_multi_round_messages(
         node_dir, sqlite_messages=sqlite_messages
     )
 
@@ -749,9 +823,109 @@ def build_node_trace(
             except (ValueError, TypeError):
                 pass
 
+    # 5. Extract adapter diagnostics (WARN/ERROR from internal logs)
+    #    Distribute to the matching round-separator's diagnostics field.
+    if adapter_name and session_id:
+        try:
+            adapter = adapter_registry.get(adapter_name)
+            # Extract all diagnostics — don't filter by root trace-meta
+            # time bounds (that only covers the final round). Per-round
+            # filtering happens below using round_bounds.
+            diagnostics = adapter.extract_diagnostics(session_id)
+        except (KeyError, ValueError, OSError, AttributeError):
+            logging.debug(
+                "diagnostics extraction failed for %s/%s",
+                adapter_name,
+                session_id,
+                exc_info=True,
+            )
+            diagnostics = []
+        if diagnostics and round_bounds:
+            # Check if messages have round-separators to attach to
+            has_separators = any(
+                m.get("role") == "round-separator" for m in messages
+            )
+            if has_separators:
+                # Assign each diagnostic to its round by timestamp
+                for diag in diagnostics:
+                    diag_ts = _parse_iso_ts(diag.get("timestamp"))
+                    assigned_round = None
+                    # First try precise timestamp-based assignment
+                    if diag_ts:
+                        for rn, (rb_start, rb_end) in round_bounds.items():
+                            if rb_start and rb_end:
+                                # Normalize both to naive UTC for comparison
+                                rb_s = rb_start.astimezone(timezone.utc).replace(tzinfo=None) if rb_start.tzinfo else rb_start
+                                rb_e = rb_end.astimezone(timezone.utc).replace(tzinfo=None) if rb_end.tzinfo else rb_end
+                                dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
+                                if rb_s <= dt_s <= rb_e:
+                                    assigned_round = rn
+                                    break
+                        if assigned_round is None:
+                            # Fallback: assign to last round if after all
+                            # bounds, or first round if before all bounds.
+                            all_ends = [
+                                (rn, rb[1])
+                                for rn, rb in round_bounds.items()
+                                if rb[1]
+                            ]
+                            if all_ends:
+                                max_rn, max_end_val = max(
+                                    all_ends,
+                                    key=lambda x: x[1].astimezone(timezone.utc).replace(tzinfo=None) if x[1].tzinfo else x[1],
+                                )
+                                dt_s = diag_ts.astimezone(timezone.utc).replace(tzinfo=None) if diag_ts.tzinfo else diag_ts
+                                max_end_utc = max_end_val.astimezone(timezone.utc).replace(tzinfo=None) if max_end_val.tzinfo else max_end_val
+                                if dt_s > max_end_utc:
+                                    assigned_round = max_rn
+                    # If no timestamp or didn't match any bounds,
+                    # assign to the last round (most likely the
+                    # active round where diagnostics are generated).
+                    if assigned_round is None:
+                        assigned_round = max(round_bounds.keys()) if round_bounds else 1
+                    for msg in messages:
+                        if (
+                            msg.get("role") == "round-separator"
+                            and msg.get("round") == assigned_round
+                        ):
+                            msg.setdefault("diagnostics", []).append({
+                                "level": str(diag.get("level", "WARN")).lower(),
+                                "message": diag.get("message", ""),
+                                "timestamp": diag.get("timestamp"),
+                            })
+                            break
+            else:
+                # No round-separators (e.g. single-round SQLite) —
+                # insert a synthetic round-1 separator at the front so
+                # the frontend can render the diagnostics badge.
+                if messages:
+                    sep: dict[str, Any] = {
+                        "id": "round_sep_1",
+                        "role": "round-separator",
+                        "round": 1,
+                        "parts": [],
+                    }
+                    for diag in diagnostics:
+                        sep.setdefault("diagnostics", []).append({
+                            "level": str(diag.get("level", "WARN")).lower(),
+                            "message": diag.get("message", ""),
+                            "timestamp": diag.get("timestamp"),
+                        })
+                    messages.insert(0, sep)
+
     if prompt:
         result["prompt"] = prompt
 
     result["messages"] = messages
 
     return result
+
+
+def _parse_iso_ts(ts: Any) -> Optional[datetime]:
+    """Parse an ISO timestamp string into a datetime, or None."""
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts)
+    except (ValueError, TypeError):
+        return None

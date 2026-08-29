@@ -116,6 +116,56 @@ const {
 const selectedTraceIdx = ref(0)
 const selectedTraceId = ref<string | null>(null)
 const collapsedRounds = ref<Set<number>>(new Set())
+const selectedDiagnostics = ref<{ round: number; items: any[] } | null>(null)
+const diagFilter = ref<'error' | 'warn' | 'all'>('error')
+const expandedDiags = ref<Set<number>>(new Set())
+
+const filteredDiagnostics = computed(() => {
+  if (!selectedDiagnostics.value) return []
+  const items = selectedDiagnostics.value.items
+  if (diagFilter.value === 'all') return items
+  return items.filter(d => d.level === diagFilter.value)
+})
+
+function toggleDiagExpand(idx: number) {
+  const next = new Set(expandedDiags.value)
+  if (next.has(idx)) next.delete(idx)
+  else next.add(idx)
+  expandedDiags.value = next
+}
+
+function copyDiagMessage(text: string) {
+  navigator.clipboard.writeText(text)
+  ElMessage.success('已复制')
+}
+
+const collapsedReasonings = ref<Set<string>>(new Set())
+const collapsedParts = ref<Set<string>>(new Set())
+const collapsedSubs = ref<Set<string>>(new Set())
+
+function toggleReasoningExpand(pi: number) {
+  const key = `${pi}`
+  const next = new Set(collapsedReasonings.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  collapsedReasonings.value = next
+}
+
+function togglePartExpand(pi: number) {
+  const key = `${pi}`
+  const next = new Set(collapsedParts.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  collapsedParts.value = next
+}
+
+function toggleSubExpand(pi: number, field: string) {
+  const key = `${pi}-${field}`
+  const next = new Set(collapsedSubs.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  collapsedSubs.value = next
+}
 
 const selectedTraceMsg = computed(() =>
   activeTrace.value?.messages[selectedTraceIdx.value] ?? null,
@@ -850,6 +900,14 @@ async function handleResumeFromFailed() {
     await resumeTaskFromFailed(task.value.id)
     ElMessage.success(t('pipelineRun.resumedFromFailed'))
     await refreshTask()
+    // Sync nodeStatuses from the refreshed task so trace reloading
+    // and other watchers detect the node is live again.
+    if (task.value?.pipeline?.nodes) {
+      for (const n of task.value.pipeline.nodes) {
+        nodeStatuses.value[n.id] = n.status
+      }
+    }
+    await reloadTrace()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || t('pipelineRun.resumeFailed'))
     console.error(e)
@@ -1183,6 +1241,11 @@ const statusBadgeStyle = computed(() => {
                       class="ml-auto shrink-0 cursor-pointer rounded border border-white/10 px-1.5 py-0.5 text-[9px] text-white/30 hover:text-white/60 hover:border-white/20"
                       @click.stop="selectTraceByOriginalIdx(item.originalIndex)"
                     >提示词</span>
+                    <span
+                      v-if="item.msg.diagnostics?.length"
+                      class="shrink-0 cursor-pointer rounded border border-red-400/20 bg-red-400/5 px-1.5 py-0.5 text-[9px] text-red-400/60 hover:text-red-300 hover:border-red-400/40"
+                      @click.stop="diagFilter = 'error'; expandedDiags.clear(); selectedDiagnostics = { round: item.msg.round!, items: item.msg.diagnostics }"
+                    >⚠ {{ item.msg.diagnostics.length }}</span>
                   </div>
                   <!-- Normal message row -->
                   <button
@@ -1210,6 +1273,81 @@ const statusBadgeStyle = computed(() => {
 
             <!-- Right: detail panel -->
             <div class="flex w-[480px] shrink-0 flex-col overflow-hidden border-l border-white/8">
+              <!-- Diagnostics overlay (when viewing round diagnostics) -->
+              <template v-if="selectedDiagnostics">
+                <div class="flex items-center gap-2 border-b border-red-400/10 px-3 py-2">
+                  <button
+                    type="button"
+                    class="shrink-0 rounded border border-white/10 px-1.5 py-0.5 text-[9px] text-white/40 hover:text-white/70 hover:border-white/20"
+                    @click="selectedDiagnostics = null"
+                  >← 返回</button>
+                  <span class="font-mono text-[11px] text-red-400/70">⚠ Diagnostics</span>
+                  <span class="font-mono text-[10px] text-white/30">第 {{ selectedDiagnostics.round }} 轮</span>
+                  <span class="ml-auto font-mono text-[10px] text-red-300/40">{{ filteredDiagnostics.length }} / {{ selectedDiagnostics.items.length }}</span>
+                </div>
+                <!-- Filter buttons -->
+                <div class="flex items-center gap-1 border-b border-white/5 px-3 py-1.5">
+                  <button
+                    v-for="opt in [
+                      { key: 'error', label: 'ERROR', count: selectedDiagnostics.items.filter(d => d.level === 'error').length, cls: 'red' },
+                      { key: 'warn', label: 'WARN', count: selectedDiagnostics.items.filter(d => d.level === 'warn').length, cls: 'amber' },
+                      { key: 'all', label: 'ALL', count: selectedDiagnostics.items.length, cls: 'white' },
+                    ]"
+                    :key="opt.key"
+                    :class="[
+                      'rounded px-1.5 py-0.5 font-mono text-[9px] border transition-colors',
+                      diagFilter === opt.key
+                        ? opt.cls === 'red' ? 'bg-red-400/15 border-red-400/40 text-red-300' : opt.cls === 'amber' ? 'bg-amber-400/15 border-amber-400/40 text-amber-300' : 'bg-white/10 border-white/30 text-white/70'
+                        : 'border-white/8 text-white/25 hover:text-white/50',
+                    ]"
+                    @click="diagFilter = opt.key as 'error' | 'warn' | 'all'; expandedDiags.clear()"
+                  >{{ opt.label }} {{ opt.count }}</button>
+                </div>
+                <div class="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+                  <div
+                    v-for="(diag, di) in filteredDiagnostics"
+                    :key="di"
+                    :class="[
+                      'mb-1.5 rounded border px-2 py-1 cursor-pointer transition-colors',
+                      diag.level === 'error'
+                        ? 'border-red-400/15 bg-red-400/[0.05] hover:bg-red-400/[0.08]'
+                        : 'border-amber-400/15 bg-amber-400/[0.05] hover:bg-amber-400/[0.08]',
+                    ]"
+                    @click="toggleDiagExpand(di)"
+                  >
+                    <div class="flex items-center gap-2">
+                      <span :class="diag.level === 'error' ? 'text-red-400 font-mono text-[10px] shrink-0' : 'text-amber-400 font-mono text-[10px] shrink-0'">{{ diag.level === 'error' ? 'ERROR' : 'WARN' }}</span>
+                      <span v-if="diag.timestamp" class="font-mono text-[9px] text-white/20 shrink-0">{{ formatTraceTime(diag.timestamp) }}</span>
+                      <span
+                        :class="[
+                          'min-w-0 flex-1 truncate font-mono text-[11px]',
+                          diag.level === 'error' ? 'text-red-300/50' : 'text-amber-300/50',
+                        ]"
+                      >{{ diag.message }}</span>
+                      <svg
+                        class="h-3 w-3 shrink-0 text-white/30 transition-transform"
+                        :class="expandedDiags.has(di) ? 'rotate-180' : ''"
+                        viewBox="0 0 12 12" fill="none"
+                        @click.stop="toggleDiagExpand(di)"
+                      ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      <svg
+                        class="h-3 w-3 shrink-0 cursor-pointer text-white/20 hover:text-white/50"
+                        viewBox="0 0 12 12" fill="none"
+                        @click.stop="copyDiagMessage(diag.message)"
+                      ><rect x="3" y="2" width="6" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5 2V1.5C5 1.2 5.2 1 5.5 1H9C9.3 1 9.5 1.2 9.5 1.5V9" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                    </div>
+                    <pre
+                      v-if="expandedDiags.has(di)"
+                      :class="[
+                        'mt-1 whitespace-pre-wrap break-all font-mono text-[11px]',
+                        diag.level === 'error' ? 'text-red-300/60' : 'text-amber-300/60',
+                      ]"
+                    >{{ diag.message }}</pre>
+                  </div>
+                </div>
+              </template>
+              <!-- Normal detail view -->
+              <template v-else>
               <!-- Detail header -->
               <div
                 v-if="selectedTraceMsg"
@@ -1244,46 +1382,114 @@ const statusBadgeStyle = computed(() => {
                       {{ part.text }}
                     </div>
                     <!-- reasoning -->
-                    <details
+                    <div
                       v-else-if="part.type === 'reasoning'"
-                      class="rounded border border-violet-400/10 bg-violet-400/[0.03]" open
+                      class="rounded border border-violet-400/10 bg-violet-400/[0.03]"
                     >
-                      <summary class="cursor-pointer select-none px-2 py-1 text-[11px] text-violet-300/60 hover:text-violet-300/90">
-                        {{ t('pipelineRun.traceReasoning') }}
-                      </summary>
-                      <pre class="whitespace-pre-wrap break-words border-t border-violet-400/10 px-2 py-1.5 text-[11px] text-violet-200/50 font-mono">{{ part.text }}</pre>
-                    </details>
+                      <div class="flex items-center gap-1.5 px-2 py-1">
+                        <span class="cursor-pointer select-none text-[11px] text-violet-300/60 hover:text-violet-300/90" @click="toggleReasoningExpand(pi)">{{ t('pipelineRun.traceReasoning') }}</span>
+                        <svg
+                          class="ml-auto h-3 w-3 shrink-0 cursor-pointer text-white/20 hover:text-white/50"
+                          viewBox="0 0 12 12" fill="none"
+                          @click="copyDiagMessage(part.text || '')"
+                        ><rect x="3" y="2" width="6" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5 2V1.5C5 1.2 5.2 1 5.5 1H9C9.3 1 9.5 1.2 9.5 1.5V9" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                        <svg
+                          class="h-3 w-3 shrink-0 cursor-pointer text-white/30 transition-transform"
+                          :class="collapsedReasonings.has(`${pi}`) ? '' : 'rotate-180'"
+                          viewBox="0 0 12 12" fill="none"
+                          @click="toggleReasoningExpand(pi)"
+                        ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </div>
+                      <pre
+                        v-show="!collapsedReasonings.has(`${pi}`)"
+                        class="whitespace-pre-wrap break-words border-t border-violet-400/10 px-2 py-1.5 text-[11px] text-violet-200/50 font-mono"
+                      >{{ part.text }}</pre>
+                    </div>
                     <!-- tool -->
-                    <details
+                    <div
                       v-else-if="part.type === 'tool'"
-                      class="rounded border border-white/8 bg-white/[0.02]" open
+                      class="rounded border border-white/8 bg-white/[0.02]"
                     >
-                      <summary class="flex cursor-pointer select-none items-center gap-1.5 px-2 py-1 text-[11px]">
+                      <div class="flex cursor-pointer select-none items-center gap-1.5 px-2 py-1 text-[11px]" @click="togglePartExpand(pi)">
                         <span :class="traceToolStatusClass(part.status)">{{ traceToolMarker(part.status) }}</span>
                         <span class="font-mono text-white/60">{{ part.tool }}</span>
                         <span v-if="part.title" class="text-white/40">· {{ part.title }}</span>
-                        <span v-if="part.duration_seconds != null" :class="['ml-auto font-mono', durationColorClass(part.duration_seconds)]">{{ part.duration_seconds }}s</span>
-                      </summary>
-                      <div class="space-y-1 border-t border-white/8 px-2 py-1.5 text-[11px]">
+                        <svg
+                          class="ml-auto h-3 w-3 shrink-0 text-white/30 transition-transform"
+                          :class="collapsedParts.has(`${pi}`) ? '' : 'rotate-180'"
+                          viewBox="0 0 12 12" fill="none"
+                        ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </div>
+                      <div
+                        v-show="!collapsedParts.has(`${pi}`)"
+                        class="space-y-1 border-t border-white/8 px-2 py-1.5 text-[11px]"
+                      >
                         <div v-if="part.input">
-                          <span class="text-white/30">input:</span>
-                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.input) }}</pre>
+                          <div class="flex items-center gap-1.5">
+                            <span class="cursor-pointer select-none text-white/30 hover:text-white/50" @click="toggleSubExpand(pi, 'input')">input</span>
+                            <svg
+                              class="ml-auto h-3 w-3 shrink-0 cursor-pointer text-white/20 hover:text-white/50"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="copyDiagMessage(traceFormatValue(part.input))"
+                            ><rect x="3" y="2" width="6" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5 2V1.5C5 1.2 5.2 1 5.5 1H9C9.3 1 9.5 1.2 9.5 1.5V9" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                            <svg
+                              class="h-3 w-3 shrink-0 cursor-pointer text-white/30 transition-transform"
+                              :class="collapsedSubs.has(`${pi}-input`) ? '' : 'rotate-180'"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="toggleSubExpand(pi, 'input')"
+                            ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                          </div>
+                          <pre v-show="!collapsedSubs.has(`${pi}-input`)" class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.input) }}</pre>
                         </div>
                         <div v-if="part.output">
-                          <span class="text-white/30">output:</span>
-                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.output) }}</pre>
+                          <div class="flex items-center gap-1.5">
+                            <span class="cursor-pointer select-none text-white/30 hover:text-white/50" @click="toggleSubExpand(pi, 'output')">output</span>
+                            <svg
+                              class="ml-auto h-3 w-3 shrink-0 cursor-pointer text-white/20 hover:text-white/50"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="copyDiagMessage(traceFormatValue(part.output))"
+                            ><rect x="3" y="2" width="6" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5 2V1.5C5 1.2 5.2 1 5.5 1H9C9.3 1 9.5 1.2 9.5 1.5V9" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                            <svg
+                              class="h-3 w-3 shrink-0 cursor-pointer text-white/30 transition-transform"
+                              :class="collapsedSubs.has(`${pi}-output`) ? '' : 'rotate-180'"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="toggleSubExpand(pi, 'output')"
+                            ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                          </div>
+                          <pre v-show="!collapsedSubs.has(`${pi}-output`)" class="mt-0.5 whitespace-pre-wrap break-all rounded bg-black/20 px-1.5 py-1 text-white/45 font-mono">{{ traceFormatValue(part.output) }}</pre>
                         </div>
                         <div v-if="part.error">
-                          <span class="text-red-400/60">error:</span>
-                          <pre class="mt-0.5 whitespace-pre-wrap break-all rounded bg-red-900/10 px-1.5 py-1 text-red-300/50 font-mono">{{ traceFormatValue(part.error) }}</pre>
+                          <div class="flex items-center gap-1.5">
+                            <span class="cursor-pointer select-none text-red-400/60 hover:text-red-400/80" @click="toggleSubExpand(pi, 'error')">error</span>
+                            <svg
+                              class="ml-auto h-3 w-3 shrink-0 cursor-pointer text-white/20 hover:text-white/50"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="copyDiagMessage(traceFormatValue(part.error))"
+                            ><rect x="3" y="2" width="6" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5 2V1.5C5 1.2 5.2 1 5.5 1H9C9.3 1 9.5 1.2 9.5 1.5V9" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+                            <svg
+                              class="h-3 w-3 shrink-0 cursor-pointer text-white/30 transition-transform"
+                              :class="collapsedSubs.has(`${pi}-error`) ? '' : 'rotate-180'"
+                              viewBox="0 0 12 12" fill="none"
+                              @click="toggleSubExpand(pi, 'error')"
+                            ><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                          </div>
+                          <pre v-show="!collapsedSubs.has(`${pi}-error`)" class="mt-0.5 whitespace-pre-wrap break-all rounded bg-red-900/10 px-1.5 py-1 text-red-300/50 font-mono">{{ traceFormatValue(part.error) }}</pre>
                         </div>
                       </div>
-                    </details>
+                    </div>
                     <!-- error -->
                     <div
                       v-else-if="part.type === 'error'"
                       class="rounded border border-red-400/15 bg-red-400/[0.05] px-2 py-1 text-[12px] text-red-300/70"
                     >{{ part.text }}</div>
+                    <!-- diagnostic (adapter WARN/ERROR) -->
+                    <div
+                      v-else-if="part.type === 'diagnostic'"
+                      class="rounded border border-red-400/15 bg-red-400/[0.05] px-2 py-1.5"
+                    >
+                      <span :class="part.status === 'error' ? 'text-red-400 font-mono text-[10px]' : 'text-amber-400 font-mono text-[10px]'">{{ part.status === 'error' ? 'ERROR' : 'WARN' }}</span>
+                      <pre class="mt-1 whitespace-pre-wrap break-all text-[11px] text-red-300/60 font-mono">{{ part.text }}</pre>
+                    </div>
                     <!-- unknown -->
                     <details
                       v-else
@@ -1299,6 +1505,7 @@ const statusBadgeStyle = computed(() => {
                   {{ t('pipelineRun.traceNoSelection') }}
                 </div>
               </div>
+              </template>
             </div>
           </template>
         </div>

@@ -612,6 +612,12 @@ class WorkflowEngine:
             "exit_code": None,
         }
 
+        # Track whether we preserved a previous round's snapshot before
+        # clearing.  When true, the final trace-meta/protocol mirror
+        # should go to attempt_round + 1 so the previous round's data
+        # in attempts/1/ is not overwritten.
+        had_prior_snapshot = False
+
         def _finalize_trace_meta(exit_code: Optional[int] = None) -> None:
             trace_meta["session_id"] = session_ids.get(node_id)
             if exit_code is not None:
@@ -619,20 +625,41 @@ class WorkflowEngine:
                 trace_meta["finished_at"] = datetime.now().astimezone().isoformat()
             try:
                 self._write_json(node_dir / "trace-meta.json", trace_meta)
-                # Always write to the attempt directory so each round
-                # has its own trace-meta.json with accurate start/end times
-                attempt_meta_dir = node_dir / "attempts" / str(attempt_round)
+                # Determine which attempt directory to write to.
+                # When a prior snapshot was preserved (cancel+resume),
+                # the current round's data goes to attempt_round + 1
+                # so the previous round's snapshot in attempts/1/ is
+                # not overwritten.
+                final_attempt_round = (
+                    attempt_round + 1 if had_prior_snapshot else attempt_round
+                )
+                attempt_meta_dir = (
+                    node_dir / "attempts" / str(final_attempt_round)
+                )
                 attempt_meta_dir.mkdir(parents=True, exist_ok=True)
                 self._write_json(
                     attempt_meta_dir / "trace-meta.json", trace_meta
                 )
-                # Also mirror protocol.jsonl so trace_service can detect
-                # this round as valid even while the node is still running.
-                root_proto = node_dir / "protocol.jsonl"
-                if root_proto.exists():
-                    shutil.copy2(
-                        root_proto, attempt_meta_dir / "protocol.jsonl"
-                    )
+                # When had_prior_snapshot, also write trace-meta.json to
+                # attempts/1/ so trace_service can detect round 1 as
+                # valid even though the snapshot didn't include it.
+                if had_prior_snapshot:
+                    prior_dir = node_dir / "attempts" / "1"
+                    prior_dir.mkdir(parents=True, exist_ok=True)
+                    if not (prior_dir / "trace-meta.json").is_file():
+                        self._write_json(
+                            prior_dir / "trace-meta.json", trace_meta
+                        )
+                # Only mirror protocol.jsonl to the attempt directory
+                # when the node has finished (exit_code is set).  Early
+                # calls during execution would otherwise overwrite a
+                # previous round's snapshot with an incomplete file.
+                if exit_code is not None:
+                    root_proto = node_dir / "protocol.jsonl"
+                    if root_proto.exists():
+                        shutil.copy2(
+                            root_proto, attempt_meta_dir / "protocol.jsonl"
+                        )
             except Exception:
                 pass
 
@@ -665,7 +692,7 @@ class WorkflowEngine:
             gate_retry_state.last_error = None
             gate_retry_state.feedback_path = None
         remediation_feedback_path = self._remediation_feedback_for_node(
-            node_id, remediation_states or {}
+            node, remediation_states or {}
         )
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},
@@ -689,13 +716,21 @@ class WorkflowEngine:
         # mix with the previous round's appended content.
         is_continuation = (
             attempt_round > 1
-            or remediation_feedback_path is not None
+            or bool(remediation_feedback_path)
             or (
                 gate_retry_state is not None
                 and gate_retry_state.feedback_path is not None
             )
         )
         if not is_continuation:
+            # If root protocol.jsonl has data from a previous cancelled/failed
+            # run, snapshot it into attempts/1/ before clearing so the
+            # previous trace is preserved as round 1.  The trace service
+            # will then show two rounds: round 1 (old, from attempts/1/) and
+            # round 2 (new, from root after clearing).
+            if protocol_path.exists() and protocol_path.stat().st_size > 0:
+                self._snapshot_attempt(node_dir, 1)
+                had_prior_snapshot = True
             stdout_path.write_text("", encoding="utf-8")
             stderr_path.write_text("", encoding="utf-8")
             events_path.write_text("", encoding="utf-8")
@@ -1047,7 +1082,7 @@ class WorkflowEngine:
                         gate_retry_state,
                         on_gate_retry,
                     )
-                self._snapshot_attempt(node_dir, attempt_round)
+                self._snapshot_attempt(node_dir, attempt_round + (1 if had_prior_snapshot else 0))
                 _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.SUCCEEDED, None
 
@@ -1066,7 +1101,7 @@ class WorkflowEngine:
                         gate_retry_state,
                         on_gate_retry,
                     )
-                self._snapshot_attempt(node_dir, attempt_round)
+                self._snapshot_attempt(node_dir, attempt_round + (1 if had_prior_snapshot else 0))
                 _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, gate_error
 
@@ -1093,7 +1128,7 @@ class WorkflowEngine:
                     gate_retry_state,
                     on_gate_retry,
                 )
-                self._snapshot_attempt(node_dir, attempt_round)
+                self._snapshot_attempt(node_dir, attempt_round + (1 if had_prior_snapshot else 0))
                 _finalize_trace_meta(result.exit_code)
                 return WorkflowNodeStatus.FAILED, (
                     f"gate_auto_fix_exhausted: {gate_error}"
@@ -1219,13 +1254,28 @@ class WorkflowEngine:
 
     @staticmethod
     def _remediation_feedback_for_node(
-        node_id: str,
+        node: Mapping[str, Any],
         remediation_states: Mapping[str, RemediationRuntimeState],
     ) -> str:
+        """Resolve the remediation feedback path for a node, if eligible.
+
+        Only the controller node (which declares the ``remediation`` block)
+        and nodes that explicitly declare an input referencing
+        ``${remediation.feedback}`` receive the feedback path.  Other nodes
+        in the region re-execute with fresh inputs and get an empty path.
+        """
+        node_id = str(node.get("id") or "")
+        path = ""
         for state in remediation_states.values():
             if state.feedback_path and node_id in state.region:
-                return state.feedback_path
-        return ""
+                path = state.feedback_path
+                break
+        if path and not node.get("remediation") and not any(
+            "${remediation.feedback}" in str(spec.get("path") or "")
+            for spec in (node.get("inputs") or {}).values()
+        ):
+            path = ""
+        return path
 
     def _supports_session_continue(self, adapter: str) -> bool:
         supports = getattr(
@@ -1350,6 +1400,7 @@ class WorkflowEngine:
             "events.jsonl",
             "protocol.jsonl",
             "command.sh",
+            "trace-meta.json",
         ):
             src = node_dir / name
             if src.exists():
@@ -1683,7 +1734,7 @@ class WorkflowEngine:
     ) -> Dict[str, str]:
         remediation_states = remediation_states or {}
         remediation_feedback_path = self._remediation_feedback_for_node(
-            str(node.get("id") or ""), remediation_states
+            node, remediation_states
         )
         variables = {
             "workflow": {"inputs": dict(workflow_inputs)},

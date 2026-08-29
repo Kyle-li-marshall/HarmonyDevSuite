@@ -10,11 +10,16 @@ execute agents or emulators. They guard:
 * ``fidelity-score`` receives layout-eval outputs (metrics, summary,
   diagnostic_report) plus reference and implementation screenshots.
 * The remediation back-edge still targets ``ui-generate``.
+* After removing the ``remediation_feedback`` input declarations from
+  ``arkui-capture`` and ``layout-eval`` (they re-execute with fresh
+  inputs; only the controller ``ui-generate`` consumes the feedback),
+  the scenario still compiles cleanly.
 """
 from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +27,8 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from services.scenario_catalog import ScenarioCatalog
+from services.agent_adapters import AgentAdapterRegistry
+from services.workflow_compiler import WorkflowCompiler
 
 SCENARIO_ID = "d2c-figma-to-arkui"
 
@@ -86,9 +93,25 @@ class D2CFigmaToArkUiContractTests(unittest.TestCase):
             "arkui-capture outputs must live inside the node directory",
         )
 
-    def test_arkui_capture_receives_remediation_feedback(self):
+    def test_only_ui_generate_declares_remediation_feedback(self):
+        """arkui-capture and layout-eval no longer declare remediation_feedback.
+
+        They sit inside the remediation region but re-execute with fresh
+        inputs each round; only the back_to target (ui-generate) consumes
+        the feedback document.  The engine guard returns an empty path for
+        region members that neither declare the input nor own the
+        remediation block.
+        """
         arkui = _node(self.scenario, "arkui-capture")
-        feedback = arkui["inputs"].get("remediation_feedback")
+        self.assertNotIn("remediation_feedback", arkui.get("inputs") or {})
+
+        layout_eval = _node(self.scenario, "layout-eval")
+        self.assertNotIn(
+            "remediation_feedback", layout_eval.get("inputs") or {}
+        )
+
+        ui_generate = _node(self.scenario, "ui-generate")
+        feedback = (ui_generate.get("inputs") or {}).get("remediation_feedback")
         self.assertIsNotNone(feedback)
         self.assertEqual(feedback["path"], "${remediation.feedback}")
         self.assertFalse(feedback["required"])
@@ -142,7 +165,40 @@ class D2CFigmaToArkUiContractTests(unittest.TestCase):
         verify = _node(self.scenario, "verify")
         remediation = verify["remediation"]
         self.assertEqual(remediation["back_to"], "ui-generate")
-        self.assertEqual(remediation["max_rounds"], 3)
+        self.assertEqual(remediation["max_rounds"], 4)
+
+    def test_scenario_compiles_after_remediation_feedback_removal(self):
+        """Removing remediation_feedback inputs must not break compilation."""
+        registry = AgentAdapterRegistry.with_defaults(
+            executable_resolver=lambda name: f"/bin/{name}"
+        )
+        compiler = WorkflowCompiler(
+            adapter_registry=registry,
+            schema_path=BACKEND_ROOT / "config/workflow.schema.json",
+        )
+        workflow = self.scenario["pipeline"]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_root = Path(temporary_directory)
+            task_directory = temporary_root / "task"
+            task_directory.mkdir()
+            errors = compiler.compile(
+                workflow,
+                workflow_inputs={
+                    "figma_url": "https://www.figma.com/design/x?node-id=1-2",
+                    "target_project_path": "",
+                    "custom_prompt": "",
+                    "python_executable": sys.executable,
+                    "platform_root": str(BACKEND_ROOT.parent.parent),
+                    "task_dir": str(task_directory),
+                    "agent_adapter": "opencode",
+                    "figma-fetch_skill": "figma-fetch-react",
+                    "react-preview_skill": "react-preview-setup",
+                    "ui-generate_skill": "react-to-arkui",
+                    "fidelity-score_skill": "ui-reconstruction-score",
+                    "arkui-capture_skill": "arkui-capture",
+                },
+            )
+        self.assertEqual([], errors)
 
 
 if __name__ == "__main__":

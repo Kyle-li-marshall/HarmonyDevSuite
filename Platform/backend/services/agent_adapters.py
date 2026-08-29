@@ -706,6 +706,21 @@ class AgentAdapter:
             return []
         return list_agent_sessions(database_path, limit=limit)
 
+    def extract_diagnostics(
+        self,
+        session_id: str,
+        *,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Return adapter-specific diagnostic entries (WARN/ERROR) for a session.
+
+        Each entry: {"level": "WARN"|"ERROR", "message": str, "timestamp": str|None}.
+        Base implementation returns empty list; adapters with internal
+        logs (e.g. OpenCode) override to surface snapshot failures, retries, etc.
+        """
+        return []
+
     def _require_executable(self, name: str) -> str:
         executable = self._which(name)
         if not executable:
@@ -1004,6 +1019,115 @@ class OpenCodeAdapter(AgentAdapter):
             os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
         )
         return data_home / "opencode" / "opencode.db"
+
+    def _log_path(self) -> Optional[Path]:
+        data_home = Path(
+            os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        )
+        return data_home / "opencode" / "log" / "opencode.log"
+
+    def extract_diagnostics(
+        self,
+        session_id: str,
+        *,
+        started_at: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Extract WARN/ERROR log lines for this session from opencode.log.
+
+        OpenCode logs use ``run=<hex>`` to group lines per session.
+        The session→run mapping is on the ``message=created id=<session>``
+        line; WARN/ERROR lines only carry ``run=<hex>`` (not the session id).
+        We scan twice: first find the run id, then filter WARN/ERROR by run.
+        """
+        import re as _re
+
+        log_path = self._log_path()
+        if log_path is None or not log_path.is_file():
+            return []
+        from datetime import datetime, timezone
+
+        def _normalize_bound(value: Optional[datetime]) -> Optional[datetime]:
+            """Normalize a bound to aware UTC.
+
+            Naive bounds are interpreted as UTC (deterministic; production
+            trace-meta.json timestamps always carry an explicit offset).
+            Mixing aware/naive datetimes in comparisons raises TypeError,
+            so both sides must be aware before comparing.
+            """
+            if value is None:
+                return None
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
+        bound_start: Optional[datetime] = None
+        bound_end: Optional[datetime] = None
+        if started_at:
+            try:
+                bound_start = _normalize_bound(
+                    datetime.fromisoformat(started_at)
+                )
+            except (ValueError, TypeError):
+                pass
+        if finished_at:
+            try:
+                bound_end = _normalize_bound(
+                    datetime.fromisoformat(finished_at)
+                )
+            except (ValueError, TypeError):
+                pass
+
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+
+        # Pass 1: find ALL run ids for this session.
+        # OpenCode creates a new run id for each session continuation
+        # (e.g. remediation rounds), so we must collect all of them.
+        # Use word-boundary matching to avoid prefix collisions between
+        # session IDs that share a common prefix (e.g. ses_abc vs ses_abcdef).
+        run_re = _re.compile(r"run=([a-f0-9]+)")
+        session_re = _re.compile(r"\bid=" + _re.escape(session_id) + r"\b")
+        run_ids: set[str] = set()
+        for line in text.splitlines():
+            if session_re.search(line) and "run=" in line:
+                m = run_re.search(line)
+                if m:
+                    run_ids.add(m.group(1))
+        if not run_ids:
+            return []
+
+        # Pass 2: collect WARN/ERROR lines matching any run id.
+        # Return the raw line as-is — no field parsing, the frontend
+        # shows the full context.
+        results: list[dict[str, Any]] = []
+        for line in text.splitlines():
+            if not any(f"run={rid}" in line for rid in run_ids):
+                continue
+            if "level=WARN" not in line and "level=ERROR" not in line:
+                continue
+            level = "ERROR" if "level=ERROR" in line else "WARN"
+            # Extract timestamp for round assignment
+            ts_str: Optional[str] = None
+            if "timestamp=" in line:
+                raw_ts = line.split("timestamp=", 1)[1].split(" ", 1)[0]
+                try:
+                    dt = datetime.fromisoformat(
+                        raw_ts.replace("Z", "+00:00")
+                    ).astimezone(timezone.utc)
+                    ts_str = dt.isoformat()
+                    if bound_start and dt < bound_start:
+                        continue
+                    if bound_end and dt > bound_end:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+            results.append(
+                {"level": level.lower(), "message": line, "timestamp": ts_str}
+            )
+        return results
 
     def parse_session_id(self, line: str) -> Optional[str]:
         try:

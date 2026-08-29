@@ -560,7 +560,14 @@ export interface TraceMessage {
   llm_tokens?: { input: number; output: number; reasoning: number } | null
   prompt?: string | null
   prompt_skill?: string | null
+  diagnostics?: TraceDiagnostic[]
   parts: TracePart[]
+}
+
+export interface TraceDiagnostic {
+  level: string
+  message: string
+  timestamp?: string | null
 }
 
 export interface TracePrompt {

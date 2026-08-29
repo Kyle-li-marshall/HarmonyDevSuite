@@ -175,6 +175,9 @@ def load_agent_session_conversation(
         part = _normalize_part(raw_part, redact_text)
         if part is None:
             continue
+        # Attach the part row's time_created so message assembly can
+        # use per-part timestamps instead of the message placeholder time.
+        part["_time_created"] = row["time_created"]
         parts_by_message.setdefault(str(row["message_id"]), []).append(part)
 
     messages: list[dict[str, Any]] = []
@@ -188,12 +191,13 @@ def load_agent_session_conversation(
         message_parts = parts_by_message.get(str(row["id"]), [])
         if not message_parts:
             continue
-        # Convert SQLite time_created (epoch ms) to ISO timestamp
-        ts_raw = row["time_created"]
-        timestamp_str: Optional[str] = None
-        if isinstance(ts_raw, (int, float)):
-            timestamp_str = datetime.fromtimestamp(
-                ts_raw / 1000, tz=timezone.utc
+        # Convert SQLite time_created (epoch ms) to ISO timestamp.
+        # Use the message's time_created as fallback; per-part overrides below.
+        msg_ts_raw = row["time_created"]
+        msg_timestamp_str: Optional[str] = None
+        if isinstance(msg_ts_raw, (int, float)):
+            msg_timestamp_str = datetime.fromtimestamp(
+                msg_ts_raw / 1000, tz=timezone.utc
             ).astimezone().isoformat()
         # Split a message into multiple list rows when it mixes reasoning/text
         # with tool calls, so each tool gets its own clickable entry on the
@@ -204,31 +208,47 @@ def load_agent_session_conversation(
         agent_name = str(raw_message.get("agent") or session["agent"] or "")
         db_role = str(raw_message.get("role") or "assistant")
         row_id = str(row["id"])
+
+        def _part_timestamp(part: dict[str, Any]) -> Optional[str]:
+            """Prefer the part's own time_created; fall back to message time."""
+            pts = part.pop("_time_created", None)
+            if isinstance(pts, (int, float)):
+                return datetime.fromtimestamp(
+                    pts / 1000, tz=timezone.utc
+                ).astimezone().isoformat()
+            return msg_timestamp_str
+
         if text_parts or other_parts:
             display_parts = text_parts + other_parts
             first_dur = next(
                 (p.get("duration_seconds") for p in display_parts if p.get("duration_seconds") is not None),
                 None,
             )
+            # Use the first display part's time_created for the row timestamp
+            ts_str = _part_timestamp(display_parts[0]) if display_parts else msg_timestamp_str
+            # Clean up _time_created from remaining parts so it doesn't leak
+            for p in display_parts[1:]:
+                p.pop("_time_created", None)
             messages.append(
                 {
                     "id": row_id,
                     "role": db_role,
                     "agent": agent_name,
                     "created_at": row["time_created"],
-                    "timestamp": timestamp_str,
+                    "timestamp": ts_str,
                     "duration_seconds": first_dur,
                     "parts": display_parts,
                 }
             )
         for idx, tp in enumerate(tool_parts):
+            ts_str = _part_timestamp(tp)
             messages.append(
                 {
                     "id": f"{row_id}__tool_{idx}",
                     "role": "tool",
                     "agent": agent_name,
                     "created_at": row["time_created"],
-                    "timestamp": timestamp_str,
+                    "timestamp": ts_str,
                     "duration_seconds": tp.get("duration_seconds"),
                     "parts": [tp],
                 }
