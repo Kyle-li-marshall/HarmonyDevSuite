@@ -356,9 +356,8 @@ class MCPExecutionEngine:
                 MessageBuilder.create_user_message(text=text_content, image_base64=self._current_screenshot.base64_data)
             )
         else:
-            screen_info = MessageBuilder.build_screen_info(
-                current_app, width=self._current_screenshot.width, height=self._current_screenshot.height
-            )
+            # 不注入屏幕分辨率：像素数值会诱导模型输出像素坐标而非 0-1000 相对坐标
+            screen_info = MessageBuilder.build_screen_info(current_app)
             text_content = f"** Screen Info **\n\n{screen_info}"
             self._context.append(
                 MessageBuilder.create_user_message(text=text_content, image_base64=self._current_screenshot.base64_data)
