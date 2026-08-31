@@ -536,7 +536,7 @@ scenario:
 
         Upstream inputs:
 
-        - reference_preview (Figma 参考截图): ${inputs.reference_preview}
+        - reference_preview (Figma 参考截图，仅供多模态子代理语义对比使用): ${inputs.reference_preview}
         - impl_screenshot (鸿蒙实现截图): ${inputs.impl_screenshot}
         - layout_metrics (布局树六维度客观评测数据): ${inputs.layout_metrics}
         - layout_summary (布局树汇总评分): ${inputs.layout_summary}
@@ -545,15 +545,10 @@ scenario:
         评测流程:
 
         1. 读取 ${inputs.layout_summary} 获取布局树 S1-S6 六维度总分和评级
-        2. 读取 ${inputs.layout_metrics} 获取节点级客观数据（仅含 original_aligned 单一模式，直接读 modes.original_aligned）:
-           - S1 位置与尺寸: 不合格节点的 Δx/Δy/Δw/Δh 精确值和 IoU
-           - S3 非文本样式: 颜色(ΔE)、圆角差、透明度差
-           - S3 文本样式: 字号差、字重差、字色差
-           - S4 结构层级: 深度相似度、层级余弦、父子保持率
-           - S5 类型分布: 各类型节点计数差异
-           - S6 节点数量: 缺失/多余节点统计
-           - 像素级视觉指标: SSIM、Edge SSIM、MAE、色差、高度差
-           - 对齐信息: dx/dy、锚点数、残差、是否对齐失败
+        2. 读取 ${inputs.layout_metrics} 获取节点级客观数据:
+           - modes.original_aligned: 配对节点明细，含 S1 位置与尺寸(Δx/Δy/Δw/Δh、IoU)、S3 非文本样式(颜色ΔE、圆角差、透明度差)、S3 文本样式(字号差、字重差、字色差)、S4 结构层级(深度相似度、层级余弦、父子保持率)、S5 类型分布(各类型计数差异)、S6 节点数量(缺失/多余统计)、未匹配节点(unf/unh)
+           - align（顶层字段）: dx/dy、锚点数、残差、是否对齐失败
+           - visual（顶层字段）: 见步骤 4
         3. 读取 ${inputs.layout_diagnostic} 获取优质因子摘要:
            - S1 不合格明细（按偏差降序，含参考坐标、实现坐标、Δx/Δy/Δw/Δh、IoU、locator）
            - S2 文本内容差异（含精确/模糊匹配统计、缺失/多余文本列表、模糊匹配对照表）
@@ -561,12 +556,12 @@ scenario:
            - S3 文本样式明细（含参考值、鸿蒙值、差异、locator）+ 同源问题聚类表（含参考值、鸿蒙值、项数、占比、locator）
            - 未匹配节点概要
            - 结构概要（S4/S5/S6）
-        4. 运行 ui_score.py 对 reference_preview 和 impl_screenshot 做截图级像素评分
-        5. 做模型语义区域推理（页面类型、区域划分、锚点检查、可比性）
+        4. 从 layout_metrics.visual 字段获取像素级评分数据（final_baseline_score、ssim、edge_ssim、band_metrics、issue_hints）
+        5. 做模型语义区域推理（页面类型、区域划分、锚点检查、可比性）。多模态子代理必须使用实际可用的代理名（如 multimodal-looker），不得使用不存在的代理名。如果子代理调用失败或超时，在 result.json 中标记 "screenshot_analysis": "fallback" 并跳过截图级 issues 的生成，不得用布局树数据臆造截图级问题
         6. 截图问题交叉定位: 将每个语义区域与 metrics 中配对节点的归一化坐标 (ox/oy/ow/oh) 做交集，关联到布局树 locator（见 Skill 工作流步骤 7.5）
         7. 融合评分和问题选择，分两步生成 issues:
-           - 7a. tier 1 精选（最多6个）：按修复优先级从布局评测不合格项中筛选高优先级问题，做源码验证、fix_direction 推理、fix_group 分组（截图≤2 + 布局树≤4）
-           - 7b. tier 2 全量提取（不限数量）：从 metrics.json 和 diagnostic_report.md 提取全部不合格项，同样做深度分析并填充推理字段:
+           - 7a. tier 1 精选（最多6个）：按修复优先级从布局评测不合格项中筛选高优先级问题，做源码验证、fix_direction 推理、fix_group 分组（截图≤2 + 布局树≤4）。fix_direction 必须包含因果链验证：明确偏差方向（impl 相对 ref 偏上/下/左/右）→ 明确根因假设（哪个属性导致偏差）→ 验证假设（修改该属性后其他受影响节点偏差是否同向改善）。如果多个节点的偏差方向与根因假设矛盾，说明根因不在该属性，需重新归因后再输出 fix_direction
+           - 7b. tier 2 提取（仅保留 severity >= medium）：从 metrics.json 和 diagnostic_report.md 提取不合格项，severity=low 的噪音（小图标 <25px、状态栏文本、小容器 <40px）归入 noise_summary 统计字段而非 issues 数组；视觉等价问题（opacity 编码方式不同但视觉效果一致）标记为 action: "skip" 并移入 style_equivalence_notes 数组。已在 tier 1 出现的问题不再重复，标记 covered_by_tier1: true 并引用 tier 1 的 issue id。同样做深度分析并填充推理字段:
              - S1: dims.S1.top 中 ok=False 的全部记录，problem 用 vp 值描述偏差方向，metrics 含 dx_vp/dy_vp/dw_vp/dh_vp + ref_box + impl_box，fix_direction 推理偏差方向和修复方式，suggested_file/suggested_component 通过步骤 4 读源码验证
              - S2: missing_nodes 和 extra_nodes 全部，fix_direction 指出需要补回或删除的文本
              - S3 非文本: non_text_details 中 ok=False 全部子项，同源聚类合并，fix_direction 指出需要修改的属性和目标值
@@ -582,6 +577,8 @@ scenario:
           - tier 1（最多6个）: 精选高优先级问题
           - tier 2（不限数量）: 全量提取全部不合格项，同样做深度分析
         - 所有 issue（tier 1 和 tier 2）必须含 fix_direction/fix_group/fix_order，尽量含 suggested_file/suggested_component
+        - 每个 issue 必须含 id 字段，格式为 "<dimension>-seq<seq>-<problem_type>"，跨轮次保持稳定
+        - fix_confidence: "high"（有源码验证+因果链）/ "medium"（有坐标对齐但未读源码）/ "low"（仅推测），下游 AI 优先处理 high
         - fix_direction: 描述偏差方向和预期修复方式（如"鸿蒙端偏上约15vp，需增大 offset y"），使下游修复 Agent 无需自行推断方向
         - fix_group/fix_order: 同一区域或根因的 issue 归入同组，同组应一次性修复
         - suggested_file/suggested_component: 基于步骤 4 读源码的结果尽量填充 .ets 文件路径和组件名，无法确定时设为 null
@@ -595,6 +592,8 @@ scenario:
           "run_success": true,
           "screenshot_success": true,
           "error": null,
+          "pixel_score": 87.8,
+          "delta_from_previous": null,
           "overall": 80.5,
           "comparability": 0.93,
           "scores": {
