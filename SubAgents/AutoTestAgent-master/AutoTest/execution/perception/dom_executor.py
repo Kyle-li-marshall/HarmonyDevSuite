@@ -211,6 +211,7 @@ class DomExecutor:
         system_prompt: str,
         report_generator=None,
         tools: list[dict[str, Any]] | None = None,
+        log_tag: str = "DomExecutor",
     ) -> None:
         self._dom_models = dom_models
         self._dom_node_min_count = dom_node_min_count
@@ -219,6 +220,8 @@ class DomExecutor:
         self._system_prompt = system_prompt
         self._report_generator = report_generator
         self._tools = tools or []
+        # 日志前缀的 agent 标识：由引擎注入（HypiumMCPAgent / SkillSubAgent），区分两 agent 的 DOM 感知日志
+        self._log_tag = log_tag
         self._client = self._build_client(base_url, api_key)
 
     def _build_client(self, base_url: str, api_key: str) -> OpenAI | None:
@@ -276,7 +279,7 @@ class DomExecutor:
                 return DomExecResult(state="fallback")
             obs = build_observation(layout_data)
             if not should_use_dom(obs, self._dom_node_min_count):
-                logger.info(f"[DomExecutor] DOM layout insufficient ({obs.node_count} nodes), fallback to visual")
+                logger.info(f"[{self._log_tag}] DOM layout insufficient ({obs.node_count} nodes), fallback to visual")
                 return DomExecResult(state="fallback")
             if self._client is None:
                 return DomExecResult(state="fallback")
@@ -298,7 +301,7 @@ class DomExecutor:
 
             dom_config = self._dom_models[0] if self._dom_models else {}
             dom_model_name = dom_config.get("name") or self._model_name
-            logger.info(f"[Executor] DOM model call: {dom_model_name}")
+            logger.info(f"[{self._log_tag}] DOM model call: {dom_model_name}")
             log_model_input_media(screenshot, self._report_generator)  # 打印本次传入的最新截图/布局树文件名
             with measure_model_call():
                 response = self._client.chat.completions.create(
@@ -313,24 +316,24 @@ class DomExecutor:
             reasoning = ""
             if response.choices:
                 reasoning = getattr(response.choices[0].message, "reasoning_content", None) or ""
-            logger.info(f"[DomExecutor] DOM reasoning: {reasoning}")
+            logger.info(f"[{self._log_tag}] DOM reasoning: {reasoning}")
 
             tool_calls = self._extract_tool_calls(response)
             if tool_calls:
                 # DOM 模型输出像素坐标，统一转换为 0-1000 归一化后再交给下游（与视觉路径同构）
                 tool_calls = _convert_tool_calls_to_normalized(tool_calls, screenshot.width, screenshot.height)
-                logger.info(f"[DomExecutor] DOM tool_calls: {tool_calls}")
+                logger.info(f"[{self._log_tag}] DOM tool_calls: {tool_calls}")
                 return DomExecResult(state="action", tool_calls=tool_calls)
 
             # 无 tool_call：区分「任务完成（汇报）」与「无法决策（回退视觉）」
             content = self._content_to_text(response)
             if content and not is_self_declared_fail(content) and DOM_COMPLETED_MARKER in content:
-                logger.info(f"[DomExecutor] DOM finished: {content}")
+                logger.info(f"[{self._log_tag}] DOM finished: {content}")
                 return DomExecResult(state="finished", message=content)
-            logger.info("[DomExecutor] DOM returned no actionable result, fallback to visual")
+            logger.info(f"[{self._log_tag}] DOM returned no actionable result, fallback to visual")
             return DomExecResult(state="fallback")
         except Exception as e:  # noqa: BLE001 - 任何失败均回退视觉，不中断单步
-            logger.warning(f"[DomExecutor] DOM perception failed: {e}, fallback to visual")
+            logger.warning(f"[{self._log_tag}] DOM perception failed: {e}, fallback to visual")
             return DomExecResult(state="fallback")
 
     @staticmethod

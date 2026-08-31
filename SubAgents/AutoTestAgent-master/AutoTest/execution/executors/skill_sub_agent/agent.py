@@ -88,6 +88,7 @@ async def delegate_skill(skill_name: str, task: str) -> str:
             report_generator=executor_agent.report_generator,
             tool_executor=tool_executor,
             dom_system_prompt=build_skill_dom_system_prompt(skill_name, content),
+            log_tag="SkillSubAgent",
         )
         logger.info(f"[SkillSubAgent] 创建子代理引擎: skill={skill_name}, task={task}")
 

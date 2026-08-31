@@ -61,10 +61,14 @@ class MCPExecutionEngine:
         tool_executor: ToolExecutor | None = None,
         extra_system_prompt: str | None = None,
         dom_system_prompt: str | None = None,
+        log_tag: str = "HypiumMCPAgent",
     ):
         self.model_config = model_config
         self.agent_config = agent_config
         self.device = device
+        # 日志前缀与 token 上报 source 的 agent 标识：主执行 agent 为 HypiumMCPAgent，
+        # SkillSubAgent 传入 "SkillSubAgent" 以在日志/报告中区分两个共用引擎的 agent
+        self._log_tag = log_tag
         self.confirmation_callback = confirmation_callback
         self._thinking_callback = thinking_callback
         self._report_generator = report_generator
@@ -105,12 +109,14 @@ class MCPExecutionEngine:
             dom_system_prompt or DOM_SYSTEM_PROMPT,
             self._report_generator,
             tools=self._tools,
+            log_tag=log_tag,
         )
         # 感知编排器：visual_decider/action_builder 以回调注入，orchestrator 不持有引擎状态
         self._perception = PerceptionOrchestrator(
             dom_executor=self._dom_executor,
             visual_decider=self._decide_visual,
             action_builder=lambda tool_calls: build_action_from_tool_calls(tool_calls, self._current_screenshot),
+            log_tag=log_tag,
         )
 
     def _record_click_cache(self, tool_name: str, args: dict) -> None:
@@ -121,6 +127,7 @@ class MCPExecutionEngine:
                 current_layout_data=self._current_layout_data,
                 current_task=self._current_task,
                 distance_threshold=self.DISTANCE_THRESHOLD,
+                log_tag=self._log_tag,
             ),
             tool_name,
             args,
@@ -196,7 +203,7 @@ class MCPExecutionEngine:
         on_thinking_chunk: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         """Stream LLM request with tool support."""
-        logger.info(f"[Executor] Calling model: {self.model_config.model_name}")
+        logger.info(f"[{self._log_tag}] Calling model: {self.model_config.model_name}")
         # 模型调用前打印本次传入的最新截图/布局树文件名
         log_model_input_media(self._current_screenshot, self._report_generator)
         stream = self.openai_client.chat.completions.create(
@@ -237,7 +244,7 @@ class MCPExecutionEngine:
                             "output_tokens": chunk.usage.completion_tokens,
                             "total_tokens": chunk.usage.total_tokens,
                         },
-                        source="HypiumMCPAgent",
+                        source=self._log_tag,
                     )
                 continue
 
@@ -302,9 +309,9 @@ class MCPExecutionEngine:
         llm_duration_str = f"{llm_duration:.2f}s"
         record_model_call(llm_duration)
 
-        logger.info(f"[Executor] pending_tool_calls: {self._pending_tool_calls}")
-        logger.info(f"[Executor] Thinking (Duration: {llm_duration_str}): {thinking}")
-        logger.info(f"[Executor] raw_content: {raw_content}")
+        logger.info(f"[{self._log_tag}] pending_tool_calls: {self._pending_tool_calls}")
+        logger.info(f"[{self._log_tag}] Thinking (Duration: {llm_duration_str}): {thinking}")
+        logger.info(f"[{self._log_tag}] raw_content: {raw_content}")
 
         return VisualDecision(
             llm_start_time=llm_start_time,
@@ -325,9 +332,9 @@ class MCPExecutionEngine:
         self._screenshot.append(self._current_screenshot.screenshot_path)
         self._current_layout_data = getattr(self._current_screenshot, "layout_data", None)
         if self._current_layout_data:
-            logger.info(f"[HypiumMCPAgent] Saved layout_data: {len(self._current_layout_data)} chars")
+            logger.info(f"[{self._log_tag}] Saved layout_data: {len(self._current_layout_data)} chars")
         else:
-            logger.warning("[HypiumMCPAgent] No layout_data available in screenshot")
+            logger.warning(f"[{self._log_tag}] No layout_data available in screenshot")
         current_app = self.device.get_current_app()
 
         # 感知编排第一段：dom mode 预决策（须在本步上下文 append 前，history 为前快照）
@@ -431,7 +438,7 @@ class MCPExecutionEngine:
                 if tool_args is None:
                     # 解析失败（含轻量修复）：保留原始串，由 _execute_tool
                     # 反馈 Invalid JSON arguments 供模型自我纠正
-                    logger.warning(f"[Executor] tool args 解析失败: {tool_name} args: {tool_args_str}")
+                    logger.warning(f"[{self._log_tag}] tool args 解析失败: {tool_name} args: {tool_args_str}")
                 else:
                     tool_args_str = json.dumps(tool_args, ensure_ascii=False)
 
