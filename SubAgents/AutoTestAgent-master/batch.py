@@ -37,12 +37,15 @@ def sanitize_filename(name: str) -> str:
 class AutoTestBackend:
     """AutoTest执行后端"""
 
-    def __init__(self, base_dir: str, config: str = '', device: str = '', ip: str = '127.0.0.1', port: int = 8710):
+    def __init__(self, base_dir: str, config: str = '', device: str = '', ip: str = '127.0.0.1', port: int = 8710,
+                 playback: bool = False, memory_dir: str = ''):
         self.base_dir = base_dir
         self.config = config
         self.device = device
         self.ip = ip
         self.port = port
+        self.playback = playback
+        self.memory_dir = memory_dir
         os.environ['PYTHONPATH'] = base_dir
 
     def execute_case(self, test_steps: str, report_dir: str, app_package: str = ''):
@@ -63,6 +66,12 @@ class AutoTestBackend:
         ]
         if self.device:
             cmd.extend(['--device', self.device])
+
+        # 记忆回放：命中录制文件时零模型回放，未命中自动回退正常执行
+        if self.playback:
+            cmd.append('--playback')
+            if self.memory_dir:
+                cmd.extend(['--memory-dir', self.memory_dir])
 
         # 添加配置文件参数
         if self.config:
@@ -420,7 +429,9 @@ def execute_batch(task_dir: str, testcases: str, category: str,
                   config: str = '',
                   device: str = '',
                   ip: str = '127.0.0.1',
-                  port: int = 8710):
+                  port: int = 8710,
+                  playback: bool = False,
+                  memory_dir: str = ''):
     """
     批量执行测试用例
 
@@ -431,12 +442,15 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         work_dir: AutoTest工作目录路径
         testset_root: 测试集根目录，用于更新原始用例文件
         config: 配置文件路径
+        playback: 优先从记忆录制回放，未命中自动回退正常执行
+        memory_dir: 记忆录制目录
     """
     # 使用传入的 work_dir
     base_dir = work_dir
 
     # 创建执行后端（传递配置文件路径）
-    backend = AutoTestBackend(base_dir, config, device=device, ip=ip, port=port)
+    backend = AutoTestBackend(base_dir, config, device=device, ip=ip, port=port,
+                              playback=playback, memory_dir=memory_dir)
 
     # 统一路径格式
     task_dir = task_dir.replace('\\', '/')
@@ -644,6 +658,10 @@ def main():
     parser.add_argument('--device', required=False, default='', help='Device serial number')
     parser.add_argument('--ip', required=False, default='127.0.0.1', help='Device ip')
     parser.add_argument('--port', required=False, default=8710, type=int, help='Device port')
+    parser.add_argument('--playback', required=False, action='store_true', default=True,
+                        help='默认开启：优先从记忆录制回放，未命中自动回退正常执行')
+    parser.add_argument('--memory-dir', required=False, default='',
+                        help='记忆录制目录（默认 main.py 的 memory）')
 
     args = parser.parse_args()
 
@@ -656,7 +674,9 @@ def main():
         config=args.config,
         device=args.device,
         ip=args.ip,
-        port=args.port
+        port=args.port,
+        playback=args.playback,
+        memory_dir=args.memory_dir
     )
 
     # 删除临时用例文件
