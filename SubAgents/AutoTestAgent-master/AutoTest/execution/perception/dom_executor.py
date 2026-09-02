@@ -24,6 +24,19 @@ _PIXEL_COORD_ARRAY_PARAMS = ("pos", "start", "end")
 # 像素坐标标量参数 → 所属轴向（pinch_in/pinch_out 的矩形）
 _PIXEL_COORD_SCALAR_PARAMS = {"left": "x", "right": "x", "top": "y", "bottom": "y"}
 
+# run_skill_script 的结构化坐标参数：值为 [[x, y], ...] 嵌套坐标对
+_COORDS_PARAM = "coords"
+
+
+def _is_coord_pair(value: Any) -> bool:
+    """判定值是否为 [x, y] 数字对。"""
+    return isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value)
+
+
+def _is_valid_coords(value: Any) -> bool:
+    """判定 coords 是否为非空的坐标对数组。"""
+    return isinstance(value, (list, tuple)) and bool(value) and all(_is_coord_pair(p) for p in value)
+
 
 def _normalize_pixel(value: float, total: int) -> int:
     """单个像素坐标 → 0-1000 归一化整数，越界钳制到 [0, 1000]。"""
@@ -41,8 +54,15 @@ def _convert_pixel_args(args: dict, width: int, height: int) -> dict | None:
     converted: dict = {}
     changed = False
     for key, value in args.items():
-        if key in _PIXEL_COORD_ARRAY_PARAMS:
-            if isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
+        if key == _COORDS_PARAM:
+            # coords 为 [[x, y], ...] 嵌套坐标对，逐对转换；整体畸形则跳过，
+            # 交由工具层结构校验反馈模型自纠
+            if _is_valid_coords(value):
+                converted[key] = [[_normalize_pixel(p[0], width), _normalize_pixel(p[1], height)] for p in value]
+                changed = True
+                continue
+        elif key in _PIXEL_COORD_ARRAY_PARAMS:
+            if _is_coord_pair(value):
                 converted[key] = [_normalize_pixel(value[0], width), _normalize_pixel(value[1], height)]
                 changed = True
                 continue
@@ -74,8 +94,13 @@ def _restore_pixel_args(args: dict, width: int, height: int) -> dict | None:
     restored: dict = {}
     changed = False
     for key, value in args.items():
-        if key in _PIXEL_COORD_ARRAY_PARAMS:
-            if isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
+        if key == _COORDS_PARAM:
+            if _is_valid_coords(value):
+                restored[key] = [[_restore_pixel_coord(p[0], width), _restore_pixel_coord(p[1], height)] for p in value]
+                changed = True
+                continue
+        elif key in _PIXEL_COORD_ARRAY_PARAMS:
+            if _is_coord_pair(value):
                 restored[key] = [_restore_pixel_coord(value[0], width), _restore_pixel_coord(value[1], height)]
                 changed = True
                 continue
@@ -128,24 +153,64 @@ class DomExecResult:
     message: str = ""
 
 
-def _tool_call_to_text(func: dict, width: int = 0, height: int = 0) -> str:
-    """序列化单条工具调用为文本；width/height 有效时把坐标还原为像素。"""
+def _resolve_call_screen_size(
+    tc: dict,
+    width: int,
+    height: int,
+    screen_sizes: dict[str, tuple[int, int]] | None,
+) -> tuple[int, int]:
+    """解析单条工具调用坐标的还原基准：优先记录时屏幕尺寸快照，无则当前尺寸。
+
+    历史归一化坐标按"记录时"的屏幕尺寸换算而来；若屏幕已旋转（如小屏→全屏），
+    用当前尺寸还原会产生幻影坐标（模型误判"上次点错位置"）。快照由引擎在
+    写入 tool_call 消息时按 tool_call_id 记录。
+    """
+    if screen_sizes:
+        snapshot = screen_sizes.get((tc or {}).get("id") or "")
+        if snapshot and snapshot[0] > 0 and snapshot[1] > 0:
+            return snapshot
+    return width, height
+
+
+def _tool_call_to_text(
+    tc: dict,
+    width: int = 0,
+    height: int = 0,
+    screen_sizes: dict[str, tuple[int, int]] | None = None,
+) -> str:
+    """序列化单条工具调用为文本；坐标按记录时屏幕尺寸还原为像素。
+
+    快照尺寸与当前尺寸不一致（屏幕已旋转）时，在文本尾部追加提示，
+    避免模型把旧坐标系下的坐标误用于当前布局。
+    """
+    func = tc.get("function", {})
     raw_args = func.get("arguments", "{}")
     parsed = parse_tool_arguments(raw_args) if isinstance(raw_args, str) else None
+    rotation_note = ""
     if parsed is not None:
-        restored = _restore_pixel_args(parsed, width, height)
+        call_width, call_height = _resolve_call_screen_size(tc, width, height, screen_sizes)
+        restored = _restore_pixel_args(parsed, call_width, call_height)
         if restored is not None:
             raw_args = json.dumps(restored, ensure_ascii=False)
-    return f"[调用工具 {func.get('name', 'unknown')}: {raw_args}]"
+            if width > 0 and height > 0 and (call_width, call_height) != (width, height):
+                rotation_note = (
+                    f"（该坐标基于当时屏幕 {call_width}x{call_height}，与当前屏幕 {width}x{height} 不同，仅供历史参考）"
+                )
+    return f"[调用工具 {func.get('name', 'unknown')}: {raw_args}]{rotation_note}"
 
 
-def _message_to_text(msg: dict, width: int = 0, height: int = 0) -> str | None:
+def _message_to_text(
+    msg: dict,
+    width: int = 0,
+    height: int = 0,
+    screen_sizes: dict[str, tuple[int, int]] | None = None,
+) -> str | None:
     """把单条执行历史消息转为纯文本；返回 None 表示无可读文本。
 
     规则：
     - content 为 list 时仅提取 text part（去图）；
     - assistant 的 tool_call（content 为 None）序列化为文本保留操作信息，
-      坐标参数按 width/height 还原为像素（与 DOM bounds 同坐标系）。
+      坐标按记录时屏幕尺寸快照还原为像素（无快照回退当前尺寸）。
     """
     content = msg.get("content")
     if isinstance(content, str):
@@ -159,18 +224,24 @@ def _message_to_text(msg: dict, width: int = 0, height: int = 0) -> str | None:
 
     text = "".join(parts)
     if msg.get("role") == "assistant" and not text:
-        call_texts = [_tool_call_to_text(tc.get("function", {}), width, height) for tc in msg.get("tool_calls") or []]
+        call_texts = [_tool_call_to_text(tc, width, height, screen_sizes) for tc in msg.get("tool_calls") or []]
         return "\n".join(call_texts) or None
     return text or None
 
 
-def _textify_history(history: list[dict] | None, width: int = 0, height: int = 0) -> list[dict]:
+def _textify_history(
+    history: list[dict] | None,
+    width: int = 0,
+    height: int = 0,
+    screen_sizes: dict[str, tuple[int, int]] | None = None,
+) -> list[dict]:
     """把执行历史（MessageBuilder 结构）转为纯文本消息列表。
 
     - 去图：只保留 text part；
     - 去旧 DOM：剔除含 DOM_MARKER 的历史观察，保证仅当前一条 DOM 树生效；
     - 跳过 system 指令消息；tool 结果转为 user 文本（避免缺 tool_call_id 触发网关 400）；
-    - 历史工具调用坐标按 width/height 还原为像素后回灌（见 _restore_pixel_args）。
+    - 历史工具调用坐标按记录时屏幕尺寸快照还原为像素后回灌（见 _resolve_call_screen_size），
+      无快照时回退当前尺寸。
     """
     out = []
     for msg in history or []:
@@ -180,13 +251,13 @@ def _textify_history(history: list[dict] | None, width: int = 0, height: int = 0
         # （chat-completions 要求 tool 消息必须带 tool_call_id 且有对应 assistant tool_calls）。
         # 转成 role="user" 可读文本，避免结构非法，DOM 模型仍能看到工具调用结果。
         if msg.get("role") == "tool":
-            result_text = _message_to_text(msg, width, height)
+            result_text = _message_to_text(msg, width, height, screen_sizes)
             if result_text is not None:
                 out.append({"role": "user", "content": f"[工具执行结果]\n{result_text}"})
             continue
         if is_dom_message(msg):
             continue
-        text = _message_to_text(msg, width, height)
+        text = _message_to_text(msg, width, height, screen_sizes)
         if text is not None:
             out.append({"role": msg["role"], "content": text})
     return out
@@ -256,6 +327,7 @@ class DomExecutor:
         step_count: int,
         task: str | None = None,
         history: list[dict] | None = None,
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> DomExecResult:
         """尝试 DOM-first 感知，返回三态结果（action / finished / fallback）。
 
@@ -267,6 +339,8 @@ class DomExecutor:
             history: 执行历史消息（如 agent 的 self._context），转为纯文本携带给 DOM 模型；
                 历史中的图片被剔除、旧 DOM 观察被移除，仅保留最近一次 DOM 树；
                 工具调用坐标还原为像素坐标（与 DOM bounds 同域）。
+            screen_sizes: tool_call_id → 记录时屏幕尺寸 (width, height) 快照；
+                历史坐标优先按快照还原（屏幕旋转后不失真），无快照回退当前尺寸。
 
         Returns:
             - state=`action`：有 tool_call（已转为归一化坐标），交给调用方执行。
@@ -292,9 +366,9 @@ class DomExecutor:
             text = f"{screen_info}\n\n** DOM 布局 **\n\n{obs.text}"
             if task:
                 text = f"** 当前任务 **\n{task}\n\n{text}"
-            # 历史工具调用坐标还原为像素后回灌，与当前 DOM bounds 同坐标系，
-            # 避免模型把归一化坐标误读为像素坐标而反复重试同一点击
-            history_texts = _textify_history(history, screenshot.width, screenshot.height)
+            # 历史工具调用坐标按记录时屏幕尺寸快照还原为像素后回灌，与当前 DOM bounds 同坐标系；
+            # 屏幕旋转时仍按记录时基准还原，避免产生幻影坐标诱导模型误判"上次点错位置"
+            history_texts = _textify_history(history, screenshot.width, screenshot.height, screen_sizes)
             messages = [MessageBuilder.create_system_message(self._system_prompt), *history_texts]
             text = f"{DOM_MARKER}\n{text}"
             messages.append(MessageBuilder.create_user_message(text=text))

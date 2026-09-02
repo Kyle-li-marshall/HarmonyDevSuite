@@ -80,9 +80,12 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> DomExecResult:
         """dom mode 专用：本步上下文 append 前的 DOM 预决策。"""
-        return self._dom_executor.try_action(layout_data, screenshot, step_count, task=task, history=history)
+        return self._dom_executor.try_action(
+            layout_data, screenshot, step_count, task=task, history=history, screen_sizes=screen_sizes
+        )
 
     def dispatch(
         self,
@@ -93,6 +96,7 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> PerceptionOutcome:
         """按 mode 分派感知路径，产出统一决策结果。
 
@@ -102,7 +106,7 @@ class PerceptionOrchestrator:
           非黑屏或 DOM 不可用则走视觉。
         """
         if mode == "visual-first":
-            return self._dispatch_visual_first(layout_data, screenshot, step_count, task, history)
+            return self._dispatch_visual_first(layout_data, screenshot, step_count, task, history, screen_sizes)
         if mode == "dom":
             return self._dispatch_dom(dom_result)
         return self._from_visual()
@@ -121,13 +125,16 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> PerceptionOutcome:
         """visual-first mode：黑屏预检命中 → 直接 DOM；否则视觉。"""
         if not is_full_black_screen(getattr(screenshot, "base64_data", None)):
             return self._from_visual()
 
         logger.info(f"[{self._log_tag}] Full black screen detected, using DOM perception directly")
-        dom_result = self._dom_executor.try_action(layout_data, screenshot, step_count, task=task, history=history)
+        dom_result = self._dom_executor.try_action(
+            layout_data, screenshot, step_count, task=task, history=history, screen_sizes=screen_sizes
+        )
         outcome = self._from_dom_result(dom_result)
         if outcome is None:
             logger.info(f"[{self._log_tag}] DOM unavailable on black screen, fallback to visual")

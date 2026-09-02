@@ -84,6 +84,9 @@ class MCPExecutionEngine:
         self.openai_client = build_executor_multi_client(agent_config.execute_models, fallback=model_config)
 
         self._context: list[dict[str, Any]] = []
+        # tool_call_id → 记录时屏幕尺寸快照：DOM 感知回灌历史时按此还原像素坐标，
+        # 屏幕旋转（如小屏→全屏）后历史坐标不失真（见 dom_executor._resolve_call_screen_size）
+        self._tool_call_screen_sizes: dict[str, tuple[int, int]] = {}
         self._screenshot: list[str] = []
         self._step_count = 0
         self._is_running = False
@@ -163,6 +166,7 @@ class MCPExecutionEngine:
     def run(self, task: str) -> str:
         """Run the engine to complete the given task."""
         self._context = []
+        self._tool_call_screen_sizes = {}
         self._step_count = 0
         self._is_running = True
         # 记录当前任务文本，供 _save_click_xpath 判定搜索框/输入框场景
@@ -189,6 +193,7 @@ class MCPExecutionEngine:
     def reset(self) -> None:
         """Reset the engine internal state."""
         self._context = []
+        self._tool_call_screen_sizes = {}
         self._screenshot = []
         self._step_count = 0
         self._is_running = False
@@ -348,6 +353,7 @@ class MCPExecutionEngine:
                 self._step_count,
                 task=self._current_task,
                 history=list(self._context),
+                screen_sizes=self._tool_call_screen_sizes,
             )
 
         if is_first:
@@ -380,6 +386,7 @@ class MCPExecutionEngine:
                 self._step_count,
                 task=self._current_task,
                 history=list(self._context),
+                screen_sizes=self._tool_call_screen_sizes,
             )
         except Exception as e:
             logger.exception(e)
@@ -433,6 +440,14 @@ class MCPExecutionEngine:
                 tool_call_id = tc.get("id", f"call_{len(self._context)}")
                 tool_name = tc.get("function", {}).get("name", "unknown")
                 tool_args_str = tc.get("function", {}).get("arguments", "{}")
+
+                # 记录该 tool_call 归一化坐标的屏幕基准：历史坐标是按本步截图尺寸换算的，
+                # DOM 感知回灌时按此快照还原像素，屏幕旋转后不失真（id 缺失时跳过，回退当前尺寸）
+                if tool_call_id and self._current_screenshot is not None:
+                    self._tool_call_screen_sizes[tool_call_id] = (
+                        self._current_screenshot.width,
+                        self._current_screenshot.height,
+                    )
 
                 tool_args = parse_tool_arguments(tool_args_str)
                 if tool_args is None:
