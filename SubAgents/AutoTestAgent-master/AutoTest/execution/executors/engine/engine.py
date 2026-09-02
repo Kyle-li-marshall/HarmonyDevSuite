@@ -211,6 +211,10 @@ class MCPExecutionEngine:
         logger.info(f"[{self._log_tag}] Calling model: {self.model_config.model_name}")
         # 模型调用前打印本次传入的最新截图/布局树文件名
         log_model_input_media(self._current_screenshot, self._report_generator)
+        cancel_token = current_cancel_token()
+        # 请求前预检：已取消（如用例超时后重试）则直接抛出，不再发出无效请求
+        if cancel_token is not None:
+            cancel_token.raise_if_cancelled()
         stream = self.openai_client.chat.completions.create(
             messages=messages,
             model=self.model_config.model_name,
@@ -227,7 +231,6 @@ class MCPExecutionEngine:
         raw_content = ""
         thinking_buffer = ""
         tool_calls_by_index: dict[int, dict[str, Any]] = {}
-        cancel_token = current_cancel_token()
         stream_timeout = config_manager.get_effective_config().llm_stream_timeout
         stream_start = time.monotonic()
 
@@ -294,7 +297,7 @@ class MCPExecutionEngine:
 
         return thinking_buffer, raw_content
 
-    @retry_on_exception(max_retries=2)
+    @retry_on_exception(max_retries=2, no_retry=(TaskCancelledError, LLMStreamTimeoutError))
     def _decide_visual(self) -> VisualDecision:
         """视觉 LLM 调用（含重试）；action 构建移交给 orchestrator 的 action_builder。"""
         callback = self._thinking_callback
