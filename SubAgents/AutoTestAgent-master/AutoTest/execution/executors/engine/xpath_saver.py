@@ -333,13 +333,24 @@ def save_skill_script_cache(ctx, tool_name: str, args: dict) -> None:
     """为 run_skill_script 工具（SkillSubAgent 场景）保存脚本执行缓存。
 
     子代理调用 run_skill_script 时记录脚本名与参数到 click_caches，
-    回放时据此直接执行脚本，无需重跑子代理。
+    回放时据此直接执行脚本，无需重跑子代理。coords 与 args 合并后入
+    缓存，保证回放与录制实际下发参数一致。
     """
+    # 延迟导入：script_runner 所在包的 __init__ 会拉起 agent → engine 链路，
+    # 模块级导入将与 engine 形成循环依赖（同 LayoutToXPath 延迟导入先例）
+    from AutoTest.execution.executors.skill_sub_agent.script_runner import merge_script_args
+
+    try:
+        merged_args = merge_script_args(str(args.get("args", "") or ""), args.get("coords"))
+    except ValueError as e:
+        logger.warning(f"[{ctx.log_tag}] Invalid coords in run_skill_script: {e}")
+        merged_args = str(args.get("args", "") or "")
+
     click_cache = {
         "action": "run_skill_script",
         "skill_name": args.get("skill_name"),
         "script_name": args.get("script_name"),
-        "args": str(args.get("args", "") or ""),
+        "args": merged_args,
         "timeout": args.get("timeout", 300),
         "log": _desensitize_log(ctx, str(args.get("log", "") or "")),
         "use_xpath": False,
