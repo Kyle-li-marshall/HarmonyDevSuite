@@ -391,6 +391,16 @@ class MCPExecutionEngine:
                 history=list(self._context),
                 screen_sizes=self._tool_call_screen_sizes,
             )
+        except (TaskCancelledError, LLMStreamTimeoutError) as e:
+            # 用例取消/流式熔断均为预期终止路径：仅留一条简要日志，不打堆栈
+            logger.info(f"[{self._log_tag}] 执行已终止: {e}")
+            return StepResult(
+                success=False,
+                finished=True,
+                action=None,
+                thinking="",
+                message=str(e),
+            )
         except Exception as e:
             logger.exception(e)
             return StepResult(

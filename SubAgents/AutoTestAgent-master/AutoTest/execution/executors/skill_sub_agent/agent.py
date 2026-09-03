@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import replace
 import json
 
+from AutoTest.common.cancel_token import TaskCancelledError
 from AutoTest.common.config import AgentConfig, config_manager
 from AutoTest.common.logger import logger
 from AutoTest.common.runtime import runtime as agent_registry
@@ -106,6 +107,10 @@ async def delegate_skill(skill_name: str, task: str) -> str:
             result, steps = await asyncio.to_thread(run_sync)
             logger.info(f"[SkillSubAgent] skill={skill_name} result ({steps} steps): {result}")
             return json.dumps({"result": result, "success": True, "steps": steps}, ensure_ascii=False)
+        except TaskCancelledError as e:
+            # 用例超时/取消是决策层已记录的预期终止：仅留一条简要日志，不打堆栈
+            logger.info(f"[SkillSubAgent] skill={skill_name} 用例已终止: {e}")
+            return json.dumps({"result": str(e), "success": False, "steps": engine.step_count}, ensure_ascii=False)
         except Exception as e:
             logger.exception(f"[SkillSubAgent] skill={skill_name} failed: {e}")
             return json.dumps({"result": str(e), "success": False, "steps": engine.step_count}, ensure_ascii=False)
