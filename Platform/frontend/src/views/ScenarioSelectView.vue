@@ -363,6 +363,7 @@ const form = ref({
   target_project_path: '',
   assets_output_path: '',
   report_output_path: '',
+  enable_result_review: true,
   single_test_case: '',
   batch_test_cases: '',
   device_sn: '',
@@ -1495,6 +1496,9 @@ function buildStructuredPrompt() {
   const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
     ? `report_output_path: ${form.value.report_output_path}\n`
     : ''
+  const resultReviewPrompt = isTestExecutionScenario.value
+    ? `enable_result_review: ${form.value.enable_result_review !== false}\n`
+    : ''
   const devicePrompt = isTestExecutionScenario.value && form.value.device_sn
     ? `device_sn: ${form.value.device_sn}\n`
     : ''
@@ -1568,7 +1572,7 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${memoryPeakPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${memoryPeakPrompt}${testExecPrompt}${resultReviewPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1960,11 +1964,15 @@ async function submitTask() {
                 ? {
                     trace_file_path: form.value.trace_file_path || '',
                   }
-                : isMemoryPeakScenario.value
-                  ? {
-                      app_package: form.value.memory_app_package || '',
-                    }
-                  : {}),
+            : isMemoryPeakScenario.value
+              ? {
+                  app_package: form.value.memory_app_package || '',
+                }
+              : isTestExecutionScenario.value
+                ? {
+                    enable_result_review: form.value.enable_result_review !== false,
+                  }
+              : {}),
         ...skillInputs,
       },
     }, locale.value))
@@ -2428,10 +2436,16 @@ async function submitTask() {
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.outputPath')">
             <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />
           </el-form-item>
-          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
-            <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
-          </el-form-item>
-          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
+           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
+             <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
+           </el-form-item>
+           <el-form-item v-if="isTestExecutionScenario" :label="t('testExecution.resultReview')">
+             <el-checkbox v-model="form.enable_result_review">
+               {{ t('testExecution.enableResultReview') }}
+             </el-checkbox>
+             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('testExecution.resultReviewHint') }}</p>
+           </el-form-item>
+           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
             <el-input
               v-model="form.single_test_case"
               type="textarea"

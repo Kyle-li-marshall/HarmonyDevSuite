@@ -620,6 +620,58 @@ def _build_declared_task_artifacts(task: TaskExecution) -> dict:
                 )
         node_dir = task_root / "nodes" / node.id
         artifacts[node.id] = _dedupe_artifacts(items)
+        if node.id in {"test-execution", "case-exec"}:
+            # AutoTest batch reports are runtime-owned files outside the
+            # declared node output projection. Keep them visible through the
+            # same task-root artifact boundary without exposing arbitrary
+            # workspace files.
+            # Static E2E workflows write below the task workspace, while older
+            # direct executions wrote the same tree at the task root. Keep
+            # both locations visible during the migration.
+            reports_roots = (
+                task_root / "workspace" / "test_execution" / "reports",
+                task_root / "test_execution" / "reports",
+            )
+            review_files = (
+                "review/review-status.json",
+                "review/review-summary.json",
+                "review/test-result-review-report.md",
+            )
+            seen_reports_roots: set[Path] = set()
+            for reports_root in reports_roots:
+                reports_root = reports_root.resolve()
+                if reports_root in seen_reports_roots or not reports_root.is_dir():
+                    continue
+                seen_reports_roots.add(reports_root)
+                for report_dir in reports_root.iterdir():
+                    if not report_dir.is_dir():
+                        continue
+                    for relative in review_files:
+                        path = report_dir / relative
+                        if path.is_file() and _is_inside(path, task_root):
+                            items.append(
+                                _artifact_payload(
+                                    path,
+                                    task_root,
+                                    node.id,
+                                    "Test result review artifact",
+                                    task.started_at.timestamp() if task.started_at else None,
+                                )
+                            )
+                    evidence_root = report_dir / "review" / "evidence-packages"
+                    if evidence_root.is_dir():
+                        for path in evidence_root.glob("*.json"):
+                            if path.is_file() and _is_inside(path, task_root):
+                                items.append(
+                                    _artifact_payload(
+                                        path,
+                                        task_root,
+                                        node.id,
+                                        "Test result review evidence",
+                                        task.started_at.timestamp() if task.started_at else None,
+                                    )
+                                )
+                artifacts[node.id] = _dedupe_artifacts(items)
     return {
         "task_id": task.id,
         "target_root": str(task_root),
@@ -1436,6 +1488,7 @@ async def get_test_intents(
 class StartTestExecutionRequest(BaseModel):
     selected_ids: Optional[List[str]] = None
     model_override: Optional[dict] = None
+    enable_result_review: bool = True
 
 
 class ContinueFunctionalLoopRequest(BaseModel):
@@ -1528,6 +1581,7 @@ async def start_test_execution(
             android_path=task.target_project_path,
             selected_ids=request.selected_ids,
             model_override=request.model_override,
+            enable_result_review=request.enable_result_review,
             broadcast_ws=broadcast_ws,
             pipeline_service=None,
             lang=lang,
@@ -1544,6 +1598,7 @@ async def start_test_execution(
                 batch_test_cases=task.batch_test_cases,
                 device_sn_override=task.device_sn,
                 model_override=request.model_override,
+                enable_result_review=request.enable_result_review,
                 broadcast_ws=broadcast_ws,
                 pipeline_service=None,
                 task_output_path=task.assets_output_path,
@@ -1642,6 +1697,31 @@ async def get_case_asset(
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     data, mime = asset
+    from fastapi.responses import Response
+    return Response(content=data, media_type=mime)
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}/review/{artifact_path:path}")
+async def get_review_artifact(
+    task_id: str,
+    exec_id: str,
+    artifact_path: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    artifact = tes.get_review_artifact(
+        task_id,
+        task.target_project_path or task.assets_output_path or "",
+        exec_id,
+        f"review/{artifact_path}",
+        task_output_path=task.assets_output_path,
+    )
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Review artifact not found")
+    data, mime = artifact
     from fastapi.responses import Response
     return Response(content=data, media_type=mime)
 

@@ -520,6 +520,76 @@ class TaskArtifactTests(unittest.TestCase):
             artifact_paths,
         )
 
+    def test_case_execution_exposes_result_review_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_root = Path(tmp) / "tasks" / "task-e2e"
+            workspace = task_root / "workspace"
+            workspace.mkdir(parents=True)
+            node_output = task_root / "nodes" / "case-exec" / "outputs"
+            node_output.mkdir(parents=True)
+            (node_output / "result.json").write_text("{}", encoding="utf-8")
+            review_root = task_root / "test_execution" / "reports" / "run-1" / "review"
+            review_root.mkdir(parents=True)
+            (review_root / "review-summary.json").write_text("{}", encoding="utf-8")
+            (review_root / "test-result-review-report.md").write_text("# review", encoding="utf-8")
+            evidence = review_root / "evidence-packages" / "case-1.json"
+            evidence.parent.mkdir()
+            evidence.write_text("{}", encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-e2e",
+                scenario_id="e2e-test-execution",
+                pipeline=Pipeline(nodes=[PipelineNode(
+                    id="case-exec",
+                    name="用例执行",
+                    type="agent",
+                    outputs={"result": {"path": "nodes/case-exec/outputs/result.json", "type": "json"}},
+                )]),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(Path(tmp) / "harmony"),
+                assets_output_path=str(workspace),
+            )
+
+            artifacts = _build_declared_task_artifacts(task)["artifacts"]["case-exec"]
+
+        paths = {artifact["path"] for artifact in artifacts}
+        self.assertIn("nodes/case-exec/outputs/result.json", paths)
+        self.assertIn("test_execution/reports/run-1/review/review-summary.json", paths)
+        self.assertIn("test_execution/reports/run-1/review/test-result-review-report.md", paths)
+        self.assertIn("test_execution/reports/run-1/review/evidence-packages/case-1.json", paths)
+
+    def test_static_case_execution_exposes_workspace_review_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            task_root = Path(tmp) / "tasks" / "task-e2e"
+            workspace = task_root / "workspace"
+            workspace.mkdir(parents=True)
+            review_root = workspace / "test_execution" / "reports" / "run-1" / "review"
+            review_root.mkdir(parents=True)
+            (review_root / "review-summary.json").write_text("{}", encoding="utf-8")
+            evidence = review_root / "evidence-packages" / "case-1.json"
+            evidence.parent.mkdir()
+            evidence.write_text("{}", encoding="utf-8")
+
+            task = TaskExecution(
+                id="task-e2e",
+                scenario_id="e2e-test-execution",
+                pipeline=Pipeline(nodes=[PipelineNode(
+                    id="case-exec",
+                    name="用例执行",
+                    type="agent",
+                    outputs={"result": {"path": "nodes/case-exec/outputs/result.json", "type": "json"}},
+                )]),
+                android_project_path=str(Path(tmp) / "android"),
+                target_project_path=str(Path(tmp) / "harmony"),
+                assets_output_path=str(workspace),
+            )
+
+            artifacts = _build_declared_task_artifacts(task)["artifacts"]["case-exec"]
+
+        paths = {artifact["path"] for artifact in artifacts}
+        self.assertIn("workspace/test_execution/reports/run-1/review/review-summary.json", paths)
+        self.assertIn("workspace/test_execution/reports/run-1/review/evidence-packages/case-1.json", paths)
+
 
 if __name__ == "__main__":
     unittest.main()

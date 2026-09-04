@@ -16,6 +16,12 @@ scenario:
   - test_report
   pipeline:
     inputs:
+      test_cases:
+        type: file
+        required: false
+        ui:
+          label: 测试用例文件
+          description: 可选 JSON 或 JSONL 测试用例文件；未提供时使用下方输入的单条或批量用例
       android_project_path:
         type: path
         required: false
@@ -37,6 +43,19 @@ scenario:
       task_dir:
         type: directory
         required: true
+      device_sn:
+        type: text
+        required: false
+        ui:
+          label: 设备序列号
+          description: 可选 HDC 设备序列号；为空时使用 AutoTest 配置中的默认设备
+      enable_result_review:
+        type: boolean
+        required: false
+        default: true
+        ui:
+          label: 启用结果审查
+          description: 测试执行完成后，对全部 PASS、FAIL、UNKNOWN 用例进行结果审查
       case-exec_skill:
         type: text
         required: true
@@ -52,11 +71,45 @@ scenario:
           component: skill-select
           label: 智能归因 Skill
     nodes:
+    - id: prepare-cases
+      name: 准备用例
+      description: 将任务中的测试用例转换为 AutoTestAgent 可执行的 JSONL，并创建本次报告目录
+      depends_on: []
+      inputs: {}
+      outputs:
+        testcases:
+          path: workspace/test_execution/testcases.jsonl
+          type: file
+          required: true
+        reports_dir:
+          path: workspace/test_execution/reports/run
+          type: directory
+          required: true
+      type: command
+      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/prepare_autotest_cases.py" --task-dir "${workflow.inputs.task_dir}" --output "${outputs.testcases}" --reports-dir "${outputs.reports_dir}"'
+      prompt: 准备用例文件和测试报告目录
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.testcases}
+        - type: directory_exists
+          path: ${outputs.reports_dir}
+        model:
+          enabled: false
     - id: case-exec
       name: 用例执行
       description: 循环调用用例执行Agent，逐条执行输入或导入的测试用例
-      depends_on: []
-      inputs: {}
+      depends_on:
+      - prepare-cases
+      inputs:
+        testcases:
+          path: ${nodes.prepare-cases.outputs.testcases}
+          type: file
+          required: true
+        reports_dir:
+          path: ${nodes.prepare-cases.outputs.reports_dir}
+          type: directory
+          required: true
       outputs:
         result:
           path: nodes/case-exec/outputs/result.json
@@ -83,6 +136,18 @@ scenario:
         Authorized target: ${workflow.inputs.target_project_path}
 
         User context: ${workflow.inputs.custom_prompt}
+
+        Result review enabled: ${workflow.inputs.enable_result_review}
+
+        Resolved testcases JSONL: ${inputs.testcases}
+
+        Resolved report directory: ${inputs.reports_dir}
+
+        Device serial (pass to the wrapper when non-empty): ${workflow.inputs.device_sn}
+
+        Run the repository wrapper with the resolved paths above. Preserve the raw
+        AutoTest status and reason, and choose --enable-result-review or
+        --disable-result-review according to the resolved boolean value.
 
         Progress file: ${outputs.progress}
 

@@ -7,6 +7,7 @@ import {
   listTestReports,
   getTestReportDetail,
   getCaseHtmlUrl,
+  getTestReviewArtifactUrl,
 } from '../api'
 import type {
   TestExecutionStatus,
@@ -15,6 +16,7 @@ import type {
   TestCaseResult,
 } from '../types'
 import { ElMessage } from 'element-plus/es/components/message/index'
+import { originalFailureReason, reviewObservation } from '../features/tasks/testResultReview'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
@@ -175,6 +177,19 @@ function viewCaseHtml(caseResult: TestCaseResult) {
   htmlViewerVisible.value = true
 }
 
+function reviewArtifactUrl(path: string | null | undefined): string {
+  if (!selectedExecId.value || !path) return '#'
+  return getTestReviewArtifactUrl(props.taskId, selectedExecId.value, path)
+}
+
+function reviewStatusLabel(status: string | null | undefined): string {
+  if (!status) return t('testReport.reviewNotAvailable')
+  if (status === 'completed') return t('testReport.reviewCompleted')
+  if (status === 'running') return t('testReport.reviewRunning')
+  if (status === 'disabled') return t('testReport.reviewDisabled')
+  return t('testReport.reviewFailed')
+}
+
 function formatDuration(seconds: number | undefined | null): string {
   if (!seconds) return '-'
   if (seconds < 60) return `${seconds.toFixed(1)}s`
@@ -306,6 +321,17 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                   → {{ formatTimestamp(selectedSummary.end_time) }}
                 </span>
               </p>
+              <div v-if="reportDetail?.review_enabled || selectedSummary.review_enabled" class="review-summary-bar">
+                <span class="review-summary-label">{{ t('testReport.resultReview') }}</span>
+                <span class="review-status-badge">{{ reviewStatusLabel(reportDetail?.review_status || selectedSummary.review_status) }}</span>
+                <a
+                  v-if="reportDetail?.review_report_path"
+                  class="review-link"
+                  :href="reviewArtifactUrl(reportDetail.review_report_path)"
+                  target="_blank"
+                  rel="noopener"
+                >{{ t('testReport.viewReviewReport') }}</a>
+              </div>
             </div>
             <div class="pass-rate-ring">
               <svg width="120" height="120" viewBox="0 0 120 120">
@@ -414,10 +440,34 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                       ⏱ {{ formatDuration(caseResult.duration_seconds) }}
                     </span>
                   </div>
+                  <div v-if="caseResult.status === 'FAIL'" class="case-reason" data-testid="original-failure-reason">
+                    <span class="reason-label">{{ t('testReport.originalFailureReason') }}</span>
+                    <span>{{ originalFailureReason(caseResult) || t('testReport.executionFailedReason') }}</span>
+                  </div>
+                  <div v-if="caseResult.review_status || caseResult.review_reason" class="case-review">
+                    <span class="reason-label">{{ t('testReport.reviewReason') }}</span>
+                    <span>{{ reviewObservation(caseResult) || reviewStatusLabel(caseResult.review_status) }}</span>
+                  </div>
                 </div>
-                <button class="view-report-btn" @click="viewCaseHtml(caseResult)">
-                  {{ t('testReport.viewReport') }}
-                </button>
+                <div class="case-actions">
+                  <button v-if="caseResult.report_dir" class="view-report-btn" @click="viewCaseHtml(caseResult)">
+                    {{ t('testReport.viewReport') }}
+                  </button>
+                  <a
+                    v-if="caseResult.review_report_path"
+                    class="view-report-btn review-link-button"
+                    :href="reviewArtifactUrl(caseResult.review_report_path)"
+                    target="_blank"
+                    rel="noopener"
+                  >{{ t('testReport.viewReviewReport') }}</a>
+                  <a
+                    v-if="caseResult.evidence_package_path"
+                    class="view-report-btn review-link-button"
+                    :href="reviewArtifactUrl(caseResult.evidence_package_path)"
+                    target="_blank"
+                    rel="noopener"
+                  >{{ t('testReport.viewEvidence') }}</a>
+                </div>
               </div>
             </div>
 
@@ -941,6 +991,62 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   min-width: 0;
 }
 
+.case-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.case-reason,
+.case-review {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--text-secondary, #4b5563);
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.case-review {
+  color: #7c5ce0;
+}
+
+.reason-label {
+  flex-shrink: 0;
+  color: var(--text-muted, #9ca3af);
+}
+
+.review-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.review-summary-label,
+.review-status-badge {
+  color: var(--text-muted, #9ca3af);
+}
+
+.review-status-badge {
+  border-radius: 4px;
+  background: rgba(124, 92, 224, 0.1);
+  padding: 2px 7px;
+  color: #7c5ce0;
+}
+
+.review-link {
+  color: var(--accent-blue, #4f6ef);
+  text-decoration: none;
+}
+
+.review-link:hover {
+  text-decoration: underline;
+}
+
 .case-name-row {
   display: flex;
   align-items: center;
@@ -994,6 +1100,12 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   transition: all 0.15s;
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.review-link-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 .view-report-btn:hover {

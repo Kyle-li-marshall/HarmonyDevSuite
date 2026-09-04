@@ -292,6 +292,7 @@ class TestScenarioCatalog(unittest.TestCase):
             "auto_fix",
             definitions["gates"]["properties"],
         )
+        self.assertIn("boolean", definitions["workflowInput"]["properties"]["type"]["enum"])
 
     def test_production_compiler_enforces_machine_readable_schema(self):
         compiler = WorkflowCompiler(
@@ -336,6 +337,28 @@ class TestScenarioCatalog(unittest.TestCase):
 
 
 class TestWorkflowCompiler(unittest.TestCase):
+    def test_boolean_workflow_input_accepts_false_and_rejects_non_boolean(self):
+        compiler = WorkflowCompiler()
+        workflow = {
+            "inputs": {
+                "enable_result_review": {
+                    "type": "boolean",
+                    "required": False,
+                    "default": True,
+                },
+            },
+            "nodes": [_agent_node("agent")],
+        }
+        self.assertEqual(
+            [],
+            compiler.compile(workflow, workflow_inputs={"enable_result_review": False}),
+        )
+        errors = compiler.compile(
+            workflow,
+            workflow_inputs={"enable_result_review": "false"},
+        )
+        self.assertTrue(any("boolean" in error for error in errors), errors)
+
     def test_valid_workflow_and_dependency_closure(self):
         analyze = _agent_node("analyze")
         migrate = _agent_node(

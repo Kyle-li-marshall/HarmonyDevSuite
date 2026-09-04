@@ -134,7 +134,7 @@ export interface PipelineNode {
 
 export interface WorkflowValueSpec {
   path?: string
-  type?: 'any' | 'path' | 'file' | 'directory' | 'json' | 'text' | 'glob'
+  type?: 'any' | 'path' | 'file' | 'directory' | 'json' | 'text' | 'glob' | 'boolean'
   required?: boolean
   default?: unknown
   ui?: WorkflowInputUiSpec
@@ -340,6 +340,12 @@ export interface TestExecutionStatus {
   ended_at: string | null
   summary: any
   reports_dir: string | null
+  enable_result_review?: boolean
+  review_enabled?: boolean
+  review_status?: string | null
+  review_summary?: Record<string, unknown> | null
+  review_summary_path?: string | null
+  review_report_path?: string | null
 }
 
 export interface TestReportSummary {
@@ -356,6 +362,10 @@ export interface TestReportSummary {
   category: string
   case_count: number
   status: 'running' | 'completed' | 'failed'
+  review_enabled?: boolean
+  review_status?: string | null
+  review_summary_path?: string | null
+  review_report_path?: string | null
 }
 
 export interface TestReportCase {
@@ -383,12 +393,27 @@ export interface TestCaseResult {
   status: string
   return_code: number
   reason: string
+  original_status?: string
+  original_reason?: string
+  review_status?: string
+  review_reason?: string
+  review_signal?: string
+  review_error?: string
+  display_reason?: string
+  evidence_package_path?: string
+  review_summary_path?: string
+  review_report_path?: string
 }
 
 export interface TestReportDetail {
   exec_id: string
   summary: any
   cases: TestCaseResult[]
+  review_enabled?: boolean
+  review_status?: string | null
+  review_summary?: Record<string, unknown> | null
+  review_summary_path?: string | null
+  review_report_path?: string | null
 }
 
 export interface ModelRuntimeConfig {

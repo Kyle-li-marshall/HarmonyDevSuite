@@ -333,6 +333,7 @@ class PipelineService:
             "target_project_path": task.target_project_path,
             "agent_adapter": task.coding_agent_type.value,
             "custom_prompt": task.custom_prompt or "",
+            "device_sn": task.device_sn or "",
             "python_executable": sys.executable,
             "platform_root": str(Path(__file__).resolve().parents[3]),
             "task_dir": str(self._task_repository.task_dir(task.id)),

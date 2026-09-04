@@ -22,21 +22,41 @@ from utils.task_supervisor import TaskSupervisor
 SUBAGENTS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "SubAgents"
 AUTOTEST_DIR = SUBAGENTS_DIR / "AutoTestAgent-master"
 AUTOTEST_WORK_DIR = AUTOTEST_DIR / "AutoTest"
+AUTOTEST_OVERRIDE_API_KEY_ENV = "HARMONY_SUITE_AUTOTEST_OVERRIDE_API_KEY"
+AUTOTEST_MODEL_API_KEY_ENVS = {
+    "execute_model": "AUTOTEST_EXECUTE_MODEL_API_KEY",
+    "decision_model": "AUTOTEST_DECISION_MODEL_API_KEY",
+    "unified_model": "AUTOTEST_UNIFIED_MODEL_API_KEY",
+    "verify_model": "AUTOTEST_VERIFY_MODEL_API_KEY",
+    "dom_model": "AUTOTEST_DOM_MODEL_API_KEY",
+    "xmind_convert_model": "AUTOTEST_XMIND_CONVERT_MODEL_API_KEY",
+}
+
+
+def resolve_autotest_batch_script(autotest_dir: Path = AUTOTEST_DIR) -> Path:
+    """Resolve the batch entry point across current and legacy layouts."""
+    root_script = autotest_dir / "batch.py"
+    if root_script.exists():
+        return root_script
+    return autotest_dir / "AutoTest" / "batch.py"
 
 
 def resolve_autotest_python(autotest_dir: Path = AUTOTEST_DIR) -> Path:
+    # Prefer the host-native venv layout, while accepting the POSIX layout in
+    # fixtures and shared checkouts. This keeps interpreter discovery
+    # portable without changing the fallback to the current interpreter.
+    candidates = []
     if sys.platform == "win32":
-        candidates = [
+        candidates.extend([
             autotest_dir / ".venv" / "Scripts" / "python.exe",
             autotest_dir / "venv" / "Scripts" / "python.exe",
-        ]
-    else:
-        candidates = [
-            autotest_dir / ".venv" / "bin" / "python",
-            autotest_dir / ".venv" / "bin" / "python3",
-            autotest_dir / "venv" / "bin" / "python",
-            autotest_dir / "venv" / "bin" / "python3",
-        ]
+        ])
+    candidates.extend([
+        autotest_dir / ".venv" / "bin" / "python",
+        autotest_dir / ".venv" / "bin" / "python3",
+        autotest_dir / "venv" / "bin" / "python",
+        autotest_dir / "venv" / "bin" / "python3",
+    ])
 
     for candidate in candidates:
         if candidate.exists():
@@ -90,6 +110,11 @@ class TestExecutionService:
     def get_completion_event(self, task_id: str) -> Optional[asyncio.Event]:
         """Return the asyncio.Event that is set when _run_batch finishes, or None."""
         return self._completion_events.get(task_id)
+
+    @staticmethod
+    def _result_review_cli_args(enabled: bool) -> List[str]:
+        """Return an explicit result-review switch for the AutoTest CLI."""
+        return ["--enable-result-review" if enabled else "--disable-result-review"]
 
     @staticmethod
     def _subprocess_session_kwargs() -> dict:
@@ -240,7 +265,7 @@ class TestExecutionService:
         resolution = resolve_hdc(
             get_platform_config().get("tools", {}) or {}
         )
-        return str(resolution.path) if resolution.path else ""
+        return resolution.path.as_posix() if resolution.path else ""
 
     def _detect_hdc_device(self) -> str:
         hdc_path = self._find_hdc_path()
@@ -274,6 +299,7 @@ class TestExecutionService:
         lang: str = "zh",
         *,
         task_output_path: Optional[str] = None,
+        enable_result_review: bool = True,
         **kwargs,
     ) -> dict:
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
@@ -302,7 +328,10 @@ class TestExecutionService:
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
         device_sn = self._detect_hdc_device()
-        override_config_file = self._write_model_override_config(reports_dir, model_override)
+        # Always materialize a sanitized config so the reviewer can resolve the
+        # configured model through api_key_env, even without a UI override.
+        override_config_file = self._write_autotest_config_override(reports_dir, model_override)
+        autotest_secret_env = self._build_autotest_secret_env(model_override)
 
         exec_record = {
             "task_id": task_id,
@@ -320,6 +349,7 @@ class TestExecutionService:
             "device_sn": device_sn,
             "bundle_name": launch_config.get("bundle_name") or "",
             "ability_name": launch_config.get("ability_name") or "EntryAbility",
+            "enable_result_review": bool(enable_result_review),
         }
         self._executions[task_id] = exec_record
         self._completion_events[task_id] = asyncio.Event()
@@ -340,6 +370,8 @@ class TestExecutionService:
                 broadcast_ws,
                 pipeline_service,
                 override_config_file,
+                autotest_secret_env,
+                bool(enable_result_review),
                 node_id="test-execution",
             ),
             node_id="test-execution", name="_run_batch", owner="test-execution",
@@ -411,6 +443,7 @@ class TestExecutionService:
         pipeline_service=None,
         *,
         task_output_path: Optional[str] = None,
+        enable_result_review: bool = True,
         **kwargs,
     ) -> dict:
         """Execute test cases directly from user input (no intents file needed)."""
@@ -440,6 +473,7 @@ class TestExecutionService:
         device_sn = device_sn_override or self._detect_hdc_device()
         # Always write a config override so AutoTest gets the platform's model config
         override_config_file = self._write_autotest_config_override(reports_dir, model_override)
+        autotest_secret_env = self._build_autotest_secret_env(model_override)
 
         exec_record = {
             "task_id": task_id,
@@ -457,6 +491,7 @@ class TestExecutionService:
             "device_sn": device_sn,
             "bundle_name": app_package,
             "ability_name": ability_name,
+            "enable_result_review": bool(enable_result_review),
         }
         self._executions[task_id] = exec_record
         self._completion_events[task_id] = asyncio.Event()
@@ -478,6 +513,8 @@ class TestExecutionService:
                 broadcast_ws,
                 pipeline_service,
                 override_config_file,
+                autotest_secret_env,
+                bool(enable_result_review),
                 node_id=node_id,
             ),
             node_id=node_id, name="_run_batch_from_testcases", owner="test-execution",
@@ -493,6 +530,8 @@ class TestExecutionService:
         broadcast_ws=None,
         pipeline_service=None,
         override_config_file: Optional[Path] = None,
+        autotest_secret_env: Optional[Dict[str, str]] = None,
+        enable_result_review: bool = True,
         node_id: str = "test-execution",
     ):
         exec_record = self._executions[task_id]
@@ -515,12 +554,13 @@ class TestExecutionService:
             autotest_python = resolve_autotest_python()
             cmd = [
                 str(autotest_python),
-                str(AUTOTEST_WORK_DIR / "batch.py"),
+                str(resolve_autotest_batch_script()),
                 "--task-dir", str(reports_dir),
                 "--testcases", str(testcases_file),
                 "--category", "intent-test",
                 "--work-dir", str(AUTOTEST_DIR),
             ]
+            cmd.extend(self._result_review_cli_args(enable_result_review))
             if exec_record.get("device_sn"):
                 cmd.extend(["--device", exec_record["device_sn"]])
             if override_config_file:
@@ -530,6 +570,8 @@ class TestExecutionService:
             env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUTF8"] = "1"
+            if autotest_secret_env:
+                env.update(autotest_secret_env)
             venv_bin = str(autotest_python.parent)
             env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
             timeout_seconds = str(get_platform_config().get("autotest", {}).get("hypium_mcp_startup_timeout_seconds", 60))
@@ -747,14 +789,15 @@ class TestExecutionService:
         if not exec_record:
             return None
 
+        reports_dir_value = exec_record.get("reports_dir")
+        reports_dir = Path(reports_dir_value) if reports_dir_value else None
         if exec_record["status"] == "running":
             proc = exec_record.get("process")
             if proc and proc.returncode is not None:
                 exec_record["status"] = "completed" if proc.returncode == 0 else "failed"
                 exec_record["ended_at"] = datetime.now().isoformat()
                 exec_record["return_code"] = proc.returncode
-                reports_dir = Path(exec_record.get("reports_dir", ""))
-                if reports_dir.exists():
+                if reports_dir and reports_dir.exists():
                     self._refresh_progress_from_results(exec_record, reports_dir)
                     exec_record["summary"] = self._load_summary(reports_dir)
 
@@ -767,6 +810,8 @@ class TestExecutionService:
             "ended_at": exec_record["ended_at"],
             "summary": exec_record.get("summary"),
             "reports_dir": exec_record.get("reports_dir"),
+            "enable_result_review": bool(exec_record.get("enable_result_review", True)),
+            **self._review_status_fields(reports_dir),
         }
 
     def get_execution_status_from_task(self, task_id: str, android_path: str, task=None, *, task_output_path: Optional[str] = None) -> Optional[dict]:
@@ -776,7 +821,13 @@ class TestExecutionService:
 
         node = None
         if task:
-            node = next((n for n in task.pipeline.nodes if n.id == "test-execution"), None)
+            node = next(
+                (
+                    n for n in task.pipeline.nodes
+                    if n.id in {"test-execution", "case-exec"}
+                ),
+                None,
+            )
 
         reports = self.list_reports(task_id, android_path, task_output_path=task_output_path)
         latest_report = reports[0] if reports else None
@@ -832,6 +883,12 @@ class TestExecutionService:
             "ended_at": node.ended_at.isoformat() if node and node.ended_at else None,
             "summary": summary,
             "reports_dir": reports_dir,
+            "enable_result_review": (
+                bool(latest_report.get("review_enabled"))
+                if latest_report and latest_report.get("review_enabled") is not None
+                else True
+            ),
+            **self._review_status_fields(Path(reports_dir) if reports_dir else None),
         }
 
     def _find_intents_file(self, task_id: str, android_path: str, lang: str = "zh", *, task_output_path: Optional[str] = None) -> Optional[Path]:
@@ -894,6 +951,126 @@ class TestExecutionService:
                 pass
         return None
 
+    @staticmethod
+    def _load_json_file(path: Path) -> Optional[dict]:
+        if not path.is_file():
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _load_review_summary(self, reports_dir: Path) -> Optional[dict]:
+        return self._load_json_file(reports_dir / "review" / "review-summary.json")
+
+    def _load_review_status(self, reports_dir: Path) -> Optional[dict]:
+        return self._load_json_file(reports_dir / "review" / "review-status.json")
+
+    def _review_status_fields(self, reports_dir: Optional[Path]) -> dict:
+        # ``Path("")`` becomes ``Path(".")``. Treat it as missing so status
+        # polling never inspects the backend's current working directory.
+        if not reports_dir or str(reports_dir) in {"", "."}:
+            return {
+                "review_enabled": False,
+                "review_status": None,
+                "review_summary": None,
+                "review_summary_path": None,
+                "review_report_path": None,
+            }
+        summary = self._load_review_summary(reports_dir)
+        status = self._load_review_status(reports_dir)
+        review_dir = reports_dir / "review"
+        summary_path = review_dir / "review-summary.json"
+        report_path = review_dir / "test-result-review-report.md"
+        return {
+            "review_enabled": bool(summary or status or review_dir.is_dir()),
+            "review_status": (summary or status or {}).get("review_status"),
+            "review_summary": summary,
+            "review_summary_path": "review/review-summary.json" if summary_path.is_file() else None,
+            "review_report_path": "review/test-result-review-report.md" if report_path.is_file() else None,
+        }
+
+    @staticmethod
+    def _review_relative_path(reports_dir: Path, relative_path: str) -> Optional[str]:
+        """Return a safe report-relative review path for artifact URLs."""
+        if not isinstance(relative_path, str) or not relative_path.strip():
+            return None
+        reports_root = reports_dir.resolve()
+        candidate = (reports_root / relative_path).resolve()
+        review_root = (reports_root / "review").resolve()
+        try:
+            review_root.relative_to(reports_root)
+        except ValueError:
+            return None
+        try:
+            candidate.relative_to(review_root)
+        except ValueError:
+            return None
+        return candidate.relative_to(reports_root).as_posix()
+
+    @staticmethod
+    def _review_execution_dir(reports_root: Path, exec_id: str) -> Optional[Path]:
+        """Resolve an execution directory without allowing report-root escape."""
+        if not isinstance(exec_id, str) or not exec_id.strip():
+            return None
+        root = reports_root.resolve()
+        candidate = (root / exec_id).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return None
+        return candidate if candidate.is_dir() else None
+
+    @staticmethod
+    def _display_reason(case: dict) -> str:
+        status = str(case.get("status") or case.get("original_status") or "UNKNOWN").upper()
+        original_reason = str(case.get("reason") or case.get("original_reason") or "").strip()
+        if status == "FAIL":
+            if original_reason:
+                return original_reason
+            review_reason = str(case.get("review_reason") or "").strip()
+            if review_reason:
+                return review_reason
+            root_cause = case.get("root_cause")
+            if isinstance(root_cause, dict):
+                observation = str(root_cause.get("observation") or "").strip()
+                if observation:
+                    return observation
+            review_error = str(case.get("review_error") or "").strip()
+            return review_error or "测试执行失败"
+        if status == "UNKNOWN":
+            return original_reason or "无法确定执行结果"
+        return "执行通过"
+
+    def _merge_review_case(self, reports_dir: Path, raw_case: dict, review: Optional[dict]) -> dict:
+        merged = dict(raw_case)
+        merged["original_status"] = str(raw_case.get("status") or "UNKNOWN").upper()
+        merged["original_reason"] = str(raw_case.get("reason") or "")
+        if review:
+            for key, value in review.items():
+                if key not in {"status", "reason", "original_status", "original_reason"}:
+                    merged[key] = value
+            root_cause = review.get("root_cause")
+            review_reason = review.get("review_reason")
+            if not isinstance(review_reason, str) or not review_reason.strip():
+                review_reason = (
+                    root_cause.get("observation")
+                    if isinstance(root_cause, dict) else ""
+                ) or review.get("review_error", "")
+            merged["review_reason"] = str(review_reason or "")
+            if review.get("evidence_package_path"):
+                safe_path = self._review_relative_path(
+                    reports_dir, str(review["evidence_package_path"])
+                )
+                if safe_path:
+                    merged["evidence_package_path"] = safe_path
+            merged["review_summary_path"] = "review/review-summary.json"
+            if (reports_dir / "review" / "test-result-review-report.md").is_file():
+                merged["review_report_path"] = "review/test-result-review-report.md"
+        merged["display_reason"] = self._display_reason(merged)
+        return merged
+
     def _refresh_progress_from_results(self, exec_record: dict, reports_dir: Path):
         results = self._load_case_results(reports_dir)
         if not results:
@@ -915,20 +1092,27 @@ class TestExecutionService:
         name = str(unified.get("name") or "").strip()
         base_url = str(unified.get("base_url") or "").strip()
         provider = str(unified.get("provider") or "openai").strip() or "openai"
-        api_key = str(unified.get("api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
+        config = get_autotest_config()
+        current_unified = config.get("unified_model") if isinstance(config.get("unified_model"), dict) else {}
+        api_key = str(
+            unified.get("api_key")
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("DASHSCOPE_API_KEY")
+            or current_unified.get("api_key")
+            or ""
+        ).strip()
         if not name or not base_url:
             raise ValueError("model_override requires unified_model.name and unified_model.base_url")
         if "api.openai.com" in base_url and not api_key:
             raise ValueError("OpenAI model_override requires api_key or OPENAI_API_KEY")
 
-        config = get_autotest_config()
         config["agent_mode"] = "single"
-        current_unified = config.get("unified_model") if isinstance(config.get("unified_model"), dict) else {}
         config["unified_model"] = {
             **current_unified,
             "name": name,
             "base_url": base_url,
-            "api_key": api_key,
+            "api_key_env": AUTOTEST_OVERRIDE_API_KEY_ENV,
+            "api_key": None,
             "provider": provider,
             "temperature": unified.get("temperature", current_unified.get("temperature", 0.1)),
             "top_p": unified.get("top_p", current_unified.get("top_p", 0.9)),
@@ -938,22 +1122,14 @@ class TestExecutionService:
             ),
         }
 
+        self._write_sanitized_autotest_config(reports_dir, config)
         override_file = reports_dir / "autotest_config.override.yaml"
-        with open(override_file, "w", encoding="utf-8") as f:
-            yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
         return override_file
 
     def _write_autotest_config_override(self, reports_dir: Path, model_override: Optional[dict]) -> Path:
         """Write a config override file for AutoTest, using platform config as base."""
         config = get_autotest_config()
         config["agent_mode"] = "single"
-
-        # Fill in api_key from environment variable if empty
-        env_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
-        for section_name in ("execute_model", "decision_model", "unified_model"):
-            section = config.get(section_name)
-            if isinstance(section, dict) and not section.get("api_key"):
-                section["api_key"] = env_api_key
 
         # If model_override is provided, merge it on top
         if isinstance(model_override, dict) and model_override:
@@ -968,27 +1144,79 @@ class TestExecutionService:
                     **current_unified,
                     "name": name,
                     "base_url": base_url,
-                    "api_key": str(override_unified.get("api_key") or env_api_key or current_unified.get("api_key", "")).strip(),
+                    "api_key_env": AUTOTEST_OVERRIDE_API_KEY_ENV,
+                    "api_key": None,
                     "provider": str(override_unified.get("provider") or "openai").strip() or "openai",
                     "temperature": override_unified.get("temperature", current_unified.get("temperature", 0.1)),
                     "top_p": override_unified.get("top_p", current_unified.get("top_p", 0.9)),
                     "frequency_penalty": override_unified.get("frequency_penalty", current_unified.get("frequency_penalty", 0.5)),
                 }
 
+        self._write_sanitized_autotest_config(reports_dir, config)
+        override_file = reports_dir / "autotest_config.override.yaml"
+        return override_file
+
+    @staticmethod
+    def _write_sanitized_autotest_config(reports_dir: Path, config: dict) -> Path:
+        """Persist model references only; literal credentials stay in env."""
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        sanitized = json.loads(json.dumps(config))
+        for section_name, default_env in AUTOTEST_MODEL_API_KEY_ENVS.items():
+            section = sanitized.get(section_name)
+            entries = section if isinstance(section, list) else [section]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                entry.pop("api_key", None)
+                entry.pop("api_key_configured", None)
+                entry.pop("api_key_source", None)
+                entry["api_key_env"] = str(entry.get("api_key_env") or default_env)
         override_file = reports_dir / "autotest_config.override.yaml"
         with open(override_file, "w", encoding="utf-8") as f:
-            yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
+            yaml.safe_dump(sanitized, f, allow_unicode=True, sort_keys=False)
         return override_file
+
+    @staticmethod
+    def _build_autotest_secret_env(model_override: Optional[dict]) -> Dict[str, str]:
+        """Build a child-process environment containing resolved model keys."""
+        config = get_autotest_config()
+        result: Dict[str, str] = {}
+        for section_name, default_env in AUTOTEST_MODEL_API_KEY_ENVS.items():
+            section = config.get(section_name)
+            entries = section if isinstance(section, list) else [section]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                key = str(entry.get("api_key") or "").strip()
+                env_name = str(entry.get("api_key_env") or default_env).strip()
+                if key and env_name:
+                    result[env_name] = key
+
+        if isinstance(model_override, dict) and model_override:
+            unified = model_override.get("unified_model")
+            if not isinstance(unified, dict):
+                unified = model_override
+            key = str(
+                unified.get("api_key")
+                or os.environ.get("OPENAI_API_KEY")
+                or os.environ.get("DASHSCOPE_API_KEY")
+                or ""
+            ).strip()
+            if key:
+                result[AUTOTEST_OVERRIDE_API_KEY_ENV] = key
+        return result
 
     def _get_reports_base_dir(self, task_id: str, android_path: str, *, task_output_path: Optional[str] = None) -> Path:
         archived_reports = (
             Path(__file__).resolve().parents[1]
             / "data" / "task_history" / task_id / "outputs" / "test_execution" / "reports"
         )
+        if task_output_path:
+            # The current task output is authoritative while the task is live.
+            # Only fall through to history when no canonical output was given.
+            return Path(task_output_path) / "test_execution" / "reports"
         if archived_reports.is_dir():
             return archived_reports
-        if task_output_path:
-            return Path(task_output_path) / "test_execution" / "reports"
         if android_path:
             p = Path(android_path)
             if p.name == task_id:
@@ -1012,6 +1240,8 @@ class TestExecutionService:
                 continue
             summary = self._load_summary(d)
             cases = self._load_case_results(d)
+            review_summary = self._load_review_summary(d)
+            review_status = self._load_review_status(d)
             total = (summary or {}).get("total_cases", len(cases))
             pass_count = (summary or {}).get("pass_count", sum(1 for c in cases if c.get("status") == "PASS"))
             fail_count = (summary or {}).get("fail_count", sum(1 for c in cases if c.get("status") == "FAIL"))
@@ -1042,6 +1272,7 @@ class TestExecutionService:
                 "category": (summary or {}).get("category", "intent-test"),
                 "case_count": len(cases),
                 "status": status,
+                **self._review_status_fields(d),
             })
         return result
 
@@ -1061,25 +1292,36 @@ class TestExecutionService:
 
     def get_report_detail(self, task_id: str, android_path: str, exec_id: str, *, task_output_path: Optional[str] = None) -> Optional[dict]:
         base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._review_execution_dir(base_dir, exec_id)
+        if exec_dir is None:
             return None
         summary = self._load_summary(exec_dir)
         cases = self._load_case_results(exec_dir)
+        review_summary = self._load_review_summary(exec_dir)
+        review_cases = {
+            str(item.get("uuid")): item
+            for item in (review_summary or {}).get("cases", [])
+            if isinstance(item, dict) and item.get("uuid")
+        }
+        merged_cases = [
+            self._merge_review_case(exec_dir, case, review_cases.get(str(case.get("uuid"))))
+            for case in cases
+        ]
         return {
             "exec_id": exec_id,
             "summary": summary,
-            "cases": cases,
+            "cases": merged_cases,
+            **self._review_status_fields(exec_dir),
         }
 
     def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str, *, task_output_path: Optional[str] = None) -> Optional[str]:
         import re
         base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._review_execution_dir(base_dir, exec_id)
+        if exec_dir is None:
             return None
-        case_path = exec_dir / case_dir
-        if not case_path.exists() or not case_path.is_dir():
+        case_path = self._case_execution_dir(exec_dir, case_dir)
+        if case_path is None:
             return None
         for root, _dirs, files in os.walk(case_path):
             for f in files:
@@ -1107,11 +1349,13 @@ class TestExecutionService:
 
     def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str, *, task_output_path: Optional[str] = None) -> tuple[bytes, str] | None:
         base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._review_execution_dir(base_dir, exec_id)
+        if exec_dir is None:
             return None
-        case_path = exec_dir / case_dir
-        if not case_path.exists() or not case_path.is_dir():
+        case_path = self._case_execution_dir(exec_dir, case_dir)
+        if case_path is None:
+            return None
+        if not isinstance(asset_path, str) or not asset_path.strip() or Path(asset_path).is_absolute():
             return None
         asset = (case_path / asset_path).resolve()
         try:
@@ -1133,3 +1377,55 @@ class TestExecutionService:
         }
         mime = mime_map.get(ext, "application/octet-stream")
         return asset.read_bytes(), mime
+
+    def get_review_artifact(
+        self,
+        task_id: str,
+        android_path: str,
+        exec_id: str,
+        artifact_path: str,
+        *,
+        task_output_path: Optional[str] = None,
+    ) -> tuple[bytes, str] | None:
+        """Read one review artifact while keeping the review root isolated."""
+        base_dir = self._get_reports_base_dir(
+            task_id, android_path, task_output_path=task_output_path
+        )
+        exec_dir = self._review_execution_dir(base_dir, exec_id)
+        if exec_dir is None:
+            return None
+        relative = self._review_relative_path(exec_dir, artifact_path)
+        if not relative:
+            return None
+        artifact = (exec_dir / relative).resolve()
+        review_root = (exec_dir / "review").resolve()
+        try:
+            artifact.relative_to(review_root)
+        except ValueError:
+            return None
+        if not artifact.is_file():
+            return None
+        media_types = {
+            ".json": "application/json; charset=utf-8",
+            ".md": "text/markdown; charset=utf-8",
+            ".txt": "text/plain; charset=utf-8",
+        }
+        return artifact.read_bytes(), media_types.get(
+            artifact.suffix.lower(), "application/octet-stream"
+        )
+
+    @staticmethod
+    def _case_execution_dir(exec_dir: Path, case_dir: str) -> Optional[Path]:
+        """Resolve a case directory without allowing execution-root escape."""
+        if not isinstance(case_dir, str) or not case_dir.strip():
+            return None
+        relative = Path(case_dir)
+        if relative.is_absolute():
+            return None
+        root = exec_dir.resolve()
+        candidate = (root / relative).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return None
+        return candidate if candidate.is_dir() else None
