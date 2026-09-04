@@ -16,12 +16,6 @@ scenario:
   - test_report
   pipeline:
     inputs:
-      android_project_path:
-        type: path
-        required: false
-      target_project_path:
-        type: path
-        required: false
       agent_adapter:
         type: text
         required: true
@@ -44,6 +38,13 @@ scenario:
         ui:
           component: skill-select
           label: 用例执行 Skill
+      memory_playback:
+        type: text
+        required: false
+        default: 'false'
+        ui:
+          label: 记忆回放
+          description: 是否优先回放已录制用例（true/false），未命中自动回退正常执行
       intelligent-attribution_skill:
         type: text
         required: true
@@ -78,11 +79,9 @@ scenario:
         循环调用用例执行Agent，逐条执行输入或导入的测试用例
 
 
-        Authorized source: ${workflow.inputs.android_project_path}
-
-        Authorized target: ${workflow.inputs.target_project_path}
-
         User context: ${workflow.inputs.custom_prompt}
+
+        Memory playback: ${workflow.inputs.memory_playback}
 
         Progress file: ${outputs.progress}
 
@@ -123,10 +122,6 @@ scenario:
 
         对失败用例进行智能归因分析，定位问题根因
 
-
-        Authorized source: ${workflow.inputs.android_project_path}
-
-        Authorized target: ${workflow.inputs.target_project_path}
 
         User context: ${workflow.inputs.custom_prompt}
 

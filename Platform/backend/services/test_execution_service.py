@@ -515,7 +515,7 @@ class TestExecutionService:
             autotest_python = resolve_autotest_python()
             cmd = [
                 str(autotest_python),
-                str(AUTOTEST_WORK_DIR / "batch.py"),
+                str(AUTOTEST_DIR / "batch.py"),
                 "--task-dir", str(reports_dir),
                 "--testcases", str(testcases_file),
                 "--category", "intent-test",

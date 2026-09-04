@@ -44,7 +44,8 @@ async def create_session_input_filter(session: CompressedSession):
     return session_aware_input_filter
 
 
-async def decision(task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol):
+async def decision(task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol,
+                   memory_dir: str = "memory"):
     task_result = None
 
     # Initialize Planner
@@ -61,8 +62,8 @@ async def decision(task: str, config: AppConfig, report_generator: ReporterAbs, 
 
     task_timeout = config.task_timeout
 
-    # Initialize Tool Recorder
-    tool_recorder = ToolRecorder(task)
+    # Initialize Tool Recorder（录制目录由调用方指定，与回放目录对称）
+    tool_recorder = ToolRecorder(task, memory_dir=memory_dir)
 
     # Create CompressedSession for persistent compression
     session = CompressedSession(auto_compress=True)
