@@ -65,10 +65,13 @@ class PerceptionOrchestrator:
         dom_executor: DomExecutor,
         visual_decider: Callable[[], VisualDecision],
         action_builder: Callable[[list[dict[str, Any]] | None], dict[str, Any]],
+        log_tag: str = "HypiumMCPAgent",
     ) -> None:
         self._dom_executor = dom_executor
         self._visual_decider = visual_decider
         self._action_builder = action_builder
+        # 日志前缀的 agent 标识：由引擎注入（HypiumMCPAgent / SkillSubAgent），区分两 agent 的感知编排日志
+        self._log_tag = log_tag
 
     def pre_step_dom(
         self,
@@ -77,9 +80,12 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> DomExecResult:
         """dom mode 专用：本步上下文 append 前的 DOM 预决策。"""
-        return self._dom_executor.try_action(layout_data, screenshot, step_count, task=task, history=history)
+        return self._dom_executor.try_action(
+            layout_data, screenshot, step_count, task=task, history=history, screen_sizes=screen_sizes
+        )
 
     def dispatch(
         self,
@@ -90,6 +96,7 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> PerceptionOutcome:
         """按 mode 分派感知路径，产出统一决策结果。
 
@@ -99,7 +106,7 @@ class PerceptionOrchestrator:
           非黑屏或 DOM 不可用则走视觉。
         """
         if mode == "visual-first":
-            return self._dispatch_visual_first(layout_data, screenshot, step_count, task, history)
+            return self._dispatch_visual_first(layout_data, screenshot, step_count, task, history, screen_sizes)
         if mode == "dom":
             return self._dispatch_dom(dom_result)
         return self._from_visual()
@@ -118,16 +125,19 @@ class PerceptionOrchestrator:
         step_count: int,
         task: str,
         history: list[dict[str, Any]],
+        screen_sizes: dict[str, tuple[int, int]] | None = None,
     ) -> PerceptionOutcome:
         """visual-first mode：黑屏预检命中 → 直接 DOM；否则视觉。"""
         if not is_full_black_screen(getattr(screenshot, "base64_data", None)):
             return self._from_visual()
 
-        logger.info("[HypiumMCPAgent] Full black screen detected, using DOM perception directly")
-        dom_result = self._dom_executor.try_action(layout_data, screenshot, step_count, task=task, history=history)
+        logger.info(f"[{self._log_tag}] Full black screen detected, using DOM perception directly")
+        dom_result = self._dom_executor.try_action(
+            layout_data, screenshot, step_count, task=task, history=history, screen_sizes=screen_sizes
+        )
         outcome = self._from_dom_result(dom_result)
         if outcome is None:
-            logger.info("[HypiumMCPAgent] DOM unavailable on black screen, fallback to visual")
+            logger.info(f"[{self._log_tag}] DOM unavailable on black screen, fallback to visual")
             outcome = self._from_visual()
         outcome.black_screen = True
         return outcome

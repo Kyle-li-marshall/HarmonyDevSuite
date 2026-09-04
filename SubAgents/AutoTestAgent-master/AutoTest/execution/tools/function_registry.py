@@ -25,6 +25,7 @@ _JSON_TYPES = {
     "boolean": "boolean",
     "str": "string",
     "string": "string",
+    "list": "array",
 }
 
 # Google 风格 docstring Args 段内的参数行：``param: 描述``（兼容中文冒号）

@@ -24,6 +24,8 @@ class RecordingContext:
     current_layout_data: str | None = None
     current_task: str = ""
     distance_threshold: int = 100
+    # 日志前缀的 agent 标识：由引擎注入（HypiumMCPAgent / SkillSubAgent），区分两 agent 的缓存录制日志
+    log_tag: str = "HypiumMCPAgent"
 
 
 def _is_search_box_scenario(ctx: RecordingContext) -> bool:
@@ -74,7 +76,7 @@ def save_click_info(ctx, tool_name: str, args: dict) -> None:
         elif tool_name == "run_skill_script":
             save_skill_script_cache(ctx, tool_name, args)
     except Exception as e:
-        logger.warning(f"[HypiumMCPAgent] Failed to generate click cache: {e}")
+        logger.warning(f"[{ctx.log_tag}] Failed to generate click cache: {e}")
 
 
 def save_single_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, screen_height: int) -> None:
@@ -96,7 +98,7 @@ def save_single_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, 
 
     agent_registry.set_last_click_info(scaled_x, scaled_y, tool_name)
     logger.info(
-        f"[HypiumMCPAgent] Saved click info: ({scaled_x}, {scaled_y}), "
+        f"[{ctx.log_tag}] Saved click info: ({scaled_x}, {scaled_y}), "
         f"normalized=({normalized_x:.2f}, {normalized_y:.2f}), "
         f"screen={screen_width}x{screen_height}, action={tool_name}"
     )
@@ -117,7 +119,7 @@ def save_single_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, 
         is_search_box_scenario = _is_search_box_scenario(ctx)
         if is_search_box_scenario:
             xpath = layout.to_full_xpath(element)
-            logger.info(f"[HypiumMCPAgent] Search-box scenario detected, using full-path xpath: {xpath}")
+            logger.info(f"[{ctx.log_tag}] Search-box scenario detected, using full-path xpath: {xpath}")
         else:
             xpath = layout.to_xpath(element)
 
@@ -137,7 +139,7 @@ def save_single_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, 
         }
         agent_registry.set_last_click_caches(click_cache)
         logger.info(
-            f"[HypiumMCPAgent] Saved click_cache: action={tool_name}, "
+            f"[{ctx.log_tag}] Saved click_cache: action={tool_name}, "
             f"xpath={xpath}, distance={distance:.2f}px, "
             f"use_xpath={distance <= ctx.distance_threshold and bool(xpath)}, "
             f"search_box_scenario={is_search_box_scenario}"
@@ -159,7 +161,7 @@ def save_single_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, 
         }
         agent_registry.set_last_click_caches(click_cache)
         logger.info(
-            f"[HypiumMCPAgent] Saved click_cache WITHOUT element: action={tool_name}, click=({scaled_x}, {scaled_y})"
+            f"[{ctx.log_tag}] Saved click_cache WITHOUT element: action={tool_name}, click=({scaled_x}, {scaled_y})"
         )
 
 
@@ -194,7 +196,7 @@ def save_dual_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, sc
 
     agent_registry.set_last_click_info(scaled_start_x, scaled_start_y, tool_name)
     logger.info(
-        f"[HypiumMCPAgent] Saved dual-point info: start=({scaled_start_x}, {scaled_start_y}), "
+        f"[{ctx.log_tag}] Saved dual-point info: start=({scaled_start_x}, {scaled_start_y}), "
         f"end=({scaled_end_x}, {scaled_end_y}), action={tool_name}"
     )
 
@@ -237,7 +239,7 @@ def save_dual_point_xpath(ctx, tool_name: str, args: dict, screen_width: int, sc
     }
     agent_registry.set_last_click_caches(click_cache)
     logger.info(
-        f"[HypiumMCPAgent] Saved dual-point click_cache: action={tool_name}, "
+        f"[{ctx.log_tag}] Saved dual-point click_cache: action={tool_name}, "
         f"start_xpath={start_xpath}, end_xpath={end_xpath}, "
         f"start_distance={start_distance:.2f}px, end_distance={end_distance:.2f}px"
     )
@@ -269,7 +271,7 @@ def save_rect_xpath(ctx, tool_name: str, args: dict, screen_width: int, screen_h
 
     agent_registry.set_last_click_info(center_x, center_y, tool_name)
     logger.info(
-        f"[HypiumMCPAgent] Saved rect info: rect=[{scaled_left},{scaled_top}][{scaled_right},{scaled_bottom}], "
+        f"[{ctx.log_tag}] Saved rect info: rect=[{scaled_left},{scaled_top}][{scaled_right},{scaled_bottom}], "
         f"center=({center_x}, {center_y}), action={tool_name}"
     )
 
@@ -300,7 +302,7 @@ def save_rect_xpath(ctx, tool_name: str, args: dict, screen_width: int, screen_h
     }
     agent_registry.set_last_click_caches(click_cache)
     logger.info(
-        f"[HypiumMCPAgent] Saved rect click_cache: action={tool_name}, "
+        f"[{ctx.log_tag}] Saved rect click_cache: action={tool_name}, "
         f"center_xpath={center_xpath}, center_distance={center_distance:.2f}px"
     )
 
@@ -316,7 +318,7 @@ def save_text_cache(ctx, tool_name: str, args: dict) -> None:
             "use_xpath": False,
         }
         agent_registry.set_last_click_caches(click_cache)
-        logger.info(f"[HypiumMCPAgent] Saved input_text cache: text={text[:30]}...")
+        logger.info(f"[{ctx.log_tag}] Saved input_text cache: text={text[:30]}...")
     elif tool_name == "clear_text":
         click_cache = {
             "action": "clear_text",
@@ -324,26 +326,37 @@ def save_text_cache(ctx, tool_name: str, args: dict) -> None:
             "use_xpath": False,
         }
         agent_registry.set_last_click_caches(click_cache)
-        logger.info("[HypiumMCPAgent] Saved clear_text cache")
+        logger.info(f"[{ctx.log_tag}] Saved clear_text cache")
 
 
 def save_skill_script_cache(ctx, tool_name: str, args: dict) -> None:
     """为 run_skill_script 工具（SkillSubAgent 场景）保存脚本执行缓存。
 
     子代理调用 run_skill_script 时记录脚本名与参数到 click_caches，
-    回放时据此直接执行脚本，无需重跑子代理。
+    回放时据此直接执行脚本，无需重跑子代理。coords 与 args 合并后入
+    缓存，保证回放与录制实际下发参数一致。
     """
+    # 延迟导入：script_runner 所在包的 __init__ 会拉起 agent → engine 链路，
+    # 模块级导入将与 engine 形成循环依赖（同 LayoutToXPath 延迟导入先例）
+    from AutoTest.execution.executors.skill_sub_agent.script_runner import merge_script_args
+
+    try:
+        merged_args = merge_script_args(str(args.get("args", "") or ""), args.get("coords"))
+    except ValueError as e:
+        logger.warning(f"[{ctx.log_tag}] Invalid coords in run_skill_script: {e}")
+        merged_args = str(args.get("args", "") or "")
+
     click_cache = {
         "action": "run_skill_script",
         "skill_name": args.get("skill_name"),
         "script_name": args.get("script_name"),
-        "args": str(args.get("args", "") or ""),
+        "args": merged_args,
         "timeout": args.get("timeout", 300),
         "log": _desensitize_log(ctx, str(args.get("log", "") or "")),
         "use_xpath": False,
     }
     agent_registry.set_last_click_caches(click_cache)
     logger.info(
-        f"[HypiumMCPAgent] Saved run_skill_script cache: "
+        f"[{ctx.log_tag}] Saved run_skill_script cache: "
         f"skill={click_cache['skill_name']}, script={click_cache['script_name']}, args={click_cache['args']}"
     )

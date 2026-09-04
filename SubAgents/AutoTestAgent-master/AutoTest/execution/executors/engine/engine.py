@@ -61,10 +61,14 @@ class MCPExecutionEngine:
         tool_executor: ToolExecutor | None = None,
         extra_system_prompt: str | None = None,
         dom_system_prompt: str | None = None,
+        log_tag: str = "HypiumMCPAgent",
     ):
         self.model_config = model_config
         self.agent_config = agent_config
         self.device = device
+        # 日志前缀与 token 上报 source 的 agent 标识：主执行 agent 为 HypiumMCPAgent，
+        # SkillSubAgent 传入 "SkillSubAgent" 以在日志/报告中区分两个共用引擎的 agent
+        self._log_tag = log_tag
         self.confirmation_callback = confirmation_callback
         self._thinking_callback = thinking_callback
         self._report_generator = report_generator
@@ -80,6 +84,9 @@ class MCPExecutionEngine:
         self.openai_client = build_executor_multi_client(agent_config.execute_models, fallback=model_config)
 
         self._context: list[dict[str, Any]] = []
+        # tool_call_id → 记录时屏幕尺寸快照：DOM 感知回灌历史时按此还原像素坐标，
+        # 屏幕旋转（如小屏→全屏）后历史坐标不失真（见 dom_executor._resolve_call_screen_size）
+        self._tool_call_screen_sizes: dict[str, tuple[int, int]] = {}
         self._screenshot: list[str] = []
         self._step_count = 0
         self._is_running = False
@@ -105,12 +112,14 @@ class MCPExecutionEngine:
             dom_system_prompt or DOM_SYSTEM_PROMPT,
             self._report_generator,
             tools=self._tools,
+            log_tag=log_tag,
         )
         # 感知编排器：visual_decider/action_builder 以回调注入，orchestrator 不持有引擎状态
         self._perception = PerceptionOrchestrator(
             dom_executor=self._dom_executor,
             visual_decider=self._decide_visual,
             action_builder=lambda tool_calls: build_action_from_tool_calls(tool_calls, self._current_screenshot),
+            log_tag=log_tag,
         )
 
     def _record_click_cache(self, tool_name: str, args: dict) -> None:
@@ -121,6 +130,7 @@ class MCPExecutionEngine:
                 current_layout_data=self._current_layout_data,
                 current_task=self._current_task,
                 distance_threshold=self.DISTANCE_THRESHOLD,
+                log_tag=self._log_tag,
             ),
             tool_name,
             args,
@@ -156,6 +166,7 @@ class MCPExecutionEngine:
     def run(self, task: str) -> str:
         """Run the engine to complete the given task."""
         self._context = []
+        self._tool_call_screen_sizes = {}
         self._step_count = 0
         self._is_running = True
         # 记录当前任务文本，供 _save_click_xpath 判定搜索框/输入框场景
@@ -182,6 +193,7 @@ class MCPExecutionEngine:
     def reset(self) -> None:
         """Reset the engine internal state."""
         self._context = []
+        self._tool_call_screen_sizes = {}
         self._screenshot = []
         self._step_count = 0
         self._is_running = False
@@ -196,9 +208,13 @@ class MCPExecutionEngine:
         on_thinking_chunk: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         """Stream LLM request with tool support."""
-        logger.info(f"[Executor] Calling model: {self.model_config.model_name}")
+        logger.info(f"[{self._log_tag}] Calling model: {self.model_config.model_name}")
         # 模型调用前打印本次传入的最新截图/布局树文件名
         log_model_input_media(self._current_screenshot, self._report_generator)
+        cancel_token = current_cancel_token()
+        # 请求前预检：已取消（如用例超时后重试）则直接抛出，不再发出无效请求
+        if cancel_token is not None:
+            cancel_token.raise_if_cancelled()
         stream = self.openai_client.chat.completions.create(
             messages=messages,
             model=self.model_config.model_name,
@@ -215,7 +231,6 @@ class MCPExecutionEngine:
         raw_content = ""
         thinking_buffer = ""
         tool_calls_by_index: dict[int, dict[str, Any]] = {}
-        cancel_token = current_cancel_token()
         stream_timeout = config_manager.get_effective_config().llm_stream_timeout
         stream_start = time.monotonic()
 
@@ -237,7 +252,7 @@ class MCPExecutionEngine:
                             "output_tokens": chunk.usage.completion_tokens,
                             "total_tokens": chunk.usage.total_tokens,
                         },
-                        source="HypiumMCPAgent",
+                        source=self._log_tag,
                     )
                 continue
 
@@ -282,7 +297,7 @@ class MCPExecutionEngine:
 
         return thinking_buffer, raw_content
 
-    @retry_on_exception(max_retries=2)
+    @retry_on_exception(max_retries=2, no_retry=(TaskCancelledError, LLMStreamTimeoutError))
     def _decide_visual(self) -> VisualDecision:
         """视觉 LLM 调用（含重试）；action 构建移交给 orchestrator 的 action_builder。"""
         callback = self._thinking_callback
@@ -302,9 +317,9 @@ class MCPExecutionEngine:
         llm_duration_str = f"{llm_duration:.2f}s"
         record_model_call(llm_duration)
 
-        logger.info(f"[Executor] pending_tool_calls: {self._pending_tool_calls}")
-        logger.info(f"[Executor] Thinking (Duration: {llm_duration_str}): {thinking}")
-        logger.info(f"[Executor] raw_content: {raw_content}")
+        logger.info(f"[{self._log_tag}] pending_tool_calls: {self._pending_tool_calls}")
+        logger.info(f"[{self._log_tag}] Thinking (Duration: {llm_duration_str}): {thinking}")
+        logger.info(f"[{self._log_tag}] raw_content: {raw_content}")
 
         return VisualDecision(
             llm_start_time=llm_start_time,
@@ -325,9 +340,9 @@ class MCPExecutionEngine:
         self._screenshot.append(self._current_screenshot.screenshot_path)
         self._current_layout_data = getattr(self._current_screenshot, "layout_data", None)
         if self._current_layout_data:
-            logger.info(f"[HypiumMCPAgent] Saved layout_data: {len(self._current_layout_data)} chars")
+            logger.info(f"[{self._log_tag}] Saved layout_data: {len(self._current_layout_data)} chars")
         else:
-            logger.warning("[HypiumMCPAgent] No layout_data available in screenshot")
+            logger.warning(f"[{self._log_tag}] No layout_data available in screenshot")
         current_app = self.device.get_current_app()
 
         # 感知编排第一段：dom mode 预决策（须在本步上下文 append 前，history 为前快照）
@@ -341,6 +356,7 @@ class MCPExecutionEngine:
                 self._step_count,
                 task=self._current_task,
                 history=list(self._context),
+                screen_sizes=self._tool_call_screen_sizes,
             )
 
         if is_first:
@@ -356,9 +372,8 @@ class MCPExecutionEngine:
                 MessageBuilder.create_user_message(text=text_content, image_base64=self._current_screenshot.base64_data)
             )
         else:
-            screen_info = MessageBuilder.build_screen_info(
-                current_app, width=self._current_screenshot.width, height=self._current_screenshot.height
-            )
+            # 不注入屏幕分辨率：像素数值会诱导模型输出像素坐标而非 0-1000 相对坐标
+            screen_info = MessageBuilder.build_screen_info(current_app)
             text_content = f"** Screen Info **\n\n{screen_info}"
             self._context.append(
                 MessageBuilder.create_user_message(text=text_content, image_base64=self._current_screenshot.base64_data)
@@ -374,6 +389,17 @@ class MCPExecutionEngine:
                 self._step_count,
                 task=self._current_task,
                 history=list(self._context),
+                screen_sizes=self._tool_call_screen_sizes,
+            )
+        except (TaskCancelledError, LLMStreamTimeoutError) as e:
+            # 用例取消/流式熔断均为预期终止路径：仅留一条简要日志，不打堆栈
+            logger.info(f"[{self._log_tag}] 执行已终止: {e}")
+            return StepResult(
+                success=False,
+                finished=True,
+                action=None,
+                thinking="",
+                message=str(e),
             )
         except Exception as e:
             logger.exception(e)
@@ -428,11 +454,19 @@ class MCPExecutionEngine:
                 tool_name = tc.get("function", {}).get("name", "unknown")
                 tool_args_str = tc.get("function", {}).get("arguments", "{}")
 
+                # 记录该 tool_call 归一化坐标的屏幕基准：历史坐标是按本步截图尺寸换算的，
+                # DOM 感知回灌时按此快照还原像素，屏幕旋转后不失真（id 缺失时跳过，回退当前尺寸）
+                if tool_call_id and self._current_screenshot is not None:
+                    self._tool_call_screen_sizes[tool_call_id] = (
+                        self._current_screenshot.width,
+                        self._current_screenshot.height,
+                    )
+
                 tool_args = parse_tool_arguments(tool_args_str)
                 if tool_args is None:
                     # 解析失败（含轻量修复）：保留原始串，由 _execute_tool
                     # 反馈 Invalid JSON arguments 供模型自我纠正
-                    logger.warning(f"[Executor] tool args 解析失败: {tool_name} args: {tool_args_str}")
+                    logger.warning(f"[{self._log_tag}] tool args 解析失败: {tool_name} args: {tool_args_str}")
                 else:
                     tool_args_str = json.dumps(tool_args, ensure_ascii=False)
 

@@ -3,9 +3,12 @@
 from pathlib import Path
 import tempfile
 
+from openai import APIConnectionError, APITimeoutError, InternalServerError
+
 from AutoTest.common.config import AppConfig
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_VERIFY, measure_model_call
+from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.prompts.loader import load_prompt_by_key
 
 from .assert_common import _create_client, _parse_verification_result
@@ -16,7 +19,12 @@ VIDEO_USER_PROMPT = """请验证视频内容是否符合以下描述：
 
 {description}"""
 
+# 仅瞬态服务端错误值得应用层重试：SDK 内部已有 2 次短退避（约 0.5s/1s），
+# 这里再以 5s 起始的长退避给服务端恢复时间；文件缺失、参数错误等重试无意义，立即失败
+_RETRYABLE_API_ERRORS = (APIConnectionError, APITimeoutError, InternalServerError)
 
+
+@retry_on_exception(max_retries=3, delay=5, exceptions=_RETRYABLE_API_ERRORS)
 def call_video_verify_api(
     video_path: str,
     prompt: str,
@@ -34,6 +42,8 @@ def call_video_verify_api(
 
     Returns:
         模型返回的原始文本
+
+    连接断开/超时/5xx 错误自动重试：5s 起始指数退避，最多 3 次尝试。
     """
     if system_prompt is None:
         system_prompt = load_prompt_by_key("verifier_video", category="verify")
@@ -139,6 +149,8 @@ def video_assert_tool(
         logger.info(f"[video_assert_tool] Model response: {result_text}")
         return _parse_verification_result(result_text), result_text
     except Exception as e:
+        # 重试已在 call_video_verify_api 装饰器内完成（外层 catch 不会打断重试），
+        # 此处仅是重试耗尽后的最终兜底：转为 (False, 原因) 供上层记录断言失败
         logger.exception(f"[video_assert_tool] Video verification failed: {e}")
         return False, f"Video verification failed: {str(e)}"
     finally:

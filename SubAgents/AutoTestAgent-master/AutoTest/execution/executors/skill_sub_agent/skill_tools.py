@@ -69,7 +69,9 @@ def read_skill_reference(skill_name: str, filename: str) -> str:
 
 
 @register_skill_tool
-def run_skill_script(skill_name: str, script_name: str, args: str = "", timeout: int = 300) -> str:
+def run_skill_script(
+    skill_name: str, script_name: str, args: str = "", coords: list | None = None, timeout: int = 300
+) -> str:
     """执行指定技能 scripts 目录下的脚本文件。
 
     返回值透传 script_runner 的结构化 JSON（含 success/output 等字段），
@@ -78,10 +80,11 @@ def run_skill_script(skill_name: str, script_name: str, args: str = "", timeout:
     Args:
         skill_name: 技能名称。
         script_name: 脚本文件名。
-        args: 传递给脚本的命令行参数字符串。
+        args: 非坐标类命令行参数（空格分隔，如等待秒数），坐标禁止放此处。
+        coords: 坐标参数 [[x, y], ...]，按脚本文档参数顺序排列，坐标系与其他工具一致。
         timeout: 超时时间（秒）。
     """
-    return asyncio.run(run_skill_script_impl(skill_name, script_name, args, timeout))
+    return asyncio.run(run_skill_script_impl(skill_name, script_name, args, timeout, coords))
 
 
 @register_skill_tool
