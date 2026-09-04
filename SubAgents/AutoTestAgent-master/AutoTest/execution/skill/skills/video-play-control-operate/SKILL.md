@@ -16,13 +16,15 @@ description: 用于操作视频中的短暂播控层控件（全屏、选集、�
   - 先执行前置校验：识别判定目标控件是否在当前可视区域内，严格二选一，禁止混合逻辑、禁止跳过校验直接执行操作：
   - 情况1：当前页面不可见对应控件
     - **禁止**直接下发点击操作；
-    - **必须**调用视频播控点击脚本scripts/click_video_play_control.py，传入参数x y，对该控件进行点击。
-      - 例如：`run_skill_script('video-play-control-operate', 'click_video_play_control.py', '100 200')`
+    - **必须**调用视频播控点击脚本scripts/click_video_play_control.py，传入坐标x y（通过 `coords` 参数），对该控件进行点击。
+      - 例如：`run_skill_script('video-play-control-operate', 'click_video_play_control.py', coords=[[100, 200]])`
   - 情况2：当前页面完整可见对应控件
-    - 固定等待逻辑：调用 `wait` 工具执行等待 **2 秒**的操作；
-    - 2 秒等待完成后二次识别判定目标控件是否在当前可视区域内，分两个分支强制执行：
+    - 固定等待逻辑：调用 `wait` 工具执行等待 **2 秒**的操作；wait 的 `log` 参数**必须**按固定格式写入本步中间结论：
+      - 格式：`已定位xx控件坐标(x,y)，判定为情况2（控件当前完整可见），等待2秒后二次识别`
+    - 2秒等待完成后二次识别判定目标控件是否在当前可视区域内，分两个分支强制执行（**先读取**上一步 wait log 中已记录的坐标与情况2判定并直接沿用，无需重新识别坐标）：
       - 分支 A：等待 2 秒后，控件**仍然可见** → 仅允许直接下发点击操作，禁止调用点击脚本；
-      - 分支 B：等待 2 秒后，控件**不可见** → 放弃直接点击，调用 click_video_play_control.py 脚本传入 x y 执行点击；
+      - 分支 B：等待 2 秒后，控件**消失不可见** → **禁止**回退第一步重新唤起播控栏、重新识别坐标，**必须**沿用 wait log 中已记录的控件坐标 x y，调用 click_video_play_control.py 脚本传入坐标 x y（通过 `coords` 参数）执行点击；
+        - 脚本执行完成后**先判定目标操作是否已生效**（如小屏→全屏任务：屏幕已旋转为横屏即成功，全屏下"播放控件未显示"是正常闲置态、不是失败信号），已生效则立即输出任务完成，禁止继续重试、重走步骤或分析坐标差异；
 
 ### 强制规则
 - 按照步骤严格执行，不要自行去规划步骤
@@ -42,8 +44,8 @@ description: 用于操作视频中的短暂播控层控件（全屏、选集、�
   - 点击视频画面唤起进度条，获取进度条起点坐标x1 y1、终点坐标x2 y2、以及当前进度条播放到的坐标x3 y3
 - **第二步**：确定滑动/拖动起始点，然后调用脚本执行
   - 根据需要执行的用例操作，以及已获取的进度条位置信息，确定滑动/拖动的起点坐标x1 y1与终点位置坐标x2 y2
-  - **必须**调用脚本swipe_video_progress_bar.py，传入参数x1 y1 x2 y2（注意参数格式，使用空格分隔），对该进度条进行滑动/拖动操作，**禁止**直接下发滑动操作
-    - 例如：`run_skill_script('video-play-control-operate', 'swipe_video_progress_bar.py', '240, 275 640, 275')`
+  - **必须**调用脚本swipe_video_progress_bar.py，传入坐标x1 y1 x2 y2（通过 `coords` 参数，按起点、终点顺序排列），对该进度条进行滑动/拖动操作，**禁止**直接下发滑动操作
+    - 例如：`run_skill_script('video-play-control-operate', 'swipe_video_progress_bar.py', coords=[[240, 275], [640, 275]])`
 
 ### 强制规则
 - 按照步骤严格执行，不要自行去规划步骤
@@ -61,12 +63,12 @@ description: 用于操作视频中的短暂播控层控件（全屏、选集、�
   - 点击视频画面唤起播控信息，观察屏幕查看xx控件，记录该控件位置坐标x1 y1（注意：只获取控件位置，不要对该控件执行点击操作）
 
 **第二步**：触发二级控件出现并获取其位置坐标
-  - 调用 `run_skill_script(video-play-control-operate, click_video_play_control.py, x1 y1 3)` 触发yy出现（x1 y1 之后的 3 是参数等待时间，不要自行去掉）
+  - 调用 `run_skill_script(video-play-control-operate, click_video_play_control.py, coords=[[x1, y1]], args='3')` 触发yy出现（`args='3'` 是参数等待时间，不要自行去掉）
   - 脚本执行完成后**立即**观察屏幕，获取yy中zz控件坐标：x2 y2（⚠️注意：zz控件**必须**在yy中，只获取zz控件位置**不要**对该控件执行点击操作）
 
 **第三步**：使用链式脚本点击二级控件
   - 通过第一步获取的一级控件位置x1 y1与第二步获取的二级控件位置x2 y2，调用链式脚本对二级控件（第二步中的zz控件）进行点击
-    - 脚本格式：`run_skill_script(video-play-control-operate, click_chained_ephemeral_control.py, x1 y1 x2 y2)`
+    - 脚本格式：`run_skill_script(video-play-control-operate, click_chained_ephemeral_control.py, coords=[[x1, y1], [x2, y2]])`
 
 **第四步**：观察链式脚本执行后页面是否符合预期
   - 使用链式脚本点击二级控件（例如：气泡中的控件）后，如果页面不符合用例预期，说明**第二步**中二级控件坐标x2 y2获取不准，保持一级控件坐标x1 y1不变，重新从**第二步**开始执行，不需要从头开始

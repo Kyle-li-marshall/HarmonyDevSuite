@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from AutoTest.common.logger import logger
+from AutoTest.common.types.reporter_types import TimeCalculate
 from AutoTest.execution.tools.mcp_tools.registry import TOOL_REGISTRY
 
 try:
@@ -27,6 +28,10 @@ _UI_ACTION_TOOLS = (
     "input_text",
     "clear_text",
 )
+
+# UI 动作上报 post 截图前的页面稳定等待：MCP 返回时跳转/动画可能未完成，
+# 立即取证会把旧页面挂上时间线，verify 按步骤取图时误判失败
+_POST_ACTION_SETTLE_SECONDS = 2
 
 
 async def execute_tool_async(
@@ -221,11 +226,6 @@ async def execute_tool_async(
                     tool_arguments=args_json,
                 )
 
-                result = await tool_obj.on_invoke_tool(ctx, args_json)
-                result = str(result) if result is not None else "OK"
-
-                time.sleep(3)
-
                 # 根据工具类型生成有描述性的标题，便于验证代理准确选择步骤
                 if tool_name == "run_skill_script":
                     script_name = arguments.get("script_name", "")
@@ -235,7 +235,25 @@ async def execute_tool_async(
                     action_log = f"执行{tool_name}工具"
 
                 action = {"_metadata": "do", "action": tool_name, "log": action_log, "element": []}
-                report_action(player, action, screenshot, tool_start_time)
+
+                if tool_name == "verify":
+                    # do_start 先于调用上报：VerifyAgent 构建时间线时已包含 verify
+                    # 开始时的最新截图（动作后页面已稳定），可作为"当前页"证据，
+                    # 避免取到跳转前的旧 post 截图
+                    report_action_start(player, action, screenshot, tool_start_time)
+                    try:
+                        result = await tool_obj.on_invoke_tool(ctx, args_json)
+                        result = str(result) if result is not None else "OK"
+                    finally:
+                        # 异常也闭合 do 步骤，保证报告成对；保留与旧路径一致的收尾等待
+                        time.sleep(3)
+                        report_action_end(player, action, tool_start_time)
+                else:
+                    result = await tool_obj.on_invoke_tool(ctx, args_json)
+                    result = str(result) if result is not None else "OK"
+
+                    time.sleep(3)
+                    report_action(player, action, screenshot, tool_start_time)
             except Exception as e:
                 logger.error(f"[ToolPlayer] {tool_name} failed: {e}")
                 result = f'{{"error": "{str(e)}"}}'
@@ -564,10 +582,23 @@ async def _replay_step_via_executor(
         return json.dumps({"error": f"执行 agent 单步执行失败: {str(e)}"}, ensure_ascii=False)
 
 
-def report_action(player, action: dict[str, Any], screenshot, tool_start_time: datetime):
-    """上报动作到报告生成器（xpath 命中成功时调用）。"""
-    from AutoTest.common.types.reporter_types import TimeCalculate
+def _is_ui_report_action(player, action: dict[str, Any]) -> bool:
+    """判断上报动作是否 UI 动作类（raw 工具名或 ACTION_MAP 映射后的报告名）。"""
+    action_name = action.get("action", "")
+    if action_name in _UI_ACTION_TOOLS:
+        return True
+    action_map = getattr(player, "ACTION_MAP", {})
+    return action_name in {action_map.get(tool) for tool in _UI_ACTION_TOOLS}
 
+
+def report_action(player, action: dict[str, Any], screenshot, tool_start_time: datetime):
+    """上报动作到报告生成器（do_start + 取证 do_end 一次完成，供既有调用方复用）。"""
+    report_action_start(player, action, screenshot, tool_start_time)
+    report_action_end(player, action, tool_start_time)
+
+
+def report_action_start(player, action: dict[str, Any], screenshot, tool_start_time: datetime):
+    """上报 do_start：动作前截图挂上时间线。"""
     try:
         time_calculate_start = TimeCalculate(tool_start_time, tool_start_time)
         player.report_generator.execute_agent_do_start(
@@ -577,6 +608,17 @@ def report_action(player, action: dict[str, Any], screenshot, tool_start_time: d
             action=action,
             step_count=player._current_index + 1,
         )
+    except Exception as e:
+        logger.warning(f"[ToolPlayer] report_action_start failed: {e}")
+
+
+def report_action_end(player, action: dict[str, Any], tool_start_time: datetime):
+    """取证 post 截图并上报 do_end（UI 动作先等待页面稳定）。"""
+    try:
+        # UI 动作后等页面稳定再取证，避免 post 截图仍是跳转前的旧页面
+        if _is_ui_report_action(player, action):
+            logger.info(f"[ToolPlayer] UI 动作后等待 {_POST_ACTION_SETTLE_SECONDS}s 待页面稳定后取证")
+            time.sleep(_POST_ACTION_SETTLE_SECONDS)
 
         post_screenshot = player.device.get_screenshot(save_to_report=True)
         tool_end_time = datetime.now()
@@ -589,4 +631,4 @@ def report_action(player, action: dict[str, Any], screenshot, tool_start_time: d
             step_count=player._current_index + 1,
         )
     except Exception as e:
-        logger.warning(f"[ToolPlayer] _report_action failed: {e}")
+        logger.warning(f"[ToolPlayer] report_action_end failed: {e}")

@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import replace
 import json
 
+from AutoTest.common.cancel_token import TaskCancelledError
 from AutoTest.common.config import AgentConfig, config_manager
 from AutoTest.common.logger import logger
 from AutoTest.common.runtime import runtime as agent_registry
@@ -88,21 +89,28 @@ async def delegate_skill(skill_name: str, task: str) -> str:
             report_generator=executor_agent.report_generator,
             tool_executor=tool_executor,
             dom_system_prompt=build_skill_dom_system_prompt(skill_name, content),
+            log_tag="SkillSubAgent",
         )
         logger.info(f"[SkillSubAgent] 创建子代理引擎: skill={skill_name}, task={task}")
 
-        try:
-
-            def run_sync() -> tuple[str, int]:
+        def run_sync() -> tuple[str, int]:
+            # reset 必须留在工作线程内：asyncio 取消本协程无法中断 to_thread 的工作线程，
+            # 若在外层协程 finally reset，会与仍在运行的引擎并发清空 context（空 messages 竞态）
+            try:
                 return engine.run(task), engine.step_count
+            finally:
+                logger.info(f"[SkillSubAgent] 准备销毁子代理: skill={skill_name}, steps={engine.step_count}")
+                engine.reset()
+                logger.info(f"[SkillSubAgent] 子代理已销毁: skill={skill_name}")
 
+        try:
             result, steps = await asyncio.to_thread(run_sync)
             logger.info(f"[SkillSubAgent] skill={skill_name} result ({steps} steps): {result}")
             return json.dumps({"result": result, "success": True, "steps": steps}, ensure_ascii=False)
+        except TaskCancelledError as e:
+            # 用例超时/取消是决策层已记录的预期终止：仅留一条简要日志，不打堆栈
+            logger.info(f"[SkillSubAgent] skill={skill_name} 用例已终止: {e}")
+            return json.dumps({"result": str(e), "success": False, "steps": engine.step_count}, ensure_ascii=False)
         except Exception as e:
             logger.exception(f"[SkillSubAgent] skill={skill_name} failed: {e}")
             return json.dumps({"result": str(e), "success": False, "steps": engine.step_count}, ensure_ascii=False)
-        finally:
-            logger.info(f"[SkillSubAgent] 准备销毁子代理: skill={skill_name}, steps={engine.step_count}")
-            engine.reset()
-            logger.info(f"[SkillSubAgent] 子代理已销毁: skill={skill_name}")
