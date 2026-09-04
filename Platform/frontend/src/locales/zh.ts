@@ -113,6 +113,8 @@ export default {
     deviceSelect: '手机设备',
     deviceSelectPlaceholder: '选择已连接的鸿蒙真机或模拟器',
     deviceSelectPlaceholderRealOnly: '选择已连接的鸿蒙真机',
+    memoryPlayback: '记忆回放',
+    memoryPlaybackHint: '优先回放已录制用例，未命中自动回退正常执行',
     deviceGroupReal: '真机',
     deviceGroupEmulator: '鸿蒙模拟器',
     emulatorOffline: '未启动',

@@ -44,6 +44,13 @@ scenario:
         ui:
           component: skill-select
           label: 用例执行 Skill
+      memory_playback:
+        type: text
+        required: false
+        default: 'false'
+        ui:
+          label: 记忆回放
+          description: 是否优先回放已录制用例（true/false），未命中自动回退正常执行
       intelligent-attribution_skill:
         type: text
         required: true
@@ -83,6 +90,8 @@ scenario:
         Authorized target: ${workflow.inputs.target_project_path}
 
         User context: ${workflow.inputs.custom_prompt}
+
+        Memory playback: ${workflow.inputs.memory_playback}
 
         Progress file: ${outputs.progress}
 
