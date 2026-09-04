@@ -9,7 +9,17 @@ from AutoTest.common.logger import logger
 class LayoutElement:
     """Represents a UI element from layout."""
 
-    def __init__(self, element_type: str, text: str, id: str, key: str, bounds: str, hierarchy: str, depth: int):
+    def __init__(
+        self,
+        element_type: str,
+        text: str,
+        id: str,
+        key: str,
+        bounds: str,
+        hierarchy: str,
+        depth: int,
+        clickable: bool = False,
+    ):
         self.element_type = element_type
         self.text = text
         self.id = id
@@ -17,6 +27,7 @@ class LayoutElement:
         self.bounds = bounds
         self.hierarchy = hierarchy
         self.depth = depth
+        self.clickable = clickable
 
         match = re.search(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
         if match:
@@ -55,6 +66,10 @@ class LayoutElement:
 
     def distance_to_point(self, x: int, y: int) -> float:
         return ((self.center_x - x) ** 2 + (self.center_y - y) ** 2) ** 0.5
+
+    @property
+    def bounds_area(self) -> int:
+        return max(0, self.x2 - self.x1) * max(0, self.y2 - self.y1)
 
 
 class LayoutToXPath:
@@ -139,7 +154,14 @@ class LayoutToXPath:
         hierarchy = attrs.get("hierarchy", "")
 
         element = LayoutElement(
-            element_type=node.tag, text=text, id=elem_id, key=key, bounds=bounds, hierarchy=hierarchy, depth=depth
+            element_type=node.tag,
+            text=text,
+            id=elem_id,
+            key=key,
+            bounds=bounds,
+            hierarchy=hierarchy,
+            depth=depth,
+            clickable=str(attrs.get("clickable", "")).lower() == "true",
         )
 
         if bounds:
@@ -180,13 +202,16 @@ class LayoutToXPath:
             if tolerance_matches:
                 return min(tolerance_matches, key=lambda e: e.distance_to_bounds(x, y))
 
-        # 3) 严格命中中任意非空文本元素（按 depth 降序，同 depth 取距离中心最近）
-        text_candidates = [e for e in candidates if e.text and e.text.strip()]
-        if text_candidates:
-            return max(text_candidates, key=lambda e: (e.depth, -e.distance_to_point(x, y)))
-
-        # 4) 兜底：先按 depth 降序（最深/最小容器），同 depth 按 distance 升序（最近）
-        return max(candidates, key=lambda e: (e.depth, -e.distance_to_point(x, y)))
+        # 3) 无文本精准，按照优先级返回
+        return min(
+            candidates,
+            key=lambda e: (
+                not e.clickable,
+                e.distance_to_point(x, y),
+                e.bounds_area,
+                -e.depth,
+            ),
+        )
 
     def _escape_xpath(self, value: str) -> str:
         if not value:
