@@ -6,12 +6,21 @@ from AutoTest.common.config import AgentConfig, AppConfig, ModelConfig
 from AutoTest.common.logger import logger
 from AutoTest.common.model_factory import create_multi_model
 from AutoTest.execution.executors.agents_factory import create_agent
-from AutoTest.execution.executors.skill_sub_agent import delegate_skill  # noqa: F401  # 触发 delegate_skill 工具注册
+from AutoTest.execution.executors.skill_sub_agent import (  # noqa: F401
+    delegate_skill,  # 触发 delegate_skill 工具注册
+)
 from AutoTest.execution.prompts.loader import load_prompt_by_key
 from AutoTest.execution.skill.skill_manager import SkillManager
 from AutoTest.execution.tools.mcp_tools import get_registered_tools
 
 from .planner_model import PlannerSensitiveContentFallbackModel
+
+_SKILL_DELEGATION_EXECUTOR = "hypium_mcp_agent"
+
+
+def _supports_skill_delegation(executor) -> bool:
+    """Return whether an executor exposes the MCP tools used by delegate_skill."""
+    return getattr(executor, "tool_executor", None) is not None
 
 
 def create_planner_agent(config: AppConfig, device, report_generator) -> Agent | None:
@@ -64,7 +73,7 @@ def create_planner_agent(config: AppConfig, device, report_generator) -> Agent |
         from AutoTest.common.runtime import runtime as reg
 
         existing_executor = reg.get_executor_agent()
-        if existing_executor:
+        if existing_executor and _supports_skill_delegation(existing_executor):
             logger.info("[PlannerAgent] Using existing executor_agent from registry")
             # 更新用例级依赖，避免复用上个用例的 report_generator / device 导致步骤记录写入错误的报告
             existing_executor._report_generator = report_generator
@@ -72,7 +81,13 @@ def create_planner_agent(config: AppConfig, device, report_generator) -> Agent |
                 existing_executor.device = device
         else:
             # If no existing executor, create one
-            logger.warning("[PlannerAgent] No executor_agent found in registry, creating new one")
+            if existing_executor:
+                logger.warning(
+                    "[PlannerAgent] Existing executor does not expose MCP tools; "
+                    "creating a skill-capable executor"
+                )
+            else:
+                logger.warning("[PlannerAgent] No executor_agent found in registry, creating new one")
             # 3. Initialize Executor Agent
             executor_model_config = ModelConfig(
                 model_name=config.execute_model_name,
@@ -92,7 +107,11 @@ def create_planner_agent(config: AppConfig, device, report_generator) -> Agent |
                 dom_node_min_count=config.dom_node_min_count,
                 execute_models=config.execute_models,
             )
-            ExecuteAgent = create_agent(executor_model_config.provider)
+            # ``provider`` identifies the model API (for example, ``openai``),
+            # while AgentFactory expects an executor implementation name.  A
+            # planner's delegate_skill requires the Hypium MCP executor, so do
+            # not pass the model provider into the executor factory.
+            ExecuteAgent = create_agent(_SKILL_DELEGATION_EXECUTOR)
             executor = ExecuteAgent(
                 model_config=executor_model_config,
                 agent_config=executor_agent_config,
