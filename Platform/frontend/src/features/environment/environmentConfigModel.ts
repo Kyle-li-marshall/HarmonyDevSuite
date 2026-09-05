@@ -1,5 +1,12 @@
 import type { EnvironmentConfig } from '../../types'
 
+export type AutotestModelKey = 'unified_model' | 'decision_model' | 'execute_model'
+
+export function autotestModelKeys(agentMode: string): AutotestModelKey[] {
+  return agentMode === 'layered'
+    ? ['unified_model', 'decision_model', 'execute_model']
+    : ['unified_model']
+}
 
 export function createEnvironmentConfigForm(): EnvironmentConfig {
   return {

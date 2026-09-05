@@ -358,8 +358,7 @@ This retries from the failed node, skipping successful nodes.
   - `device_sn`: type=text, optional
   - `enable_result_review`: type=boolean, optional, default=true
   - `case-exec_skill`: type=text, required, default=autotest-agent
-  - `intelligent-attribution_skill`: type=text, required, default=workflow-generalist
-- **Nodes**: prepare-cases, case-exec, intelligent-attribution, report
+- **Nodes**: case-exec, intelligent-attribution, report
 
 ### `eval-functional-completeness`
 - **Name**: 功能完备度评测

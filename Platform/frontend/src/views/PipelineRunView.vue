@@ -34,6 +34,7 @@ import TaskHeaderActions from '../components/TaskHeaderActions.vue'
 import TaskWorkspace from '../components/TaskWorkspace.vue'
 import type { TaskWorkspaceTab } from '../components/TaskWorkspace.vue'
 import { migrationArtifactFamily } from '../features/tasks/artifactPresentation'
+import { isDeclarativeWorkflow } from '../features/tasks/pipelineTopology'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
@@ -350,6 +351,10 @@ const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node =>
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(
   node => node.id === 'test-execution' || node.id === 'case-exec',
 ) || false)
+const hasLegacyTestExecutionAction = computed(() => (
+  hasTestExecutionNode.value
+  && !isDeclarativeWorkflow(task.value?.pipeline.nodes || [])
+))
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
@@ -978,7 +983,7 @@ const statusBadgeStyle = computed(() => {
       :can-resume="canResumeFromFailed"
       :resuming="resumingFromFailed"
       :has-test-controls="hasScenarioTestControls"
-      :has-test-execution="hasTestExecutionNode"
+      :has-test-execution="hasLegacyTestExecutionAction"
       @refresh="refreshTask"
       @intents="showIntentsDialog = true"
       @report="showReportDialog = true"

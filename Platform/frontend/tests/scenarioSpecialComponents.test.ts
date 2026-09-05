@@ -10,11 +10,6 @@ import {
 
 
 describe('scenario special component registry', () => {
-  it('shows the case-exec execution action for an agent node', () => {
-    const node = { id: 'case-exec', type: 'agent' }
-    expect(node.id === 'test-execution' || node.id === 'case-exec').toBe(true)
-  })
-
   it('adds the feature tree without replacing the ArkTS workflow form', () => {
     expect(
       hasScenarioSpecialComponent('incremental-android-to-kmp', 'feature-tree'),

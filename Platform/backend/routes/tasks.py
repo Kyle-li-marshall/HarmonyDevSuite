@@ -37,9 +37,9 @@ from pathlib import Path
 from services.trace_service import build_node_trace
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
-TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".yaml", ".yml", ".log", ".xml", ".html"}
+TEXT_ARTIFACT_SUFFIXES = {".md", ".txt", ".json", ".json5", ".jsonl", ".yaml", ".yml", ".log", ".xml", ".html"}
 IMAGE_ARTIFACT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
-FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv"} | IMAGE_ARTIFACT_SUFFIXES
+FILE_ARTIFACT_SUFFIXES = {".apk", ".aab", ".hap", ".har", ".ipa", ".klib", ".so", ".zip", ".tar", ".gz", ".pdf", ".xlsx", ".xls", ".csv", ".mp4"} | IMAGE_ARTIFACT_SUFFIXES
 DIR_ARTIFACT_SUFFIXES = {".framework", ".xcframework"}
 ARTIFACT_SUFFIXES = TEXT_ARTIFACT_SUFFIXES | FILE_ARTIFACT_SUFFIXES | DIR_ARTIFACT_SUFFIXES
 ARTIFACT_MEDIA_TYPES = {
@@ -48,11 +48,13 @@ ARTIFACT_MEDIA_TYPES = {
     ".log": "text/plain; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".json5": "application/json; charset=utf-8",
+    ".jsonl": "application/x-ndjson; charset=utf-8",
     ".yaml": "application/yaml; charset=utf-8",
     ".yml": "application/yaml; charset=utf-8",
     ".xml": "application/xml; charset=utf-8",
     ".html": "text/html; charset=utf-8",
     ".pdf": "application/pdf",
+    ".mp4": "video/mp4",
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -1571,6 +1573,14 @@ async def start_test_execution(
     task = ps.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    if _is_declarative_task(task):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Declarative workflow tasks must execute through WorkflowEngine; "
+                "the legacy direct test-execution endpoint is unavailable."
+            ),
+        )
 
     async def broadcast_ws(tid, msg):
         await ps._broadcast_ws(tid, msg)

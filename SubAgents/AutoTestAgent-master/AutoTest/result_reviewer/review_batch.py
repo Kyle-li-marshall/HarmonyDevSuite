@@ -221,6 +221,7 @@ def _build_default_reviewer(config_path: str) -> Callable[[Path, Path, dict], An
 
 def _load_review_model(config_path: str = "") -> dict:
     model: dict[str, Any] = {}
+    fallback_model: dict[str, Any] | None = None
     try:
         from AutoTest.common.config import ConfigManager
 
@@ -236,8 +237,16 @@ def _load_review_model(config_path: str = "") -> dict:
                 env_name = str(model.get("api_key_env") or "").strip()
                 if env_name:
                     model["api_key"] = os.environ.get(env_name, "")
-                if model.get("name") and model.get("base_url"):
+                if model.get("name") and model.get("base_url") and fallback_model is None:
+                    fallback_model = dict(model)
+                # A model is a usable review candidate only when its declared
+                # endpoint and secret are both available. In layered mode the
+                # unified model may be intentionally unset while the planner
+                # or executor model is configured.
+                if model.get("name") and model.get("base_url") and model.get("api_key"):
                     break
+        if not model.get("api_key") and fallback_model is not None:
+            model = fallback_model
     except (ImportError, OSError, ValueError):
         pass
     model["api_key"] = (

@@ -189,22 +189,25 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
     '完整视觉验收必须配置独立视觉模型',
     'vision',
   )
+  const reviewModelReady = [
+    input.config.autotest.unified_model,
+    input.config.autotest.decision_model,
+    input.config.autotest.execute_model,
+  ].some(configuredModel)
   const e2eModelReady = input.config.autotest.agent_mode === 'layered'
-    ? [
-        input.config.autotest.unified_model,
-        input.config.autotest.decision_model,
-        input.config.autotest.execute_model,
-      ].every(configuredModel)
+    ? configuredModel(input.config.autotest.decision_model)
+      && configuredModel(input.config.autotest.execute_model)
+      && reviewModelReady
     : configuredModel(input.config.autotest.unified_model)
   const e2eModelCheck = check(
     'e2e-models',
     'E2E配置模型',
     e2eModelReady,
     input.config.autotest.agent_mode === 'layered'
-      ? '统一、规划和执行模型均已配置'
+      ? '结果审查模型可用（独立配置或复用已有模型），规划和执行模型均已配置'
       : '统一模型已配置',
     input.config.autotest.agent_mode === 'layered'
-      ? '分层模式需要配置统一、规划和执行模型'
+      ? '分层模式需要配置规划和执行模型，并为结果审查配置模型或复用已有模型'
       : '单模型模式需要配置统一模型',
     'autotest',
     'warning',

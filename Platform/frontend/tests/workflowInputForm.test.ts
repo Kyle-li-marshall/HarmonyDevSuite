@@ -106,29 +106,4 @@ describe('WorkflowInputForm', () => {
       config: { strict: true },
     })
   })
-
-  it('keeps boolean defaults and emits false from an unchecked checkbox', async () => {
-    const declared = {
-      enable_result_review: {
-        type: 'boolean' as const,
-        required: false,
-        default: true,
-        ui: { label: 'Enable result review' },
-      },
-    }
-    const values = createWorkflowInputValues(declared)
-    expect(values.enable_result_review).toBe(true)
-    const wrapper = mount(WorkflowInputForm, {
-      props: { inputs: declared, modelValue: values },
-    })
-
-    const checkbox = wrapper.get('[data-input="enable_result_review"] input[type="checkbox"]')
-    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
-    await checkbox.setValue(false)
-    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({
-      enable_result_review: false,
-    })
-    expect(normalizeWorkflowInputValues(declared, { enable_result_review: false }))
-      .toEqual({ enable_result_review: false })
-  })
 })

@@ -53,6 +53,10 @@ SCREENSHOT_PATH_RE = re.compile(r'[\\/](screenPath[\\/].*?\.jpeg)$')
 # === event stream file glob ===
 
 EVENT_STREAM_FILE_RE = re.compile(r'^\d{2}-\d{2}-\d{2}\.json$')
+AUTOTEST_TIMESTAMP_DIR_RE = re.compile(r'^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$')
+AUTOTEST_TIMESTAMP_FILE_RE = re.compile(
+    r'^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.json$'
+)
 
 
 # === mcp_tool_end match methods ===
@@ -147,6 +151,8 @@ def find_event_stream(case_dir: str | Path) -> Path:
 
     Primary: glob `case_dir/<date>/<time>/<HH-MM-SS>.json` (depth-3, executor's
     native layout). If multiple time-dirs exist, take the latest by HH-MM-SS sort.
+    AutoTest's batch output also uses `case_dir/<start-timestamp>/<end-timestamp>.json`,
+    which is accepted as a second native layout.
 
     Fallback: if depth-3 finds nothing, look for a case-root `*.json` containing
     an `events` array (curated-collection layout where the event stream sits at
@@ -175,6 +181,24 @@ def find_event_stream(case_dir: str | Path) -> Path:
     if candidates:
         candidates.sort(key=lambda p: p.name, reverse=True)
         return candidates[0]
+
+    autotest_candidates: list[Path] = []
+    for timestamp_dir in case_path.iterdir():
+        if not timestamp_dir.is_dir() or not AUTOTEST_TIMESTAMP_DIR_RE.match(timestamp_dir.name):
+            continue
+        for f in timestamp_dir.iterdir():
+            if not f.is_file() or not AUTOTEST_TIMESTAMP_FILE_RE.match(f.name):
+                continue
+            try:
+                with f.open("r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (json.JSONDecodeError, OSError):
+                continue
+            if isinstance(data, dict) and "events" in data:
+                autotest_candidates.append(f)
+    if autotest_candidates:
+        autotest_candidates.sort(key=lambda p: p.name, reverse=True)
+        return autotest_candidates[0]
 
     root_candidates: list[Path] = []
     for f in case_path.iterdir():

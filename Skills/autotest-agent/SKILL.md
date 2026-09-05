@@ -6,37 +6,48 @@ description: Run the repository AutoTestAgent for a declared test-execution work
 # AutoTest Agent Bridge
 
 Use the checked-in `SubAgents/AutoTestAgent-master` implementation to execute the
-test intent or test-case input named in the prompt.
+test intent or test-case input named in the prompt. Result review is a separate
+workflow node; this Skill must only produce the raw AutoTest execution facts.
 
 ## Execution method
 
-When the node declares a `progress` output, run the repository wrapper using the
-resolved node inputs so the batch stdout is written to the declared progress
-file and the final result is written to the declared JSON output:
+When the node declares a `progress` output, first materialize the task's test
+cases and report directory as an internal Skill step. This keeps preparation
+out of the workflow graph while preserving the same task-local artifacts:
+
+```bash
+python "${workflow.inputs.platform_root}/scripts/prepare_autotest_cases.py" \
+  --task-dir "${workflow.inputs.task_dir}" \
+  --output "${workflow.inputs.task_dir}/workspace/test_execution/testcases.jsonl" \
+  --reports-dir "${workflow.inputs.task_dir}/workspace/test_execution/reports/run"
+```
+
+If preparation fails, stop and write a truthful failure result. After it
+succeeds, run the repository wrapper so the batch stdout is written to the
+declared progress file and the final result is written to the declared JSON
+output:
 
 ```bash
 python "${workflow.inputs.platform_root}/scripts/run_autotest_batch.py" \
-  --task-dir "${inputs.reports_dir}" \
-  --testcases "${inputs.testcases}" \
+  --task-dir "${workflow.inputs.task_dir}/workspace/test_execution/reports/run" \
+  --testcases "${workflow.inputs.task_dir}/workspace/test_execution/testcases.jsonl" \
   --work-dir "${workflow.inputs.platform_root}/SubAgents/AutoTestAgent-master" \
   --device "<device-serial-if-provided>" \
   --category "intent-test" \
   --progress-file "${outputs.progress}" \
   --result "${outputs.result}" \
-  --enable-result-review
+  --disable-result-review
 ```
 
-The result-review switch is explicit. The resolved workflow value is
-`${workflow.inputs.enable_result_review}`: use `--enable-result-review` when
-it is true or omitted, and use
-`--disable-result-review` when it is false. The batch runner reviews every raw
-`PASS`, `FAIL`, and `UNKNOWN` result by default. `UNKNOWN` still receives a
-review record but must not invoke the LLM.
+Always use `--disable-result-review` here. The following
+`intelligent-attribution` workflow node invokes the merged result reviewer
+exactly once after raw execution completes. The batch runner still writes
+`task_results.jsonl` and `summary.json`; the reviewer owns the `review/`
+artifacts.
 
 Replace `<device-serial-if-provided>` with the non-empty device serial from the
-node prompt; omit `--device` when it is empty. The `prepare-cases` workflow node
-creates the resolved `testcases` file and `reports_dir` before this node starts;
-do not invent another path or use a placeholder. Review artifacts are written
+node prompt; omit `--device` when it is empty. The preparation paths above are
+fixed task-local paths; do not invent another path or use a placeholder. Review artifacts are written
 below the current execution report directory:
 
 - `review/review-summary.json`

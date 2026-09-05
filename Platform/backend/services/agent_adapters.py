@@ -80,6 +80,14 @@ HOMETRANS_MODEL_ENV_FIELDS = {
     "base_url": "HOMETRANS_MODEL_BASE_URL",
     "api_key": "HOMETRANS_MODEL_API_KEY",
 }
+AUTOTEST_MODEL_API_KEY_ENVS = {
+    "execute_model": "AUTOTEST_EXECUTE_MODEL_API_KEY",
+    "decision_model": "AUTOTEST_DECISION_MODEL_API_KEY",
+    "unified_model": "AUTOTEST_UNIFIED_MODEL_API_KEY",
+    "verify_model": "AUTOTEST_VERIFY_MODEL_API_KEY",
+    "dom_model": "AUTOTEST_DOM_MODEL_API_KEY",
+    "xmind_convert_model": "AUTOTEST_XMIND_CONVERT_MODEL_API_KEY",
+}
 UI_MODEL_ENV_FIELDS = {
     "name": "HARMONY_SUITE_UI_MODEL_NAME",
     "base_url": "HARMONY_SUITE_UI_MODEL_BASE_URL",
@@ -160,6 +168,29 @@ CANGJIE_CODEGRAPH_SKILLS: frozenset[str] = frozenset({
 })
 
 
+def _inject_autotest_model_api_keys(
+    environment: dict[str, str],
+    autotest_config: Optional[Mapping[str, Any]],
+) -> None:
+    """Expose resolved AutoTest model keys to commands launched by an Agent."""
+    for env_name in AUTOTEST_MODEL_API_KEY_ENVS.values():
+        environment.pop(env_name, None)
+
+    if not isinstance(autotest_config, Mapping):
+        return
+
+    for section_name, default_env in AUTOTEST_MODEL_API_KEY_ENVS.items():
+        section = autotest_config.get(section_name)
+        entries = section if isinstance(section, list) else [section]
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            env_name = str(entry.get("api_key_env") or default_env).strip()
+            api_key = str(entry.get("api_key") or "").strip()
+            if env_name and api_key:
+                environment[env_name] = api_key
+
+
 def build_agent_environment(
     adapter_name: str,
     runtime_config: Mapping[str, Any],
@@ -186,8 +217,12 @@ def build_agent_environment(
         *UI_MODEL_ENV_FIELDS.values(),
         DEVECO_UI_API_KEY_ENV,
     )
+    if isinstance(autotest_config, Mapping):
+        model_env_names += tuple(AUTOTEST_MODEL_API_KEY_ENVS.values())
     for env_name in model_env_names:
         env.pop(env_name, None)
+    if isinstance(autotest_config, Mapping):
+        _inject_autotest_model_api_keys(env, autotest_config)
     e2e_model = (
         (autotest_config or {}).get("unified_model")
         if isinstance(autotest_config, Mapping)
