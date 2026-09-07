@@ -210,8 +210,8 @@ class ReportLanguageModel(BaseModel):
 
 class TaskRequest(ReportLanguageModel):
     scenario_id: str
-    android_project_path: str
-    target_project_path: str
+    android_project_path: str = ""
+    target_project_path: str = ""
     assets_output_path: Optional[str] = None
     report_output_path: Optional[str] = None
     single_test_case: Optional[str] = None
@@ -235,8 +235,8 @@ class TaskExecution(ReportLanguageModel):
     scenario_name: Optional[str] = None
     status: TaskStatus = TaskStatus.CREATED
     pipeline: Pipeline
-    android_project_path: str
-    target_project_path: str
+    android_project_path: str = ""
+    target_project_path: str = ""
     assets_output_path: Optional[str] = None
     report_output_path: Optional[str] = None
     single_test_case: Optional[str] = None
