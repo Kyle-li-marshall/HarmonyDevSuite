@@ -188,6 +188,19 @@ class HomeTransPipelineContractTests(unittest.TestCase):
         self.assertTrue(req_node["outputs"]["req"]["required"])
         self.assertTrue(req_node["outputs"]["result"]["required"])
         self.assertIn("${outputs.req}/REQ.txt", req_node["prompt"])
+        # manual override: req-generate consumes the optional workflow input
+        # and the prompt routes between copy-through and full generation
+        self.assertEqual(
+            {"android_project", "manual_requirement"},
+            set(req_node["inputs"]),
+        )
+        self.assertFalse(req_node["inputs"]["manual_requirement"]["required"])
+        self.assertEqual(
+            "${workflow.inputs.requirement_description_file}",
+            req_node["inputs"]["manual_requirement"]["path"],
+        )
+        self.assertIn("manual-req-file", req_node["prompt"])
+        self.assertIn("${inputs.manual_requirement}", req_node["prompt"])
         spec_node = next(node for node in nodes if node["id"] == "spec-generate")
         self.assertEqual(
             "${nodes.req-generate.outputs.req}/REQ.txt",

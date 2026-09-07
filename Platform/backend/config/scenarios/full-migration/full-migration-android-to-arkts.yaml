@@ -283,17 +283,17 @@ scenario:
         model:
           enabled: false
     - id: req-generate
-      name: REQ逆向生成
-      description: 从Android源码广度逆向生成迁移REQ，对齐hmos-spec-generate的REQ.txt契约
+      name: REQ生成
+      description: 手工需求文件透传，或从Android源码广度逆向生成迁移REQ，对齐hmos-spec-generate的REQ.txt契约
       depends_on: []
       inputs:
         android_project:
           path: ${workflow.inputs.android_project_path}
           type: directory
           required: true
-        user_context:
-          path: ${workflow.inputs.custom_prompt}
-          type: text
+        manual_requirement:
+          path: ${workflow.inputs.requirement_description_file}
+          type: file
           required: false
       outputs:
         req:
@@ -316,13 +316,20 @@ scenario:
 
         android-project-path: ${inputs.android_project}
         req-output-dir: ${outputs.req}
-        user-context: ${inputs.user_context}
+        manual-req-file: ${inputs.manual_requirement}
+        user-context: ${workflow.inputs.custom_prompt}
 
-        Generate a code-grounded REQ.txt aligned to the hmos-spec-generate REQ.txt
-        contract (one block per user-facing feature surface: a title line plus a
-        description, blocks separated by a single blank line, single trailing
-        newline). Write it to ${outputs.req}/REQ.txt. Write a truthful JSON
-        inventory to ${outputs.result}.
+        If manual-req-file is non-empty, this is a manual override: copy that
+        file to ${outputs.req}/REQ.txt verbatim (do not scan the Android
+        project), and record "source": "manual" plus a truthful inventory of
+        the copied requirements in the result JSON.
+        Otherwise run the full code-grounded generation: one block per
+        user-facing feature surface (a title line plus a description, blocks
+        separated by a single blank line, single trailing newline), aligned to
+        the hmos-spec-generate REQ.txt contract. Write it to
+        ${outputs.req}/REQ.txt and record "source": "generated" with a
+        truthful JSON inventory.
+        Either way write the result JSON to ${outputs.result}.
       gates:
         quick:
         - type: directory_exists
