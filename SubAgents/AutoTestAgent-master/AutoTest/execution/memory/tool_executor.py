@@ -8,6 +8,7 @@ from typing import Any
 
 from AutoTest.common.logger import logger
 from AutoTest.common.types.reporter_types import TimeCalculate
+from AutoTest.execution.memory.recorded_coordinate_replay import replay_step_by_recorded_coordinates
 from AutoTest.execution.tools.mcp_tools.registry import TOOL_REGISTRY
 
 try:
@@ -60,7 +61,7 @@ async def execute_tool_async(
     # run_skill_script 调用都按顺序记录在 click_caches 中。
     # 回放时按顺序执行所有子步骤：
     #   - use_xpath=True 的子步骤走 xpath 精确回放
-    #   - use_xpath=False 的子步骤交给执行 agent 单步执行
+    #   - use_xpath=False 的 UI 子步骤优先按录制坐标直放，失败再交给执行 agent
     #   - run_skill_script 子步骤直接执行技能脚本（不重跑子代理）
     # 失败处理：中间步骤失败继续执行后续；最后一步失败则中断。
     if tool_name in ("execute", "delegate_skill") and click_caches and len(click_caches) > 0:
@@ -127,10 +128,15 @@ async def execute_tool_async(
                             player, sub_cache, arguments, screenshot, is_single_step=is_single_step
                         )
                 else:
-                    # 无 xpath，单步交给执行 agent 执行
-                    sub_result = await _replay_step_via_executor(
-                        player, sub_cache, arguments, screenshot, is_single_step=is_single_step
-                    )
+                    # 信任录制时 use_xpath=False：UI 动作优先按记录坐标直放，避免执行模型开销
+                    coordinate_replay = replay_step_by_recorded_coordinates(player, sub_cache, screenshot, arguments)
+                    if coordinate_replay:
+                        report_action(player, coordinate_replay.action, screenshot, tool_start_time)
+                        sub_result = coordinate_replay.result
+                    else:
+                        sub_result = await _replay_step_via_executor(
+                            player, sub_cache, arguments, screenshot, is_single_step=is_single_step
+                        )
             except Exception as e:
                 logger.warning(f"[ToolPlayer]   子步骤 {idx + 1} 执行异常: {e}")
                 sub_result = json.dumps({"error": f"sub-step {idx + 1} exception: {str(e)}"}, ensure_ascii=False)
@@ -206,6 +212,12 @@ async def execute_tool_async(
         and click_caches[0].get("action") in ("input_text", "clear_text")
     ):
         result = _replay_text_action(player, click_caches[0], arguments, screenshot, tool_start_time)
+
+    elif click_caches and len(click_caches) == 1 and click_caches[0] and click_caches[0].get("use_xpath") is False:
+        coordinate_replay = replay_step_by_recorded_coordinates(player, click_caches[0], screenshot, arguments)
+        if coordinate_replay:
+            report_action(player, coordinate_replay.action, screenshot, tool_start_time)
+            result = coordinate_replay.result
 
     if result is None:
         if tool_name not in TOOL_REGISTRY:
