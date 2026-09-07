@@ -10,6 +10,7 @@ from openai import AsyncAzureOpenAI, AsyncOpenAI
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_PLANNER, measure_model_call
 from AutoTest.common.model_usage import report_chat_completion_usage
+from AutoTest.common.runtime import runtime as agent_registry
 from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.memory.compressed_session import CompressedSession
 from AutoTest.execution.memory.tool_recorder import ToolRecorder
@@ -190,6 +191,9 @@ async def trigger_replan(player, failure_info: dict, remaining_timeout: float = 
     if not player.config:
         logger.warning("[ToolPlayer] No config available, cannot replan")
         return
+
+    # 回放 fallback 会绕过 Planner hook 累积全局缓存；重规划是新的录制边界，不能带入旧动作
+    agent_registry.clear_last_click_cache()
 
     original_task = (
         player._current_session.task if player._current_session else failure_info.get("original_task", "未知任务")

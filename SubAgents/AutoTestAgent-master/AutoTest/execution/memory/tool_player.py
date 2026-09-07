@@ -8,6 +8,7 @@ from typing import Any
 from hypium import BY
 
 from AutoTest.common.logger import logger
+from AutoTest.common.runtime import runtime as agent_registry
 from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.tools.mcp_tools import TOOL_REGISTRY
 
@@ -244,6 +245,10 @@ class ToolPlayer:
                 continue
 
             self._step_count += 1
+
+            # 回放 fallback 会绕过 Planner hook 累积全局缓存；每个外层步骤开始前先清空，
+            # 避免上一步或上个用例的动作被后续录制归属到无关工具
+            agent_registry.clear_last_click_cache()
 
             if self.report_generator:
                 try:
