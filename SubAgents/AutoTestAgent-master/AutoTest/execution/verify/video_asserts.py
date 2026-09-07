@@ -8,6 +8,8 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError
 from AutoTest.common.config import AppConfig
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_VERIFY, measure_model_call
+from AutoTest.common.model_usage import report_chat_completion_usage
+from AutoTest.common.protocols.reporter_abs import ReporterAbs
 from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.prompts.loader import load_prompt_by_key
 
@@ -30,6 +32,7 @@ def call_video_verify_api(
     prompt: str,
     config: AppConfig | None = None,
     system_prompt: str | None = None,
+    report: ReporterAbs | None = None,
 ) -> str:
     """
     直接调用视频验证模型 API。
@@ -39,6 +42,7 @@ def call_video_verify_api(
         prompt: 发送给模型的文本提示词（用户提示词）
         config: 应用配置
         system_prompt: 系统提示词（可选，默认使用 load_prompt_by_key("verifier_video", category="verify")）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         模型返回的原始文本
@@ -85,6 +89,7 @@ def call_video_verify_api(
             max_tokens=4096,
         )
 
+    report_chat_completion_usage(report, response.usage, "Verify")
     result_text = response.choices[0].message.content
     if isinstance(result_text, list):
         return "\n".join(item.get("text", "") for item in result_text if isinstance(item, dict)).strip()
@@ -98,6 +103,7 @@ def video_assert_tool(
     video_path: str | None = None,
     task_start_timestamp: float | None = None,
     config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
 ) -> tuple[bool, str]:
     """
     Video verification via the openai client using video_url + text input.
@@ -144,6 +150,7 @@ def video_assert_tool(
             video_path=str(clip_path),
             prompt=user_prompt,
             config=config,
+            report=report,
         )
 
         logger.info(f"[video_assert_tool] Model response: {result_text}")

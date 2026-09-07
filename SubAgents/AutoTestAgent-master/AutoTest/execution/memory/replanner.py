@@ -9,6 +9,7 @@ from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_PLANNER, measure_model_call
+from AutoTest.common.model_usage import report_chat_completion_usage
 from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.memory.compressed_session import CompressedSession
 from AutoTest.execution.memory.tool_recorder import ToolRecorder
@@ -447,6 +448,7 @@ async def judge_result(player, config) -> dict[str, Any]:
             )
 
         judge_result_text = response.choices[0].message.content
+        report_chat_completion_usage(player.report_generator, response.usage, "Judge")
 
         pass_marker = "任务结果: 通过" in judge_result_text
         fail_marker = "任务结果: 不通过" in judge_result_text

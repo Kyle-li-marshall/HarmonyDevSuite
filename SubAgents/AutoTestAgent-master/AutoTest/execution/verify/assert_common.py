@@ -12,6 +12,8 @@ from openai import AzureOpenAI, OpenAI
 from AutoTest.common.config import AppConfig
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_VERIFY, measure_model_call
+from AutoTest.common.model_usage import report_chat_completion_usage
+from AutoTest.common.protocols.reporter_abs import ReporterAbs
 
 
 def _load_image_base64(image_path: str) -> str:
@@ -69,6 +71,7 @@ def _call_vision_model(
     system_prompt: str,
     user_prompt: str,
     images: list[str],
+    report: ReporterAbs | None = None,
 ) -> tuple[bool, str]:
     """
     调用视觉模型进行验证
@@ -78,6 +81,7 @@ def _call_vision_model(
         system_prompt: 系统提示词
         user_prompt: 用户提示词
         images: base64 编码的图片列表（空列表 = 纯文本验证，如 dom_assert）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -104,6 +108,7 @@ def _call_vision_model(
                 max_tokens=4096,
             )
 
+        report_chat_completion_usage(report, response.usage, "Verify")
         result_text = response.choices[0].message.content.strip()
         logger.info(f"[VerifyTools] 模型返回: {result_text}")
 

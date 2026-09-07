@@ -403,6 +403,8 @@ class ReportGenerator(ReporterAbs):
             "Executor(MCP)": "Execute",
             "HypiumMCPAgent": "Execute",
             "Verify": "Verify",
+            # 最终结果评判属于验证链路，明细保留 Judge source，汇总归入 Verify
+            "Judge": "Verify",
         }
         buckets: dict[str, dict[str, int]] = {}
         for source, io in self.token_io.items():
