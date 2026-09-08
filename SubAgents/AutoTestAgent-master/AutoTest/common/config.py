@@ -40,6 +40,9 @@ class AgentConfig:
     dom_history_count: int = 1
     # 动作后即时取证：动作类工具执行后立刻截图+dump DOM 做 diff，结论回灌给模型
     post_action_probe: bool = True
+    # 任务锚定：第 2 步起每轮 user 消息重申指令原文与已执行动作清单，
+    # 防执行模型因 reasoning 不回灌、注意力被新截图占据而越界续操（SkillSubAgent 派生时关闭）
+    restate_task_per_step: bool = True
     # 执行层多模型：按序 fallback，空则退回单模型 model_config
     execute_models: list[dict[str, Any]] = field(default_factory=list)
 

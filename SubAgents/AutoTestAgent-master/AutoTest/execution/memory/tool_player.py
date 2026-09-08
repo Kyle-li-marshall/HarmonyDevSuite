@@ -8,6 +8,7 @@ from typing import Any
 from hypium import BY
 
 from AutoTest.common.logger import logger
+from AutoTest.common.runtime import runtime as agent_registry
 from AutoTest.common.utils import retry_on_exception
 from AutoTest.execution.tools.mcp_tools import TOOL_REGISTRY
 
@@ -244,6 +245,10 @@ class ToolPlayer:
                 continue
 
             self._step_count += 1
+
+            # 回放 fallback 会绕过 Planner hook 累积全局缓存；每个外层步骤开始前先清空，
+            # 避免上一步或上个用例的动作被后续录制归属到无关工具
+            agent_registry.clear_last_click_cache()
 
             if self.report_generator:
                 try:
@@ -587,18 +592,20 @@ class ToolPlayer:
         locator = BY.xpath(xpath)
         candidates = []
 
-        if hasattr(driver, "find_components"):
+        # hypium 的多控件查找 API 是 find_all_components（不传 index 返回全部匹配列表）
+        if hasattr(driver, "find_all_components"):
             try:
-                found = driver.find_components(locator, 0)
+                found = driver.find_all_components(locator)
                 if isinstance(found, (list, tuple)):
                     candidates.extend(item for item in found if item)
                 elif found:
                     candidates.append(found)
             except Exception as e:
-                logger.warning(f"[ToolPlayer] find_components failed for {label or 'component'} xpath: {e}")
+                logger.warning(f"[ToolPlayer] find_all_components failed for {label or 'component'} xpath: {e}")
 
         if not candidates:
-            component = driver.find_component(locator, 0)
+            # find_component 第二个参数是 scroll_target（滚动容器），不能传 0
+            component = driver.find_component(locator)
             if component:
                 candidates.append(component)
 

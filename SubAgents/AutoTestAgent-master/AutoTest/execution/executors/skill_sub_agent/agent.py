@@ -46,9 +46,16 @@ def build_skill_agent_config(base_config: AgentConfig, skill_max_steps: int, sys
     """派生技能子代理的 agent_config：注入独立 system_prompt 与步数，不污染主 executor 共享实例。
 
     skill_max_steps <= 0 视为未配置，步数沿用 base_config。
+    任务锚定注入同步关闭：技能子代理为多步全权执行语义，无需 executor 的
+    防越界锚定，保持既有行为零影响。
     """
     max_steps = skill_max_steps if skill_max_steps > 0 else base_config.max_steps
-    return replace(base_config, max_steps=max_steps, system_prompt=system_prompt)
+    return replace(
+        base_config,
+        max_steps=max_steps,
+        system_prompt=system_prompt,
+        restate_task_per_step=False,
+    )
 
 
 @collect_function_tool
