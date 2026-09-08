@@ -17,6 +17,7 @@ const expandedDomains = ref<Set<string>>(new Set())
 const useOpenAiExample = ref(false)
 const openAiModel = ref('gpt-5.5')
 const openAiApiKey = ref('')
+const enableResultReview = ref(true)
 
 const allIds = computed(() => {
   if (!summary.value) return []
@@ -137,7 +138,7 @@ async function handleStart() {
     return
   }
   try {
-    await startTestExecution(props.taskId, Array.from(selectedIds.value), modelOverride, locale.value)
+    await startTestExecution(props.taskId, Array.from(selectedIds.value), modelOverride, locale.value, enableResultReview.value)
     emit('update:modelValue', false)
   } catch (e: any) {
     errorMsg.value = e.response?.data?.detail || t('testExecution.startFailed')
@@ -195,6 +196,10 @@ function getDomainColor(domain: string): string {
       </div>
 
       <div class="model-override">
+        <label class="model-toggle">
+          <input v-model="enableResultReview" type="checkbox" />
+          <span>{{ t('testExecution.enableResultReview') }}</span>
+        </label>
         <label class="model-toggle">
           <input v-model="useOpenAiExample" type="checkbox" />
           <span>{{ t('testExecution.openAiMultimodalExample') }}</span>

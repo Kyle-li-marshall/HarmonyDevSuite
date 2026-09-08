@@ -1,6 +1,7 @@
 """Config package."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from AutoTest.common.logger import logger
@@ -151,23 +152,85 @@ class ConfigManager:
     def __init__(self):
         self._config = AppConfig()
 
+    @staticmethod
+    def _merge_config(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+        merged = dict(base)
+        for key, value in override.items():
+            current = merged.get(key)
+            if isinstance(current, dict) and isinstance(value, dict):
+                merged[key] = ConfigManager._merge_config(current, value)
+            else:
+                merged[key] = value
+        return merged
+
+    @staticmethod
+    def _load_config_data(config_file: str | None = None) -> dict[str, Any]:
+        import yaml
+
+        if config_file is None:
+            base_path = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+        else:
+            base_path = Path(config_file).expanduser()
+        if not base_path.is_file():
+            return {}
+
+        with base_path.open(encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        if not isinstance(data, dict):
+            return {}
+
+        # Keep the existing explicit-config behavior, while making the
+        # repository's default config pair work as documented.
+        if base_path.name == "config.yaml":
+            local_path = base_path.with_name("config.local.yaml")
+            if local_path.is_file():
+                with local_path.open(encoding="utf-8") as f:
+                    local_data = yaml.safe_load(f) or {}
+                if isinstance(local_data, dict):
+                    data = ConfigManager._merge_config(data, local_data)
+        return data
+
+    @staticmethod
+    def _resolve_model_api_keys(data: dict[str, Any]) -> dict[str, Any]:
+        """Resolve model ``api_key_env`` references for runtime-only use."""
+        import os
+
+        model_sections = (
+            "execute_model",
+            "decision_model",
+            "verify_model",
+            "dom_model",
+            "xmind_convert_model",
+            "unified_model",
+        )
+        for section_name in model_sections:
+            section = data.get(section_name)
+            entries = section if isinstance(section, list) else [section]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                env_name = str(entry.get("api_key_env") or "").strip()
+                if env_name:
+                    resolved = os.environ.get(env_name, "")
+                    if resolved:
+                        entry["api_key"] = resolved
+                    else:
+                        entry.pop("api_key", None)
+                else:
+                    entry.pop("api_key", None)
+        return data
+
     def load_file_config(self, config_file: str | None = None):
         """Load configuration from file."""
         import os
 
         import yaml
 
-        if config_file is None:
-            # config.py 位于 common/ 下，配置文件在 AutoTest/config/
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            config_file = os.path.join(base_dir, "config", "config.yaml")
-
-        if not os.path.exists(config_file):
-            return
-
         try:
-            with open(config_file, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
+            data = self._load_config_data(config_file)
+            if not data:
+                return
+            data = self._resolve_model_api_keys(data or {})
 
             # —— Load model config ——
             execute_models_list = []

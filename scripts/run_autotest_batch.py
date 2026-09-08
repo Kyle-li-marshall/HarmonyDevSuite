@@ -20,18 +20,18 @@ from pathlib import Path
 
 
 def _resolve_autotest_python(autotest_dir: Path) -> Path:
+    candidates = []
     if sys.platform == "win32":
-        candidates = [
+        candidates.extend([
             autotest_dir / ".venv" / "Scripts" / "python.exe",
             autotest_dir / "venv" / "Scripts" / "python.exe",
-        ]
-    else:
-        candidates = [
-            autotest_dir / ".venv" / "bin" / "python",
-            autotest_dir / ".venv" / "bin" / "python3",
-            autotest_dir / "venv" / "bin" / "python",
-            autotest_dir / "venv" / "bin" / "python3",
-        ]
+        ])
+    candidates.extend([
+        autotest_dir / ".venv" / "bin" / "python",
+        autotest_dir / ".venv" / "bin" / "python3",
+        autotest_dir / "venv" / "bin" / "python",
+        autotest_dir / "venv" / "bin" / "python3",
+    ])
     for candidate in candidates:
         if candidate.exists():
             return candidate
@@ -62,11 +62,29 @@ def main() -> int:
         required=True,
         help="Path to write result.json",
     )
+    review_group = parser.add_mutually_exclusive_group()
+    review_group.add_argument(
+        "--enable-result-review",
+        dest="enable_result_review",
+        action="store_true",
+        help="Review all PASS, FAIL, and UNKNOWN results (default)",
+    )
+    review_group.add_argument(
+        "--disable-result-review",
+        dest="enable_result_review",
+        action="store_false",
+        help="Do not review test results",
+    )
+    parser.set_defaults(enable_result_review=True)
     args = parser.parse_args()
 
     autotest_dir = Path(args.work_dir)
-    autotest_work_dir = autotest_dir / "AutoTest"
-    batch_script = autotest_work_dir / "batch.py"
+    # The checked-in project keeps the batch entry point at its repository
+    # root. Keep the nested path as a compatibility fallback for older
+    # AutoTestAgent layouts and test fixtures.
+    batch_script = autotest_dir / "batch.py"
+    if not batch_script.exists():
+        batch_script = autotest_dir / "AutoTest" / "batch.py"
 
     if not batch_script.exists():
         print(f"[ERROR] batch.py not found: {batch_script}", flush=True)
@@ -91,6 +109,13 @@ def main() -> int:
         cmd.extend(["--device", args.device])
     if args.config:
         cmd.extend(["--config", args.config])
+    cmd.extend(
+        [
+            "--enable-result-review"
+            if args.enable_result_review
+            else "--disable-result-review"
+        ]
+    )
 
     # Set up environment
     env = os.environ.copy()
@@ -103,7 +128,7 @@ def main() -> int:
     # Resolve HDC path
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Platform" / "backend"))
-        from tools.hdc_resolver import resolve_hdc  # type: ignore
+        from tools.hdc import resolve_hdc  # type: ignore
 
         hdc_resolution = resolve_hdc({})
         if hdc_resolution.path:
@@ -143,13 +168,42 @@ def main() -> int:
         exit_code = proc.returncode
 
     # Write result.json
+    summary = _read_json(Path(args.task_dir) / "summary.json")
+    review_summary = _read_json(
+        Path(args.task_dir) / "review" / "review-summary.json"
+    )
     result = {
         "exit_code": exit_code,
+        "status": "completed" if exit_code == 0 else "failed",
         "command": " ".join(cmd),
+        "device": args.device,
         "task_dir": args.task_dir,
         "testcases": args.testcases,
         "category": args.category,
         "progress_file": str(progress_path),
+        "total_cases": summary.get("total_cases", 0),
+        "pass_count": summary.get("pass_count", 0),
+        "fail_count": summary.get("fail_count", 0),
+        "unknown_count": summary.get("unknown_count", 0),
+        "reason": "" if exit_code == 0 else f"AutoTest batch exited with code {exit_code}",
+        "report_paths": {
+            "raw_results": "task_results.jsonl",
+            "summary": "summary.json",
+            "review_summary": (
+                "review/review-summary.json" if review_summary else None
+            ),
+            "review_report": (
+                "review/test-result-review-report.md"
+                if (Path(args.task_dir) / "review" / "test-result-review-report.md").is_file()
+                else None
+            ),
+        },
+        "review_enabled": bool(args.enable_result_review),
+        "review_status": (
+            review_summary.get("review_status")
+            if review_summary
+            else ("disabled" if not args.enable_result_review else None)
+        ),
     }
 
     result_path = Path(args.result)
@@ -160,6 +214,16 @@ def main() -> int:
     print(f"[INFO] batch.py exited with code {exit_code}", flush=True)
     print(f"[INFO] Result written to {result_path}", flush=True)
     return exit_code
+
+
+def _read_json(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 if __name__ == "__main__":

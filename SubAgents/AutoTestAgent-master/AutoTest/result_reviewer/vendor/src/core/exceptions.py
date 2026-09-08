@@ -1,0 +1,2 @@
+class LLMFailureError(Exception):
+    pass

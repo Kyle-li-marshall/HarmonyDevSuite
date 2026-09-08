@@ -21,6 +21,12 @@ const legacyIncrementalDependencies: Readonly<Record<string, string[]>> = {
   'report': ['test-execution'],
 }
 
+export function isDeclarativeWorkflow(nodes: PipelineNode[]): boolean {
+  return nodes.length > 0 && nodes.every(node =>
+    node.type === 'agent' || node.type === 'command',
+  )
+}
+
 export function isLegacyIncrementalGraph(nodes: PipelineNode[]): boolean {
   if (nodes.some(node => node.type === 'agent' || node.type === 'command')) {
     return false

@@ -433,7 +433,8 @@ def execute_batch(task_dir: str, testcases: str, category: str,
                   ip: str = '127.0.0.1',
                   port: int = 8710,
                   playback: bool = False,
-                  memory_dir: str = ''):
+                  memory_dir: str = '',
+                  enable_result_review: bool = True):
     """
     批量执行测试用例
 
@@ -446,6 +447,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         config: 配置文件路径
         playback: 优先从记忆录制回放，未命中自动回退正常执行
         memory_dir: 记忆录制目录
+        enable_result_review: 测试完成后是否审查全部 PASS、FAIL、UNKNOWN 用例，默认开启
     """
     # 使用传入的 work_dir
     base_dir = work_dir
@@ -631,6 +633,28 @@ def execute_batch(task_dir: str, testcases: str, category: str,
     # 生成汇总报告
     summary_data = generate_summary(task_dir, category, testset_root)
 
+    if enable_result_review:
+        try:
+            from AutoTest.result_reviewer.review_batch import review_results
+            review_summary = review_results(task_dir, config=config)
+            summary_data['review_status'] = review_summary.get('review_status', 'failed')
+            summary_data['review_summary_path'] = 'review/review-summary.json'
+            print(f"结果审查状态: {summary_data['review_status']}", flush=True)
+        except Exception as exc:
+            # Review failure is diagnostic only; raw AutoTest results remain authoritative.
+            summary_data['review_status'] = 'failed'
+            summary_data['review_error'] = str(exc) or type(exc).__name__
+            print(f"[WARN] 结果审查失败，保留原始执行结果: {summary_data['review_error']}", flush=True)
+    else:
+        summary_data['review_status'] = 'disabled'
+
+    # ``generate_summary`` writes the raw summary before the optional review.
+    # Persist the review metadata as a relative path after review completes so
+    # the report remains portable and does not expose the local task directory.
+    summary_file = os.path.join(task_dir, 'summary.json').replace('\\', '/')
+    with open(summary_file, 'w', encoding=UTF_8) as f:
+        json.dump(summary_data, f, ensure_ascii=False, indent=4)
+
     # 打印最终汇总
     print("\n" + "=" * 60)
     print("执行完成！")
@@ -664,6 +688,12 @@ def main():
                         help='优先从记忆录制回放，未命中自动回退正常执行（默认关闭）')
     parser.add_argument('--memory-dir', required=False, default='',
                         help='记忆录制目录（默认 main.py 的 memory）')
+    review_group = parser.add_mutually_exclusive_group()
+    review_group.add_argument('--enable-result-review', dest='enable_result_review',
+                              action='store_true', help='启用全部测试结果审查（默认）')
+    review_group.add_argument('--disable-result-review', dest='enable_result_review',
+                              action='store_false', help='关闭测试结果审查')
+    parser.set_defaults(enable_result_review=True)
 
     args = parser.parse_args()
 
@@ -678,7 +708,8 @@ def main():
         ip=args.ip,
         port=args.port,
         playback=args.playback,
-        memory_dir=args.memory_dir
+        memory_dir=args.memory_dir,
+        enable_result_review=args.enable_result_review,
     )
 
     # 删除临时用例文件

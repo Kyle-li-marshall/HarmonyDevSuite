@@ -15,7 +15,7 @@ from utils.safe_path import UnsafeAssetNameError, validate_path_segment
 REFERENCE_RE = re.compile(r"\$\{([^{}]+)\}")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 INPUT_TYPES = frozenset(
-    {"any", "path", "file", "directory", "json", "text", "glob"}
+    {"any", "path", "file", "directory", "json", "text", "glob", "boolean"}
 )
 OUTPUT_TYPES = frozenset({"file", "directory", "json", "text"})
 QUICK_GATE_TYPES = frozenset(
@@ -820,6 +820,12 @@ class WorkflowCompiler:
             if value in (None, ""):
                 continue
             input_type = str(spec.get("type") or "any")
+            if input_type == "boolean":
+                if not isinstance(value, bool):
+                    errors.append(
+                        f"workflow input {name}: expected boolean, got {type(value).__name__}"
+                    )
+                continue
             if input_type in {"any", "text"}:
                 continue
             if input_type == "json" and isinstance(value, (dict, list)):

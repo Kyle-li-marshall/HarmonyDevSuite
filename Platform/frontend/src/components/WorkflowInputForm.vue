@@ -97,6 +97,20 @@ function optionLabel(
           ($event.target as HTMLTextAreaElement).value,
         )"
       />
+      <label
+        v-else-if="spec.type === 'boolean'"
+        class="boolean-control"
+        :for="`workflow-input-${name}`"
+      >
+        <input
+          :id="`workflow-input-${name}`"
+          type="checkbox"
+          :checked="modelValue[name] === true"
+          :data-type="spec.type"
+          @change="update(name, ($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ modelValue[name] === true ? '已启用' : '已关闭' }}</span>
+      </label>
       <input
         v-else
         :id="`workflow-input-${name}`"
@@ -128,6 +142,8 @@ input:hover,select:hover,textarea:hover { border-color:#c5cfdb; }
 input:focus,select:focus,textarea:focus { border-color:var(--accent-blue); box-shadow:0 0 0 2px rgba(44,123,229,.1); }
 textarea { resize:vertical; font-family:monospace; }
 small { color:var(--text-muted); font-size:11px; line-height:1.45; }
+.boolean-control { display:flex; min-height:38px; align-items:center; gap:9px; border:1px solid #dce2ea; border-radius:8px; background:#fff; padding:8px 10px; color:var(--text-secondary); font-size:13px; cursor:pointer; }
+.boolean-control input { width:16px; min-height:16px; margin:0; accent-color:var(--accent-blue); }
 .field-example { position:relative; flex:none; }
 .field-example summary { list-style:none; color:var(--accent-blue); font-size:10px; font-weight:600; white-space:nowrap; cursor:pointer; user-select:none; }
 .field-example summary::-webkit-details-marker { display:none; }

@@ -17,6 +17,7 @@ import {
 } from '../api'
 import {
   assignEnvironmentConfig,
+  autotestModelKeys,
   createEnvironmentConfigForm,
 } from '../features/environment/environmentConfigModel'
 import { buildEnvironmentReadiness, countOnlineDevices } from '../features/environment/environmentReadiness'
@@ -47,6 +48,7 @@ const toolsSection = ref<HTMLElement | null>(null)
 const cangjieGuideVisible = ref(false)
 
 const form = reactive<EnvironmentConfig>(createEnvironmentConfigForm())
+const visibleAutotestModelKeys = computed(() => autotestModelKeys(form.autotest.agent_mode))
 
 function assignConfig(data: EnvironmentConfig) {
   assignEnvironmentConfig(form, data)
@@ -505,7 +507,7 @@ onMounted(loadConfig)
         </div>
 
         <div class="p-5 grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div v-if="form.autotest.agent_mode === 'single'" class="model-panel">
+          <div v-if="visibleAutotestModelKeys.includes('unified_model') && form.autotest.agent_mode === 'single'" class="model-panel">
             <div class="model-title">{{ t('envConfig.unifiedModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.unified_model.name" placeholder="glm-5.2" /></el-form-item>
@@ -515,7 +517,18 @@ onMounted(loadConfig)
             </el-form>
           </div>
 
-          <div v-if="form.autotest.agent_mode === 'layered'" class="model-panel">
+          <div v-if="visibleAutotestModelKeys.includes('unified_model') && form.autotest.agent_mode === 'layered'" class="model-panel">
+            <div class="model-title">{{ t('envConfig.resultReviewModel') }}</div>
+            <p class="text-[12px] text-[var(--text-muted)] mb-3">{{ t('envConfig.resultReviewModelDesc') }}</p>
+            <el-form label-position="top">
+              <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.unified_model.name" placeholder="glm-5.2" /></el-form-item>
+              <el-form-item label="Base URL"><el-input v-model="form.autotest.unified_model.base_url" /></el-form-item>
+              <el-form-item label="API Key"><el-input v-model="form.autotest.unified_model.api_key" type="password" show-password :placeholder="apiKeyPlaceholder(form.autotest.unified_model)" /></el-form-item>
+              <el-form-item label="Provider"><el-input v-model="form.autotest.unified_model.provider" /></el-form-item>
+            </el-form>
+          </div>
+
+          <div v-if="visibleAutotestModelKeys.includes('decision_model')" class="model-panel">
             <div class="model-title">{{ t('envConfig.decisionModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.decision_model.name" placeholder="glm-5.2" /></el-form-item>
@@ -525,7 +538,7 @@ onMounted(loadConfig)
             </el-form>
           </div>
 
-          <div v-if="form.autotest.agent_mode === 'layered'" class="model-panel">
+          <div v-if="visibleAutotestModelKeys.includes('execute_model')" class="model-panel">
             <div class="model-title">{{ t('envConfig.executeModel') }}</div>
             <el-form label-position="top">
               <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.execute_model.name" placeholder="gui-plus-2026-02-26" /></el-form-item>
