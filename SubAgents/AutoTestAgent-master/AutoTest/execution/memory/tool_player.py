@@ -592,18 +592,20 @@ class ToolPlayer:
         locator = BY.xpath(xpath)
         candidates = []
 
-        if hasattr(driver, "find_components"):
+        # hypium 的多控件查找 API 是 find_all_components（不传 index 返回全部匹配列表）
+        if hasattr(driver, "find_all_components"):
             try:
-                found = driver.find_components(locator, 0)
+                found = driver.find_all_components(locator)
                 if isinstance(found, (list, tuple)):
                     candidates.extend(item for item in found if item)
                 elif found:
                     candidates.append(found)
             except Exception as e:
-                logger.warning(f"[ToolPlayer] find_components failed for {label or 'component'} xpath: {e}")
+                logger.warning(f"[ToolPlayer] find_all_components failed for {label or 'component'} xpath: {e}")
 
         if not candidates:
-            component = driver.find_component(locator, 0)
+            # find_component 第二个参数是 scroll_target（滚动容器），不能传 0
+            component = driver.find_component(locator)
             if component:
                 candidates.append(component)
 
