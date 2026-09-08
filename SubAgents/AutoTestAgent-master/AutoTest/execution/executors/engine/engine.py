@@ -171,6 +171,8 @@ class MCPExecutionEngine:
         self._is_running = True
         # 记录当前任务文本，供 _save_click_xpath 判定搜索框/输入框场景
         self._current_task = task or ""
+        # 动作清单同步清空：锚定注入依赖其与本次 run 一致，防止跨任务残留
+        self._history = []
 
         try:
             result = self._execute_step(task, is_first=True)
@@ -317,9 +319,9 @@ class MCPExecutionEngine:
         llm_duration_str = f"{llm_duration:.2f}s"
         record_model_call(llm_duration)
 
-        logger.info(f"[{self._log_tag}] pending_tool_calls: {self._pending_tool_calls}")
         logger.info(f"[{self._log_tag}] Thinking (Duration: {llm_duration_str}): {thinking}")
         logger.info(f"[{self._log_tag}] raw_content: {raw_content}")
+        logger.info(f"[{self._log_tag}] pending_tool_calls: {self._pending_tool_calls}")
 
         return VisualDecision(
             llm_start_time=llm_start_time,
@@ -328,6 +330,18 @@ class MCPExecutionEngine:
             raw_content=raw_content,
             tool_calls=self._pending_tool_calls,
         )
+
+    def _build_task_restate(self) -> str:
+        """构造任务锚定文本：指令原文 + 已执行动作清单。
+
+        只陈述中性事实、不含停止/继续指令——是否该停由 system prompt
+        的边界规则判定（如 hypium_mcp_system_v3 的指令类型分类），
+        避免与 SkillSubAgent 的多步全权执行语义冲突。
+        """
+        parts = [f"** 当前任务 **\n{self._current_task}"]
+        if self._history:
+            parts.append("** 已执行动作 **\n" + "\n".join(self._history))
+        return "\n\n".join(parts)
 
     def _execute_step(self, user_prompt: str | None = None, is_first: bool = False) -> StepResult:
         """Execute a single step of the agent's task."""
@@ -375,6 +389,11 @@ class MCPExecutionEngine:
             # 不注入屏幕分辨率：像素数值会诱导模型输出像素坐标而非 0-1000 相对坐标
             screen_info = MessageBuilder.build_screen_info(current_app)
             text_content = f"** Screen Info **\n\n{screen_info}"
+            # 任务锚定：reasoning 模型 thinking 不回灌 context，第 2 步起唯一新增信息是新截图，
+            # 模型易被新页面内容带偏而"看屏幕推测意图"越界续操；每轮重申指令原文与已执行动作
+            if getattr(self.agent_config, "restate_task_per_step", True) and self._current_task:
+                text_content = f"{self._build_task_restate()}\n\n{text_content}"
+
             self._context.append(
                 MessageBuilder.create_user_message(text=text_content, image_base64=self._current_screenshot.base64_data)
             )
