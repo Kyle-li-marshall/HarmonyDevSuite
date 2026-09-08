@@ -113,6 +113,8 @@ export default {
     deviceSelect: 'Device',
     deviceSelectPlaceholder: 'Select a HarmonyOS real device or emulator',
     deviceSelectPlaceholderRealOnly: 'Select a connected HarmonyOS real device',
+    memoryPlayback: 'Memory Playback',
+    memoryPlaybackHint: 'Replay recorded cases first; fall back to normal execution on miss',
     deviceGroupReal: 'Real Devices',
     deviceGroupEmulator: 'HarmonyOS Emulators',
     emulatorOffline: 'offline',

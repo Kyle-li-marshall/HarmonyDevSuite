@@ -67,11 +67,13 @@ class AutoTestBackend:
         if self.device:
             cmd.extend(['--device', self.device])
 
+        # 记忆目录：录制与回放共用；不依赖 playback 开关，录制侧也需定向到同一目录
+        if self.memory_dir:
+            cmd.extend(['--memory-dir', self.memory_dir])
+
         # 记忆回放：命中录制文件时零模型回放，未命中自动回退正常执行
         if self.playback:
             cmd.append('--playback')
-            if self.memory_dir:
-                cmd.extend(['--memory-dir', self.memory_dir])
 
         # 添加配置文件参数
         if self.config:
@@ -682,8 +684,8 @@ def main():
     parser.add_argument('--device', required=False, default='', help='Device serial number')
     parser.add_argument('--ip', required=False, default='127.0.0.1', help='Device ip')
     parser.add_argument('--port', required=False, default=8710, type=int, help='Device port')
-    parser.add_argument('--playback', required=False, action='store_true', default=True,
-                        help='默认开启：优先从记忆录制回放，未命中自动回退正常执行')
+    parser.add_argument('--playback', required=False, action='store_true', default=False,
+                        help='优先从记忆录制回放，未命中自动回退正常执行（默认关闭）')
     parser.add_argument('--memory-dir', required=False, default='',
                         help='记忆录制目录（默认 main.py 的 memory）')
     review_group = parser.add_mutually_exclusive_group()

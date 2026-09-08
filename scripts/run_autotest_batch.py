@@ -53,6 +53,11 @@ def main() -> int:
     parser.add_argument("--device", default="", help="HDC device serial number")
     parser.add_argument("--config", default="", help="Model override config file path")
     parser.add_argument(
+        "--playback",
+        action="store_true",
+        help="Prefer replaying recorded test memory before normal execution",
+    )
+    parser.add_argument(
         "--progress-file",
         required=True,
         help="Path to write real-time stdout for tailing",
@@ -109,6 +114,8 @@ def main() -> int:
         cmd.extend(["--device", args.device])
     if args.config:
         cmd.extend(["--config", args.config])
+    if args.playback:
+        cmd.append("--playback")
     cmd.extend(
         [
             "--enable-result-review"
@@ -180,6 +187,7 @@ def main() -> int:
         "task_dir": args.task_dir,
         "testcases": args.testcases,
         "category": args.category,
+        "memory_playback": bool(args.playback),
         "progress_file": str(progress_path),
         "total_cases": summary.get("total_cases", 0),
         "pass_count": summary.get("pass_count", 0),

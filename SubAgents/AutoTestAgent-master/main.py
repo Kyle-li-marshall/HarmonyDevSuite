@@ -50,7 +50,9 @@ async def decision_cli(args, config):
     case_id = uuid.uuid4().hex[:8]
     with case_log_scope(case_id):
         logger.info(f"用例标识 {case_id}: {args.task_name or '单任务'}")
-        return await decision(args.task, config, report_generator, hdc_device)
+        # 录制目录与回放共用 --memory-dir，保证录制/回放落盘对称
+        memory_dir = getattr(args, "memory_dir", "") or "memory"
+        return await decision(args.task, config, report_generator, hdc_device, memory_dir=memory_dir)
 
 
 async def playback_cli(args, config):

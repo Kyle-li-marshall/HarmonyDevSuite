@@ -367,6 +367,7 @@ const form = ref({
   single_test_case: '',
   batch_test_cases: '',
   device_sn: '',
+  memory_playback: false,
   max_rounds_review: 2,
   max_rounds_test: 2,
   skip_test: false,
@@ -1973,6 +1974,10 @@ async function submitTask() {
                     enable_result_review: form.value.enable_result_review !== false,
                   }
               : {}),
+        // 测试执行场景：记忆回放开关（YAML 声明的 memory_playback 输入）
+        ...(isTestExecutionScenario.value
+          ? { memory_playback: form.value.memory_playback ? 'true' : 'false' }
+          : {}),
         ...skillInputs,
       },
     }, locale.value))
@@ -2482,6 +2487,11 @@ async function submitTask() {
               mode="real-only"
               @refresh="loadDevices"
             />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.memoryPlayback')">
+            <el-checkbox v-model="form.memory_playback">
+              {{ t('scenarios.memoryPlaybackHint') }}
+            </el-checkbox>
           </el-form-item>
           </template>
         </template>

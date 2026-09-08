@@ -51,7 +51,7 @@ APP_ABILITIES: dict[str, str] = {
     # OHOS system apps
     "com.ohos.callui": "com.ohos.callui.ServiceAbility",
     "com.ohos.contacts": "com.ohos.contacts.MainAbility",
-    "com.ohos.mms": "com.ohos.mms.MainAbility"
+    "com.ohos.mms": "com.ohos.mms.MainAbility",
 }
 
 APP_PACKAGES: dict[str, str] = {

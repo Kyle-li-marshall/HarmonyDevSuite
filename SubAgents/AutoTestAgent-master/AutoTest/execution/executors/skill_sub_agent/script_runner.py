@@ -261,11 +261,33 @@ def _run_python_skill_script_in_process_sync(
         os.chdir(old_cwd)
 
 
-async def run_skill_script_impl(skill_name: str, script_name: str, args: str = "", timeout: int = 300) -> str:
+def merge_script_args(args: str, coords: list | None) -> str:
+    """把结构化 coords 展开拼接在 args 前，构成脚本命令行参数字符串。
+
+    coords 元素为 [x, y] 坐标对（脚本契约的 0-1000 相对坐标），按序展开；
+    非法结构抛 ValueError，由工具层捕获后反馈模型自纠。浮点坐标取整，
+    避免脚本 int("500.0") 解析失败。
+    """
+    parts: list[str] = []
+    for pair in coords or []:
+        if not (isinstance(pair, (list, tuple)) and len(pair) == 2 and all(isinstance(v, (int, float)) for v in pair)):
+            raise ValueError(f"coords 格式必须为 [[x, y], ...]，非法元素: {pair!r}")
+        parts.append(f"{int(round(pair[0]))} {int(round(pair[1]))}")
+    if args and args.strip():
+        parts.append(args.strip())
+    return " ".join(parts)
+
+
+async def run_skill_script_impl(
+    skill_name: str, script_name: str, args: str = "", timeout: int = 300, coords: list | None = None
+) -> str:
     """执行技能脚本的实现（进程内优先，回退子进程）。
 
     供 skill_tools 的 run_skill_script 工具与回放层直接复用。
+    coords 为结构化坐标参数 [[x, y], ...]（0-1000 相对坐标），与 args
+    合并后下发（坐标在前、非坐标参数在后），脚本统一从 argv 解析。
     """
+    args = merge_script_args(args, coords)
     script_path = skill_manager.get_script_path(skill_name, script_name)
     if not script_path:
         scripts = skill_manager.list_scripts(skill_name)

@@ -45,6 +45,10 @@ exactly once after raw execution completes. The batch runner still writes
 `task_results.jsonl` and `summary.json`; the reviewer owns the `review/`
 artifacts.
 
+When the node prompt says `Memory playback: true`, add `--playback` to this
+wrapper command. Omit the flag for `false` so normal execution remains the
+default.
+
 Replace `<device-serial-if-provided>` with the non-empty device serial from the
 node prompt; omit `--device` when it is empty. The preparation paths above are
 fixed task-local paths; do not invent another path or use a placeholder. Review artifacts are written
