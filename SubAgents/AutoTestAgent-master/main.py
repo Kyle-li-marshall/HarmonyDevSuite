@@ -238,7 +238,9 @@ async def main():
     parser.add_argument("--app-name", default=None, help="被测应用名称（如 抖音）；使用 --task-file 批量执行时为必填")
     # ===== 平台链路兼容桥（batch.py 传入；新架构原生无此二参） =====
     parser.add_argument("--config", default=None, help="平台覆盖配置文件路径（autotest_config.override.yaml）")
-    parser.add_argument("--app-package", default=None, dest="app_package", help="被测应用包名（batch.py 传入，用于执行前预启动应用）")
+    parser.add_argument(
+        "--app-package", default=None, dest="app_package", help="被测应用包名（batch.py 传入，用于执行前预启动应用）"
+    )
     args = parser.parse_args()
 
     if args.report_dir:

@@ -44,8 +44,9 @@ async def create_session_input_filter(session: CompressedSession):
     return session_aware_input_filter
 
 
-async def decision(task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol,
-                   memory_dir: str = "memory"):
+async def decision(
+    task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol, memory_dir: str = "memory"
+):
     task_result = None
 
     # Initialize Planner
