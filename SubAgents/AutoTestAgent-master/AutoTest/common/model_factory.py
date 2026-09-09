@@ -157,6 +157,8 @@ def create_client_from_dict(model_config: dict):
             top_p=top_p,
             frequency_penalty=frequency_penalty,
             max_tokens=max_token,
+            # 禁止模型一轮并发返回多个工具调用（并发 verify+execute 会导致记录错乱与截图竞争）
+            parallel_tool_calls=False,
             extra_body={"enable_thinking": True},
         )
 
