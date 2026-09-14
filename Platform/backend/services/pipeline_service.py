@@ -222,6 +222,7 @@ class PipelineService:
             single_test_case=request.single_test_case,
             batch_test_cases=request.batch_test_cases,
             device_sn=request.device_sn,
+            device_sns=list(request.device_sns) if request.device_sns else None,
             max_rounds_review=request.max_rounds_review,
             max_rounds_test=request.max_rounds_test,
             skip_test=request.skip_test,

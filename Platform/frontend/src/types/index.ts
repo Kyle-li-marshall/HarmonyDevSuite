@@ -191,6 +191,7 @@ export interface TaskExecution {
   single_test_case: string | null
   batch_test_cases: string | null
   device_sn: string | null
+  device_sns: string[] | null
   coding_agent_type: CodingAgentType
   workflow_inputs: Record<string, unknown>
   selected_node_ids: string[] | null
