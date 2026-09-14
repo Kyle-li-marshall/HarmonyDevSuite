@@ -922,7 +922,7 @@ class TestExecutionService:
             raise ValueError("OpenAI model_override requires api_key or OPENAI_API_KEY")
 
         config = get_autotest_config()
-        config["agent_mode"] = "single"
+        config.setdefault("agent_mode", "single")
         current_unified = config.get("unified_model") if isinstance(config.get("unified_model"), dict) else {}
         config["unified_model"] = {
             **current_unified,
@@ -946,7 +946,7 @@ class TestExecutionService:
     def _write_autotest_config_override(self, reports_dir: Path, model_override: Optional[dict]) -> Path:
         """Write a config override file for AutoTest, using platform config as base."""
         config = get_autotest_config()
-        config["agent_mode"] = "single"
+        config.setdefault("agent_mode", "single")
 
         # Fill in api_key from environment variable if empty
         env_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
