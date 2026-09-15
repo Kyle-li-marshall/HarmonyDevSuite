@@ -51,3 +51,6 @@ Platform/backend/projects.db
 
 # Remote skills pulled by SkillManager.pull_skill
 # (already covered by .skills/ above)
+
+# AutoTest memory recordings
+SubAgents/AutoTestAgent-master/memory/

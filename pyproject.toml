@@ -27,6 +27,9 @@ autotest = [
     "openai>=2.15.0",
     "openai-agents>=0.10.0",
     "hypium>=6.0.7.210",
+    "lxml>=5.0.0",
+    "ffmpeg-python>=0.2.0",
+    "imageio-ffmpeg>=0.6.0",
 ]
 testcase-manager = [
     "flask>=2.0.0",

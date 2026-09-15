@@ -44,6 +44,36 @@ def resolve_autotest_python(autotest_dir: Path = AUTOTEST_DIR) -> Path:
     return Path(sys.executable)
 
 
+def build_batch_cmd(
+    autotest_python: Path,
+    reports_dir: Path,
+    testcases_file: Path,
+    devices: List[str],
+    override_config_file: Optional[Path] = None,
+) -> List[str]:
+    """Build the batch.py command line.
+
+    Multi-device (>1) collaborative execution routes through ``--devices`` so
+    AutoTest's overall planner splits each case into per-device segments;
+    a single device keeps the legacy ``--device`` flag; no device omits both.
+    """
+    cmd = [
+        str(autotest_python),
+        str(AUTOTEST_DIR / "batch.py"),
+        "--task-dir", str(reports_dir),
+        "--testcases", str(testcases_file),
+        "--category", "intent-test",
+        "--work-dir", str(AUTOTEST_DIR),
+    ]
+    if len(devices) > 1:
+        cmd.extend(["--devices", ",".join(devices)])
+    elif devices:
+        cmd.extend(["--device", devices[0]])
+    if override_config_file:
+        cmd.extend(["--config", str(override_config_file)])
+    return cmd
+
+
 class TestExecutionService:
     def __init__(self, task_supervisor: Optional[TaskSupervisor] = None):
         self._functional_loop = FunctionalTestLoopService()
@@ -263,6 +293,34 @@ class TestExecutionService:
                 return line.split()[0]
         return ""
 
+    def _resolve_devices(
+        self,
+        device_sn_override: Optional[str] = None,
+        device_sns_override: Optional[List[str]] = None,
+    ) -> List[str]:
+        """Resolve the device list for test execution.
+
+        Priority: explicit multi-device list > single device_sn override >
+        auto-detected first HDC target. Entries are stripped and de-duplicated
+        while preserving order. An empty list means "no device resolved".
+        """
+        devices: List[str] = []
+        if device_sns_override:
+            devices = [d.strip() for d in device_sns_override if d and d.strip()]
+        if not devices and device_sn_override and device_sn_override.strip():
+            devices = [device_sn_override.strip()]
+        if not devices:
+            detected = self._detect_hdc_device()
+            if detected:
+                devices = [detected]
+        seen: set = set()
+        unique: List[str] = []
+        for d in devices:
+            if d not in seen:
+                seen.add(d)
+                unique.append(d)
+        return unique
+
     async def start_execution(
         self,
         task_id: str,
@@ -274,6 +332,8 @@ class TestExecutionService:
         lang: str = "zh",
         *,
         task_output_path: Optional[str] = None,
+        device_sn_override: Optional[str] = None,
+        device_sns_override: Optional[List[str]] = None,
         **kwargs,
     ) -> dict:
         if task_id in self._executions and self._executions[task_id].get("status") == "running":
@@ -301,7 +361,9 @@ class TestExecutionService:
         )
         if stats["total"] == 0:
             raise ValueError("No test cases to execute after filtering")
-        device_sn = self._detect_hdc_device()
+        devices = self._resolve_devices(device_sn_override, device_sns_override)
+        # device_sn kept as the first device for backward-compatible status reads
+        device_sn = devices[0] if devices else ""
         override_config_file = self._write_model_override_config(reports_dir, model_override)
 
         exec_record = {
@@ -318,6 +380,7 @@ class TestExecutionService:
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
             "device_sn": device_sn,
+            "devices": devices,
             "bundle_name": launch_config.get("bundle_name") or "",
             "ability_name": launch_config.get("ability_name") or "EntryAbility",
         }
@@ -406,6 +469,7 @@ class TestExecutionService:
         single_test_case: Optional[str] = None,
         batch_test_cases: Optional[str] = None,
         device_sn_override: Optional[str] = None,
+        device_sns_override: Optional[List[str]] = None,
         model_override: Optional[dict] = None,
         broadcast_ws=None,
         pipeline_service=None,
@@ -437,7 +501,9 @@ class TestExecutionService:
         if stats["total"] == 0:
             raise ValueError("No test cases provided")
 
-        device_sn = device_sn_override or self._detect_hdc_device()
+        devices = self._resolve_devices(device_sn_override, device_sns_override)
+        # device_sn kept as the first device for backward-compatible status reads
+        device_sn = devices[0] if devices else ""
         # Always write a config override so AutoTest gets the platform's model config
         override_config_file = self._write_autotest_config_override(reports_dir, model_override)
 
@@ -455,6 +521,7 @@ class TestExecutionService:
             "progress": {"executed": 0, "pass": 0, "fail": 0, "unknown": 0},
             "stdout_lines": [],
             "device_sn": device_sn,
+            "devices": devices,
             "bundle_name": app_package,
             "ability_name": ability_name,
         }
@@ -513,18 +580,16 @@ class TestExecutionService:
                 return
 
             autotest_python = resolve_autotest_python()
-            cmd = [
-                str(autotest_python),
-                str(AUTOTEST_DIR / "batch.py"),
-                "--task-dir", str(reports_dir),
-                "--testcases", str(testcases_file),
-                "--category", "intent-test",
-                "--work-dir", str(AUTOTEST_DIR),
-            ]
-            if exec_record.get("device_sn"):
-                cmd.extend(["--device", exec_record["device_sn"]])
-            if override_config_file:
-                cmd.extend(["--config", str(override_config_file)])
+            devices = exec_record.get("devices") or (
+                [exec_record["device_sn"]] if exec_record.get("device_sn") else []
+            )
+            cmd = build_batch_cmd(
+                autotest_python,
+                reports_dir,
+                testcases_file,
+                devices,
+                override_config_file,
+            )
 
             env = os.environ.copy()
             env["PYTHONPATH"] = str(AUTOTEST_DIR) + os.pathsep + env.get("PYTHONPATH", "")
@@ -539,8 +604,10 @@ class TestExecutionService:
                 env["HDC_PATH"] = hdc_path
                 env["PATH"] = str(Path(hdc_path).parent) + os.pathsep + env.get("PATH", "")
 
-            if exec_record.get("device_sn"):
-                msg = f"[INFO] Using HDC device: {exec_record['device_sn']}"
+            if len(devices) > 1:
+                msg = f"[INFO] Multi-device collaborative execution: {', '.join(devices)}"
+            elif devices:
+                msg = f"[INFO] Using HDC device: {devices[0]}"
             else:
                 msg = "[WARN] No HDC device detected; AutoTest will use its default device config"
             exec_record["stdout_lines"].append(msg)

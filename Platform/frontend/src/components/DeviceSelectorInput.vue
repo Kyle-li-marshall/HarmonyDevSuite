@@ -7,19 +7,21 @@ import type { DeviceInfo } from '../api'
 
 
 const props = withDefaults(defineProps<{
-  modelValue: string
+  modelValue: string | string[]
   devices: DeviceInfo[]
   loading?: boolean
   mode?: 'all' | 'real-only'
   detail?: string
+  multiple?: boolean
 }>(), {
   loading: false,
   mode: 'all',
   detail: '',
+  multiple: false,
 })
 
 const emit = defineEmits<{
-  'update:modelValue': [value: string]
+  'update:modelValue': [value: string | string[]]
   refresh: []
 }>()
 
@@ -36,6 +38,14 @@ const emulators = computed(
 function refresh(): void {
   emit('refresh')
 }
+
+function onUpdate(value: string | string[] | undefined): void {
+  if (props.multiple) {
+    emit('update:modelValue', Array.isArray(value) ? value : [])
+  } else {
+    emit('update:modelValue', String(value ?? ''))
+  }
+}
 </script>
 
 <template>
@@ -48,14 +58,19 @@ function refresh(): void {
     <div class="selector-row">
       <el-select
         :model-value="modelValue"
-        :placeholder="mode === 'real-only'
-          ? t('scenarios.deviceSelectPlaceholderRealOnly')
-          : t('scenarios.deviceSelectPlaceholder')"
+        :placeholder="multiple
+          ? t('scenarios.deviceMultiSelectPlaceholder')
+          : mode === 'real-only'
+            ? t('scenarios.deviceSelectPlaceholderRealOnly')
+            : t('scenarios.deviceSelectPlaceholder')"
+        :multiple="multiple"
+        :collapse-tags="multiple"
+        :collapse-tags-tooltip="multiple"
         filterable
         :teleported="false"
         :loading="loading"
         class="selector"
-        @update:model-value="emit('update:modelValue', String($event ?? ''))"
+        @update:model-value="onUpdate"
         @visible-change="(visible: boolean) => visible && refresh()"
       >
         <el-option-group
@@ -89,14 +104,21 @@ function refresh(): void {
         :icon="Refresh"
         :loading="loading"
         aria-label="refresh devices"
-        @click="refresh"
+        @click="refresh()"
       />
     </div>
     <p
-      v-if="!realDevices.length && !emulators.length && detail"
+      v-if="multiple && realDevices.length > 1"
+      class="device-hint"
+    >{{ t('scenarios.deviceMultiHint') }}</p>
+    <p
+      v-else-if="!realDevices.length && !emulators.length && detail"
       class="device-hint"
     >{{ detail }}</p>
-    <p v-else-if="emulators.length" class="device-hint">
+    <p
+      v-else-if="emulators.length"
+      class="device-hint"
+    >
       {{ t('scenarios.emulatorHint') }}
     </p>
   </div>

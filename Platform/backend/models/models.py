@@ -217,6 +217,9 @@ class TaskRequest(ReportLanguageModel):
     single_test_case: Optional[str] = None
     batch_test_cases: Optional[str] = None
     device_sn: Optional[str] = None
+    # Multi-device collaborative execution (same app, device-per-role).
+    # More than one entry routes test execution through batch.py --devices.
+    device_sns: Optional[List[str]] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
@@ -242,6 +245,7 @@ class TaskExecution(ReportLanguageModel):
     single_test_case: Optional[str] = None
     batch_test_cases: Optional[str] = None
     device_sn: Optional[str] = None
+    device_sns: Optional[List[str]] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
