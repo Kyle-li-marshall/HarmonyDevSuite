@@ -367,6 +367,7 @@ const form = ref({
   single_test_case: '',
   batch_test_cases: '',
   device_sn: '',
+  device_sns: [] as string[],
   memory_playback: false,
   max_rounds_review: 2,
   max_rounds_test: 2,
@@ -404,6 +405,15 @@ const isTestExecutionScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'test-execution-input',
 ))
+const isMultiDeviceExecution = computed(() => form.value.device_sns.length > 1)
+
+function onTestExecutionDevicesChange(value: string | string[]): void {
+  form.value.device_sns = Array.isArray(value) ? value : []
+  // Multi-device collaborative execution does not support memory playback
+  if (form.value.device_sns.length > 1) {
+    form.value.memory_playback = false
+  }
+}
 const isUiFidelityScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'fidelity-input',
@@ -1500,8 +1510,12 @@ function buildStructuredPrompt() {
   const resultReviewPrompt = isTestExecutionScenario.value
     ? `enable_result_review: ${form.value.enable_result_review !== false}\n`
     : ''
-  const devicePrompt = isTestExecutionScenario.value && form.value.device_sn
-    ? `device_sn: ${form.value.device_sn}\n`
+  const devicePrompt = isTestExecutionScenario.value
+    ? (form.value.device_sns.length > 1
+        ? `devices: ${form.value.device_sns.join(',')}\n`
+        : form.value.device_sns.length === 1
+          ? `device_sn: ${form.value.device_sns[0]}\n`
+          : '')
     : ''
   const testCasePrompt = isTestExecutionScenario.value
     ? [
@@ -1935,7 +1949,8 @@ async function submitTask() {
       report_output_path: form.value.report_output_path || undefined,
       single_test_case: form.value.single_test_case || undefined,
       batch_test_cases: form.value.batch_test_cases || undefined,
-      device_sn: form.value.device_sn || undefined,
+      device_sn: form.value.device_sns[0] || form.value.device_sn || undefined,
+      device_sns: form.value.device_sns.length ? form.value.device_sns : undefined,
       max_rounds_review: form.value.max_rounds_review,
       max_rounds_test: form.value.max_rounds_test,
       skip_test: form.value.skip_test,
@@ -1965,15 +1980,15 @@ async function submitTask() {
                 ? {
                     trace_file_path: form.value.trace_file_path || '',
                   }
-            : isMemoryPeakScenario.value
-              ? {
-                  app_package: form.value.memory_app_package || '',
-                }
-              : isTestExecutionScenario.value
-                ? {
-                    enable_result_review: form.value.enable_result_review !== false,
-                  }
-              : {}),
+                : isMemoryPeakScenario.value
+                  ? {
+                      app_package: form.value.memory_app_package || '',
+                    }
+                  : isTestExecutionScenario.value
+                    ? {
+                        enable_result_review: form.value.enable_result_review !== false,
+                      }
+                    : {}),
         // 测试执行场景：记忆回放开关（YAML 声明的 memory_playback 输入）
         ...(isTestExecutionScenario.value
           ? { memory_playback: form.value.memory_playback ? 'true' : 'false' }
@@ -2441,16 +2456,16 @@ async function submitTask() {
           <el-form-item v-if="!isTestExecutionScenario" :label="t('scenarios.outputPath')">
             <el-input v-model="form.assets_output_path" :placeholder="t('scenarios.outputPathPlaceholder')" />
           </el-form-item>
-           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
-             <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
-           </el-form-item>
-           <el-form-item v-if="isTestExecutionScenario" :label="t('testExecution.resultReview')">
-             <el-checkbox v-model="form.enable_result_review">
-               {{ t('testExecution.enableResultReview') }}
-             </el-checkbox>
-             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('testExecution.resultReviewHint') }}</p>
-           </el-form-item>
-           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
+            <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('testExecution.resultReview')">
+            <el-checkbox v-model="form.enable_result_review">
+              {{ t('testExecution.enableResultReview') }}
+            </el-checkbox>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('testExecution.resultReviewHint') }}</p>
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
             <el-input
               v-model="form.single_test_case"
               type="textarea"
@@ -2481,17 +2496,25 @@ async function submitTask() {
           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.deviceSelect')">
             <component
               :is="DeviceSelectorInput"
-              v-model="form.device_sn"
+              :model-value="form.device_sns"
               :devices="deviceList"
               :loading="deviceLoading"
               mode="real-only"
+              multiple
+              @update:model-value="onTestExecutionDevicesChange"
               @refresh="loadDevices"
             />
           </el-form-item>
           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.memoryPlayback')">
-            <el-checkbox v-model="form.memory_playback">
+            <el-checkbox
+              v-model="form.memory_playback"
+              :disabled="isMultiDeviceExecution"
+            >
               {{ t('scenarios.memoryPlaybackHint') }}
             </el-checkbox>
+            <p v-if="isMultiDeviceExecution" class="text-[12px] text-[var(--text-muted)] mt-1 mb-0">
+              {{ t('scenarios.memoryPlaybackMultiDisabled') }}
+            </p>
           </el-form-item>
           </template>
         </template>

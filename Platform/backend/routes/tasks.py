@@ -1596,6 +1596,8 @@ async def start_test_execution(
             pipeline_service=None,
             lang=lang,
             task_output_path=task.assets_output_path,
+            device_sn_override=task.device_sn,
+            device_sns_override=task.device_sns,
         )
         return result
     except FileNotFoundError:
@@ -1607,6 +1609,7 @@ async def start_test_execution(
                 single_test_case=task.single_test_case,
                 batch_test_cases=task.batch_test_cases,
                 device_sn_override=task.device_sn,
+                device_sns_override=task.device_sns,
                 model_override=request.model_override,
                 enable_result_review=request.enable_result_review,
                 broadcast_ws=broadcast_ws,

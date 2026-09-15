@@ -239,6 +239,11 @@ async def main():
     # ===== 平台链路兼容桥（batch.py 传入；新架构原生无此二参） =====
     parser.add_argument("--config", default=None, help="平台覆盖配置文件路径（autotest_config.override.yaml）")
     parser.add_argument("--app-package", default=None, dest="app_package", help="被测应用包名（batch.py 传入，用于执行前预启动应用）")
+    parser.add_argument(
+        "--task-timeout", type=int, default=None, dest="task_timeout",
+        help="任务级超时（秒），覆盖 config.yaml agent.task_timeout；"
+             "多设备段执行由编排层传入剩余预算，使内部优雅取消先于外层硬杀",
+    )
     args = parser.parse_args()
 
     if args.report_dir:
@@ -261,6 +266,11 @@ async def main():
     # 平台通过 --config 传入覆盖配置；未传则加载默认 config/config.yaml(+config.local.yaml)
     config_manager.load_file_config(args.config)
     config = config_manager.get_effective_config()
+
+    # 段级预算覆盖：多设备编排传入剩余预算，覆盖默认 task_timeout
+    if args.task_timeout:
+        config.task_timeout = args.task_timeout
+        logger.info(f"[bridge] task_timeout override: {args.task_timeout}s")
 
     configure_logger(console_level="DEBUG" if config.verbose else "INFO", log_file=log_file)
     if args.task_file:

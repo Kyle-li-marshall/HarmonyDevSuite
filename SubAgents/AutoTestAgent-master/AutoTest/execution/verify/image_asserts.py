@@ -4,6 +4,7 @@ from pathlib import Path
 
 from AutoTest.common.config import AppConfig
 from AutoTest.common.logger import logger
+from AutoTest.common.protocols.reporter_abs import ReporterAbs
 from AutoTest.execution.perception.dom_observation import build_observation
 from AutoTest.execution.prompts.loader import load_prompt_by_key
 
@@ -50,7 +51,12 @@ DOM_USER_PROMPT = """请根据以下 DOM 布局信息验证页面状态是否符
 {description}"""
 
 
-def one_image_assert(description: str, image_path: str, config: AppConfig | None = None) -> tuple[bool, str]:
+def one_image_assert(
+    description: str,
+    image_path: str,
+    config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
+) -> tuple[bool, str]:
     """
     单图验证 - 验证单个图片是否符合预期描述
 
@@ -58,6 +64,7 @@ def one_image_assert(description: str, image_path: str, config: AppConfig | None
         description: 验证描述
         image_path: 图片路径
         config: 应用配置（可选，用于测试时传入）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -81,11 +88,15 @@ def one_image_assert(description: str, image_path: str, config: AppConfig | None
     user_prompt = ONE_IMAGE_USER_PROMPT.format(description=description)
 
     # 调用视觉模型
-    return _call_vision_model(config, system_prompt, user_prompt, [image_base64])
+    return _call_vision_model(config, system_prompt, user_prompt, [image_base64], report=report)
 
 
 def multi_image_assert(
-    description: str, current_image_path: str, prev_image_path: str, config: AppConfig | None = None
+    description: str,
+    current_image_path: str,
+    prev_image_path: str,
+    config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
 ) -> tuple[bool, str]:
     """
     双图对比验证 - 验证两张图片的变化是否符合预期
@@ -95,6 +106,7 @@ def multi_image_assert(
         current_image_path: 当前图片路径
         prev_image_path: 之前图片路径
         config: 应用配置（可选）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -123,7 +135,7 @@ def multi_image_assert(
     user_prompt = MULTI_IMAGE_USER_PROMPT.format(description=description)
 
     # 调用视觉模型（先传当前图片，再传之前图片）
-    return _call_vision_model(config, system_prompt, user_prompt, [current_image, prev_image])
+    return _call_vision_model(config, system_prompt, user_prompt, [current_image, prev_image], report=report)
 
 
 def cross_step_image_assert(
@@ -132,6 +144,7 @@ def cross_step_image_assert(
     cross_step_image_path: str,
     cross_step_scene_name: str,
     config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
 ) -> tuple[bool, str]:
     """
     跨步骤验证 - 验证跨步骤/跨场景的图片对比
@@ -142,6 +155,7 @@ def cross_step_image_assert(
         cross_step_image_path: 跨步骤图片路径
         cross_step_scene_name: 跨步骤场景名称
         config: 应用配置（可选）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -173,11 +187,15 @@ def cross_step_image_assert(
     )
 
     # 调用视觉模型
-    return _call_vision_model(config, system_prompt, user_prompt, [current_image, cross_step_image])
+    return _call_vision_model(config, system_prompt, user_prompt, [current_image, cross_step_image], report=report)
 
 
 def refer_image_assert(
-    description: str, current_image_path: str, refer_image_path: str, config: AppConfig | None = None
+    description: str,
+    current_image_path: str,
+    refer_image_path: str,
+    config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
 ) -> tuple[bool, str]:
     """
     参考图片验证 - 验证当前图片与参考图片的一致性
@@ -187,6 +205,7 @@ def refer_image_assert(
         current_image_path: 当前图片路径
         refer_image_path: 参考图片路径
         config: 应用配置（可选）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -215,7 +234,7 @@ def refer_image_assert(
     user_prompt = REFER_IMAGE_USER_PROMPT.format(description=description)
 
     # 调用视觉模型
-    return _call_vision_model(config, system_prompt, user_prompt, [current_image, refer_image])
+    return _call_vision_model(config, system_prompt, user_prompt, [current_image, refer_image], report=report)
 
 
 def _load_dom_observation_text(dom_path: str) -> str:
@@ -236,7 +255,12 @@ def _load_dom_observation_text(dom_path: str) -> str:
     return obs.text
 
 
-def dom_assert(description: str, dom_paths: list[str], config: AppConfig | None = None) -> tuple[bool, str]:
+def dom_assert(
+    description: str,
+    dom_paths: list[str],
+    config: AppConfig | None = None,
+    report: ReporterAbs | None = None,
+) -> tuple[bool, str]:
     """
     DOM 布局验证 - 黑屏步骤的降级验证方式（纯文本，不依赖截图）
 
@@ -245,6 +269,7 @@ def dom_assert(description: str, dom_paths: list[str], config: AppConfig | None 
         dom_paths: DOM 布局 JSON 文件路径列表（按时间顺序，最后一项为最新状态；
             多个路径时保留前后对比语义）
         config: 应用配置（可选）
+        report: 报告器（可选，用于上报模型 token 消耗）
 
     Returns:
         (是否通过, 验证摘要) 元组
@@ -270,7 +295,7 @@ def dom_assert(description: str, dom_paths: list[str], config: AppConfig | None 
     system_prompt = load_prompt_by_key("verifier_dom", category="verify")
     user_prompt = DOM_USER_PROMPT.format(dom_sections="\n\n".join(sections), description=description)
 
-    return _call_vision_model(config, system_prompt, user_prompt, [])
+    return _call_vision_model(config, system_prompt, user_prompt, [], report=report)
 
 
 __all__ = [

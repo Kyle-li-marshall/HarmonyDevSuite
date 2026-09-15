@@ -9,6 +9,7 @@ from openai import AzureOpenAI, OpenAI
 from AutoTest.common.config import AppConfig
 from AutoTest.common.logger import logger
 from AutoTest.common.model_call_stats import LAYER_VERIFY, measure_model_call
+from AutoTest.common.model_usage import report_chat_completion_usage
 from AutoTest.common.protocols.reporter_abs import ReporterAbs
 from AutoTest.common.runtime import runtime as agent_registry
 from AutoTest.common.utils import retry_on_exception
@@ -243,16 +244,7 @@ class VerifyAgent:
 
     def _report_token_usage(self, usage) -> None:
         """上报 Verify Agent 单次 LLM 调用的 token 消耗。"""
-        if not usage:
-            return
-        self.report.token_usage(
-            {
-                "input_tokens": usage.prompt_tokens,
-                "output_tokens": usage.completion_tokens,
-                "total_tokens": usage.total_tokens,
-            },
-            source="Verify",
-        )
+        report_chat_completion_usage(self.report, usage, "Verify")
 
     def _get_image_path(self, step_index: int) -> str:
         for step in self.report.step_content:
@@ -422,6 +414,7 @@ class VerifyAgent:
                     end_time=end_time,
                     video_path=video_path,
                     task_start_timestamp=task_start_timestamp,
+                    report=self.report,
                 )
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, [video_path]
@@ -439,7 +432,7 @@ class VerifyAgent:
                     logger.error(f"[VerifyAgent] {error_msg}")
                     return False, error_msg, tool_name, []
 
-                conclusion, summary = dom_assert(description, dom_paths)
+                conclusion, summary = dom_assert(description, dom_paths, report=self.report)
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, dom_paths
 
@@ -454,7 +447,7 @@ class VerifyAgent:
                 return False, error_msg, tool_name, []
 
             if tool_name == "one_image_assert":
-                conclusion, summary = one_image_assert(description, current_image_path)
+                conclusion, summary = one_image_assert(description, current_image_path, report=self.report)
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, [current_image_path]
 
@@ -469,7 +462,9 @@ class VerifyAgent:
                     logger.error(f"[VerifyAgent] {error_msg}")
                     return False, error_msg, tool_name, []
 
-                conclusion, summary = multi_image_assert(description, current_image_path, prev_image_path)
+                conclusion, summary = multi_image_assert(
+                    description, current_image_path, prev_image_path, report=self.report
+                )
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, [prev_image_path, current_image_path]
 
@@ -489,7 +484,11 @@ class VerifyAgent:
                     return False, error_msg, tool_name, []
 
                 conclusion, summary = cross_step_image_assert(
-                    description, current_image_path, cross_step_image_path, cross_step_scene_name
+                    description,
+                    current_image_path,
+                    cross_step_image_path,
+                    cross_step_scene_name,
+                    report=self.report,
                 )
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, [cross_step_image_path, current_image_path]
@@ -503,7 +502,9 @@ class VerifyAgent:
                     logger.error(f"[VerifyAgent] {error_msg}")
                     return False, error_msg, tool_name, []
 
-                conclusion, summary = refer_image_assert(description, current_image_path, refer_image_path)
+                conclusion, summary = refer_image_assert(
+                    description, current_image_path, refer_image_path, report=self.report
+                )
                 logger.info(f"[VerifyAgent] 验证完成，结论: {conclusion}, 摘要: {summary}")
                 return conclusion, summary, tool_name, [refer_image_path, current_image_path]
 

@@ -22,9 +22,15 @@ from datetime import datetime
 from pathlib import Path
 
 UTF_8 = "utf-8"
-CASE_TIMEOUT = 60 * 10  # 单个case最长执行时间10分钟
+CASE_TIMEOUT = 60 * 60  # 单个case最长执行时间60分钟（多设备用例含前置数据准备与多段执行，30分钟偏紧）
 PROGRESS_REPORT_INTERVAL = 10  # 每10个用例打印进度汇总
 INVALID_FILENAME_CHARS = '/\\:*?"<>|'
+
+# 允许从任意 cwd 运行 batch.py：保证 AutoTest 包可导入（多设备编排依赖）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from AutoTest.multi_device.orchestrator import execute_multi_device_case  # noqa: E402
+from AutoTest.multi_device.report import write_case_index  # noqa: E402
+from AutoTest.report.summary import generate_summary_report  # noqa: E402
 
 
 def sanitize_filename(name: str) -> str:
@@ -87,6 +93,41 @@ class AutoTestBackend:
             cmd,
             env=os.environ,
             timeout=CASE_TIMEOUT,
+            cwd=self.base_dir
+        )
+        return result
+
+    def execute_segment(self, test_steps: str, report_dir: str, app_package: str,
+                        device: str, timeout: int, task_name: str = '',
+                        task_timeout: int = None):
+        """多设备段执行：在指定设备上以现有 plan+Executor 模式执行一段步骤。
+
+        多设备用例禁用记忆回放：不传 --playback/--memory-dir。
+        task_timeout 透传给 main.py 作为内部优雅超时（先于外层 subprocess 硬杀，
+        保证产出规范的 FAIL 报告）；不传时 main.py 使用其配置默认值。
+        """
+        cmd = [
+            sys.executable,
+            os.path.join(self.base_dir, 'main.py'),
+            '--task', test_steps,
+            '--report-dir', report_dir,
+            '--ip', self.ip,
+            '--port', str(self.port),
+            '--device', device,
+        ]
+        if task_name:
+            cmd.extend(['--task-name', task_name])
+        if task_timeout:
+            cmd.extend(['--task-timeout', str(int(task_timeout))])
+        if self.config:
+            cmd.extend(['--config', self.config])
+        if app_package:
+            cmd.extend(['--app-package', app_package])
+
+        result = subprocess.run(
+            cmd,
+            env=os.environ,
+            timeout=timeout,
             cwd=self.base_dir
         )
         return result
@@ -351,6 +392,39 @@ def update_reports_file(testset_root: str, category: str, uuid: str, report_dir:
         return False
 
 
+def find_case_html(report_dir: str, base_dir: str) -> str:
+    """递归查找用例报告目录下第一个 HTML，返回相对 base_dir 的 ./ 链接。
+
+    main.py 会在 --report-dir 下再建时间戳子目录，HTML 位于其中；
+    多设备用例根目录的 index.html 由 write_case_index 生成，不走本函数。
+    """
+    if not report_dir or not os.path.isdir(report_dir):
+        return ""
+    for root, _dirs, files in os.walk(report_dir):
+        for f in sorted(files):
+            if f.endswith('.html'):
+                rel = os.path.relpath(os.path.join(root, f), base_dir).replace('\\', '/')
+                return './' + rel
+    return ""
+
+
+def read_multi_device_tokens(plan_path: str) -> int:
+    """汇总多设备用例各段报告的 token 消耗（段报告 JSON 内 total_tokens.total）。"""
+    if not plan_path or not os.path.isfile(plan_path):
+        return 0
+    from AutoTest.multi_device.plan import load_plan
+
+    try:
+        plan = load_plan(plan_path)
+    except Exception:
+        return 0
+    total = 0
+    for seg in plan.executed:
+        for attempt in seg.attempts:
+            total += read_report_metadata(attempt.attempt_dir)['total_tokens']
+    return total
+
+
 def generate_summary(task_dir: str, category: str, testset_root: str = ''):
     """生成汇总报告"""
     jsonl_file = os.path.join(task_dir, 'task_results.jsonl')
@@ -402,6 +476,41 @@ def generate_summary(task_dir: str, category: str, testset_root: str = ''):
 
     print(f'已生成汇总报告: {summary_file}')
 
+    # 生成批量执行汇总 HTML（index.html），链接到各用例报告
+    html_results = []
+    total_tokens_all = 0
+    for r in results:
+        report_dir = r.get('report_dir', '')
+        if r.get('devices'):
+            # 多设备用例：链接到用例级 index.html（write_case_index 生成）
+            case_index = os.path.join(report_dir, 'index.html')
+            report_path = ''
+            if os.path.isfile(case_index):
+                report_path = './' + os.path.relpath(case_index, task_dir).replace('\\', '/')
+            tokens = read_multi_device_tokens(r.get('plan_path', ''))
+        else:
+            report_path = find_case_html(report_dir, task_dir)
+            tokens = read_report_metadata(report_dir)['total_tokens']
+        total_tokens_all += tokens
+        case_status = r['status'] if r['status'] in ('PASS', 'FAIL') else 'UNKNOWN'
+        html_results.append({
+            'name': str(r.get('case_name', '')).replace('<', '&lt;').replace('>', '&gt;'),
+            'status': 'success' if case_status in ('PASS', 'FAIL') else 'fail',
+            'case_result': case_status,
+            'duration': r.get('duration_seconds', 0),
+            'report_path': report_path,
+            'total_tokens': tokens,
+        })
+    total_duration = 0.0
+    try:
+        first_start = datetime.strptime(results[0]['start_time'], '%Y-%m-%d %H:%M:%S')
+        last_end = datetime.strptime(results[-1]['end_time'], '%Y-%m-%d %H:%M:%S')
+        total_duration = (last_end - first_start).total_seconds()
+    except Exception:
+        total_duration = sum(durations)
+    generate_summary_report(html_results, total_duration, task_dir, total_tokens=total_tokens_all)
+    print(f"汇总HTML已生成: {os.path.join(task_dir, 'index.html')}")
+
     return summary_data
 
 
@@ -434,6 +543,7 @@ def execute_batch(task_dir: str, testcases: str, category: str,
                   port: int = 8710,
                   playback: bool = False,
                   memory_dir: str = '',
+                  devices: list = None,
                   enable_result_review: bool = True):
     """
     批量执行测试用例
@@ -447,14 +557,23 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         config: 配置文件路径
         playback: 优先从记忆录制回放，未命中自动回退正常执行
         memory_dir: 记忆录制目录
+        devices: 多设备序列号列表（多于1台时启用多设备协同执行）
         enable_result_review: 测试完成后是否审查全部 PASS、FAIL、UNKNOWN 用例，默认开启
     """
     # 使用传入的 work_dir
     base_dir = work_dir
 
-    # 创建执行后端（传递配置文件路径）
-    backend = AutoTestBackend(base_dir, config, device=device, ip=ip, port=port,
-                              playback=playback, memory_dir=memory_dir)
+    devices = [d.strip() for d in (devices or []) if d.strip()]
+    multi_device_mode = len(devices) > 1
+    if multi_device_mode and device:
+        print("[WARN] 同时传入 --device 与多台 --devices，以 --devices 为准", flush=True)
+    if multi_device_mode and playback:
+        print("[WARN] 多设备用例不支持记忆回放，已自动关闭 playback", flush=True)
+        playback = False
+
+    # 创建执行后端（多设备模式下 device 置空，段执行时按段显式指定设备）
+    backend = AutoTestBackend(base_dir, config, device=('' if multi_device_mode else device),
+                              ip=ip, port=port, playback=playback, memory_dir=memory_dir)
 
     # 统一路径格式
     task_dir = task_dir.replace('\\', '/')
@@ -513,44 +632,64 @@ def execute_batch(task_dir: str, testcases: str, category: str,
         print(f"[{category}][{str(idx).zfill(index_width)}/{total_cases}] 执行: {case_name}", flush=True)
         if app_package:
             print(f"目标应用: {app_package}", flush=True)
+        if multi_device_mode:
+            print(f"多设备协同: {', '.join(devices)}", flush=True)
         print("-" * 60, flush=True)
 
         start_time = datetime.now()
         start_time_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
 
         # 执行测试用例
-        try:
-            result = backend.execute_case(test_steps, report_dir, app_package)
-            return_code = result.returncode
+        plan_path = ''
+        if multi_device_mode:
+            # 多设备闭环：总体 Planner 拆分 → 段执行 → 截图回传 → 计划调整
+            try:
+                md_result = execute_multi_device_case(
+                    backend, case_name, test_steps, app_package,
+                    report_dir, devices, CASE_TIMEOUT)
+                status = md_result.status
+                reason = md_result.reason
+                plan_path = md_result.plan_path
+                return_code = 0 if status == 'PASS' else -1
+            except Exception as e:
+                return_code = -1
+                status = 'FAIL'
+                reason = f'多设备编排异常：{str(e)}'
+                plan_path = os.path.join(report_dir, 'plan.json')
+            # 用例级 HTML 报告（尽力而为，异常终止也生成）
+            write_case_index(plan_path)
+        else:
+            try:
+                result = backend.execute_case(test_steps, report_dir, app_package)
+                return_code = result.returncode
 
-            # 检查执行状态
-            status, reason = backend.check_result(report_dir)
-            if status == 'UNKNOWN':
-                if return_code != 0:
-                    status = 'FAIL'
-                    reason = f'AutoTest进程异常退出（return_code={return_code}），请查看agent.log'
-                else:
-                    log_file = os.path.join(report_dir, 'agent.log')
-                    if os.path.exists(log_file) and os.path.getsize(log_file) == 0:
-                        reason = 'AutoTest未生成任何执行日志或报告，可能在入口阶段提前退出'
-            if status == 'PASS':
-                pass_count += 1
-            elif status == 'FAIL':
-                fail_count += 1
-            else:
-                unknown_count += 1
+                # 检查执行状态
+                status, reason = backend.check_result(report_dir)
+                if status == 'UNKNOWN':
+                    if return_code != 0:
+                        status = 'FAIL'
+                        reason = f'AutoTest进程异常退出（return_code={return_code}），请查看agent.log'
+                    else:
+                        log_file = os.path.join(report_dir, 'agent.log')
+                        if os.path.exists(log_file) and os.path.getsize(log_file) == 0:
+                            reason = 'AutoTest未生成任何执行日志或报告，可能在入口阶段提前退出'
 
-        except subprocess.TimeoutExpired:
-            return_code = -1
-            status = 'FAIL'
-            reason = f'执行超时（超过{CASE_TIMEOUT}秒）'
+            except subprocess.TimeoutExpired:
+                return_code = -1
+                status = 'FAIL'
+                reason = f'执行超时（超过{CASE_TIMEOUT}秒）'
+
+            except Exception as e:
+                return_code = -1
+                status = 'FAIL'
+                reason = f'执行异常：{str(e)}'
+
+        if status == 'PASS':
+            pass_count += 1
+        elif status == 'FAIL':
             fail_count += 1
-
-        except Exception as e:
-            return_code = -1
-            status = 'FAIL'
-            reason = f'执行异常：{str(e)}'
-            fail_count += 1
+        else:
+            unknown_count += 1
 
         end_time = datetime.now()
         end_time_str = end_time.strftime("%Y-%m-%d %H:%M:%S")
@@ -573,6 +712,9 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             'return_code': return_code,
             'reason': reason
         }
+        if multi_device_mode:
+            result_data['devices'] = ','.join(devices)
+            result_data['plan_path'] = plan_path
 
         # 写入结果文件
         write_result(jsonl_file, csv_file, result_data)
@@ -641,16 +783,12 @@ def execute_batch(task_dir: str, testcases: str, category: str,
             summary_data['review_summary_path'] = 'review/review-summary.json'
             print(f"结果审查状态: {summary_data['review_status']}", flush=True)
         except Exception as exc:
-            # Review failure is diagnostic only; raw AutoTest results remain authoritative.
             summary_data['review_status'] = 'failed'
             summary_data['review_error'] = str(exc) or type(exc).__name__
             print(f"[WARN] 结果审查失败，保留原始执行结果: {summary_data['review_error']}", flush=True)
     else:
         summary_data['review_status'] = 'disabled'
 
-    # ``generate_summary`` writes the raw summary before the optional review.
-    # Persist the review metadata as a relative path after review completes so
-    # the report remains portable and does not expose the local task directory.
     summary_file = os.path.join(task_dir, 'summary.json').replace('\\', '/')
     with open(summary_file, 'w', encoding=UTF_8) as f:
         json.dump(summary_data, f, ensure_ascii=False, indent=4)
@@ -674,6 +812,14 @@ def execute_batch(task_dir: str, testcases: str, category: str,
 
 
 def main():
+    # Windows GBK 控制台直跑时，✓/✗ 等字符会触发 UnicodeEncodeError 中断批量执行；
+    # 平台链路已设置 PYTHONIOENCODING=utf-8，这里兜底 reconfigure 双保险。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
     parser = argparse.ArgumentParser(description='批量执行测试用例')
     parser.add_argument('--task-dir', required=True, help='任务目录路径')
     parser.add_argument('--testcases', required=True, help='testcases.jsonl文件路径')
@@ -682,6 +828,8 @@ def main():
     parser.add_argument('--testset-root', required=False, default='', help='测试集根目录，用于更新原始用例文件')
     parser.add_argument('--config', required=False, default='', help='配置文件路径')
     parser.add_argument('--device', required=False, default='', help='Device serial number')
+    parser.add_argument('--devices', required=False, default='',
+                        help='多设备序列号（逗号分隔，如 sn1,sn2）。多于1台时启用多设备协同执行，同一条用例按段在设备间串行执行')
     parser.add_argument('--ip', required=False, default='127.0.0.1', help='Device ip')
     parser.add_argument('--port', required=False, default=8710, type=int, help='Device port')
     parser.add_argument('--playback', required=False, action='store_true', default=False,
@@ -709,6 +857,7 @@ def main():
         port=args.port,
         playback=args.playback,
         memory_dir=args.memory_dir,
+        devices=[d for d in args.devices.split(',') if d.strip()] if args.devices else [],
         enable_result_review=args.enable_result_review,
     )
 

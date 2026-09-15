@@ -66,6 +66,7 @@ export interface CreateTaskPayload {
   single_test_case?: string
   batch_test_cases?: string
   device_sn?: string
+  device_sns?: string[]
   max_rounds_review?: number
   max_rounds_test?: number
   skip_test?: boolean

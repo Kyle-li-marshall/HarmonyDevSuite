@@ -33,10 +33,10 @@ scenario:
           placeholder: /absolute/path/to/harmony-project
       requirement_description_file:
         type: file
-        required: true
+        required: false
         ui:
-          label: 迁移需求文件
-          description: TXT/Markdown中每项需求由“标题行+描述”组成，需求之间空一行；XLSX、XLSM或CSV中每行是一项需求
+          label: 迁移需求文件（可选）
+          description: 默认由 req-generate 节点从 Android 源码逆向生成 REQ。仅在需要手工覆盖时提供；TXT/Markdown中每项需求由"标题行+描述"组成，需求之间空一行；XLSX、XLSM或CSV中每行是一项需求
           placeholder: /absolute/path/to/REQ.txt
           example_label: 查看 HomeTrans REQ.txt 示例
           example: |
@@ -146,6 +146,13 @@ scenario:
         ui:
           component: skill-select
           label: 双端视觉对齐 Skill
+      req-generate_skill:
+        type: text
+        required: true
+        default: hmos-req-generate
+        ui:
+          component: skill-select
+          label: REQ逆向生成 Skill
       spec-generate_skill:
         type: text
         required: true
@@ -275,14 +282,77 @@ scenario:
           path: ${outputs.result}
         model:
           enabled: false
+    - id: req-generate
+      name: REQ生成
+      description: 手工需求文件透传，或从Android源码广度逆向生成迁移REQ，对齐hmos-spec-generate的REQ.txt契约
+      depends_on: []
+      inputs:
+        android_project:
+          path: ${workflow.inputs.android_project_path}
+          type: directory
+          required: true
+        manual_requirement:
+          path: ${workflow.inputs.requirement_description_file}
+          type: file
+          required: false
+      outputs:
+        req:
+          path: nodes/req-generate/outputs/req
+          type: directory
+          required: true
+        result:
+          path: nodes/req-generate/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.req-generate_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Execute the loaded HomeTrans hmos-req-generate Skill.
+
+        android-project-path: ${inputs.android_project}
+        req-output-dir: ${outputs.req}
+        manual-req-file: ${inputs.manual_requirement}
+        user-context: ${workflow.inputs.custom_prompt}
+
+        If manual-req-file is non-empty, this is a manual override: copy that
+        file to ${outputs.req}/REQ.txt verbatim (do not scan the Android
+        project), and record "source": "manual" plus a truthful inventory of
+        the copied requirements in the result JSON.
+        Otherwise run the full code-grounded generation: one block per
+        user-facing feature surface (a title line plus a description, blocks
+        separated by a single blank line, single trailing newline), aligned to
+        the hmos-spec-generate REQ.txt contract. Write it to
+        ${outputs.req}/REQ.txt and record "source": "generated" with a
+        truthful JSON inventory.
+        Either way write the result JSON to ${outputs.result}.
+      gates:
+        quick:
+        - type: directory_exists
+          path: ${outputs.req}
+        - type: file_exists
+          path: ${outputs.req}/REQ.txt
+        - type: non_empty_file
+          path: ${outputs.req}/REQ.txt
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
     - id: spec-generate
       name: 迁移SPEC生成
-      description: 从需求批次和Android源码生成逐需求原子场景SPEC
+      description: 从代码逆向生成的REQ和Android源码生成逐需求原子场景SPEC
       depends_on:
+      - req-generate
       - ui-align
       inputs:
         requirement_description:
-          path: ${workflow.inputs.requirement_description_file}
+          path: ${nodes.req-generate.outputs.req}/REQ.txt
           type: file
           required: true
         ui_alignment_result:
