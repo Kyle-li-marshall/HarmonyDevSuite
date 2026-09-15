@@ -24,60 +24,102 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v4m0 14v4M4.22 4.22l2.83 2.83m9.9 9.9l2.83 2.83M1 12h4m14 0h4M4.22 19.78l2.83-2.83m9.9-9.9l2.83-2.83"/></svg>
           </div>
           <div>
-            <h2 class="section-title">统一模型</h2>
-            <p class="section-desc">LLM 接入与推理参数</p>
+            <h2 class="section-title">决策模型</h2>
+            <p class="section-desc">Planner 使用的模型与推理参数</p>
           </div>
         </div>
         <div class="section-body">
           <div class="ui-form-item">
             <label class="ui-form-label">模型名称</label>
-            <UiInput v-model="um.name" placeholder="qwen3.5-plus" />
+            <UiInput v-model="dm.name" placeholder="qwen3.7-plus" />
           </div>
           <div class="ui-form-item">
             <label class="ui-form-label">API 地址</label>
-            <UiInput v-model="um.base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+            <UiInput v-model="dm.base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
           </div>
           <div class="ui-form-item">
             <label class="ui-form-label">API Key</label>
             <div class="input-with-action">
-              <UiInput v-model="um.api_key" :type="showApiKey ? 'text' : 'password'" placeholder="sk-..." />
-              <button class="input-action" @click="showApiKey = !showApiKey" type="button">
-                <svg v-if="showApiKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+              <UiInput v-model="dm.api_key" :type="showDecisionKey ? 'text' : 'password'" placeholder="sk-..." />
+              <button class="input-action" @click="showDecisionKey = !showDecisionKey" type="button">
+                <svg v-if="showDecisionKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                 <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
           <div class="ui-form-item">
-            <label class="ui-form-label">提供商</label>
-            <UiSelect v-model="um.provider" placeholder="选择提供商" :options="providerOptions" />
+            <label class="ui-form-label">API Version</label>
+            <UiInput v-model="dm.api_version" placeholder="Azure OpenAI 可选" />
           </div>
           <div class="slider-group">
             <label class="slider-field">
               <div class="slider-head">
                 <span class="field-label">Temperature</span>
-                <span class="slider-value">{{ (um.temperature ?? 0).toFixed(1) }}</span>
+                <span class="slider-value">{{ (dm.temperature ?? 0).toFixed(1) }}</span>
               </div>
-              <input type="range" v-model.number="um.temperature" min="0" max="2" step="0.1" class="range-slider" />
+              <input type="range" v-model.number="dm.temperature" min="0" max="2" step="0.1" class="range-slider" />
             </label>
             <label class="slider-field">
               <div class="slider-head">
                 <span class="field-label">Top P</span>
-                <span class="slider-value">{{ (um.top_p ?? 0).toFixed(2) }}</span>
+                <span class="slider-value">{{ (dm.top_p ?? 0).toFixed(2) }}</span>
               </div>
-              <input type="range" v-model.number="um.top_p" min="0" max="1" step="0.05" class="range-slider" />
+              <input type="range" v-model.number="dm.top_p" min="0" max="1" step="0.05" class="range-slider" />
             </label>
             <label class="slider-field">
               <div class="slider-head">
                 <span class="field-label">Frequency Penalty</span>
-                <span class="slider-value">{{ (um.frequency_penalty ?? 0).toFixed(1) }}</span>
+                <span class="slider-value">{{ (dm.frequency_penalty ?? 0).toFixed(1) }}</span>
               </div>
-              <input type="range" v-model.number="um.frequency_penalty" min="-2" max="2" step="0.1" class="range-slider" />
+              <input type="range" v-model.number="dm.frequency_penalty" min="-2" max="2" step="0.1" class="range-slider" />
             </label>
           </div>
         </div>
       </section>
 
       <div class="config-right">
+        <section class="config-section">
+          <div class="section-head">
+            <div class="section-icon model-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="2"/></svg>
+            </div>
+            <div>
+              <h2 class="section-title">执行模型</h2>
+              <p class="section-desc">设备操作 Agent 使用的模型</p>
+            </div>
+          </div>
+          <div class="section-body">
+            <div class="ui-form-item">
+              <label class="ui-form-label">模型名称</label>
+              <UiInput v-model="em.name" placeholder="qwen3.7-plus" />
+            </div>
+            <div class="ui-form-item">
+              <label class="ui-form-label">API 地址</label>
+              <UiInput v-model="em.base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+            </div>
+            <div class="ui-form-item">
+              <label class="ui-form-label">API Key</label>
+              <div class="input-with-action">
+                <UiInput v-model="em.api_key" :type="showExecuteKey ? 'text' : 'password'" placeholder="sk-..." />
+                <button class="input-action" @click="showExecuteKey = !showExecuteKey" type="button">
+                  <svg v-if="showExecuteKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="ui-form-item flex-1">
+                <label class="ui-form-label">提供商</label>
+                <UiSelect v-model="em.provider" placeholder="选择提供商" :options="providerOptions" />
+              </div>
+              <div class="ui-form-item flex-1">
+                <label class="ui-form-label">API Version</label>
+                <UiInput v-model="em.api_version" placeholder="可选" />
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="config-section">
           <div class="section-head">
             <div class="section-icon device-icon">
@@ -103,10 +145,6 @@
                 <UiInputNumber v-model="dv.port" :min="1" placeholder="8710" />
               </div>
             </div>
-            <div class="ui-form-item">
-              <label class="ui-form-label">日志级别</label>
-              <UiSelect v-model="dv.device_log_level" :options="logLevelOptions" />
-            </div>
           </div>
         </section>
 
@@ -123,22 +161,18 @@
           <div class="section-body">
             <div class="field-row">
               <div class="ui-form-item flex-1">
-                <label class="ui-form-label">代理模式</label>
-                <UiSelect v-model="form.agent_mode" :options="agentModeOptions" />
-              </div>
-              <div class="ui-form-item field-short">
-                <label class="ui-form-label">最大步数</label>
-                <UiInputNumber v-model="ag.max_steps" :min="1" placeholder="50" />
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="ui-form-item flex-1">
                 <label class="ui-form-label">语言</label>
                 <UiSelect v-model="ag.lang" :options="langOptions" />
               </div>
               <div class="ui-form-item flex-1">
-                <label class="ui-form-label">调试模式</label>
-                <UiSelect :model-value="ag.debug_mode ?? ''" @update:model-value="ag.debug_mode = ($event as string) || null" :options="debugModeOptions" />
+                <label class="ui-form-label">最大步数</label>
+                <UiInputNumber v-model="ag.max_steps" :min="1" placeholder="100" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="ui-form-item flex-1">
+                <label class="ui-form-label">任务超时（秒）</label>
+                <UiInputNumber v-model="ag.task_timeout" :min="1" placeholder="1800" />
               </div>
             </div>
             <div class="toggle-row">
@@ -148,16 +182,6 @@
                   <span class="toggle-thumb"></span>
                 </span>
               </label>
-              <label class="toggle-field" @click.prevent="ag.enable_preprocess = !ag.enable_preprocess">
-                <span class="toggle-label">启用预处理</span>
-                <span :class="['toggle', { on: ag.enable_preprocess }]">
-                  <span class="toggle-thumb"></span>
-                </span>
-              </label>
-            </div>
-            <div class="ui-form-item">
-              <label class="ui-form-label">默认任务</label>
-              <UiInput v-model="ag.default_task" type="textarea" :rows="2" placeholder="可选，默认测试任务描述" />
             </div>
             <label class="slider-field">
               <div class="slider-head">
@@ -179,14 +203,9 @@ import { getConfig, getLocalConfig, updateLocalConfig } from '@/api'
 import type { AppConfig, LocalConfig } from '@/types'
 import { UiButton, UiInput, UiInputNumber, UiSelect, Toast } from '@/ui'
 
-const merged = ref<AppConfig>({
-  agent_mode: 'single',
-  unified_model: { name: '', base_url: '', api_key: '', provider: '', temperature: 0.1, top_p: 0.9, frequency_penalty: 0.5 },
-  device: { device_sn: null, ip: '127.0.0.1', port: 8710, device_log_level: 'info' },
-  agent: { max_steps: 50, lang: 'zh', verbose: false, enable_preprocess: false, debug_mode: '', default_task: '' },
-})
 const saving = ref(false)
-const showApiKey = ref(false)
+const showDecisionKey = ref(false)
+const showExecuteKey = ref(false)
 const screenshotHeight = ref(parseInt(localStorage.getItem('screenshotHeight') || '280'))
 
 function saveScreenshotHeight() {
@@ -200,48 +219,31 @@ const providerOptions = [
   { label: 'Azure OpenAI', value: 'azure' },
 ]
 
-const logLevelOptions = [
-  { label: 'Debug', value: 'debug' },
-  { label: 'Info', value: 'info' },
-  { label: 'Warning', value: 'warning' },
-  { label: 'Error', value: 'error' },
-]
-
-const agentModeOptions = [
-  { label: '单层模式 (Single)', value: 'single' },
-  { label: '双层模式 (Layered)', value: 'layered' },
-]
-
 const langOptions = [
   { label: '中文', value: 'zh' },
   { label: 'English', value: 'en' },
 ]
 
-const debugModeOptions = [
-  { label: '不启用', value: '' },
-  { label: '内存模式', value: 'memory' },
-  { label: '文件模式', value: 'file' },
-]
-
 const defaultForm: LocalConfig = {
-  agent_mode: 'single',
-  unified_model: { name: '', base_url: '', api_key: '', provider: '', temperature: 0.1, top_p: 0.9, frequency_penalty: 0.5 },
-  device: { device_sn: '', ip: '127.0.0.1', port: 8710, device_log_level: 'info' },
-  agent: { max_steps: 50, lang: 'zh', verbose: false, enable_preprocess: false, debug_mode: '', default_task: '' },
+  decision_model: { name: '', base_url: '', api_key: '', api_version: '', temperature: 0.1, top_p: 0.9, frequency_penalty: 0, max_token: 8192 },
+  execute_model: { name: '', base_url: '', api_key: '', api_version: '', provider: '' },
+  device: { device_sn: '', ip: '127.0.0.1', port: 8710 },
+  agent: { max_steps: 100, lang: 'zh', verbose: false, task_timeout: 1800 },
 }
 
 const form = ref<LocalConfig>(JSON.parse(JSON.stringify(defaultForm)))
 const original = ref<LocalConfig>(JSON.parse(JSON.stringify(defaultForm)))
-const um = computed(() => form.value.unified_model!)
+const dm = computed(() => form.value.decision_model!)
+const em = computed(() => form.value.execute_model!)
 const dv = computed(() => form.value.device!)
 const ag = computed(() => form.value.agent!)
 
 function mergeIntoForm(effective: AppConfig, local: LocalConfig) {
   const f: LocalConfig = JSON.parse(JSON.stringify(defaultForm))
-  f.agent_mode = effective.agent_mode
-  if (local.agent_mode) f.agent_mode = local.agent_mode
-  f.unified_model = { ...effective.unified_model }
-  if (local.unified_model) Object.assign(f.unified_model!, local.unified_model)
+  f.decision_model = { ...effective.decision_model }
+  if (local.decision_model) Object.assign(f.decision_model!, local.decision_model)
+  f.execute_model = { ...effective.execute_model }
+  if (local.execute_model) Object.assign(f.execute_model!, local.execute_model)
   f.device = { ...effective.device } as any
   if (local.device) Object.assign(f.device!, local.device)
   f.agent = { ...effective.agent } as any
@@ -252,14 +254,20 @@ function mergeIntoForm(effective: AppConfig, local: LocalConfig) {
 
 function buildDiffPayload(): LocalConfig {
   const payload: LocalConfig = {}
-  if (form.value.agent_mode !== original.value.agent_mode) payload.agent_mode = form.value.agent_mode
-  const umDiff: Record<string, any> = {}
-  const origUm = original.value.unified_model!
-  const curUm = form.value.unified_model!
-  for (const k of Object.keys(curUm)) {
-    if (curUm[k as keyof typeof curUm] !== origUm[k as keyof typeof origUm]) umDiff[k] = curUm[k as keyof typeof curUm]
+  const dmDiff: Record<string, any> = {}
+  const origDm = original.value.decision_model!
+  const curDm = form.value.decision_model!
+  for (const k of Object.keys(curDm)) {
+    if (curDm[k as keyof typeof curDm] !== origDm[k as keyof typeof origDm]) dmDiff[k] = curDm[k as keyof typeof curDm]
   }
-  if (Object.keys(umDiff).length > 0) payload.unified_model = umDiff as any
+  if (Object.keys(dmDiff).length > 0) payload.decision_model = dmDiff as any
+  const emDiff: Record<string, any> = {}
+  const origEm = original.value.execute_model!
+  const curEm = form.value.execute_model!
+  for (const k of Object.keys(curEm)) {
+    if (curEm[k as keyof typeof curEm] !== origEm[k as keyof typeof origEm]) emDiff[k] = curEm[k as keyof typeof curEm]
+  }
+  if (Object.keys(emDiff).length > 0) payload.execute_model = emDiff as any
   const dvDiff: Record<string, any> = {}
   const origDv = original.value.device!
   const curDv = form.value.device!
@@ -284,7 +292,6 @@ function resetForm() {
 async function fetchAll() {
   try {
     const effective = await getConfig()
-    merged.value = effective
     const local = await getLocalConfig()
     mergeIntoForm(effective, local)
   } catch (err) { console.error('获取配置失败:', err); Toast.error('获取配置失败') }
@@ -300,7 +307,6 @@ async function saveForm() {
       return
     }
     const newEffective = await updateLocalConfig(diff)
-    merged.value = newEffective
     const local = await getLocalConfig()
     mergeIntoForm(newEffective, local)
     Toast.success('配置已保存')

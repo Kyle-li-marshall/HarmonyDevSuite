@@ -8,7 +8,6 @@ const {
   mockGetTaskCases,
   mockGetTaskCaseLog,
   mockGetTaskCaseReportData,
-  mockCheckBatchCaseDebugSession,
   mockGetTaskCaseReportUrl,
   wsHandlers,
 } = vi.hoisted(() => ({
@@ -16,7 +15,6 @@ const {
   mockGetTaskCases: vi.fn().mockResolvedValue([]),
   mockGetTaskCaseLog: vi.fn().mockResolvedValue(''),
   mockGetTaskCaseReportData: vi.fn().mockResolvedValue(null),
-  mockCheckBatchCaseDebugSession: vi.fn().mockResolvedValue({ has_session: false, active: false }),
   mockGetTaskCaseReportUrl: vi.fn((id: string, idx: number) => `/api/tasks/${id}/cases/${idx}/report`),
   wsHandlers: {} as Record<string, (data: any) => void>,
 }))
@@ -26,7 +24,6 @@ vi.mock('@/api', () => ({
   getTaskCases: (...args: any[]) => mockGetTaskCases(...args),
   getTaskCaseLog: (...args: any[]) => mockGetTaskCaseLog(...args),
   getTaskCaseReportData: (...args: any[]) => mockGetTaskCaseReportData(...args),
-  checkBatchCaseDebugSession: (...args: any[]) => mockCheckBatchCaseDebugSession(...args),
   getTaskCaseReportUrl: (id: string, idx: number) => mockGetTaskCaseReportUrl(id, idx),
   deleteTask: vi.fn().mockResolvedValue(undefined),
   createTask: vi.fn().mockResolvedValue({ task_id: 'new-task' }),
@@ -34,10 +31,6 @@ vi.mock('@/api', () => ({
   openBatchCaseDir: vi.fn().mockResolvedValue(undefined),
   analyzeCase: vi.fn(),
   analyzeTask: vi.fn(),
-  startBatchCaseDebugSession: vi.fn(),
-  getBatchCaseDebugHistory: vi.fn(),
-  stopBatchCaseDebugSession: vi.fn(),
-  getBatchCaseDebugChatUrl: vi.fn(),
 }))
 
 vi.mock('@/composables/useWebSocket', () => ({
@@ -109,7 +102,6 @@ function createTestRouter() {
     routes: [
       { path: '/tasks/:id', name: 'task-detail', component: TaskDetailView },
       { path: '/tasks', name: 'tasks', component: { template: '<div>Tasks</div>' } },
-      { path: '/tasks/:id/debug', name: 'task-debug', component: { template: '<div>Debug</div>' } },
     ],
   })
 }
@@ -308,16 +300,6 @@ describe('TaskDetailView - 执行中实时查看已完成用例报告', () => {
       expect(mockGetTaskCases).toHaveBeenCalledWith('task-single')
     })
 
-    it('单任务的用例通过 checkBatchCaseDebugSession 检查调试状态', async () => {
-      mockGetTask.mockResolvedValue(makeSingleTask())
-      mockGetTaskCases.mockResolvedValue(makeBatchCases([
-        { exec_index: 1, status: 'PASS' },
-      ]))
-      mockGetTaskCaseReportData.mockResolvedValue({ events: [] })
-
-      await mountView('task-single')
-      expect(mockCheckBatchCaseDebugSession).toHaveBeenCalled()
-    })
   })
 
   describe('场景 F：任务完成后行为不变', () => {

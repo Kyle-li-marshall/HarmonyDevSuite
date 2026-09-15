@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Wrapper for AutoTestAgent batch.py.
+"""Run AutoTestAgent batch execution with a stable task-node contract."""
+from __future__ import annotations
 
-Runs batch.py and tees its stdout to a progress file for real-time tailing
-by AgentExecutor's progress file tailer.  Also writes a result.json on
-completion.
-
-This script is meant to be called by the Agent (via its bash tool) inside
-an ``agent`` workflow node that declares a ``progress`` output of type
-``file``.  The AgentExecutor detects the ``progress`` output and tails the
-file, pushing new lines through the standard ``on_stdout`` channel so they
-appear in the frontend Log tab.
-"""
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Mapping
+
+import yaml
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = PROJECT_ROOT / "Platform" / "backend"
+DEFAULT_AUTOTEST_DIR = PROJECT_ROOT / "SubAgents" / "AutoTestAgent-master"
+RUNTIME_CONFIG_PATH = BACKEND_ROOT / "config" / "runtime.yaml"
+MODEL_SECTIONS = (
+    "execute_model",
+    "decision_model",
+    "dom_model",
+    "xmind_convert_model",
+    "verify_model",
+    "unified_model",
+)
 
 
 def _resolve_autotest_python(autotest_dir: Path) -> Path:
@@ -38,127 +47,416 @@ def _resolve_autotest_python(autotest_dir: Path) -> Path:
     return Path(sys.executable)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Run AutoTestAgent batch.py with progress file output."
-    )
-    parser.add_argument("--task-dir", required=True, help="Directory for batch reports")
-    parser.add_argument("--testcases", required=True, help="Path to testcases.jsonl")
-    parser.add_argument(
-        "--work-dir",
-        required=True,
-        help="Path to AutoTestAgent-master directory",
-    )
-    parser.add_argument("--category", default="intent-test")
-    parser.add_argument("--device", default="", help="HDC device serial number")
-    parser.add_argument("--config", default="", help="Model override config file path")
-    parser.add_argument(
-        "--progress-file",
-        required=True,
-        help="Path to write real-time stdout for tailing",
-    )
-    parser.add_argument(
-        "--result",
-        required=True,
-        help="Path to write result.json",
-    )
-    args = parser.parse_args()
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as file:
+        data = yaml.safe_load(file) or {}
+    return data if isinstance(data, dict) else {}
 
-    autotest_dir = Path(args.work_dir)
-    autotest_work_dir = autotest_dir / "AutoTest"
-    batch_script = autotest_work_dir / "batch.py"
 
-    if not batch_script.exists():
-        print(f"[ERROR] batch.py not found: {batch_script}", flush=True)
-        return 1
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _load_autotest_config(config_path: str, autotest_dir: Path) -> dict[str, Any]:
+    if config_path:
+        return _read_yaml(Path(config_path))
+    base_path = autotest_dir / "AutoTest" / "config" / "config.yaml"
+    local_path = autotest_dir / "AutoTest" / "config" / "config.local.yaml"
+    return _deep_merge(_read_yaml(base_path), _read_yaml(local_path))
+
+
+def _model_entries(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return [entry for entry in value if isinstance(entry, dict)]
+    return [value] if isinstance(value, dict) else []
+
+
+def _inject_api_keys(
+    config: Mapping[str, Any],
+    env: dict[str, str],
+    *,
+    env_path: Path | None = None,
+) -> list[str]:
+    """Resolve declared api_key_env references into the child process only."""
+    if BACKEND_ROOT not in sys.path:
+        sys.path.insert(0, str(BACKEND_ROOT))
+    from utils.secret_resolver import SecretResolver
+
+    resolver = SecretResolver(env_path or PROJECT_ROOT / ".env")
+    missing: list[str] = []
+
+    for section in MODEL_SECTIONS:
+        entries = _model_entries(config.get(section))
+        for index, entry in enumerate(entries):
+            env_name = str(entry.get("api_key_env") or "").strip()
+            if not env_name:
+                continue
+            value = resolver.resolve(env_name)
+            if value:
+                env[env_name] = value
+            elif section in {"execute_model", "decision_model"} and index == 0:
+                missing.append(env_name)
+    return missing
+
+
+def _extract_user_context(prompt: str) -> str:
+    start = prompt.find("User context:\n")
+    if start < 0:
+        return prompt.strip()
+    start += len("User context:\n")
+    end = prompt.find("\nMemory playback:", start)
+    content = prompt[start:] if end < 0 else prompt[start:end]
+    return content.strip()
+
+
+def _case_name(steps: str) -> str:
+    compact = " ".join(steps.strip().split())
+    return compact[:30] + ("..." if len(compact) > 30 else "")
+
+
+def _make_testcase(steps: str, index: int) -> dict[str, Any]:
+    return {
+        "uuid": f"user-case-{index}",
+        "case_name": _case_name(steps),
+        "app_package": "",
+        "ability_name": "EntryAbility",
+        "setup": "",
+        "test_steps": steps.strip(),
+    }
+
+
+def _parse_prompt(prompt: str) -> dict[str, Any]:
+    context = _extract_user_context(prompt)
+    lines = context.splitlines()
+    device_match = next(
+        (
+            line.split(":", 1)[1].strip()
+            for line in lines
+            if line.startswith("device_sn:")
+        ),
+        "",
+    )
+
+    single_match = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.startswith("single_test_case:")
+        ),
+        None,
+    )
+    batch_start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.startswith("batch_test_cases:")
+        ),
+        None,
+    )
+
+    cases: list[dict[str, Any]] = []
+    if single_match is not None:
+        end = batch_start if batch_start is not None and batch_start > single_match else len(lines)
+        value = "\n".join(lines[single_match + 1 : end])
+        prefix = lines[single_match].split(":", 1)[1].strip()
+        steps = "\n".join(part for part in (prefix, value.strip()) if part)
+        if steps.strip():
+            cases.append(_make_testcase(steps, len(cases) + 1))
+    if batch_start is not None:
+        for raw_line in lines[batch_start + 1 :]:
+            if raw_line.strip():
+                cases.append(_make_testcase(raw_line, len(cases) + 1))
+    if not cases:
+        remaining = [
+            line for line in lines if line.strip() and not line.startswith("device_sn:")
+        ]
+        if remaining:
+            cases.append(_make_testcase("\n".join(remaining), 1))
+
+    playback = next(
+        (
+            line.split(":", 1)[1].strip().lower()
+            for line in prompt.splitlines()
+            if line.startswith("Memory playback:")
+        ),
+        "false",
+    )
+    return {
+        "device": device_match,
+        "cases": cases,
+        "memory_playback": playback == "true",
+    }
+
+
+def _load_testcases(path: Path) -> list[dict[str, Any]]:
+    content = path.read_text(encoding="utf-8-sig")
+    raw_lines = [line for line in content.splitlines() if line.strip()]
+    parsed: list[Any] | None = None
+    if raw_lines:
+        try:
+            parsed = [json.loads(line) for line in raw_lines]
+        except ValueError:
+            parsed = None
+    if parsed is not None and all(isinstance(entry, dict) for entry in parsed):
+        for case in parsed:
+            if not str(case.get("test_steps") or "").strip():
+                raise ValueError("testcases JSONL contains a case without test_steps")
+        return parsed
+    if not content.strip():
+        return []
+    return [_make_testcase(content, 1)]
+
+
+def _write_testcases(cases: list[dict[str, Any]], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        for case in cases:
+            file.write(json.dumps(case, ensure_ascii=False) + "\n")
+
+
+def _read_summary(report_dir: Path) -> dict[str, Any]:
+    summary_path = report_dir / "summary.json"
+    if not summary_path.exists():
+        return {}
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, dict) else {}
+
+
+def _format_command(command: list[str]) -> str:
+    return shlex.join(command) if os.name != "nt" else subprocess.list2cmdline(command)
+
+
+def _emit(progress_file: Any, phase: str, message: str, **fields: Any) -> None:
+    event = {"type": "autotest-progress", "phase": phase, "message": message, **fields}
+    progress_file.write(json.dumps(event, ensure_ascii=False) + "\n")
+    progress_file.flush()
+
+
+def _write_result(path: Path, result: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(result, file, ensure_ascii=False, indent=2)
+        file.write("\n")
+
+
+def _execute(args: argparse.Namespace, result: dict[str, Any], progress_file: Any) -> int:
+    autotest_dir = Path(args.work_dir).resolve()
+    task_dir = Path(args.task_dir).resolve()
+    batch_module = autotest_dir / "AutoTest" / "batch.py"
+    if not batch_module.is_file():
+        raise RuntimeError(f"AutoTest.batch not found: {batch_module}")
 
     python = _resolve_autotest_python(autotest_dir)
+    if args.testcases:
+        testcase_path = Path(args.testcases).resolve()
+        cases = _load_testcases(testcase_path)
+        memory_playback = args.memory_playback
+        requested_device = args.device
+    else:
+        source_path = Path(args.prompt_file or args.test_case_file).resolve()
+        if not source_path.is_file():
+            raise RuntimeError(f"test case source file not found: {source_path}")
+        if args.prompt_file:
+            parsed = _parse_prompt(source_path.read_text(encoding="utf-8-sig"))
+            cases = parsed["cases"]
+            memory_playback = args.memory_playback or bool(parsed["memory_playback"])
+            requested_device = args.device or str(parsed["device"])
+        else:
+            cases = _load_testcases(source_path)
+            memory_playback = args.memory_playback
+            requested_device = args.device
+        testcase_path = task_dir / "testcases.jsonl"
+        _write_testcases(cases, testcase_path)
 
-    # Build command
-    cmd = [
-        str(python),
-        str(batch_script),
-        "--task-dir",
-        args.task_dir,
-        "--testcases",
-        args.testcases,
-        "--category",
-        args.category,
-        "--work-dir",
-        str(autotest_dir),
-    ]
-    if args.device:
-        cmd.extend(["--device", args.device])
-    if args.config:
-        cmd.extend(["--config", args.config])
+    result["total_cases"] = len(cases)
+    result["testcases"] = str(testcase_path)
+    if not cases:
+        raise RuntimeError("no test cases were provided")
 
-    # Set up environment
+    runtime_config = _read_yaml(RUNTIME_CONFIG_PATH)
+    tools_config = runtime_config.get("tools")
+    if not isinstance(tools_config, dict):
+        tools_config = {}
+
+    if BACKEND_ROOT not in sys.path:
+        sys.path.insert(0, str(BACKEND_ROOT))
+    from tools.hdc import list_targets, resolve_hdc, select_device
+
+    hdc_resolution = resolve_hdc(tools_config)
+    if not hdc_resolution.path:
+        raise RuntimeError(hdc_resolution.detail or "HDC executable was not found")
+    hdc_path = hdc_resolution.path
+    targets = list_targets(hdc_path)
+    device = select_device(targets, requested_device)
+    result["device"] = device
+    _emit(progress_file, "device", f"Using HDC device {device}", device=device)
+
     env = os.environ.copy()
     env["PYTHONPATH"] = str(autotest_dir) + os.pathsep + env.get("PYTHONPATH", "")
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
-    venv_bin = str(python.parent)
-    env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
+    env["PYTHONUNBUFFERED"] = "1"
+    env["HDC_PATH"] = str(hdc_path)
+    env["PATH"] = (
+        str(hdc_path.parent) + os.pathsep + str(python.parent) + os.pathsep + env.get("PATH", "")
+    )
 
-    # Resolve HDC path
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Platform" / "backend"))
-        from tools.hdc_resolver import resolve_hdc  # type: ignore
-
-        hdc_resolution = resolve_hdc({})
-        if hdc_resolution.path:
-            env["HDC_PATH"] = str(hdc_resolution.path)
-            env["PATH"] = str(Path(hdc_resolution.path).parent) + os.pathsep + env.get("PATH", "")
-    except Exception:
-        pass
-
-    # Open progress file and run batch.py, teeing stdout
-    progress_path = Path(args.progress_file)
-    progress_path.parent.mkdir(parents=True, exist_ok=True)
-
-    print(f"[INFO] Starting AutoTestAgent batch.py", flush=True)
-    print(f"[INFO] Python: {python}", flush=True)
-    print(f"[INFO] Command: {' '.join(cmd)}", flush=True)
-    print(f"[INFO] Progress file: {progress_path}", flush=True)
-
-    with open(progress_path, "w", encoding="utf-8") as progress_file:
-        progress_file.write(f"[INFO] Starting AutoTestAgent batch.py\n")
-        progress_file.flush()
-
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            cwd=str(autotest_dir),
-            env=env,
+    autotest_config = _load_autotest_config(args.config, autotest_dir)
+    missing_api_keys = _inject_api_keys(autotest_config, env)
+    if missing_api_keys:
+        raise RuntimeError(
+            f"missing required API key environment values: {', '.join(missing_api_keys)}"
         )
 
-        assert proc.stdout is not None
-        for line in iter(proc.stdout.readline, b""):
-            text = line.decode("utf-8", errors="replace")
-            progress_file.write(text)
-            progress_file.flush()
+    autotest_runtime = runtime_config.get("autotest")
+    timeout_seconds = (
+        autotest_runtime.get("hypium_mcp_startup_timeout_seconds", 60)
+        if isinstance(autotest_runtime, dict)
+        else 60
+    )
+    if isinstance(timeout_seconds, int) and timeout_seconds > 0:
+        env["HYPIUM_MCP_STARTUP_TIMEOUT_SECONDS"] = str(timeout_seconds)
 
-        proc.wait()
-        exit_code = proc.returncode
+    task_dir.mkdir(parents=True, exist_ok=True)
+    command = [
+        str(python),
+        "-m",
+        "AutoTest.batch",
+        "--task-dir",
+        str(task_dir),
+        "--testcases",
+        str(testcase_path),
+        "--category",
+        args.category,
+        "--work-dir",
+        str(autotest_dir),
+        "--device",
+        device,
+    ]
+    if args.config:
+        command.extend(["--config", args.config])
+    if memory_playback:
+        command.append("--playback")
 
-    # Write result.json
-    result = {
-        "exit_code": exit_code,
-        "command": " ".join(cmd),
-        "task_dir": args.task_dir,
-        "testcases": args.testcases,
-        "category": args.category,
+    result["command"] = _format_command(command)
+    result["report_dir"] = str(task_dir)
+    _emit(
+        progress_file,
+        "execution",
+        "Starting AutoTest batch execution",
+        total_cases=len(cases),
+        command=result["command"],
+    )
+
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        cwd=str(autotest_dir),
+        env=env,
+    )
+    assert process.stdout is not None
+    for raw_line in iter(process.stdout.readline, b""):
+        progress_file.write(raw_line.decode("utf-8", errors="replace"))
+        progress_file.flush()
+    exit_code = process.wait()
+
+    result["exit_code"] = exit_code
+    summary = _read_summary(task_dir)
+    result.update(
+        {
+            "total_cases": int(summary.get("total_cases", len(cases))),
+            "pass_count": int(summary.get("pass_count", 0)),
+            "fail_count": int(summary.get("fail_count", 0)),
+            "unknown_count": int(summary.get("unknown_count", 0)),
+        }
+    )
+    if exit_code != 0:
+        result["status"] = "failed"
+        result["blocking_reason"] = f"AutoTest exited with code {exit_code}"
+    elif not summary:
+        result["exit_code"] = 1
+        result["status"] = "failed"
+        result["blocking_reason"] = (
+            "AutoTest exited successfully but did not write summary.json"
+        )
+    else:
+        result["status"] = "succeeded"
+        result["blocking_reason"] = None
+    _emit(
+        progress_file,
+        "complete",
+        f"AutoTest batch finished with status {result['status']}",
+        exit_code=result["exit_code"],
+        status=result["status"],
+    )
+    return int(result["exit_code"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run AutoTest batch execution with progress and result contracts."
+    )
+    parser.add_argument("--task-dir", required=True, help="Directory for AutoTest reports")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--prompt-file", help="Workflow node prompt.md to parse")
+    source.add_argument("--test-case-file", help="Raw test case or testcases JSONL file")
+    source.add_argument("--testcases", help="Existing testcases JSONL file")
+    parser.add_argument("--work-dir", default=str(DEFAULT_AUTOTEST_DIR))
+    parser.add_argument("--category", default="intent-test")
+    parser.add_argument("--device", default="", help="HDC device serial number")
+    parser.add_argument("--config", default="", help="AutoTest config override file")
+    parser.add_argument("--memory-playback", action="store_true")
+    parser.add_argument("--progress-file", required=True)
+    parser.add_argument("--result", required=True)
+    args = parser.parse_args()
+
+    progress_path = Path(args.progress_file).resolve()
+    result_path = Path(args.result).resolve()
+    progress_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result: dict[str, Any] = {
+        "exit_code": 2,
+        "status": "blocked",
+        "device": "",
+        "command": "",
+        "total_cases": 0,
+        "pass_count": 0,
+        "fail_count": 0,
+        "unknown_count": 0,
+        "report_dir": "",
         "progress_file": str(progress_path),
+        "blocking_reason": "wrapper did not run",
     }
 
-    result_path = Path(args.result)
-    result_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(result_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
+    try:
+        with progress_path.open("w", encoding="utf-8") as progress_file:
+            _emit(progress_file, "setup", "Preparing AutoTest batch execution")
+            exit_code = _execute(args, result, progress_file)
+    except Exception as exc:
+        result["exit_code"] = 2
+        result["status"] = "blocked"
+        result["blocking_reason"] = str(exc)
+        try:
+            with progress_path.open("a", encoding="utf-8") as progress_file:
+                _emit(progress_file, "error", str(exc), status="blocked")
+        except OSError:
+            pass
+        exit_code = 2
+    finally:
+        _write_result(result_path, result)
 
-    print(f"[INFO] batch.py exited with code {exit_code}", flush=True)
-    print(f"[INFO] Result written to {result_path}", flush=True)
     return exit_code
 
 

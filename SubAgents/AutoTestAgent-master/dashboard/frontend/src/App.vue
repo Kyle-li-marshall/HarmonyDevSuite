@@ -26,10 +26,6 @@
           <IconChart :size="18" />
           <span>数据分析</span>
         </router-link>
-        <router-link to="/sessions" :class="['nav-item', { 'is-active': isActive('/sessions') }]">
-          <IconChat :size="18" />
-          <span>调试会话</span>
-        </router-link>
         <router-link to="/devices" :class="['nav-item', { 'is-active': isActive('/devices') }]">
           <IconMonitor :size="18" />
           <span>设备管理</span>
@@ -37,10 +33,6 @@
         <router-link to="/prompts" :class="['nav-item', { 'is-active': isActive('/prompts') }]">
           <IconPrompt :size="18" />
           <span>Prompt管理</span>
-        </router-link>
-        <router-link to="/api-test" :class="['nav-item', { 'is-active': isActive('/api-test') }]">
-          <IconApi :size="18" />
-          <span>API测试</span>
         </router-link>
         <router-link to="/config" :class="['nav-item', { 'is-active': isActive('/config') }]">
           <IconSetting :size="18" />
@@ -67,7 +59,7 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
 import { defineComponent, h, computed } from 'vue'
-import { IconHome, IconDocument, IconFolder, IconList, IconSetting, IconMonitor, IconChat, IconPrompt, Toast } from '@/ui'
+import { IconHome, IconDocument, IconFolder, IconList, IconSetting, IconMonitor, IconPrompt, Toast } from '@/ui'
 import { useWebSocket } from '@/composables/useWebSocket'
 
 const IconChart = defineComponent({
@@ -75,14 +67,6 @@ const IconChart = defineComponent({
   props: { size: { type: [Number, String], default: 16 } },
   setup(props) {
     return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none', innerHTML: '<path d="M4 20h16M4 20V10m4 10V4m4 16v-8m4 8V8m4 12v-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' })
-  }
-})
-
-const IconApi = defineComponent({
-  name: 'IconApi',
-  props: { size: { type: [Number, String], default: 16 } },
-  setup(props) {
-    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none', innerHTML: '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' })
   }
 })
 

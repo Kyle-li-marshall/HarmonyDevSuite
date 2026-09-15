@@ -30,7 +30,7 @@
           <IconFolder :size="18" />
         </div>
         <div class="stat-info">
-          <span class="stat-value">{{ planStats.totalCases }}</span>
+          <span class="stat-value">{{ caseStats.total }}</span>
           <span class="stat-label">测试用例</span>
         </div>
       </div>
@@ -66,7 +66,7 @@
             <span class="item-name">{{ plan.category }}</span>
           </div>
           <div class="item-right">
-            <span class="item-count">{{ getPlanExecutionInfo(plan.plan_id) }}</span>
+          <span class="item-count">{{ getPlanExecutionInfo(plan) }}</span>
           </div>
         </div>
       </div>
@@ -158,11 +158,16 @@ const planStats = computed(() => ({
   total: plans.value.length,
   running: 0,
   completed: 0,
-  totalCases: 0,
 }))
 
-function getPlanExecutionInfo(_planId: string): string {
-  // 简化显示，只显示计划名称
+const caseStats = computed(() => {
+  const distribution = trends.value?.status_distribution
+  return {
+    total: (distribution?.PASS ?? 0) + (distribution?.FAIL ?? 0) + (distribution?.UNKNOWN ?? 0),
+  }
+})
+
+function getPlanExecutionInfo(_plan: BatchPlan): string {
   return '查看'
 }
 

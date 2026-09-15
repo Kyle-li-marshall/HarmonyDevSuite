@@ -66,7 +66,7 @@ class ComparisonService:
         创建对比组：N 个独立任务 + 1 条分组记录
 
         对每个变体：
-        1. 构建 TaskRequest，包含 config_overrides 和 comparison_group_id
+        1. 构建 TaskRequest，包含 comparison_group_id
         2. 调用 task_service.create_task() 创建并排入执行队列
         3. 记录 task_id 到分组
 
@@ -94,13 +94,8 @@ class ComparisonService:
         creation_error = None
         try:
             for variant in request.variants:
-                config_overrides = {}
-                if variant.model_overrides:
-                    config_overrides.update(variant.model_overrides)
-
                 task_name = f"{request.group_name} - {variant.variant_name}"
 
-                # prompt_version 不放入 config_overrides，作为独立字段传递
                 task_request = TaskRequest(
                     task=request.group_name,
                     task_name=task_name,
@@ -108,8 +103,6 @@ class ComparisonService:
                     source_plans=request.source_plans,
                     source_cases=request.source_cases,
                     comparison_group_id=group_id,
-                    config_overrides=config_overrides if config_overrides else None,
-                    prompt_version=variant.prompt_version,
                 )
 
                 task_status = await self.task_service.create_task(task_request)

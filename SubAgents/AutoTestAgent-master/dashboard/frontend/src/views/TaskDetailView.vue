@@ -97,7 +97,6 @@
           :case-desc="selectedCaseData.test_steps"
           :batch-cases="batchCases"
           @select-case="selectCaseFromDropdown"
-          @view-api-record="openApiRecordDrawer"
         >
           <template #topbar-right>
             <div class="action-row">
@@ -108,10 +107,6 @@
               <UiButton :disabled="isAnalyzing || (selectedCaseData.status !== 'PASS' && selectedCaseData.status !== 'FAIL' && selectedCaseData.status !== 'UNKNOWN')" @click="startCaseAnalysis">
                 <IconSparkles :size="16" />
                 {{ isAnalyzing ? '分析中...' : '用例分析' }}
-              </UiButton>
-              <UiButton :disabled="!batchCaseHasDebugSession || (selectedCaseData.status !== 'PASS' && selectedCaseData.status !== 'FAIL' && selectedCaseData.status !== 'UNKNOWN')" @click="goToCaseDebug">
-                <IconChat :size="16" />
-                调试对话
               </UiButton>
             </div>
             <div class="action-row">
@@ -218,8 +213,8 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
-import { UiButton, UiTag, UiModal, IconArrowLeft, IconLoading, IconDocument, IconMonitor, IconChat, IconClose, IconRefresh, IconCalendar, IconCheck, IconSparkles, IconFolder, Toast, confirm } from '@/ui'
-import { getTask, deleteTask, createTask, getTaskCases, getTaskCaseLog, getTaskCaseReportData, getTaskCaseReportUrl, checkBatchCaseDebugSession, analyzeCase, analyzeTask, cancelTask, resumeTask, openBatchCaseDir, listAnalysisPrompts } from '@/api'
+import { UiButton, UiTag, UiModal, IconArrowLeft, IconLoading, IconDocument, IconMonitor, IconClose, IconRefresh, IconCalendar, IconCheck, IconSparkles, IconFolder, Toast, confirm } from '@/ui'
+import { getTask, deleteTask, createTask, getTaskCases, getTaskCaseLog, getTaskCaseReportData, getTaskCaseReportUrl, analyzeCase, analyzeTask, cancelTask, resumeTask, openBatchCaseDir, listAnalysisPrompts } from '@/api'
 import type { TaskStatus, ReportData, BatchCaseResult, CaseAnnotation } from '@/types'
 import CaseExecutionDetail from '@/components/CaseExecutionDetail.vue'
 import CaseAnnotationPanel from '@/components/CaseAnnotation.vue'
@@ -263,17 +258,6 @@ function goToPromptManagement() {
   router.push('/prompts')
 }
 
-function openApiRecordDrawer(stepNumber: number) {
-  router.push({
-    name: 'api-test',
-    query: {
-      taskId: props.id,
-      execIndex: selectedCaseData.value?.exec_index ?? 0,
-    },
-    state: { stepNumber },
-  })
-}
-
 function countCompleteSteps(data: ReportData | null): number {
   if (!data?.events) return 0
   return data.events.length
@@ -283,7 +267,6 @@ const batchCases = ref<BatchCaseResult[]>([])
 const selectedCaseIndex = ref<number>(0)
 const caseLog = ref('')
 const caseReportData = ref<ReportData | null>(null)
-const batchCaseHasDebugSession = ref(false)
 
 let lastSelectedCaseStatus: string | null = null
 
@@ -556,15 +539,7 @@ async function fetchBatchCases() {
 
 async function fetchCaseData() {
   if (!selectedCaseIndex.value) return
-  await Promise.all([fetchCaseLog(), fetchCaseReportData(), fetchBatchCaseDebugStatus()])
-}
-
-async function fetchBatchCaseDebugStatus() {
-  if (!selectedCaseIndex.value) return
-  try {
-    const res = await checkBatchCaseDebugSession(props.id, selectedCaseIndex.value)
-    batchCaseHasDebugSession.value = res.has_session
-  } catch { }
+  await Promise.all([fetchCaseLog(), fetchCaseReportData()])
 }
 
 async function fetchCaseLog() {
@@ -615,8 +590,6 @@ function startPolling() {
     if (selectedCaseIndex.value > 0) {
       await fetchCaseLog()
       if (!isMounted.value) return
-      await fetchBatchCaseDebugStatus()
-      if (!isMounted.value) return
       await fetchCaseReportDataSmart()
     }
   }, 3000)
@@ -645,14 +618,6 @@ function viewCaseReport() {
 async function handleOpenCaseDir() {
   if (!selectedCaseIndex.value) return
   try { await openBatchCaseDir(props.id, selectedCaseIndex.value) } catch { Toast.error('打开目录失败') }
-}
-
-function goToCaseDebug() {
-  if (!selectedCaseIndex.value) return
-  router.push({
-    name: 'debug-session',
-    params: { taskId: props.id, execIndex: selectedCaseIndex.value },
-  })
 }
 
 async function handleRerun() {
@@ -729,7 +694,6 @@ function resetState() {
   caseLog.value = ''
   caseReportData.value = null
   lastCaseCompleteSteps = 0
-  batchCaseHasDebugSession.value = false
   lastSelectedCaseStatus = null
   analysisContent.value = ''
   isAnalyzing.value = false

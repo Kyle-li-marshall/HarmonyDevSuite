@@ -38,7 +38,6 @@ ENDPOINT_LIMITS = {
 # 豁免路径（精确匹配）
 EXEMPT_PATHS = {
     "/api/health",
-    "/api/debug-logs",
 }
 
 # 豁免路径前缀（静态资源不受限）
@@ -74,7 +73,7 @@ class RateLimitMiddleware:
         self._requests = defaultdict(list)
 
     def _is_exempt(self, path: str) -> bool:
-        """判断请求路径是否豁免限流（健康检查、调试日志、静态资源）"""
+        """判断请求路径是否豁免限流（健康检查、静态资源）"""
         if path in EXEMPT_PATHS:
             return True
         return any(path.startswith(prefix) for prefix in EXEMPT_PREFIXES)

@@ -79,6 +79,12 @@ scenario:
         循环调用用例执行Agent，逐条执行输入或导入的测试用例
 
 
+        Platform root: ${workflow.inputs.platform_root}
+
+        Python executable: ${workflow.inputs.python_executable}
+
+        Task directory: ${workflow.inputs.task_dir}
+
         User context: ${workflow.inputs.custom_prompt}
 
         Memory playback: ${workflow.inputs.memory_playback}

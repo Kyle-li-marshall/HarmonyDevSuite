@@ -46,7 +46,7 @@
 6. **前后台依赖方向**：AutoTest 是后端执行能力，禁止依赖 `dashboard/` 和 `testcase-manager/`；两个前台模块可以依赖 AutoTest 的稳定公开入口。
 7. **不得提交密钥**：`api_key`、`base_url` 等敏感值不得硬编码。本目录受跟踪的 `AutoTest/config/config.yaml` 中密钥字段必须保持为空，真实秘密放入环境或本地未跟踪配置。
 8. **不得删除既有测试契约**：`DeviceProtocol`、`ReporterAbs`、`BaseAgent` 的公开方法签名变更需同步更新所有实现与 spec。
-9. **测试同步**：上游测试套件尚未同步到本目录，现有 `tests/` 主要覆盖旧模块遗留行为，不能把它当作新架构回归通过的证据。新增可测逻辑必须配套测试，签名/行为变更需同步更新或迁移测试。
+9. **测试同步**：新增可测逻辑必须配套测试；签名、行为或报告契约变更需同步更新调用方测试。测试应覆盖当前架构路径，不得只验证已删除的旧入口。
 
 ## 4. Agent 工作流程
 
@@ -55,7 +55,7 @@
 3. **遵循既有风格**：模仿同目录邻近文件的命名、docstring 和 dataclass 用法。
 4. **实现**：保持单文件 ≤600 行，import 合规。
 5. **自检**：在套件根执行 `uv run ruff check SubAgents/AutoTestAgent-master` 和 `uv run ruff format --check SubAgents/AutoTestAgent-master`。
-6. **验证**：至少运行与改动直接相关的测试。现有遗留测试或上游未同步测试失败时，需区分是本次改动引入还是历史欠账，不能用无关失败冒充通过。
+6. **验证**：至少运行与改动直接相关的测试；涉及公共契约、跨模块调用或报告输出时，运行对应完整回归。测试失败需定位原因，不能用无关失败冒充通过。
 7. **汇报**：说明改动文件、路径适配、架构边界影响、自检与测试结果。
 
 ## 5. 目录结构
@@ -65,7 +65,6 @@ SubAgents/AutoTestAgent-master/
 ├── AGENTS.md                      # 本文件
 ├── pyproject.toml                 # 参考 metadata + Ruff/pytest 配置；依赖事实源在套件根
 ├── main.py                        # AutoTest CLI 主入口
-├── batch.py                       # 批量执行辅助入口；业务逻辑应下沉 AutoTest/cli.py
 ├── docs/
 │   ├── specs/                     # 架构与分层契约
 │   └── superpowers/plans/         # 上游实施计划存档
@@ -75,11 +74,11 @@ SubAgents/AutoTestAgent-master/
 │   ├── driver/                    # 驱动层：HDCDevice + hdc/
 │   ├── common/                    # 公共层：config/logger/utils/types/protocols
 │   ├── config/                    # 运行配置文件
-│   └── cli.py                     # 批量执行等业务入口
+│   ├── batch.py                   # JSONL 批量执行稳定入口
+│   └── cli.py                     # Markdown 任务文件批量执行辅助
 ├── dashboard/                     # 前台展示模块（不属于 AutoTest 四层）
 ├── testcase-manager/              # 前台操作与用例管理模块（不属于 AutoTest 四层）
-├── tests/                         # 遗留测试；尚未完成与新架构同步
-├── mcp_tools/                     # 遗留副本；权威位置为 AutoTest/execution/tools/mcp_tools/
+├── tests/                         # 架构、分层与报告契约测试
 └── .opencode/                     # 本地工具配置
 ```
 
@@ -91,12 +90,3 @@ SubAgents/AutoTestAgent-master/
 - **Agent 工厂**：`AutoTest.execution.executors.agents_factory.AgentFactory`。
 - **配置**：`AppConfig` + `config_manager`（`AutoTest.common.config`），配置文件位于 `AutoTest/config/config.yaml`。
 - **日志**：`from AutoTest.common.logger import logger`。
-
-## 7. 当前已知技术债
-
-1. **测试套件未同步**：上游 `test/` 对应的新架构测试未复制到本目录；现有 `tests/` 是旧模块遗留测试，后续需按契约迁移并接入套件根测试命令。
-2. **前台模块存在坏 import**：`dashboard/` 与 `testcase-manager/` 仍引用已删除的 `AutoTest.single_agent`、`AutoTest.apirec`、`AutoTest.utils` 等旧模块，需按“前台 → 稳定后端入口”的方向修复。
-3. **顶层 `mcp_tools/` 是遗留副本**：权威位置为 `AutoTest/execution/tools/mcp_tools/custom/media_generator.py`，清理前不得在新代码中引用顶层副本。
-4. **配置安全**：本目录 `AutoTest/config/config.yaml` 受 Git 跟踪，密钥字段必须保持为空；如需真实本地密钥，使用环境变量或本地未跟踪配置。
-5. **历史文档**：`docs/specs/` 与 `docs/superpowers/plans/` 同步自 HarmonyAgenticTesting。其中迁移历史、旧目录描述和上游验收记录用于追溯，具体路径以本文件和当前代码为准。
-6. **`batch.py` 为遗留入口**：当前含 25 个历史 lint 问题，已暂列 Ruff 排除；后续应把批量业务逻辑迁入 `AutoTest/cli.py` 后移除排除并恢复检查。

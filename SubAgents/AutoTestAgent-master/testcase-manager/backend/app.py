@@ -22,12 +22,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from AutoTest.utils.path_utils import get_report_base_dir
-
 app = Flask(__name__, static_folder='../frontend')
 CORS(app)
 
 UTF_8 = 'utf-8'
+REPORT_BASE_DIR = PROJECT_ROOT / 'reports'
 
 INVALID_FILENAME_CHARS = '/\\:*?"<>|'
 
@@ -443,8 +442,7 @@ def execute_test():
     
     # 生成任务目录时间戳
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    report_base = get_report_base_dir()
-    task_base_dir = str(report_base / "batch_task" / f'task_{timestamp}')
+    task_base_dir = str(REPORT_BASE_DIR / "batch_task" / f'task_{timestamp}')
     
     # 按分类分组用例
     category_groups = {}

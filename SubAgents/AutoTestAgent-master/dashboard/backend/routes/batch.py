@@ -406,4 +406,4 @@ def register_batch_routes(app: FastAPI, plan_service, plans_store: dict, tasks_s
 
 
 # TASK-2: 本地 _find_case_dir_by_index 已移除，统一使用 utils.path_cache.find_case_dir_by_index
-# 消除 debug.py 和 batch.py 中的重复实现
+# 避免任务路由之间重复实现路径解析

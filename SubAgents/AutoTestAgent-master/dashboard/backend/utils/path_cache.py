@@ -1,12 +1,12 @@
 """
 路径查找缓存工具
 
-提供 _find_case_dir_by_index 和 _find_session_db 的带缓存版本，
+提供用例目录和被测应用包名查找的带缓存版本，
 避免重复文件系统操作（RC-3 修复）。
 
 缓存策略：
 - 模块级字典缓存，TTL=120 秒
-- 以 (task_dir, exec_index) 或 (report_dir,) 为 key
+- 以 (task_dir, exec_index) 为 key
 - 超时后自动失效，下次调用重新查找
 """
 
@@ -21,7 +21,6 @@ _CACHE_TTL = 120
 
 # 缓存字典：key -> (result, timestamp)
 _case_dir_cache: dict[str, tuple[Optional[str], float]] = {}
-_session_db_cache: dict[str, tuple[Optional[Path], float]] = {}
 
 
 def find_case_dir_by_index(task_dir: str, exec_index: int) -> Optional[str]:
@@ -50,34 +49,6 @@ def find_case_dir_by_index(task_dir: str, exec_index: int) -> Optional[str]:
     # 缓存未命中或已过期，执行实际查找
     result = _find_case_dir_by_index_impl(task_dir, exec_index)
     _case_dir_cache[cache_key] = (result, now)
-    return result
-
-
-def find_session_db(task_report_dir: str) -> Optional[Path]:
-    """
-    查找调试会话数据库文件（带缓存）
-
-    缓存原始 _find_session_db 的结果，TTL=120 秒。
-    避免多次 rglob 搜索 debug_session.db。
-
-    Args:
-        task_report_dir: 报告目录路径
-
-    Returns:
-        debug_session.db 文件路径，未找到返回 None
-    """
-    cache_key = task_report_dir
-    now = time.monotonic()
-
-    cached = _session_db_cache.get(cache_key)
-    if cached is not None:
-        result, ts = cached
-        if now - ts < _CACHE_TTL:
-            return result
-
-    # 缓存未命中或已过期，执行实际查找
-    result = _find_session_db_impl(task_report_dir)
-    _session_db_cache[cache_key] = (result, now)
     return result
 
 
@@ -116,12 +87,11 @@ def find_case_bundle_name_by_index(task_dir: str, exec_index: int) -> Optional[s
 def clear_caches():
     """清除所有路径缓存（用于测试或手动刷新）"""
     _case_dir_cache.clear()
-    _session_db_cache.clear()
     _case_bundle_cache.clear()
 
 
 # ============================================================================
-# 内部实现（从原 debug.py / batch.py 提取，保持一致逻辑）
+# 内部实现（历史上从任务路由提取，保持一致逻辑）
 # ============================================================================
 
 def _find_case_dir_by_index_impl(task_dir: str, exec_index: int) -> Optional[str]:
@@ -149,17 +119,6 @@ def _find_case_dir_by_index_impl(task_dir: str, exec_index: int) -> Optional[str
             if d.is_dir() and d.name.startswith(prefix):
                 return str(d)
 
-    return None
-
-
-def _find_session_db_impl(task_report_dir: str) -> Optional[Path]:
-    """查找调试会话数据库文件（原始实现）"""
-    report_path = Path(task_report_dir)
-    if not report_path.exists():
-        return None
-    db_files = list(report_path.rglob("debug_session.db"))
-    if db_files:
-        return max(db_files, key=lambda f: f.stat().st_mtime)
     return None
 
 

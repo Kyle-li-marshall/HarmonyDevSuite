@@ -81,9 +81,9 @@ SubAgents/AutoTestAgent-master/
 ├── AGENTS.md
 ├── pyproject.toml                   # 参考 metadata + Ruff/pytest 配置；依赖事实源在套件根
 ├── main.py                          # CLI 主入口：装配四层
-├── batch.py                         # 批量执行辅助入口；业务逻辑应下沉 AutoTest/cli.py
 ├── docs/specs/                      # 规范文档
 ├── AutoTest/
+│   ├── batch.py                     # JSONL 批量执行稳定入口
 │   ├── cli.py                       # 批量执行等业务入口
 │   ├── report/                      # 报告层（最高）
 │   │   ├── __init__.py
@@ -160,12 +160,11 @@ SubAgents/AutoTestAgent-master/
 │   └── config/                      # 运行配置文件（config.yaml）
 ├── dashboard/                       # 前台展示（不属于四层；不得被 AutoTest 依赖）
 ├── testcase-manager/                # 前台操作与用例管理（不属于四层；不得被 AutoTest 依赖）
-├── tests/                           # 遗留测试，尚未完成与新架构同步
-├── mcp_tools/                       # 遗留副本；权威位置为 execution/tools/mcp_tools/
+├── tests/                           # 架构、分层与报告契约测试
 └── .opencode/                       # 本地工具配置
 ```
 
-> **模块边界**：四层架构只描述 `AutoTest/` 内部。`dashboard/`、`testcase-manager/` 是前台模块，只能依赖 AutoTest 的稳定公开入口或共享契约，不允许反向依赖。`tests/` 与 `mcp_tools/` 是历史遗留目录，清理前不得作为新架构依赖来源。
+> **模块边界**：四层架构只描述 `AutoTest/` 内部。`dashboard/`、`testcase-manager/` 是前台模块，只能依赖 AutoTest 的稳定公开入口或共享契约，不允许反向依赖。`tests/` 不得依赖前台模块。
 
 ## 5. 数据流（一次完整执行）
 
@@ -189,7 +188,7 @@ main.py --task "..."
 ## 6. 装配边界（main.py 职责）
 - `main.py` 是跨层装配主入口：实例化 `HDCDevice`（driver）+ `ReportGenerator`（report）注入到 `execution/planner`。
 - `main.py` 只做参数解析 + 装配 + 调用，**不含业务逻辑**，目标 ≤300 行。
-- `batch.py` 是批量执行辅助入口，只负责参数处理和调用 `AutoTest/cli.py`；新增批量业务逻辑不得在入口文件堆叠。
+- `AutoTest/batch.py` 是 JSONL 批量执行的稳定公开入口，负责批量循环与结果契约；`AutoTest/cli.py` 服务于 `main.py --task-file` 的 Markdown 任务批量执行。新增批量能力必须先明确入口，不得复制两套执行循环。
 
 ## 7. 旧→新路径映射（迁移用）
 

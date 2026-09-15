@@ -394,11 +394,12 @@ function onComparisonCreated() {
 
 async function handleRerun(row: TaskStatus) {
   try {
-    if ((row.cases?.length ?? 0) > 1) {
+    const cases = row.cases ?? []
+    if (cases.length > 1) {
       const result = await taskStore.createTask({
         task: row.task,
         task_name: row.task_name || '',
-        cases: row.cases,
+        cases,
         source_plans: row.source_plans || [],
         source_cases: row.source_cases || [],
       })

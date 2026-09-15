@@ -20,6 +20,102 @@ from tools.hdc import HdcResolution
 
 
 class TestExecutionServicePythonTests(unittest.TestCase):
+    def _make_execution_report(self, tmp, records=None):
+        reports_dir = Path(tmp) / "task-output" / "test_execution" / "reports"
+        exec_dir = reports_dir / "exec-1"
+        case_dir = exec_dir / "case"
+        case_dir.mkdir(parents=True)
+        if records is not None:
+            (exec_dir / "task_results.jsonl").write_text(
+                "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+                encoding="utf-8",
+            )
+        return reports_dir, exec_dir, case_dir
+
+    def test_get_case_html_uses_recorded_html_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir, _exec_dir, case_dir = self._make_execution_report(
+                tmp,
+                records=[
+                    {
+                        "case_dir": "case",
+                        "html_path": "case/recorded/report.html",
+                    }
+                ],
+            )
+            recorded = case_dir / "recorded" / "report.html"
+            recorded.parent.mkdir()
+            recorded.write_text('<img src="image.png">recorded', encoding="utf-8")
+            other = case_dir / "other.html"
+            other.write_text("other", encoding="utf-8")
+
+            html = TestExecutionService().get_case_html(
+                "task-a",
+                "",
+                "exec-1",
+                "case",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertIn("asset?p=recorded/image.png", html)
+        self.assertIn("recorded", html)
+
+    def test_get_case_html_falls_back_to_recursive_html_search_for_legacy_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_execution_report(tmp)
+            case_dir = Path(tmp) / "task-output" / "test_execution" / "reports" / "exec-1" / "case"
+            legacy = case_dir / "nested" / "legacy.html"
+            legacy.parent.mkdir()
+            legacy.write_text("legacy report", encoding="utf-8")
+
+            html = TestExecutionService().get_case_html(
+                "task-a",
+                "",
+                "exec-1",
+                "case",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertIn("legacy report", html)
+
+    def test_get_case_html_rejects_escape_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir, _exec_dir, _case_dir = self._make_execution_report(
+                tmp,
+                records=[{"case_dir": "../escaped", "html_path": "../escaped.html"}],
+            )
+            escaped_html = reports_dir / "escaped.html"
+            escaped_html.write_text("escaped", encoding="utf-8")
+
+            html = TestExecutionService().get_case_html(
+                "task-a",
+                "",
+                "exec-1",
+                "../escaped",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertIsNone(html)
+
+    def test_get_case_html_rejects_recorded_path_outside_execution_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir, _exec_dir, case_dir = self._make_execution_report(
+                tmp,
+                records=[{"case_dir": "case", "html_path": "../escaped.html"}],
+            )
+            escaped_html = reports_dir / "escaped.html"
+            escaped_html.write_text("escaped", encoding="utf-8")
+
+            html = TestExecutionService().get_case_html(
+                "task-a",
+                "",
+                "exec-1",
+                "case",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertIsNone(html)
+
     def test_completed_process_with_failed_report_exposes_functional_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             reports = Path(tmp)
@@ -35,12 +131,18 @@ class TestExecutionServicePythonTests(unittest.TestCase):
     @patch("services.test_execution_service.resolve_hdc")
     def test_find_hdc_path_uses_shared_resolver(self, resolver):
         resolver.return_value = HdcResolution(Path("/deveco/sdk/hdc"), "deveco")
-        self.assertEqual("/deveco/sdk/hdc", TestExecutionService()._find_hdc_path())
+        self.assertEqual(
+            str(Path("/deveco/sdk/hdc")),
+            TestExecutionService()._find_hdc_path(),
+        )
 
     def test_resolve_autotest_python_prefers_local_venv(self):
         with tempfile.TemporaryDirectory() as tmp:
             autotest_dir = Path(tmp) / "AutoTestAgent-master"
-            venv_python = autotest_dir / ".venv" / "bin" / "python"
+            if sys.platform == "win32":
+                venv_python = autotest_dir / ".venv" / "Scripts" / "python.exe"
+            else:
+                venv_python = autotest_dir / ".venv" / "bin" / "python"
             venv_python.parent.mkdir(parents=True)
             venv_python.write_text("#!/usr/bin/env python\n", encoding="utf-8")
 

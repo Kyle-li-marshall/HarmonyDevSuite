@@ -14,12 +14,9 @@ line-length = 120
 extend-exclude = [
     ".opencode",
     "docs",
-    # Legacy batch entry; migrate its logic into AutoTest/cli.py before linting.
-    "batch.py",
     "dashboard",
     "testcase-manager",
     "tests",
-    "mcp_tools",
 ]
 
 [tool.ruff.lint]
@@ -38,7 +35,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
 "main.py" = ["E402"]
-"batch.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["AutoTest"]
@@ -62,10 +58,9 @@ quote-style = "double"
 indent-style = "space"
 docstring-code-format = true
 
-# Existing tests are legacy imports that have not been migrated yet.
-# Keep this configuration ready for the upstream test-suite migration.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
 pythonpath = ["."]
 python_files = ["test_*.py"]
 addopts = "-q"

@@ -48,9 +48,6 @@
             <span v-if="formatTokenBadge(group)" class="step-duration step-duration-token" :title="formatTokenBadge(group)!.tooltip">Token <span class="font-mono">{{ formatTokenBadge(group)!.display }}</span></span>
             <span class="step-timestamp font-mono">{{ getStepTimeInfo(group)?.time }}</span>
           </span>
-          <button class="api-indicator" title="查看 API 录制记录" @click.stop="$emit('viewApiRecord', group.step)">
-            API
-          </button>
         </div>
 
         <div :class="['step-body', hasScreenshots(group) ? 'step-split' : '']">
@@ -196,7 +193,6 @@ const props = defineProps<{
 defineEmits<{
   'previewImage': [url: string, group?: StepGroup]
   'handleImgError': [url: string]
-  'viewApiRecord': [stepNumber: number]
 }>()
 
 function toolLabel(ev: ReportEvent): string {

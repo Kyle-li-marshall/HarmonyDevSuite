@@ -31,7 +31,6 @@ from services.case_service import CaseService
 from services.config_service import ConfigService
 from services.device_service import DeviceService
 from services.analytics_service import AnalyticsService
-from services.debug_service import DebugService
 from services.analyze_service import AnalyzeService
 from services.websocket_service import WebSocketManager, get_ws_manager
 from services.report_service import ReportService
@@ -42,7 +41,6 @@ from routes.tasks import register_tasks_routes
 from routes.batch import register_batch_routes
 from routes.resources import register_resources_routes
 from routes.cases import register_cases_routes
-from routes.debug import register_debug_routes
 from routes.analytics import register_analytics_routes
 from routes.comparison import register_comparison_routes
 from routes.prompts import register_prompts_routes
@@ -51,7 +49,6 @@ from routes.other_routes import (
     register_devices_routes,
     register_analyze_routes,
     register_websocket_routes,
-    register_debug_log_routes,
     register_spa_routes,
 )
 
@@ -88,8 +85,6 @@ async def _lifespan(app_instance):
     
     yield
     logger.info("应用关闭，开始清理资源...")
-    from debug_session import cleanup_all_sessions
-    await cleanup_all_sessions()
     for task_id, task in list(_running_tasks.items()):
         task.cancel()
         logger.info(f"取消运行中任务: {task_id}")
@@ -139,7 +134,6 @@ case_service = CaseService()
 config_service = ConfigService()
 device_service = DeviceService()
 analytics_service = AnalyticsService()
-debug_service = DebugService()
 prompt_service = PromptService()
 analyze_service = AnalyzeService(_tasks_store, prompt_service)
 report_service = ReportService()
@@ -159,12 +153,10 @@ register_tasks_routes(app, task_service, config_service=config_service)
 register_batch_routes(app, plan_service, _plans_store, _tasks_store, task_service=task_service)
 register_resources_routes(app, _plans_store, task_service=task_service)
 register_cases_routes(app, case_service, _plans_store, task_service=task_service)
-register_debug_routes(app, debug_service, _plans_store, _tasks_store)
 register_analytics_routes(app, analytics_service, _plans_store, _tasks_store)
 register_config_routes(app, config_service)
 register_devices_routes(app, device_service)
 register_analyze_routes(app, analyze_service)
-register_debug_log_routes(app)
 register_comparison_routes(app, comparison_service)
 register_prompts_routes(app, prompt_service)
 register_websocket_routes(app, ws_manager)

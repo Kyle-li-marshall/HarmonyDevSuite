@@ -223,7 +223,7 @@ uv run ruff check SubAgents/AutoTestAgent-master
 # 格式校验（必须无 diff）
 uv run ruff format --check SubAgents/AutoTestAgent-master
 
-# 单元测试（优先运行与改动直接相关的测试；当前遗留测试尚未完成同步）
+# 单元测试（优先运行与改动直接相关的测试；跨模块契约变更运行对应完整回归）
 uv run pytest SubAgents/AutoTestAgent-master/tests/<directly-related-test>.py
 
 # 超长文件扫描（>600 行需处理）
@@ -250,7 +250,7 @@ Get-ChildItem -Path AutoTest -Recurse -Filter *.py | ForEach-Object {
 - 文件命名 `test_*.py`，类 `TestXxx`，方法 `test_xxx`。
 
 ### 12.2 改动需通过测试
-- 改动既有逻辑，**必须**通过其直接相关测试；当前遗留测试未同步时，不得把无关历史失败当作通过依据。
+- 改动既有逻辑，**必须**通过其直接相关测试；测试失败需定位原因，不得把无关失败当作通过依据。
 - 签名或行为变更，**必须**同步更新对应测试（调整断言、新增边界用例）。
 - 删除既有公开方法，必须删除或迁移其测试。
 

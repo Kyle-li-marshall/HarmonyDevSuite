@@ -378,6 +378,9 @@ export interface TestCaseResult {
   category: string
   test_steps: string
   report_dir: string
+  case_dir?: string
+  html_path?: string
+  report_status?: 'generated' | 'report_missing' | string
   start_time: string
   end_time: string
   duration_seconds: number

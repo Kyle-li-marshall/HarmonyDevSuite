@@ -68,7 +68,16 @@ function ensureConfirmContainer() {
       return () => {
         const items = confirms.value
         if (items.length === 0) return null
-        return h('div', { class: 'ui-confirm-mask' }, [
+        return h('div', {
+          class: 'ui-confirm-mask',
+          onClick: (event: MouseEvent) => {
+            if (event.target !== event.currentTarget) return
+            const item = confirms.value[confirms.value.length - 1]
+            if (!item) return
+            confirms.value = confirms.value.filter(c => c.id !== item.id)
+            item.reject('cancel')
+          }
+        }, [
           h('div', { class: 'ui-confirm-stack' }, items.map((item, index) =>
             h('div', {
               class: 'ui-confirm-dialog',

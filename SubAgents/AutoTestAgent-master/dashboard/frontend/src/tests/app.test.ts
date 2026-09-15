@@ -1,7 +1,15 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from '@/App.vue'
+
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    connected: { value: true },
+    on: vi.fn(),
+    notify: vi.fn(),
+  }),
+}))
 
 const router = createRouter({
   history: createWebHistory(),
@@ -12,6 +20,7 @@ const router = createRouter({
     { path: '/plans', name: 'plans', component: { template: '<div>Plans</div>' } },
     { path: '/analytics', name: 'analytics', component: { template: '<div>Analytics</div>' } },
     { path: '/devices', name: 'devices', component: { template: '<div>Devices</div>' } },
+    { path: '/prompts', name: 'prompts', component: { template: '<div>Prompts</div>' } },
     { path: '/config', name: 'config', component: { template: '<div>Config</div>' } },
   ],
 })
@@ -26,7 +35,7 @@ describe('App.vue', () => {
     })
 
     const navItems = wrapper.findAll('.nav-item')
-    expect(navItems.length).toBe(7)
+    expect(navItems.length).toBe(8)
 
     const navHrefs = navItems.map(item => item.attributes('href'))
     expect(navHrefs).toContain('/home')
@@ -35,6 +44,7 @@ describe('App.vue', () => {
     expect(navHrefs).toContain('/plans')
     expect(navHrefs).toContain('/analytics')
     expect(navHrefs).toContain('/devices')
+    expect(navHrefs).toContain('/prompts')
     expect(navHrefs).toContain('/config')
   })
 
