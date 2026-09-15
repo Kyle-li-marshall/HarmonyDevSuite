@@ -35,6 +35,7 @@ _AUTOTEST_SECRET_SPECS = [
     (("execute_model",), "api_key", "api_key_env", "AUTOTEST_EXECUTE_MODEL_API_KEY"),
     (("decision_model",), "api_key", "api_key_env", "AUTOTEST_DECISION_MODEL_API_KEY"),
     (("unified_model",), "api_key", "api_key_env", "AUTOTEST_UNIFIED_MODEL_API_KEY"),
+    (("verify_model",), "api_key", "api_key_env", "AUTOTEST_VERIFY_MODEL_API_KEY"),
 ]
 
 
@@ -173,6 +174,13 @@ DEFAULT_AUTOTEST_CONFIG: Dict[str, Any] = {
         "temperature": 0.1,
         "top_p": 0.9,
         "frequency_penalty": 0.5,
+    },
+    "verify_model": {
+        "name": "",
+        "base_url": "",
+        "api_key_env": "AUTOTEST_VERIFY_MODEL_API_KEY",
+        "provider": "openai",
+        "video_enable": True,
     },
 }
 

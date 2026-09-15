@@ -9,6 +9,8 @@ from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import yaml
+
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -154,6 +156,35 @@ class TestExecutionServicePythonTests(unittest.TestCase):
             autotest_dir.mkdir()
 
             self.assertEqual(Path(sys.executable), resolve_autotest_python(autotest_dir))
+
+    def test_autotest_override_includes_verify_model_api_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = Path(tmp) / "reports"
+            reports_dir.mkdir()
+            config = {
+                "agent_mode": "single",
+                "verify_model": {
+                    "name": "verify-model",
+                    "base_url": "https://example.test/v1",
+                    "api_key": "verify-secret",
+                    "video_enable": True,
+                },
+            }
+
+            with patch(
+                "services.test_execution_service.get_autotest_config",
+                return_value=config,
+            ):
+                override_file = TestExecutionService()._write_autotest_config_override(
+                    reports_dir,
+                    None,
+                )
+
+            with open(override_file, encoding="utf-8") as f:
+                override = yaml.safe_load(f)
+
+        self.assertEqual("verify-secret", override["verify_model"]["api_key"])
+        self.assertTrue(override["verify_model"]["video_enable"])
 
     def test_find_intents_prefers_current_task_canonical_kmp_artifact(self):
         with tempfile.TemporaryDirectory() as tmp:

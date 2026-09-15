@@ -407,6 +407,7 @@ export interface ModelRuntimeConfig {
   top_p?: number
   frequency_penalty?: number
   max_tokens?: number
+  video_enable?: boolean
 }
 
 export interface EnvironmentConfig {
@@ -455,6 +456,7 @@ export interface EnvironmentConfig {
     unified_model: ModelRuntimeConfig
     decision_model: ModelRuntimeConfig
     execute_model: ModelRuntimeConfig
+    verify_model: ModelRuntimeConfig
   }
   paths?: {
     runtime: string

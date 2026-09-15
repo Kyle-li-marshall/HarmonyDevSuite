@@ -1017,7 +1017,7 @@ class TestExecutionService:
 
         # Fill in api_key from environment variable if empty
         env_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
-        for section_name in ("execute_model", "decision_model", "unified_model"):
+        for section_name in ("execute_model", "decision_model", "unified_model", "verify_model"):
             section = config.get(section_name)
             if isinstance(section, dict) and not section.get("api_key"):
                 section["api_key"] = env_api_key

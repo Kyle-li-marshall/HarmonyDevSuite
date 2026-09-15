@@ -396,10 +396,12 @@ export default {
     modelName: 'Model Name',
     maxSteps: 'Max Steps',
     autotestModel: 'E2E Model Configuration',
-    autotestModelDesc: 'Shared by platform AutoTest and HomeTrans on-device tests; layered mode can use separate decision and execution models',
+    autotestModelDesc: 'Shared by platform AutoTest and HomeTrans on-device tests; layered mode can use separate decision and execution models, while video verification uses a dedicated model',
     unifiedModel: 'Unified Model',
     decisionModel: 'Decision Model',
     executeModel: 'Execute Model',
+    verifyModel: 'Verify Model',
+    videoVerification: 'Video Verification',
   },
   orchestrate: {
     title: 'Custom Orchestration',

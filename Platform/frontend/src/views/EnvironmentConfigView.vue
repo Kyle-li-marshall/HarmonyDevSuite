@@ -535,6 +535,16 @@ onMounted(loadConfig)
               <el-form-item :label="t('envConfig.maxSteps')"><el-input-number v-model="form.autotest.execute_model.max_steps" :min="1" :max="50" /></el-form-item>
             </el-form>
           </div>
+
+          <div class="model-panel">
+            <div class="model-title">{{ t('envConfig.verifyModel') }}</div>
+            <el-form label-position="top">
+              <el-form-item :label="t('envConfig.modelName')"><el-input v-model="form.autotest.verify_model.name" placeholder="qwen3.8-max" /></el-form-item>
+              <el-form-item label="Base URL"><el-input v-model="form.autotest.verify_model.base_url" /></el-form-item>
+              <el-form-item label="API Key"><el-input v-model="form.autotest.verify_model.api_key" type="password" show-password :placeholder="apiKeyPlaceholder(form.autotest.verify_model)" /></el-form-item>
+              <el-form-item :label="t('envConfig.videoVerification')"><el-switch v-model="form.autotest.verify_model.video_enable" /></el-form-item>
+            </el-form>
+          </div>
         </div>
       </section>
           </div>
