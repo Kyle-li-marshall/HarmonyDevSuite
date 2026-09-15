@@ -15,7 +15,8 @@ from services.skill_manager import SkillManager
 from services.workflow_compiler import WorkflowCompiler
 
 
-EXPECTED_NODE_IDS = [
+# manual REQ: linear chain, spec-generate reads the workflow input (incremental-android-to-arkts)
+MANUAL_NODE_IDS = [
     "ui-migrate",
     "ui-align",
     "spec-generate",
@@ -24,7 +25,7 @@ EXPECTED_NODE_IDS = [
     "migrate",
     "report",
 ]
-EXPECTED_SKILL_REFS = [
+MANUAL_SKILL_REFS = [
     "${workflow.inputs.ui-migrate_skill}",
     "${workflow.inputs.ui-align_skill}",
     "${workflow.inputs.spec-generate_skill}",
@@ -33,12 +34,52 @@ EXPECTED_SKILL_REFS = [
     "${workflow.inputs.migrate_skill}",
     None,
 ]
-EXPECTED_SKILL_DEFAULTS = {
+MANUAL_SKILL_DEFAULTS = {
     "ui-migrate_skill": "hmos-batch-ui-align",
     "ui-align_skill": "hmos-incremental-ui-align",
     "spec-generate_skill": "hmos-spec-generate",
     "testcase-generate_skill": "hmos-test-case-generation",
     "migrate_skill": "hmos-convert-pipeline",
+}
+
+# code-driven REQ: a req-generate node runs in parallel with ui-migrate (full-migration-android-to-arkts)
+CODE_DRIVEN_NODE_IDS = [
+    "ui-migrate",
+    "ui-align",
+    "req-generate",
+    "spec-generate",
+    "assemble-specs",
+    "testcase-generate",
+    "migrate",
+    "report",
+]
+CODE_DRIVEN_SKILL_REFS = [
+    "${workflow.inputs.ui-migrate_skill}",
+    "${workflow.inputs.ui-align_skill}",
+    "${workflow.inputs.req-generate_skill}",
+    "${workflow.inputs.spec-generate_skill}",
+    None,
+    "${workflow.inputs.testcase-generate_skill}",
+    "${workflow.inputs.migrate_skill}",
+    None,
+]
+CODE_DRIVEN_SKILL_DEFAULTS = {
+    "ui-migrate_skill": "hmos-batch-ui-align",
+    "ui-align_skill": "hmos-incremental-ui-align",
+    "req-generate_skill": "hmos-req-generate",
+    "spec-generate_skill": "hmos-spec-generate",
+    "testcase-generate_skill": "hmos-test-case-generation",
+    "migrate_skill": "hmos-convert-pipeline",
+}
+CODE_DRIVEN_DEPENDENCIES = {
+    "ui-migrate": [],
+    "ui-align": ["ui-migrate"],
+    "req-generate": [],
+    "spec-generate": ["req-generate", "ui-align"],
+    "assemble-specs": ["spec-generate"],
+    "testcase-generate": ["assemble-specs"],
+    "migrate": ["testcase-generate"],
+    "report": ["migrate"],
 }
 
 
@@ -50,11 +91,10 @@ def scenario_by_id(scenario_id: str) -> dict:
 
 
 class HomeTransPipelineContractTests(unittest.TestCase):
-    def assert_complete_hometrans_pipeline(self, scenario: dict) -> None:
+    def _assert_common_contract(self, scenario: dict) -> None:
         self.assertEqual(["opencode", "deveco-coder"], scenario["supported_agents"])
         workflow = scenario["pipeline"]
         inputs = workflow["inputs"]
-        self.assertTrue(inputs["requirement_description_file"]["required"])
         requirement_ui = inputs["requirement_description_file"]["ui"]
         self.assertIn("标题行+描述", requirement_ui["description"])
         self.assertEqual(
@@ -79,21 +119,8 @@ class HomeTransPipelineContractTests(unittest.TestCase):
         self.assertEqual("2", inputs["max_test_rounds"]["default"])
 
         nodes = workflow["nodes"]
-        self.assertEqual(EXPECTED_NODE_IDS, [node["id"] for node in nodes])
-        self.assertEqual(
-            EXPECTED_SKILL_REFS,
-            [node.get("agent", {}).get("skill") for node in nodes],
-        )
-        for input_name, expected_default in EXPECTED_SKILL_DEFAULTS.items():
-            self.assertEqual(
-                expected_default,
-                inputs[input_name]["default"],
-            )
-        for index, node in enumerate(nodes):
-            expected_dependencies = [] if index == 0 else [nodes[index - 1]["id"]]
-            self.assertEqual(expected_dependencies, node.get("depends_on", []))
+        for node in nodes:
             self.assertIn(node["type"], {"agent", "command"})
-
         self.assertIn(
             "validation_mode=codegen-only",
             next(node for node in nodes if node["id"] == "ui-align")["prompt"],
@@ -135,17 +162,76 @@ class HomeTransPipelineContractTests(unittest.TestCase):
         self.assertTrue(migrate_node["outputs"]["pipeline_manifest"]["required"])
         self.assertTrue(migrate_node["outputs"]["assets"]["required"])
 
-    def test_full_migration_exposes_complete_hometrans_flow(self):
-        self.assert_complete_hometrans_pipeline(
-            scenario_by_id("full-migration-android-to-arkts")
+    def test_full_migration_exposes_code_driven_req_flow(self) -> None:
+        scenario = scenario_by_id("full-migration-android-to-arkts")
+        self._assert_common_contract(scenario)
+        workflow = scenario["pipeline"]
+        inputs = workflow["inputs"]
+        nodes = workflow["nodes"]
+        # code-driven REQ: the workflow input is optional; req-generate produces REQ.txt
+        self.assertFalse(inputs["requirement_description_file"]["required"])
+        self.assertEqual(CODE_DRIVEN_NODE_IDS, [node["id"] for node in nodes])
+        self.assertEqual(
+            CODE_DRIVEN_SKILL_REFS,
+            [node.get("agent", {}).get("skill") for node in nodes],
+        )
+        for input_name, expected_default in CODE_DRIVEN_SKILL_DEFAULTS.items():
+            self.assertEqual(expected_default, inputs[input_name]["default"])
+        for node in nodes:
+            self.assertEqual(
+                CODE_DRIVEN_DEPENDENCIES[node["id"]],
+                node.get("depends_on", []),
+            )
+        req_node = next(node for node in nodes if node["id"] == "req-generate")
+        self.assertEqual("agent", req_node["type"])
+        self.assertEqual("directory", req_node["outputs"]["req"]["type"])
+        self.assertTrue(req_node["outputs"]["req"]["required"])
+        self.assertTrue(req_node["outputs"]["result"]["required"])
+        self.assertIn("${outputs.req}/REQ.txt", req_node["prompt"])
+        # manual override: req-generate consumes the optional workflow input
+        # and the prompt routes between copy-through and full generation
+        self.assertEqual(
+            {"android_project", "manual_requirement"},
+            set(req_node["inputs"]),
+        )
+        self.assertFalse(req_node["inputs"]["manual_requirement"]["required"])
+        self.assertEqual(
+            "${workflow.inputs.requirement_description_file}",
+            req_node["inputs"]["manual_requirement"]["path"],
+        )
+        self.assertIn("manual-req-file", req_node["prompt"])
+        self.assertIn("${inputs.manual_requirement}", req_node["prompt"])
+        spec_node = next(node for node in nodes if node["id"] == "spec-generate")
+        self.assertEqual(
+            "${nodes.req-generate.outputs.req}/REQ.txt",
+            spec_node["inputs"]["requirement_description"]["path"],
         )
 
-    def test_incremental_migration_exposes_complete_hometrans_flow(self):
-        self.assert_complete_hometrans_pipeline(
-            scenario_by_id("incremental-android-to-arkts")
+    def test_incremental_migration_exposes_manual_req_flow(self) -> None:
+        scenario = scenario_by_id("incremental-android-to-arkts")
+        self._assert_common_contract(scenario)
+        workflow = scenario["pipeline"]
+        inputs = workflow["inputs"]
+        nodes = workflow["nodes"]
+        # manual REQ: the workflow input is required and spec-generate reads it
+        self.assertTrue(inputs["requirement_description_file"]["required"])
+        self.assertEqual(MANUAL_NODE_IDS, [node["id"] for node in nodes])
+        self.assertEqual(
+            MANUAL_SKILL_REFS,
+            [node.get("agent", {}).get("skill") for node in nodes],
+        )
+        for input_name, expected_default in MANUAL_SKILL_DEFAULTS.items():
+            self.assertEqual(expected_default, inputs[input_name]["default"])
+        for index, node in enumerate(nodes):
+            expected_dependencies = [] if index == 0 else [nodes[index - 1]["id"]]
+            self.assertEqual(expected_dependencies, node.get("depends_on", []))
+        spec_node = next(node for node in nodes if node["id"] == "spec-generate")
+        self.assertEqual(
+            "${workflow.inputs.requirement_description_file}",
+            spec_node["inputs"]["requirement_description"]["path"],
         )
 
-    def test_supported_adapters_compile_and_jiuwen_is_rejected(self):
+    def test_supported_adapters_compile_and_jiuwen_is_rejected(self) -> None:
         registry = AgentAdapterRegistry.with_defaults(
             executable_resolver=lambda name: f"/bin/{name}"
         )
@@ -177,6 +263,7 @@ class HomeTransPipelineContractTests(unittest.TestCase):
                 "task_dir": str(task_directory),
                 "ui-migrate_skill": "hmos-batch-ui-align",
                 "ui-align_skill": "hmos-incremental-ui-align",
+                "req-generate_skill": "hmos-req-generate",
                 "spec-generate_skill": "hmos-spec-generate",
                 "testcase-generate_skill": "hmos-test-case-generation",
                 "migrate_skill": "hmos-convert-pipeline",

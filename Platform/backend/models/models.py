@@ -210,13 +210,16 @@ class ReportLanguageModel(BaseModel):
 
 class TaskRequest(ReportLanguageModel):
     scenario_id: str
-    android_project_path: str
-    target_project_path: str
+    android_project_path: str = ""
+    target_project_path: str = ""
     assets_output_path: Optional[str] = None
     report_output_path: Optional[str] = None
     single_test_case: Optional[str] = None
     batch_test_cases: Optional[str] = None
     device_sn: Optional[str] = None
+    # Multi-device collaborative execution (same app, device-per-role).
+    # More than one entry routes test execution through batch.py --devices.
+    device_sns: Optional[List[str]] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
@@ -235,13 +238,14 @@ class TaskExecution(ReportLanguageModel):
     scenario_name: Optional[str] = None
     status: TaskStatus = TaskStatus.CREATED
     pipeline: Pipeline
-    android_project_path: str
-    target_project_path: str
+    android_project_path: str = ""
+    target_project_path: str = ""
     assets_output_path: Optional[str] = None
     report_output_path: Optional[str] = None
     single_test_case: Optional[str] = None
     batch_test_cases: Optional[str] = None
     device_sn: Optional[str] = None
+    device_sns: Optional[List[str]] = None
     max_rounds_review: int = 2
     max_rounds_test: int = 2
     skip_test: bool = False
