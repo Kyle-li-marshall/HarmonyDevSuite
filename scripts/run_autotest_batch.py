@@ -8,11 +8,11 @@ import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import yaml
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ROOT = PROJECT_ROOT / "Platform" / "backend"
@@ -25,6 +25,11 @@ MODEL_SECTIONS = (
     "xmind_convert_model",
     "verify_model",
     "unified_model",
+)
+PROMPT_TAIL_MARKERS = (
+    "Memory playback:",
+    "Progress file:",
+    "Write a truthful JSON result to:",
 )
 
 
@@ -108,18 +113,31 @@ def _inject_api_keys(
 
 
 def _extract_user_context(prompt: str) -> str:
-    start = prompt.find("User context:\n")
-    if start < 0:
-        return prompt.strip()
-    start += len("User context:\n")
-    end = prompt.find("\nMemory playback:", start)
-    content = prompt[start:] if end < 0 else prompt[start:end]
-    return content.strip()
+    context_lines: list[str] = []
+    in_context = False
+    for line in prompt.splitlines():
+        if not in_context:
+            if not line.startswith("User context:"):
+                continue
+            in_context = True
+            inline_value = line.split(":", 1)[1].strip()
+            if inline_value:
+                context_lines.append(inline_value)
+            continue
+        if any(line.startswith(marker) for marker in PROMPT_TAIL_MARKERS):
+            break
+        context_lines.append(line)
+    if not in_context:
+        raise ValueError("prompt is missing User context")
+    return "\n".join(context_lines).strip()
 
 
 def _case_name(steps: str) -> str:
-    compact = " ".join(steps.strip().split())
-    return compact[:30] + ("..." if len(compact) > 30 else "")
+    lines = [line.strip() for line in steps.splitlines() if line.strip()]
+    for line in lines:
+        if "用例描述：" in line:
+            return line.split("用例描述：", 1)[1].strip()[:80]
+    return lines[0][:80] if lines else "user-case"
 
 
 def _make_testcase(steps: str, index: int) -> dict[str, Any]:
@@ -175,11 +193,7 @@ def _parse_prompt(prompt: str) -> dict[str, Any]:
             if raw_line.strip():
                 cases.append(_make_testcase(raw_line, len(cases) + 1))
     if not cases:
-        remaining = [
-            line for line in lines if line.strip() and not line.startswith("device_sn:")
-        ]
-        if remaining:
-            cases.append(_make_testcase("\n".join(remaining), 1))
+        raise ValueError("User context does not contain single_test_case or batch_test_cases")
 
     playback = next(
         (
@@ -231,6 +245,66 @@ def _read_summary(report_dir: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return summary if isinstance(summary, dict) else {}
+
+
+def _has_report_missing(report_dir: Path) -> bool:
+    results_path = report_dir / "task_results.jsonl"
+    if not results_path.exists():
+        return False
+    try:
+        rows = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return False
+    return any(
+        row.get("report_status") == "report_missing"
+        for row in rows
+        if isinstance(row, dict)
+    )
+
+
+def _finalize_batch_result(
+    result: dict[str, Any],
+    exit_code: int,
+    summary: Mapping[str, Any],
+    *,
+    report_missing: bool,
+    total_cases: int,
+) -> int:
+    result["exit_code"] = exit_code
+    fail_count = int(summary.get("fail_count", 0))
+    unknown_count = int(summary.get("unknown_count", 0))
+    result.update(
+        {
+            "total_cases": int(summary.get("total_cases", total_cases)),
+            "pass_count": int(summary.get("pass_count", 0)),
+            "fail_count": fail_count,
+            "unknown_count": unknown_count,
+        }
+    )
+    if exit_code != 0:
+        result["status"] = "failed"
+        result["test_status"] = "failed"
+        result["blocking_reason"] = f"AutoTest exited with code {exit_code}"
+    elif not summary:
+        result["exit_code"] = 1
+        result["status"] = "failed"
+        result["test_status"] = "failed"
+        result["blocking_reason"] = "AutoTest exited successfully but did not write summary.json"
+    elif report_missing:
+        result["exit_code"] = 1
+        result["status"] = "failed"
+        result["test_status"] = "failed"
+        result["blocking_reason"] = "AutoTest did not generate HTML reports for all cases"
+    else:
+        result["status"] = "succeeded"
+        if fail_count == 0 and unknown_count == 0:
+            result["test_status"] = "passed"
+        elif fail_count:
+            result["test_status"] = "failed"
+        else:
+            result["test_status"] = "unknown"
+        result["blocking_reason"] = None
+    return int(result["exit_code"])
 
 
 def _format_command(command: list[str]) -> str:
@@ -372,28 +446,14 @@ def _execute(args: argparse.Namespace, result: dict[str, Any], progress_file: An
         progress_file.flush()
     exit_code = process.wait()
 
-    result["exit_code"] = exit_code
     summary = _read_summary(task_dir)
-    result.update(
-        {
-            "total_cases": int(summary.get("total_cases", len(cases))),
-            "pass_count": int(summary.get("pass_count", 0)),
-            "fail_count": int(summary.get("fail_count", 0)),
-            "unknown_count": int(summary.get("unknown_count", 0)),
-        }
+    exit_code = _finalize_batch_result(
+        result,
+        exit_code,
+        summary,
+        report_missing=_has_report_missing(task_dir),
+        total_cases=len(cases),
     )
-    if exit_code != 0:
-        result["status"] = "failed"
-        result["blocking_reason"] = f"AutoTest exited with code {exit_code}"
-    elif not summary:
-        result["exit_code"] = 1
-        result["status"] = "failed"
-        result["blocking_reason"] = (
-            "AutoTest exited successfully but did not write summary.json"
-        )
-    else:
-        result["status"] = "succeeded"
-        result["blocking_reason"] = None
     _emit(
         progress_file,
         "complete",
@@ -429,6 +489,7 @@ def main() -> int:
     result: dict[str, Any] = {
         "exit_code": 2,
         "status": "blocked",
+        "test_status": "unknown",
         "device": "",
         "command": "",
         "total_cases": 0,
@@ -444,7 +505,7 @@ def main() -> int:
         with progress_path.open("w", encoding="utf-8") as progress_file:
             _emit(progress_file, "setup", "Preparing AutoTest batch execution")
             exit_code = _execute(args, result, progress_file)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the wrapper must report all setup failures
         result["exit_code"] = 2
         result["status"] = "blocked"
         result["blocking_reason"] = str(exc)

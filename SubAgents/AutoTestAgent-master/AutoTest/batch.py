@@ -42,7 +42,9 @@ CaseRunner = Callable[[str, str, str], Any]
 
 def sanitize_filename(name: str) -> str:
     """Keep case names readable while making them valid directory names."""
-    return "".join("_" if char in INVALID_FILENAME_CHARS else char for char in name)
+    normalized = "_".join(name.strip().split())
+    cleaned = "".join("_" if char in INVALID_FILENAME_CHARS else char for char in normalized)
+    return cleaned[:80].rstrip(" .") or "_case"
 
 
 def _strip_bom(content: str) -> str:
@@ -215,9 +217,8 @@ def _write_result(jsonl_file: Path, csv_file: Path, result: dict[str, Any]) -> N
 
 def _build_case_dir(task_dir: Path, index_width: int, exec_index: int, testcase: dict[str, Any]) -> Path:
     uuid = str(testcase.get("uuid", "") or "")
-    case_name = str(testcase.get("case_name", "") or "")
     prefix = uuid or str(exec_index).zfill(index_width)
-    return task_dir / sanitize_filename(f"{prefix}_{case_name}"[:180])
+    return task_dir / sanitize_filename(prefix)
 
 
 def _run_case(
