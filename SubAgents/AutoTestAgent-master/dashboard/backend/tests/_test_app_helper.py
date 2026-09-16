@@ -26,7 +26,6 @@ from services.case_service import CaseService
 from services.config_service import ConfigService
 from services.device_service import DeviceService
 from services.analytics_service import AnalyticsService
-from services.debug_service import DebugService
 from services.analyze_service import AnalyzeService
 from services.prompt_service import PromptService
 
@@ -38,8 +37,8 @@ def create_test_app(route_groups: list[str] | None = None) -> tuple:
     Args:
         route_groups: 要注册的路由组列表，可选值：
             "tasks", "batch", "cases", "resources",
-            "config", "devices", "analytics", "debug",
-            "analyze", "debug_logs", "health"
+            "config", "devices", "analytics",
+            "analyze", "health"
             默认为 None，表示注册所有路由
 
     Returns:
@@ -50,8 +49,8 @@ def create_test_app(route_groups: list[str] | None = None) -> tuple:
     if route_groups is None:
         route_groups = [
             "tasks", "batch", "cases", "resources",
-            "config", "devices", "analytics", "debug",
-            "analyze", "debug_logs", "health", "prompts",
+            "config", "devices", "analytics",
+            "analyze", "health", "prompts",
         ]
 
     app = FastAPI()
@@ -66,7 +65,6 @@ def create_test_app(route_groups: list[str] | None = None) -> tuple:
     config_service = ConfigService()
     device_service = DeviceService()
     analytics_service = AnalyticsService()
-    debug_service = DebugService()
     prompt_service = PromptService()
     analyze_service = AnalyzeService(tasks_store, prompt_service)
 
@@ -105,17 +103,9 @@ def create_test_app(route_groups: list[str] | None = None) -> tuple:
         from routes.analytics import register_analytics_routes
         register_analytics_routes(app, analytics_service, plans_store, tasks_store)
 
-    if "debug" in route_groups:
-        from routes.debug import register_debug_routes
-        register_debug_routes(app, debug_service, plans_store, tasks_store)
-
     if "analyze" in route_groups:
         from routes.other_routes import register_analyze_routes
         register_analyze_routes(app, analyze_service)
-
-    if "debug_logs" in route_groups:
-        from routes.other_routes import register_debug_log_routes
-        register_debug_log_routes(app)
 
     if "prompts" in route_groups:
         from routes.prompts import register_prompts_routes

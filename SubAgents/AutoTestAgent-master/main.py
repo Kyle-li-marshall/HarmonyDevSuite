@@ -35,13 +35,20 @@ async def decision_cli(args, config):
     report_generator = ReportGenerator(args.task, args.task_name, output_dir=args.report_dir)
 
     # Create hdc Device directly
-    hdc_device = HDCDevice(args.device, args.ip, args.port, report_generator=report_generator, config=config)
+    try:
+        hdc_device = HDCDevice(args.device, args.ip, args.port, report_generator=report_generator, config=config)
+    except Exception as e:
+        logger.exception(f"HDC device initialization failed: {e}")
+        task_result = f"Error: 任务结果: 不通过，设备初始化失败: {e}"
+        report_generator.task_start()
+        report_generator.task_end(task_result=task_result)
+        return task_result
 
     # init 验证工具
     verify_agent = VerifyAgent(report_generator, config, hdc_device)
     agent_registry.set_verify_agent(verify_agent)
 
-    # 平台通过 batch.py 传入 --app-package（被测应用包名，用于执行前预启动应用）。
+    # 平台通过 AutoTest.batch 传入 --app-package（被测应用包名，用于执行前预启动应用）。
     # 新架构 decision_cli 暂不预启动应用；记录包名供后续节点按需使用。
     if getattr(args, "app_package", None):
         logger.info(f"[bridge] app_package={args.app_package}（新架构 decision_cli 暂不预启动，由用例步骤处理）")
@@ -236,7 +243,7 @@ async def main():
     )
     parser.add_argument("--force-overwrite", action="store_true", help="强制重新转换 xmind（即使已存在对应 md 也覆盖）")
     parser.add_argument("--app-name", default=None, help="被测应用名称（如 抖音）；使用 --task-file 批量执行时为必填")
-    # ===== 平台链路兼容桥（batch.py 传入；新架构原生无此二参） =====
+    # ===== 平台链路兼容桥（AutoTest.batch 传入；新架构原生无此二参） =====
     parser.add_argument("--config", default=None, help="平台覆盖配置文件路径（autotest_config.override.yaml）")
     parser.add_argument("--app-package", default=None, dest="app_package", help="被测应用包名（batch.py 传入，用于执行前预启动应用）")
     parser.add_argument(

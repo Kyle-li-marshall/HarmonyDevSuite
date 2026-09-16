@@ -54,7 +54,7 @@ describe('HomeView', () => {
     mockListBatchPlans.mockResolvedValue([
       { plan_id: 'p1', category: 'smoke', total_cases: 10, status: 'completed', pass_count: 8 },
     ])
-    mockGetAnalyticsTrends.mockResolvedValue({ daily_cases: [], daily_tasks: [], duration_distribution: [], status_distribution: { PASS: 0, FAIL: 0, UNKNOWN: 0 } })
+    mockGetAnalyticsTrends.mockResolvedValue({ daily_cases: [], daily_tasks: [], duration_distribution: [], status_distribution: { PASS: 10, FAIL: 0, UNKNOWN: 0 } })
     const router = createTestRouter()
     router.push('/home')
     await router.isReady()
@@ -105,7 +105,7 @@ describe('HomeView', () => {
     const wrapper = mount(HomeView, { global: { plugins: [router] } })
     await flushPromises()
     expect(wrapper.text()).toContain('回归测试')
-    expect(wrapper.text()).toContain('5/20')
+    expect(wrapper.text()).toContain('查看')
   })
 
   it('should show quick action buttons', async () => {

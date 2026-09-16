@@ -1017,7 +1017,7 @@ class TestExecutionService:
 
         # Fill in api_key from environment variable if empty
         env_api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
-        for section_name in ("execute_model", "decision_model", "unified_model"):
+        for section_name in ("execute_model", "decision_model", "unified_model", "verify_model"):
             section = config.get(section_name)
             if isinstance(section, dict) and not section.get("api_key"):
                 section["api_key"] = env_api_key
@@ -1145,39 +1145,64 @@ class TestExecutionService:
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
             return None
-        case_path = exec_dir / case_dir
+        case_path = (exec_dir / case_dir).resolve()
+        try:
+            case_path.relative_to(exec_dir.resolve())
+        except ValueError:
+            return None
+        html_record = next(
+            (case for case in self._load_case_results(exec_dir) if case.get("case_dir") == case_dir),
+            None,
+        )
+        html_path = str(html_record.get("html_path") or "") if html_record else ""
+        if html_path:
+            recorded_html = (exec_dir / html_path).resolve()
+            try:
+                recorded_html.relative_to(exec_dir.resolve())
+            except ValueError:
+                return None
+            if recorded_html.is_file():
+                return self._rewrite_case_html(recorded_html, case_path)
         if not case_path.exists() or not case_path.is_dir():
             return None
         for root, _dirs, files in os.walk(case_path):
             for f in files:
                 if f.endswith(".html"):
                     html_file = Path(root) / f
-                    content = html_file.read_text(encoding="utf-8", errors="replace")
-                    rel_dir = html_file.parent.relative_to(case_path)
-                    rel_dir_str = str(rel_dir).replace("\\", "/")
-
-                    def _rewrite_src(match):
-                        prefix = match.group(1)
-                        path = match.group(2)
-                        quote = match.group(3)
-                        if path.startswith(("http://", "https://", "/", "data:", "//")):
-                            return match.group(0)
-                        if rel_dir_str and rel_dir_str != ".":
-                            new_path = f"asset?p={rel_dir_str}/{path}"
-                        else:
-                            new_path = f"asset?p={path}"
-                        return f"{prefix}{new_path}{quote}"
-
-                    content = re.sub(r"(src=[\"'])([^\"']+)([\"'])", _rewrite_src, content)
-                    return content
+                    return self._rewrite_case_html(html_file, case_path)
         return None
+
+    @staticmethod
+    def _rewrite_case_html(html_file: Path, case_path: Path) -> str:
+        import re
+        content = html_file.read_text(encoding="utf-8", errors="replace")
+        rel_dir = html_file.parent.relative_to(case_path)
+        rel_dir_str = str(rel_dir).replace("\\", "/")
+
+        def _rewrite_src(match):
+            prefix = match.group(1)
+            path = match.group(2)
+            quote = match.group(3)
+            if path.startswith(("http://", "https://", "/", "data:", "//")):
+                return match.group(0)
+            if rel_dir_str and rel_dir_str != ".":
+                new_path = f"asset?p={rel_dir_str}/{path}"
+            else:
+                new_path = f"asset?p={path}"
+            return f"{prefix}{new_path}{quote}"
+
+        return re.sub(r"(src=[\"'])([^\"']+)([\"'])", _rewrite_src, content)
 
     def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str, *, task_output_path: Optional[str] = None) -> tuple[bytes, str] | None:
         base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
         exec_dir = base_dir / exec_id
         if not exec_dir.exists():
             return None
-        case_path = exec_dir / case_dir
+        case_path = (exec_dir / case_dir).resolve()
+        try:
+            case_path.relative_to(exec_dir.resolve())
+        except ValueError:
+            return None
         if not case_path.exists() or not case_path.is_dir():
             return None
         asset = (case_path / asset_path).resolve()

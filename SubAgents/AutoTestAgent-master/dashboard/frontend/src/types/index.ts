@@ -5,8 +5,6 @@ export interface TaskRequest {
   source_plans?: string[]
   source_cases?: string[]
   comparison_group_id?: string
-  config_overrides?: Record<string, any>
-  prompt_version?: string
 }
 
 export interface PaginatedResponse<T> {
@@ -43,29 +41,33 @@ export interface TaskStatus {
 }
 
 export interface AppConfig {
-  agent_mode: string
-  unified_model: {
+  decision_model: {
     name: string
     base_url: string
     api_key: string
-    provider: string
+    api_version: string
     temperature: number
     top_p: number
     frequency_penalty: number
+    max_token: number
+  }
+  execute_model: {
+    name: string
+    base_url: string
+    api_key: string
+    api_version: string
+    provider: string
   }
   device: {
     device_sn: string | null
     ip: string
     port: number
-    device_log_level: string
   }
   agent: {
     max_steps: number
     lang: string
     verbose: boolean
-    enable_preprocess: boolean
-    debug_mode: string | null
-    default_task: string
+    task_timeout: number
   }
 }
 
@@ -74,29 +76,33 @@ export interface TaskLog {
 }
 
 export interface LocalConfig {
-  agent_mode?: string
-  unified_model?: {
+  decision_model?: {
     name?: string
     base_url?: string
     api_key?: string
-    provider?: string
+    api_version?: string
     temperature?: number
     top_p?: number
     frequency_penalty?: number
+    max_token?: number
+  }
+  execute_model?: {
+    name?: string
+    base_url?: string
+    api_key?: string
+    api_version?: string
+    provider?: string
   }
   device?: {
     device_sn?: string | null
     ip?: string
     port?: number
-    device_log_level?: string
   }
   agent?: {
     max_steps?: number
     lang?: string
     verbose?: boolean
-    enable_preprocess?: boolean
-    debug_mode?: string | null
-    default_task?: string
+    task_timeout?: number
   }
 }
 
@@ -369,13 +375,6 @@ export interface AnalysisResult {
 
 export interface VariantConfig {
   variant_name: string
-  prompt_version?: string
-  model_overrides?: {
-    unified_model_name?: string
-    unified_temperature?: number
-    unified_top_p?: number
-    unified_frequency_penalty?: number
-  }
 }
 
 export interface ComparisonGroupRequest {
@@ -406,47 +405,4 @@ export interface AnalysisPrompt {
   is_default: boolean
   created_at: string
   updated_at: string
-}
-
-export interface ApiRecordSummary {
-  id: number
-  run_id: string | null
-  step_number: number | null
-  timestamp: string
-  model: string
-  source: string
-  is_stream: boolean
-  duration_ms: number
-  prompt_tokens: number | null
-  completion_tokens: number | null
-  total_tokens: number | null
-  error: string | null
-  response_truncated: boolean
-  request_preview: string
-  response_preview: string
-}
-
-export interface ApiRecordDetail {
-  id: number
-  run_id: string | null
-  step_number: number | null
-  timestamp: string
-  model: string
-  source: string
-  is_stream: boolean
-  duration_ms: number
-  prompt_tokens: number | null
-  completion_tokens: number | null
-  total_tokens: number | null
-  error: string | null
-  response_truncated: boolean
-  request_params: Record<string, any>
-  response_data: Record<string, any>
-}
-
-export interface ApiRecordListResponse {
-  records: ApiRecordSummary[]
-  total: number
-  page: number
-  page_size: number
 }

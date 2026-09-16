@@ -12,14 +12,14 @@ pip install .
 
 ## 命令行工具
 
-### 1. 单例执行：`python -m AutoTest`
+### 1. 单例执行：`python main.py`
 
 用于执行单个测试任务。
 
 **语法：**
 
 ```bash
-python -m AutoTest --task <任务描述> [选项]
+python main.py --task <任务描述> [选项]
 ```
 
 **参数说明：**
@@ -41,10 +41,10 @@ python -m AutoTest --task <任务描述> [选项]
 
 ```bash
 # 执行单个测试任务
-python -m AutoTest --task "打开应用并点击按钮" --report-dir ./reports
+python main.py --task "打开应用并点击按钮" --report-dir ./reports
 
 # 指定配置文件
-python -m AutoTest --task "测试登录功能" --config ./config/config.yaml --mode single
+python main.py --task "测试登录功能" --config ./config/config.yaml --mode single
 ```
 
 ### 2. 批量执行：`python -m AutoTest.batch`
@@ -80,80 +80,6 @@ python -m AutoTest.batch \
     --config ./config/config.yaml
 ```
 
-### 3. 用例管理：`python -m AutoTest.case_manager`
-
-用于生成和管理测试用例。
-
-#### 3.1 `sample` 命令
-
-生成示例测试用例文件。
-
-**语法：**
-
-```bash
-python -m AutoTest.case_manager sample --output <输出文件> [--count <数量>]
-```
-
-**参数说明：**
-
-| 参数 | 必填 | 默认值 | 说明 |
-|------|------|--------|------|
-| `--output` | 是 | - | 输出文件路径 |
-| `--count` | 否 | 2 | 生成的用例数量 |
-
-**示例：**
-
-```bash
-# 生成默认2个示例用例（一个全量字段，一个最简字段）
-python -m AutoTest.case_manager sample --output testcases.jsonl
-
-# 生成5个示例用例
-python -m AutoTest.case_manager sample --output testcases.jsonl --count 5
-```
-
-#### 3.2 `convert` 命令
-
-将文本步骤转换为用例 JSON 文件。
-
-**语法：**
-
-```bash
-python -m AutoTest.case_manager convert --output <输出文件> [选项]
-```
-
-**参数说明：**
-
-| 参数 | 必填 | 默认值 | 说明 |
-|------|------|--------|------|
-| `--output` | 是 | - | 输出文件路径 |
-| `--steps` | 否 | None | 测试步骤文本 |
-| `--steps-file` | 否 | None | 包含测试步骤的 TXT 文件路径 |
-| `--case-id` | 否 | 自动生成 | 用例 ID |
-| `--case-name` | 否 | '' | 用例名称 |
-| `--description` | 否 | '' | 用例描述 |
-| `--app-package` | 否 | '' | 被测应用包名 |
-| `--app-name` | 否 | '' | 被测应用显示名称 |
-| `--setup` | 否 | '' | 预置条件步骤 |
-| `--teardown` | 否 | '' | 环境清理步骤 |
-| `--timeout` | 否 | 300 | 超时时间（秒） |
-
-**示例：**
-
-```bash
-# 通过命令行指定步骤
-python -m AutoTest.case_manager convert \
-    --output case.jsonl \
-    --steps "动作：打开应用 -> 点击按钮 -> 验证结果" \
-    --case-name "测试用例名称" \
-    --app-package com.example.app
-
-# 通过文件指定步骤
-python -m AutoTest.case_manager convert \
-    --output case.jsonl \
-    --steps-file steps.txt \
-    --case-id test-001
-```
-
 ## 测试用例格式
 
 测试用例采用 JSONL（每行一个 JSON）格式，包含以下字段：
@@ -179,7 +105,7 @@ python -m AutoTest.case_manager convert \
 
 ## 配置文件
 
-配置文件为 YAML 格式，用于配置模型参数、代理模式、设备信息等。
+配置文件为 YAML 格式，用于配置决策模型、执行模型、设备信息和 Agent 参数。
 
 **配置文件路径：** `AutoTest/config/config.yaml`
 
@@ -192,54 +118,40 @@ python -m AutoTest.case_manager convert \
 ```yaml
 # AutoTest Configuration
 # 使用 config.local.yaml 可覆盖配置
-# Agent Mode: "layered" (双层模式) | "single" (单层模式)
-agent_mode: "single"
-
-# ===== 双层模式配置 =====
 execute_model:
   name: "gui-plus-2026-02-26"
   base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
   api_key: "YOUR_API_KEY_HERE"
+  api_version: "v1"
   provider: "mai-ui"
+  mode: "mcp"
   max_steps: 3
+  max_history_image: 2
 
 decision_model:
   name: "qwen3.5-plus"
   base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
   api_key: "YOUR_API_KEY_HERE"
-  provider: "openai"
+  api_version: "v1"
   temperature: 0.0
   top_p: 0.1
   frequency_penalty: 1.0
-
-# ===== 单层模式配置 =====
-unified_model:
-  name: "qwen3.5-plus"
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: "YOUR_API_KEY_HERE"
-  provider: "openai"
-  temperature: 0.1
-  top_p: 0.9
-  frequency_penalty: 0.5
+  max_token: 8192
+  max_history_image: 2
 
 # ===== 设备配置 =====
 device:
   device_sn: null
   ip: "127.0.0.1"
   port: 8710
-  device_log_level: "debug"
 
 # ===== Agent通用配置 =====
 agent:
   max_steps: 50
   verbose: true
   lang: "zh"
-  enable_preprocess: false
-  # Debug 模式配置
-  # debug_mode: null - 不启用 debug
-  # debug_mode: "memory" - 内存模式（默认，窗口关闭结束）
-  # debug_mode: "file" - 文件模式（session 保存在报告目录）
-  debug_mode: null
+  task_timeout: 1800
+  llm_stream_timeout: 300
 
 # ===== 自定义适配器配置 =====
 # 使用外部 MCP 服务时，指定自定义适配器类路径
@@ -250,10 +162,8 @@ agent:
 
 | 配置项 | 说明 |
 |--------|------|
-| `agent_mode` | 代理模式：`layered`（双层模式）或 `single`（单层模式） |
-| `execute_model` | 双层模式下的执行模型配置 |
-| `decision_model` | 双层模式下的决策模型配置 |
-| `unified_model` | 单层模式下的统一模型配置 |
+| `execute_model` | 执行模型配置 |
+| `decision_model` | 决策模型配置 |
 | `device` | 设备连接配置 |
 | `agent` | Agent 通用配置 |
 
@@ -264,7 +174,9 @@ agent:
 | `name` | 模型名称 |
 | `base_url` | 模型 API 地址 |
 | `api_key` | API 密钥 |
-| `provider` | 模型提供商：`openai`、`mai-ui` 等 |
+| `provider` | 执行模型提供商：`openai`、`mai-ui` 等 |
+| `mode` | 执行模型调用模式，默认 `mcp` |
+| `max_token` | 决策模型最大输出 token 数 |
 | `temperature` | 温度参数，控制输出随机性 |
 | `top_p` | 核采样参数 |
 | `frequency_penalty` | 频率惩罚参数 |
@@ -273,24 +185,21 @@ agent:
 ## 目录结构
 
 ```
-AutoTestAgent/
-├── AutoTest/                    # 主包目录
-│   ├── __main__.py              # CLI 入口
-│   ├── batch.py                 # 批量执行模块
-│   ├── case_manager.py          # 用例管理模块
-│   ├── config/                  # 配置文件目录
-│   │   └── config.yaml          # 默认配置
-│   ├── converter/               # 转换器模块
-│   ├── devices/                 # 设备管理模块
-│   ├── layered_agent_cli/       # 分层代理 CLI
-│   ├── memory/                  # 记忆模块
-│   ├── models/                  # 模型模块
-│   ├── preprocessor/            # 预处理模块
-│   ├── reporter/                # 报告生成模块
-│   ├── single_agent/            # 单代理模块
-│   └── utils/                   # 工具函数
-├── pyproject.toml               # 打包配置
-└── autotest指南.md              # 本指南
+AutoTestAgent-master/
+├── main.py                      # CLI 装配入口
+├── AutoTest/
+│   ├── batch.py                 # JSONL 批量执行入口
+│   ├── cli.py                   # Markdown 任务文件批量执行辅助
+│   ├── report/                  # 报告层
+│   ├── execution/               # 执行层：planner/executors/verify/tools/skill/memory/prompts
+│   ├── driver/                  # 驱动层：HDCDevice + HDC 协议
+│   ├── common/                  # 公共层：config/logger/utils/types/protocols
+│   └── config/                  # 运行配置文件
+├── dashboard/                   # 前台展示模块
+├── testcase-manager/            # 前台用例管理模块
+├── tests/                       # 架构与契约测试
+├── docs/                        # 架构与分层规范
+└── pyproject.toml               # Ruff/pytest 配置；依赖事实源在套件根
 ```
 
 ## 代理模式说明
@@ -311,15 +220,7 @@ AutoTestAgent/
 
 可以在测试用例中通过 `timeout` 字段指定单个用例的超时时间。如果未指定，则使用全局配置的超时时间。
 
-### Q2: 如何生成示例用例？
-
-使用 `case_manager sample` 命令生成示例用例文件：
-
-```bash
-python -m AutoTest.case_manager sample --output testcases.jsonl
-```
-
-### Q3: 如何批量执行测试？
+### Q2: 如何批量执行测试？
 
 1. 准备测试用例文件（JSONL 格式）
 2. 使用 `batch` 模块批量执行：

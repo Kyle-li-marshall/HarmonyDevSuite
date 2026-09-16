@@ -11,9 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from logger import logger
-from openai import AsyncOpenAI, AsyncAzureOpenAI
 from utils.report_utils import _strip_bom
-from AutoTest.config import config_manager
+from AutoTest.common.config import config_manager
+from AutoTest.common.model_factory import create_client_from_dict
 from services.report_service import ReportService
 from services.prompt_service import PromptService
 
@@ -66,17 +66,17 @@ class AnalyzeService:
             chunk = text[i:i + STREAM_CHUNK_SIZE]
             yield f"data: {json.dumps({'type': 'text', 'content': chunk}, ensure_ascii=False)}\n\n"
 
-    def _create_client(self, config) -> AsyncOpenAI | AsyncAzureOpenAI:
-        from AutoTest.apirec.client_factory import create_llm_client
-        from AutoTest.apirec.source import RecordingSource
-        
-        client, _ = create_llm_client(
-            config=config,
-            source=RecordingSource.ANALYZE_SERVICE.value,
-            sync=False,
-            timeout=120,
-            max_retries=2,
-        )
+    def _create_client(self, config):
+        client, _ = create_client_from_dict({
+            "name": config.decision_model_name,
+            "base_url": config.decision_base_url,
+            "api_key": config.decision_api_key,
+            "api_version": config.decision_api_version,
+            "temperature": config.decision_temperature,
+            "top_p": config.decision_top_p,
+            "frequency_penalty": config.decision_frequency_penalty,
+            "max_token": config.decision_max_token,
+        })
         return client
 
     def _load_report_json(self, report_dir: Path) -> Optional[dict]:
@@ -212,9 +212,9 @@ class AnalyzeService:
         messages.append({"role": "user", "content": user_message})
 
         stream = await client.chat.completions.create(
-            model=config.unified_model_name,
+            model=config.decision_model_name,
             messages=messages,
-            temperature=config.unified_temperature,
+            temperature=config.decision_temperature,
             max_tokens=4096,
             stream=True,
         )
@@ -268,7 +268,7 @@ class AnalyzeService:
         config_manager.load_file_config()
         config = config_manager.get_effective_config()
 
-        if not config.unified_model_name or not config.unified_api_key:
+        if not config.decision_model_name or not config.decision_api_key:
             yield f"data: {json.dumps({'type': 'error', 'content': '未配置模型'}, ensure_ascii=False)}\n\n"
             return
 
@@ -336,7 +336,7 @@ class AnalyzeService:
         config_manager.load_file_config()
         config = config_manager.get_effective_config()
 
-        if not config.unified_model_name or not config.unified_api_key:
+        if not config.decision_model_name or not config.decision_api_key:
             yield f"data: {json.dumps({'type': 'error', 'content': '未配置模型'}, ensure_ascii=False)}\n\n"
             return
 

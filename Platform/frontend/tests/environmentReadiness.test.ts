@@ -157,6 +157,11 @@ describe('environment readiness', () => {
       base_url: 'https://example.test/v1',
       api_key_configured: true,
     })
+    Object.assign(config.autotest.verify_model, {
+      name: 'verify-model',
+      base_url: 'https://verify.example/v1',
+      api_key_configured: true,
+    })
 
     const result = buildEnvironmentReadiness({
       config,
@@ -212,13 +217,14 @@ describe('environment readiness', () => {
     expect(disabledChecks.find(item => item.id === 'e2e-models')?.state).toBe('ready')
   })
 
-  it('requires unified, decision, and execution models in layered mode', () => {
+  it('requires unified, decision, execution, and verify models in layered mode', () => {
     const config = createEnvironmentConfigForm()
     config.autotest.agent_mode = 'layered'
     for (const model of [
       config.autotest.unified_model,
       config.autotest.decision_model,
       config.autotest.execute_model,
+      config.autotest.verify_model,
     ]) {
       Object.assign(model, {
         name: 'configured-model',

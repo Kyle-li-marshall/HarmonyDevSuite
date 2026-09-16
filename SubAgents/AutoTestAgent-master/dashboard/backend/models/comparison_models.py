@@ -4,7 +4,7 @@
 定义了变体配置、对比组请求和对比组记录的数据模型，用于对比任务 API 交互。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List
 from pydantic import BaseModel
 
 
@@ -14,12 +14,8 @@ class VariantConfig(BaseModel):
 
     Attributes:
         variant_name: 变体名称，用于标识和展示
-        prompt_version: 提示词版本覆盖，如 "v1.0"、"v2.0"，为 None 时使用默认版本
-        model_overrides: 模型参数覆盖，可包含 unified_model_name、unified_temperature 等
     """
     variant_name: str
-    prompt_version: Optional[str] = None
-    model_overrides: Optional[Dict[str, Any]] = None
 
 
 class ComparisonGroupRequest(BaseModel):

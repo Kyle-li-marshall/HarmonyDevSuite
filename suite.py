@@ -225,9 +225,12 @@ def cmd_install() -> int:
 def main() -> int:
     args = sys.argv[1:]
 
-    if not args or args[0] == "--help" or args[0] == "-h":
+    if args and args[0] in ("--help", "-h"):
         print(__doc__)
         return 0
+
+    if not args:
+        return cmd_web(args)
 
     if args[0] == "--install":
         return cmd_install()

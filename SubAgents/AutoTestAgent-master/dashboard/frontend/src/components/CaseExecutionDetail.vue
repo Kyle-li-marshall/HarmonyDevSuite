@@ -79,7 +79,6 @@
           :step-tokens="props.reportData?.step_tokens || []"
           @preview-image="previewImage"
           @handle-img-error="handleImgError"
-          @view-api-record="(step) => emit('viewApiRecord', step)"
         />
       </div>
 
@@ -142,7 +141,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { IconLoading, UiInput, UiTag } from '@/ui'
-import { debugLog } from '@/api'
 import type { ReportData, ReportEvent, BatchCaseResult } from '@/types'
 import CaseStepSidebar from '@/components/case/CaseStepSidebar.vue'
 import CaseTimeline from '@/components/case/CaseTimeline.vue'
@@ -174,7 +172,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'selectCase', index: number): void
-  (e: 'viewApiRecord', stepNumber: number): void
 }>()
 
 const hasBatchCases = computed(() => props.batchCases && props.batchCases.length > 0)
@@ -227,8 +224,6 @@ function onStorageChange(e: StorageEvent) {
 
 let disposed = false
 let skipNextScroll = false
-
-debugLog('[AutoFollow] component setup, initial state', { status: props.status })
 
 function onScroll() {
   if (disposed) return

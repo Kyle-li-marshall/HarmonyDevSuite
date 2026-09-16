@@ -4,9 +4,7 @@
 负责任务的生命周期管理，包括创建、执行、取消、删除等操作。
 """
 
-import argparse
 import asyncio
-import dataclasses
 import json
 import os
 import shutil
@@ -16,12 +14,12 @@ from pathlib import Path
 from typing import Optional
 
 from logger import logger, get_task_logger
-from constants import TASKS_DIR
+from constants import PROJECT_DIR, TASKS_DIR
 from services.websocket_service import notify_clients
 from models.task_models import TaskRequest, TaskStatus
-from AutoTest.config import config_manager
-from utils.file_utils import _sanitize_filename
-from utils.report_utils import _check_case_result, _strip_bom
+from AutoTest.batch import execute_batch
+from AutoTest.common.config import config_manager
+from utils.report_utils import _check_case_result
 
 
 class TaskService:
@@ -149,148 +147,95 @@ class TaskService:
         self.save_task(task_id, task_data)
         
         batch_logger = get_task_logger(f"batch_{task_id}", task_dir, filename="batch.log")
-        
+        total_cases = len(cases)
+
         try:
-            config_manager.load_file_config()
-            base_config = config_manager.get_effective_config()
-            
-            clone_kwargs = {}
-            config_overrides = task_data.get("config_overrides")
-            if config_overrides:
-                for key in ("unified_model_name", "unified_temperature", "unified_top_p", "unified_frequency_penalty"):
-                    if key in config_overrides:
-                        clone_kwargs[key] = config_overrides[key]
-            if not base_config.debug_mode:
-                clone_kwargs["debug_mode"] = "file"
-            clone_kwargs["apirec"] = True
-            config = dataclasses.replace(base_config, **clone_kwargs) if clone_kwargs else base_config
-            
-            prompt_version = task_data.get("prompt_version")
-            
-            from AutoTest.single_agent.agent import single_agent_chat
-            
-            total_cases = len(cases)
-            jsonl_file = os.path.join(task_dir, "task_results.jsonl")
-            
-            # 断点续执行时从 task_data 读取已有的通过/失败计数
-            if start_index > 0:
-                pass_count = task_data.get("pass_count", 0)
-                fail_count = task_data.get("fail_count", 0)
-            else:
-                pass_count = 0
-                fail_count = 0
-            
             task_data["total_cases"] = total_cases
             self.save_task(task_id, task_data)
-            
-            for idx in range(1, total_cases + 1):
-                # 断点续执行安全守卫：跳过已完成的用例
-                if idx <= start_index:
-                    continue
-                case = cases[idx - 1]
-                case_name = case.get('case_name', '') or case.get('app_name', '')
-                test_steps = case.get('test_steps', '')
-                uuid_str = case.get('uuid', '')
-                
-                dirname = _sanitize_filename(f"{str(idx).zfill(3)}_{case_name}")
-                case_report_dir = os.path.join(task_dir, dirname).replace('\\', '/')
-                
-                if os.path.exists(case_report_dir):
-                    shutil.rmtree(case_report_dir)
-                os.makedirs(case_report_dir, exist_ok=True)
-                
-                task_data["current_exec_index"] = idx
-                task_data["current_case_dir"] = case_report_dir
-                self.save_task(task_id, task_data)
-                
-                batch_logger.info(f"[{str(idx).zfill(3)}/{total_cases}] 执行: {case_name}")
-                
-                # 构造 run_id: {task_id}:{exec_index}:{timestamp}
-                run_timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                run_id = f"{task_id}:{idx}:{run_timestamp}"
-                
-                args = argparse.Namespace(
-                    task=test_steps,
-                    task_name=case_name or f"batch_case_{idx}",
-                    device=None,
-                    ip=config.ip,
-                    port=config.port,
-                    verbose=False,
-                    json_output=True,
-                    report_dir=case_report_dir,
-                    config=None,
-                    mode=config.agent_mode,
-                    run_id=run_id,
+
+            config_manager.load_file_config()
+            config = config_manager.get_effective_config()
+            remaining_cases = cases[start_index:]
+            batch_dir = Path(task_dir) if start_index == 0 else Path(task_dir) / "resume"
+            batch_dir.mkdir(parents=True, exist_ok=True)
+            testcase_file = batch_dir / f".temp_dashboard_{task_id}.jsonl"
+            testcase_file.write_text(
+                "".join(json.dumps(case, ensure_ascii=False) + "\n" for case in remaining_cases),
+                encoding="utf-8",
+            )
+
+            case_indexes = {
+                self._case_key(case): idx
+                for idx, case in enumerate(cases, 1)
+            }
+            loop = asyncio.get_running_loop()
+
+            def on_result(result: dict) -> None:
+                original_index = case_indexes.get(self._result_key(result), result.get("exec_index", 0))
+                asyncio.run_coroutine_threadsafe(
+                    notify_clients("case_completed", {
+                        "task_id": task_id,
+                        "exec_index": original_index,
+                        "case_name": result.get("case_name", ""),
+                        "status": result.get("status", "UNKNOWN"),
+                        "duration": result.get("duration_seconds", 0),
+                        "total_cases": total_cases,
+                    }),
+                    loop,
                 )
-                
-                start_time = datetime.now()
-                status = 'UNKNOWN'
-                reason = ''
-                return_code = 0
-                
-                try:
-                    await single_agent_chat(args, config, prompt_version=prompt_version)
-                    status, reason = _check_case_result(case_report_dir)
-                except Exception as e:
-                    batch_logger.exception(f"用例 {idx} 执行失败: {e}")
-                    status = 'FAIL'
-                    reason = f'执行异常：{str(e)}'
-                    return_code = -1
-                
-                end_time = datetime.now()
-                duration = (end_time - start_time).total_seconds()
-                
-                if status == 'PASS':
-                    pass_count += 1
-                elif status == 'FAIL':
-                    fail_count += 1
-                
-                result_data = {
-                    'exec_index': idx,
-                    'uuid': uuid_str,
-                    'case_name': case_name,
-                    'test_steps': test_steps,
-                    'report_dir': case_report_dir,
-                    'start_time': start_time.strftime("%Y-%m-%d %H:%M:%S"),
-                    'end_time': end_time.strftime("%Y-%m-%d %H:%M:%S"),
-                    'duration_seconds': round(duration, 2),
-                    'status': status,
-                    'return_code': return_code,
-                    'reason': reason,
-                }
-                
-                with open(jsonl_file, 'a', encoding='utf-8') as f:
-                    json.dump(result_data, f, ensure_ascii=False)
-                    f.write('\n')
-                
-                # 更新 task_data["cases"] 中的结果字段
-                case.update({
-                    'exec_index': idx,
-                    'report_dir': case_report_dir,
-                    'start_time': start_time.strftime("%Y-%m-%d %H:%M:%S"),
-                    'end_time': end_time.strftime("%Y-%m-%d %H:%M:%S"),
-                    'duration_seconds': round(duration, 2),
-                    'status': status,
-                    'return_code': return_code,
-                    'reason': reason,
-                })
-                
-                task_data["completed_cases"] = idx
-                task_data["pass_count"] = pass_count
-                task_data["fail_count"] = fail_count
-                task_data["updated_at"] = datetime.now().isoformat()
-                self.save_task(task_id, task_data)
-                
-                await notify_clients("case_completed", {
-                    "task_id": task_id,
-                    "exec_index": idx,
-                    "case_name": case_name,
-                    "status": status,
-                    "duration": round(duration, 2),
-                    "pass_count": pass_count,
-                    "fail_count": fail_count,
-                    "total_cases": total_cases,
-                })
+
+            batch_logger.info(f"调用 AutoTest 批量入口，共 {len(remaining_cases)} 个用例")
+            await asyncio.to_thread(
+                execute_batch,
+                task_dir=str(batch_dir),
+                testcases=str(testcase_file),
+                category="dashboard",
+                work_dir=str(PROJECT_DIR),
+                config="",
+                device="",
+                ip=config.ip,
+                port=config.port,
+                playback=False,
+                memory_dir="",
+                on_result=on_result,
+            )
+            testcase_file.unlink(missing_ok=True)
+
+            run_results = self._read_jsonl(batch_dir / "task_results.jsonl")
+            pass_count = task_data.get("pass_count", 0) if start_index else 0
+            fail_count = task_data.get("fail_count", 0) if start_index else 0
+            with (Path(task_dir) / "task_results.jsonl").open("a", encoding="utf-8") as result_file:
+                for result in run_results:
+                    result["exec_index"] = case_indexes.get(self._result_key(result), result.get("exec_index", 0))
+                    if result["exec_index"] < 1 or result["exec_index"] > len(cases):
+                        raise ValueError(f"AutoTest 返回了无法映射的用例结果: {result.get('case_name', '')}")
+                    result_file.write(json.dumps(result, ensure_ascii=False) + "\n")
+                    original_case = cases[result["exec_index"] - 1]
+                    original_case.update({
+                        "exec_index": result["exec_index"],
+                        "report_dir": result.get("report_dir", ""),
+                        "case_dir": result.get("case_dir", ""),
+                        "html_path": result.get("html_path", ""),
+                        "report_status": result.get("report_status", ""),
+                        "start_time": result.get("start_time", ""),
+                        "end_time": result.get("end_time", ""),
+                        "duration_seconds": result.get("duration_seconds", 0),
+                        "status": result.get("status", "UNKNOWN"),
+                        "return_code": result.get("return_code", 0),
+                        "reason": result.get("reason", ""),
+                    })
+                    if result.get("status") == "PASS":
+                        pass_count += 1
+                    elif result.get("status") in ("FAIL", "UNKNOWN"):
+                        fail_count += 1
+
+            task_data["completed_cases"] = min(total_cases, start_index + len(run_results))
+            task_data["pass_count"] = pass_count
+            task_data["fail_count"] = fail_count
+            task_data["current_exec_index"] = task_data["completed_cases"]
+            task_data["current_case_dir"] = str(batch_dir)
+            task_data["updated_at"] = datetime.now().isoformat()
+            self.save_task(task_id, task_data)
             
             task_data["status"] = "completed"
             task_data["result"] = "success"
@@ -467,6 +412,33 @@ class TaskService:
         except Exception:
             pass
         return count
+
+    @staticmethod
+    def _case_key(case: dict) -> tuple[str, ...]:
+        uuid_value = case.get("uuid")
+        if uuid_value:
+            return ("uuid", str(uuid_value))
+        return ("case", str(case.get("case_name", "")), str(case.get("test_steps", "")))
+
+    @staticmethod
+    def _result_key(result: dict) -> tuple[str, ...]:
+        uuid_value = result.get("uuid")
+        if uuid_value:
+            return ("uuid", str(uuid_value))
+        return ("case", str(result.get("case_name", "")), str(result.get("test_steps", "")))
+
+    @staticmethod
+    def _read_jsonl(path: Path) -> list[dict]:
+        if not path.exists():
+            return []
+        results = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    results.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        return results
     
     async def create_task(self, request: TaskRequest) -> TaskStatus:
         """
@@ -497,8 +469,6 @@ class TaskService:
             "result": None,
             "report_dir": None,
             "comparison_group_id": request.comparison_group_id,
-            "config_overrides": request.config_overrides,
-            "prompt_version": request.prompt_version,
         }
         
         self.tasks_store[task_id] = task_data

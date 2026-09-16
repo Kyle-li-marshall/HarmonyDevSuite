@@ -1,7 +1,7 @@
 """
 其他路由集成测试
 
-测试 health、config、devices、debug-logs、analytics 等端点的 HTTP 行为。
+测试 health、config、devices、analytics 等端点的 HTTP 行为。
 """
 
 import os
@@ -44,29 +44,38 @@ class TestConfigRoutes(unittest.TestCase):
     """GET /api/config, GET /api/config/local — 配置端点"""
 
     def test_get_config(self):
-        """获取配置应返回 200"""
+        """获取配置应返回当前配置契约"""
         client, _ = create_test_client(["config"])
         with patch("services.config_service.config_manager") as mock_cm:
             mock_config = MagicMock()
-            mock_config.agent_mode = "single"
-            mock_config.unified_model_name = "test-model"
-            mock_config.unified_base_url = "http://test"
-            mock_config.unified_api_key = "sk-test1234567890"
-            mock_config.unified_provider = "openai"
-            mock_config.unified_temperature = 0.7
-            mock_config.unified_top_p = 1.0
-            mock_config.unified_frequency_penalty = 0.0
+            mock_config.decision_model_name = "decision-model"
+            mock_config.decision_base_url = "https://decision.example.com"
+            mock_config.decision_api_key = "sk-decision1234567890"
+            mock_config.decision_api_version = "v1"
+            mock_config.decision_temperature = 0.1
+            mock_config.decision_top_p = 0.9
+            mock_config.decision_frequency_penalty = 0.2
+            mock_config.decision_max_token = 4096
+            mock_config.execute_model_name = "execute-model"
+            mock_config.execute_base_url = "https://execute.example.com"
+            mock_config.execute_api_key = "sk-execute123456789"
+            mock_config.execute_api_version = "v1"
+            mock_config.execute_provider = "mai-ui"
             mock_config.device_sn = "test-device"
             mock_config.ip = "127.0.0.1"
             mock_config.port = 8710
             mock_config.max_steps = 50
             mock_config.lang = "zh"
-            mock_config.enable_preprocess = False
+            mock_config.verbose = True
+            mock_config.task_timeout = 3600
             mock_cm.get_effective_config.return_value = mock_config
             resp = client.get("/api/config")
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(data["agent_mode"], "single")
+        self.assertEqual(data["decision_model"]["name"], "decision-model")
+        self.assertEqual(data["execute_model"]["name"], "execute-model")
+        self.assertEqual(data["device"]["device_sn"], "test-device")
+        self.assertEqual(data["agent"]["task_timeout"], 3600)
 
     def test_get_local_config(self):
         """获取本地配置应返回 200"""
@@ -124,35 +133,6 @@ class TestDeviceRoutes(unittest.TestCase):
         resp = client.post("/api/devices/test-sn/select")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["device_sn"], "test-sn")
-
-
-class TestDebugLogRoutes(unittest.TestCase):
-    """POST/GET/DELETE /api/debug-logs — 调试日志端点"""
-
-    def test_post_debug_log(self):
-        """提交调试日志应返回 200"""
-        client, _ = create_test_client(["debug_logs"])
-        resp = client.post("/api/debug-logs", json={
-            "timestamp": "2026-01-01T00:00:00",
-            "message": "test log",
-            "data": "some data",
-        })
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["status"], "ok")
-
-    def test_get_debug_logs(self):
-        """获取调试日志应返回 200"""
-        client, _ = create_test_client(["debug_logs"])
-        resp = client.get("/api/debug-logs")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIsInstance(resp.json(), list)
-
-    def test_clear_debug_logs(self):
-        """清空调试日志应返回 200（Windows 文件锁可能导致 error，属正常）"""
-        client, _ = create_test_client(["debug_logs"])
-        resp = client.delete("/api/debug-logs")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(resp.json()["status"], ("ok", "error"))
 
 
 class TestAnalyticsRoutes(unittest.TestCase):

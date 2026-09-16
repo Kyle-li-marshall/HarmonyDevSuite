@@ -288,7 +288,7 @@ describe('stepUtils - buildStepNameMap', () => {
     // 但 buildStepNameMap 中: const name = log || toolLabel(ev) || ''
     // '' || '' || '' → '' (all falsy, returns last fallback '')
     expect(map.get(5)).toBe('')
-    // 注意: 在 ApiTestView 中 stepName='' 会被降级为 `Step ${stepNumber}`
+    // 注意: 调用方展示时应将 stepName='' 降级为 `Step ${stepNumber}`
   })
 })
 

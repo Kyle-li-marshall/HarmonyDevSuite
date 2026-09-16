@@ -28,6 +28,7 @@ autotest = [
     "openai-agents>=0.10.0",
     "hypium>=6.0.7.210",
     "lxml>=5.0.0",
+    "opencv-python>=4.13.0.90",
     "ffmpeg-python>=0.2.0",
     "imageio-ffmpeg>=0.6.0",
 ]
@@ -43,6 +44,7 @@ skills = [
 ]
 dev = [
     "pytest>=8.0.0",
+    "pytest-asyncio>=1.4.0",
     "httpx>=0.27.0",
     "httpx2>=0.28.1",
     "ruff>=0.6.0",

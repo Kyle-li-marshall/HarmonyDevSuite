@@ -1,6 +1,6 @@
 # AutoTest Dashboard
 
-AutoTest Dashboard 是 [AutoTest](../README.md) 项目的可视化管理界面，提供任务管理、批量测试、用例管理、数据分析和 AI 调试等功能。
+AutoTest Dashboard 是 [AutoTest](../README.md) 项目的可视化管理界面，提供任务管理、批量测试、用例管理和数据分析功能。
 
 ## 架构说明
 
@@ -75,14 +75,12 @@ dashboard/
 │   ├── constants.py            # 常量定义（路径、配置等）
 │   ├── logger.py               # 日志配置
 │   ├── middleware.py            # 请求日志中间件
-│   ├── debug_session.py        # 调试会话管理
 │   ├── models/                 # 数据模型（Pydantic）
 │   ├── routes/                 # 路由模块
 │   │   ├── tasks.py            # 任务管理路由
 │   │   ├── batch.py            # 批量计划路由
 │   │   ├── resources.py        # 资源管理路由
 │   │   ├── cases.py            # 用例管理路由
-│   │   ├── debug.py            # 调试路由
 │   │   ├── analytics.py        # 数据分析路由
 │   │   └── other_routes.py     # 配置、设备、WebSocket 等路由
 │   ├── services/               # 业务逻辑层

@@ -396,10 +396,12 @@ export default {
     modelName: '模型名',
     maxSteps: '最大步数',
     autotestModel: 'E2E配置模型',
-    autotestModelDesc: '平台 AutoTest 与 HomeTrans 真机自测共用；分层模式可另设规划与执行模型',
+    autotestModelDesc: '平台 AutoTest 与 HomeTrans 真机自测共用；分层模式可另设规划与执行模型，视频验收使用独立验证模型',
     unifiedModel: '统一模型',
     decisionModel: '规划模型',
     executeModel: '执行模型',
+    verifyModel: '验证模型',
+    videoVerification: '视频验收',
   },
   orchestrate: {
     title: '自定义编排',

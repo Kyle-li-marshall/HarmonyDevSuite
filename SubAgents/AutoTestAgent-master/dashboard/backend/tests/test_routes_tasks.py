@@ -260,88 +260,14 @@ class TestResolveLeafReportDir(unittest.TestCase):
         self.assertEqual(str(result), parent_dir)
 
 
-class TestSingleTaskDebugEndpoints(unittest.TestCase):
-    """测试单任务通过批量端点访问时使用 exec_index=1"""
+class TestSingleTaskRoutes(unittest.TestCase):
+    """测试单任务统一为批量模式"""
 
-    def test_check_debug_session_with_exec_index_1(self):
-        """单任务通过 /api/tasks/{id}/cases/1/debug/session 访问应正常工作"""
-        client, stores = create_test_client(["debug"])
-        import tempfile
-        import json
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            task_dir = os.path.join(tmpdir, "task-single")
-            os.makedirs(task_dir)
-            case_dir = os.path.join(task_dir, "001_single_task")
-            os.makedirs(case_dir)
-
-            jsonl_path = os.path.join(task_dir, "task_results.jsonl")
-            with open(jsonl_path, "w", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "exec_index": 1,
-                    "report_dir": case_dir,
-                    "case_name": "单任务用例",
-                }) + "\n")
-
-            stores["tasks_store"]["task-single"] = {
-                "task_id": "task-single",
-                "task_name": "单任务",
-                "task_dir": task_dir,
-                "cases": [{"case_name": "单任务用例", "test_steps": "测试步骤"}],
-            }
-
-            from unittest.mock import patch, MagicMock
-            mock_ds = MagicMock()
-            mock_ds.has_session_file = MagicMock(return_value=True)
-            mock_ds.get_debug_session = MagicMock(return_value=None)
-
-            with patch.dict(sys.modules, {"debug_session": mock_ds}):
-                resp = client.get("/api/tasks/task-single/cases/1/debug/session")
-
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertTrue(data["has_session"])
-        self.assertFalse(data["active"])
-
-    def test_debug_session_key_format_for_single_task(self):
-        """单任务的调试会话 key 应为 {task_id}_{exec_index} 格式"""
-        client, stores = create_test_client(["debug"])
-        import tempfile
-        import json
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            task_dir = os.path.join(tmpdir, "task-single")
-            os.makedirs(task_dir)
-            case_dir = os.path.join(task_dir, "001_single_task")
-            os.makedirs(case_dir)
-
-            jsonl_path = os.path.join(task_dir, "task_results.jsonl")
-            with open(jsonl_path, "w", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "exec_index": 1,
-                    "report_dir": case_dir,
-                    "case_name": "单任务用例",
-                }) + "\n")
-
-            stores["tasks_store"]["task-single"] = {
-                "task_id": "task-single",
-                "task_name": "单任务",
-                "task_dir": task_dir,
-                "cases": [{"case_name": "单任务用例", "test_steps": "测试步骤"}],
-            }
-
-            from unittest.mock import patch, MagicMock
-            mock_ds = MagicMock()
-            mock_ds.has_session_file = MagicMock(return_value=False)
-            mock_ds.get_debug_session = MagicMock(return_value={"id": "session-1"})
-
-            with patch.dict(sys.modules, {"debug_session": mock_ds}):
-                resp = client.get("/api/tasks/task-single/cases/1/debug/session")
-
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertTrue(data["active"])
-        mock_ds.get_debug_session.assert_called_with("task-single_1")
+    def test_removed_debug_route_is_not_registered(self):
+        """旧调试能力下线后不应注册对应路由"""
+        client, _ = create_test_client(["tasks"])
+        resp = client.get("/api/tasks/task-single/cases/1/debug/session")
+        self.assertEqual(resp.status_code, 404)
 
 
 if __name__ == "__main__":

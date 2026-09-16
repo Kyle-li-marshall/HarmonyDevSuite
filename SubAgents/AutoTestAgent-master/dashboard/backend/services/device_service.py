@@ -10,7 +10,7 @@ import sys
 import yaml
 from logger import logger
 from constants import LOCAL_CONFIG_PATH
-from AutoTest.config import config_manager
+from AutoTest.common.config import config_manager
 
 
 def _run_hdc(args: list, timeout: int = 5) -> subprocess.CompletedProcess:
