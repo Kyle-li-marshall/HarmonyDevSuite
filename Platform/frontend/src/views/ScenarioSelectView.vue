@@ -1087,7 +1087,7 @@ async function onBatchTestCaseFileChange(event: Event) {
       })
       form.value.batch_test_cases = lines.join('\n')
     } else {
-      // txt / csv: use raw text
+      // txt / csv / markdown: use raw text
       form.value.batch_test_cases = text
     }
     ElMessage.success(t('scenarios.imported', { name: file.name }))
@@ -2473,7 +2473,7 @@ async function submitTask() {
               <input
                 ref="batchTestCaseFileInput"
                 type="file"
-                accept=".txt,.json,.csv"
+                accept=".txt,.json,.csv,.md,.markdown"
                 class="hidden"
                 @change="onBatchTestCaseFileChange"
               />

@@ -34,6 +34,51 @@ class TestExecutionServicePythonTests(unittest.TestCase):
             )
         return reports_dir, exec_dir, case_dir
 
+    def test_builds_markdown_batch_cases_with_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "testcases.jsonl"
+            markdown = (
+                "## 用例描述：会员only顶部提示文案\n\n"
+                "测试步骤：\n1、启动腾讯视频\n预期结果：显示会员提示\n\n"
+                "---\n\n"
+                "## 用例描述：包月单点顶部提示文案\n\n"
+                "测试步骤：\n1、启动腾讯视频\n预期结果：显示包月提示\n"
+            )
+
+            stats = TestExecutionService()._build_testcases_from_input(
+                None,
+                markdown,
+                output,
+            )
+            with output.open(encoding="utf-8") as file:
+                cases = [json.loads(line) for line in file if line.strip()]
+
+        self.assertEqual(stats["total"], 2)
+        self.assertEqual(
+            [case["case_name"] for case in cases],
+            ["会员only顶部提示文案", "包月单点顶部提示文案"],
+        )
+        self.assertIn("预期结果：显示会员提示", cases[0]["test_steps"])
+        self.assertIn("预期结果：显示包月提示", cases[1]["test_steps"])
+
+    def test_builds_plain_batch_cases_one_per_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "testcases.jsonl"
+
+            stats = TestExecutionService()._build_testcases_from_input(
+                None,
+                "case one\ncase two\n\n",
+                output,
+            )
+            with output.open(encoding="utf-8") as file:
+                cases = [json.loads(line) for line in file if line.strip()]
+
+        self.assertEqual(stats["total"], 2)
+        self.assertEqual(
+            [case["test_steps"] for case in cases],
+            ["case one", "case two"],
+        )
+
     def test_get_case_html_uses_recorded_html_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             reports_dir, _exec_dir, case_dir = self._make_execution_report(
@@ -113,6 +158,62 @@ class TestExecutionServicePythonTests(unittest.TestCase):
                 "",
                 "exec-1",
                 "case",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertIsNone(html)
+
+    def test_report_detail_exposes_and_serves_summary_html(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _reports_dir, exec_dir, case_dir = self._make_execution_report(tmp)
+            report = case_dir / "2026" / "report.html"
+            report.parent.mkdir()
+            report.write_text("case report", encoding="utf-8")
+            chart = case_dir / "chart.png"
+            chart.write_bytes(b"chart")
+            (exec_dir / "index.html").write_text(
+                '<a href="./case/2026/report.html">case</a>'
+                '<img src="case/chart.png">',
+                encoding="utf-8",
+            )
+
+            service = TestExecutionService()
+            detail = service.get_report_detail(
+                "task-a",
+                "",
+                "exec-1",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+            html = service.get_summary_html(
+                "task-a",
+                "",
+                "exec-1",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+            asset = service.get_summary_asset(
+                "task-a",
+                "",
+                "exec-1",
+                "case/chart.png",
+                task_output_path=str(Path(tmp) / "task-output"),
+            )
+
+        self.assertTrue(detail["summary_html_available"])
+        self.assertIn('../cases/case/html', html)
+        self.assertIn('asset?p=case/chart.png', html)
+        self.assertEqual(asset, (b"chart", "image/png"))
+
+    def test_summary_html_rejects_execution_directory_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _reports_dir, _exec_dir, _case_dir = self._make_execution_report(tmp)
+            escaped = Path(tmp) / "escaped"
+            escaped.mkdir()
+            (escaped / "index.html").write_text("escaped", encoding="utf-8")
+
+            html = TestExecutionService().get_summary_html(
+                "task-a",
+                "",
+                "../escaped",
                 task_output_path=str(Path(tmp) / "task-output"),
             )
 

@@ -14,6 +14,7 @@ from services.agent_adapters import (
     build_agent_environment,
 )
 from services.test_execution_service import TestExecutionService
+from tools.testcase_input import extract_case_name, parse_batch_test_cases
 from utils.task_supervisor import TaskSupervisor
 from services.environment_config_service import (
     get_autotest_config,
@@ -1414,15 +1415,14 @@ async def get_test_intents(
                     "source_file": "",
                 })
             if task.batch_test_cases:
-                for line in task.batch_test_cases.strip().splitlines():
-                    line = line.strip()
-                    if not line:
+                for steps in parse_batch_test_cases(task.batch_test_cases):
+                    if not steps:
                         continue
                     idx += 1
                     test_cases.append({
                         "id": f"user-case-{idx}",
-                        "title": f"导入用例-{idx}",
-                        "steps": line,
+                        "title": extract_case_name(steps) or f"导入用例-{idx}",
+                        "steps": steps,
                         "feature_path": "",
                         "source_file": "",
                     })
@@ -1477,13 +1477,13 @@ async def get_execution_intents(
         if single:
             items.append({"id": "user-case-1", "steps_preview": single, "description": single})
         if batch:
-            for idx, line in enumerate(batch.splitlines(), 1):
-                line = line.strip()
-                if line:
+            for steps in parse_batch_test_cases(batch):
+                if steps:
                     items.append({
                         "id": f"user-case-{len(items) + 1}",
-                        "steps_preview": line,
-                        "description": line,
+                        "steps_preview": steps,
+                        "description": steps,
+                        "case_name": extract_case_name(steps),
                     })
         if not items:
             raise HTTPException(status_code=404, detail="test_intents.json not found")
@@ -1609,6 +1609,53 @@ async def get_test_report_detail(
     if not detail:
         raise HTTPException(status_code=404, detail="Report not found")
     return detail
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}/summary/html")
+async def get_test_summary_html_report(
+    task_id: str,
+    exec_id: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    html = tes.get_summary_html(
+        task_id,
+        task.target_project_path or task.assets_output_path or "",
+        exec_id,
+        task_output_path=task.assets_output_path,
+    )
+    if html is None:
+        raise HTTPException(status_code=404, detail="Summary HTML report not found")
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=html)
+
+
+@router.get("/{task_id}/test-execution/reports/{exec_id}/summary/asset")
+async def get_test_summary_asset(
+    task_id: str,
+    exec_id: str,
+    p: str,
+    tes: TestExecutionService = Depends(get_test_execution_service),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    asset = tes.get_summary_asset(
+        task_id,
+        task.target_project_path or task.assets_output_path or "",
+        exec_id,
+        p,
+        task_output_path=task.assets_output_path,
+    )
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    data, mime = asset
+    from fastapi.responses import Response
+    return Response(content=data, media_type=mime)
 
 
 @router.get("/{task_id}/test-execution/reports/{exec_id}/cases/{case_dir}/html")

@@ -393,6 +393,7 @@ export interface TestReportDetail {
   exec_id: string
   summary: any
   cases: TestCaseResult[]
+  summary_html_available?: boolean
 }
 
 export interface ModelRuntimeConfig {

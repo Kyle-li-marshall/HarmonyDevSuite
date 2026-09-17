@@ -3,11 +3,13 @@ from typing import Optional, List, Dict, Any
 import asyncio
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -16,6 +18,7 @@ from services.environment_config_service import get_autotest_config
 from tools.hdc import resolve_hdc
 from services.intent_to_testcase import convert_intents_to_testcases, get_intents_summary, resolve_harmony_launch_config
 from services.functional_test_loop import FunctionalExecutionResult, FunctionalTestLoopService
+from tools.testcase_input import extract_case_name, parse_batch_test_cases
 from utils.task_supervisor import TaskSupervisor
 
 
@@ -423,9 +426,11 @@ class TestExecutionService:
         idx = 0
 
         def make_case_name(steps: str) -> str:
-            """Use first 30 chars of test steps as case name."""
-            steps = steps.strip().replace("\n", " ")
-            return steps[:30] + ("..." if len(steps) > 30 else "")
+            markdown_name = extract_case_name(steps)
+            if markdown_name:
+                return markdown_name
+            compact = steps.strip().replace("\n", " ")
+            return compact[:30] + ("..." if len(compact) > 30 else "")
 
         # Add single test case
         if single_test_case and single_test_case.strip():
@@ -440,20 +445,19 @@ class TestExecutionService:
                 "test_steps": steps,
             })
 
-        # Add batch test cases (one per line)
+        # Add batch test cases; Markdown blocks are kept as complete cases.
         if batch_test_cases and batch_test_cases.strip():
-            for line in batch_test_cases.strip().splitlines():
-                line = line.strip()
-                if not line:
+            for steps in parse_batch_test_cases(batch_test_cases):
+                if not steps:
                     continue
                 idx += 1
                 testcases.append({
                     "uuid": f"user-case-{idx}",
-                    "case_name": make_case_name(line),
+                    "case_name": make_case_name(steps),
                     "app_package": app_package,
                     "ability_name": ability_name,
                     "setup": "",
-                    "test_steps": line,
+                    "test_steps": steps,
                 })
 
         with open(output_path, "w", encoding="utf-8") as f:
@@ -1127,9 +1131,8 @@ class TestExecutionService:
         return cases
 
     def get_report_detail(self, task_id: str, android_path: str, exec_id: str, *, task_output_path: Optional[str] = None) -> Optional[dict]:
-        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._resolve_execution_dir(task_id, android_path, exec_id, task_output_path=task_output_path)
+        if exec_dir is None:
             return None
         summary = self._load_summary(exec_dir)
         cases = self._load_case_results(exec_dir)
@@ -1137,13 +1140,30 @@ class TestExecutionService:
             "exec_id": exec_id,
             "summary": summary,
             "cases": cases,
+            "summary_html_available": (exec_dir / "index.html").is_file(),
         }
 
+    def _resolve_execution_dir(
+        self,
+        task_id: str,
+        android_path: str,
+        exec_id: str,
+        *,
+        task_output_path: Optional[str] = None,
+    ) -> Optional[Path]:
+        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path).resolve()
+        exec_dir = (base_dir / exec_id).resolve()
+        if not exec_dir.is_dir():
+            return None
+        try:
+            exec_dir.relative_to(base_dir)
+        except ValueError:
+            return None
+        return exec_dir
+
     def get_case_html(self, task_id: str, android_path: str, exec_id: str, case_dir: str, *, task_output_path: Optional[str] = None) -> Optional[str]:
-        import re
-        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._resolve_execution_dir(task_id, android_path, exec_id, task_output_path=task_output_path)
+        if exec_dir is None:
             return None
         case_path = (exec_dir / case_dir).resolve()
         try:
@@ -1174,7 +1194,6 @@ class TestExecutionService:
 
     @staticmethod
     def _rewrite_case_html(html_file: Path, case_path: Path) -> str:
-        import re
         content = html_file.read_text(encoding="utf-8", errors="replace")
         rel_dir = html_file.parent.relative_to(case_path)
         rel_dir_str = str(rel_dir).replace("\\", "/")
@@ -1193,10 +1212,80 @@ class TestExecutionService:
 
         return re.sub(r"(src=[\"'])([^\"']+)([\"'])", _rewrite_src, content)
 
+    @staticmethod
+    def _rewrite_summary_html(html_file: Path, exec_dir: Path) -> str:
+        content = html_file.read_text(encoding="utf-8", errors="replace")
+        rel_dir = html_file.parent.relative_to(exec_dir)
+        rel_dir_str = str(rel_dir).replace("\\", "/")
+
+        def _rewrite_src(match):
+            prefix = match.group(1)
+            path = match.group(2)
+            quote_char = match.group(3)
+            if path.startswith(("http://", "https://", "/", "data:", "//")):
+                return match.group(0)
+            relative_path = f"{rel_dir_str}/{path}" if rel_dir_str and rel_dir_str != "." else path
+            return f"{prefix}asset?p={quote(relative_path, safe='/')}{quote_char}"
+
+        def _rewrite_href(match):
+            prefix = match.group(1)
+            path = match.group(2)
+            quote_char = match.group(3)
+            if path.startswith(("http://", "https://", "/", "data:", "//", "#", "mailto:")):
+                return match.group(0)
+            try:
+                target = (html_file.parent / path).resolve()
+                relative_target = target.relative_to(exec_dir.resolve())
+            except (OSError, ValueError):
+                return match.group(0)
+            if target == html_file.resolve() or not relative_target or target.suffix.lower() != ".html":
+                return match.group(0)
+            case_dir = relative_target.parts[0]
+            return f"{prefix}../cases/{quote(case_dir, safe='')}/html{quote_char}"
+
+        content = re.sub(r"(src=[\"'])([^\"']+)([\"'])", _rewrite_src, content)
+        return re.sub(r"(href=[\"'])([^\"']+)([\"'])", _rewrite_href, content)
+
+    def get_summary_html(self, task_id: str, android_path: str, exec_id: str, *, task_output_path: Optional[str] = None) -> Optional[str]:
+        exec_dir = self._resolve_execution_dir(task_id, android_path, exec_id, task_output_path=task_output_path)
+        if exec_dir is None:
+            return None
+        summary_file = exec_dir / "index.html"
+        if not summary_file.is_file():
+            return None
+        return self._rewrite_summary_html(summary_file, exec_dir)
+
+    @staticmethod
+    def _asset_response(asset: Path) -> tuple[bytes, str]:
+        mime_map = {
+            ".jpeg": "image/jpeg",
+            ".jpg": "image/jpeg",
+            ".png": "image/png",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+            ".svg": "image/svg+xml",
+            ".css": "text/css",
+            ".js": "application/javascript",
+        }
+        mime = mime_map.get(asset.suffix.lower(), "application/octet-stream")
+        return asset.read_bytes(), mime
+
+    def get_summary_asset(self, task_id: str, android_path: str, exec_id: str, asset_path: str, *, task_output_path: Optional[str] = None) -> tuple[bytes, str] | None:
+        exec_dir = self._resolve_execution_dir(task_id, android_path, exec_id, task_output_path=task_output_path)
+        if exec_dir is None:
+            return None
+        asset = (exec_dir / asset_path).resolve()
+        try:
+            asset.relative_to(exec_dir)
+        except ValueError:
+            return None
+        if not asset.exists() or not asset.is_file():
+            return None
+        return self._asset_response(asset)
+
     def get_case_asset(self, task_id: str, android_path: str, exec_id: str, case_dir: str, asset_path: str, *, task_output_path: Optional[str] = None) -> tuple[bytes, str] | None:
-        base_dir = self._get_reports_base_dir(task_id, android_path, task_output_path=task_output_path)
-        exec_dir = base_dir / exec_id
-        if not exec_dir.exists():
+        exec_dir = self._resolve_execution_dir(task_id, android_path, exec_id, task_output_path=task_output_path)
+        if exec_dir is None:
             return None
         case_path = (exec_dir / case_dir).resolve()
         try:
@@ -1212,16 +1301,4 @@ class TestExecutionService:
             return None
         if not asset.exists() or not asset.is_file():
             return None
-        ext = asset.suffix.lower()
-        mime_map = {
-            ".jpeg": "image/jpeg",
-            ".jpg": "image/jpeg",
-            ".png": "image/png",
-            ".gif": "image/gif",
-            ".webp": "image/webp",
-            ".svg": "image/svg+xml",
-            ".css": "text/css",
-            ".js": "application/javascript",
-        }
-        mime = mime_map.get(ext, "application/octet-stream")
-        return asset.read_bytes(), mime
+        return self._asset_response(asset)

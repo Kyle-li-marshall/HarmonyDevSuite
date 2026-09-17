@@ -14,6 +14,7 @@ import { cancelTask, resumeTaskFromFailed, killTaskProcess, getTaskProcesses, cr
 import { usePipelineStream } from '../composables/usePipelineStream'
 import { useTaskLifecycle } from '../composables/useTaskLifecycle'
 import { useNodeOutputs } from '../composables/useNodeOutputs'
+import { useDeclarativeTestReport } from '../composables/useDeclarativeTestReport'
 import { useTaskLogs } from '../composables/useTaskLogs'
 import { useNodeEvents } from '../composables/useNodeEvents'
 import type { NodeProcessEvent } from '../composables/useNodeEvents'
@@ -51,6 +52,7 @@ const router = useRouter()
 const taskIdRef = computed(() => route.params.taskId as string)
 const activeNodeId = ref<string | null>(null)
 const autoScroll = ref(true)
+const activeBottomTab = ref<TaskWorkspaceTab>('log')
 
 function scenarioNameByObj(s: any): string {
   if (!s) return ''
@@ -79,14 +81,25 @@ const {
   streamStatus: taskStatus,
 })
 const {
+  artifactsByNode,
   loading: artifactsLoading,
   selectedArtifactPath,
   activeArtifacts,
   refreshOutputs: refreshArtifacts,
 } = useNodeOutputs(task, activeNodeId)
+const {
+  hasReport: hasDeclarativeTestReport,
+  openReport: openDeclarativeTestReport,
+} = useDeclarativeTestReport({
+  task,
+  artifactsByNode,
+  refreshArtifacts,
+  activeNodeId,
+  activeBottomTab,
+  selectedArtifactPath,
+})
 
 const processExpanded = ref(false)
-const activeBottomTab = ref<TaskWorkspaceTab>('log')
 const {
   unreadLogCount,
   activeLogIsLive,
@@ -396,6 +409,11 @@ const artifactEmptyText = computed(() => {
   if (artifactFamily.value === 'kmp') return t('pipelineRun.artifactEmptyKmp')
   return t('pipelineRun.artifactEmptyDefault')
 })
+const activeArtifactFileTitle = computed(() => (
+  activeBottomTab.value === 'test-report'
+    ? t('pipelineRun.testReport')
+    : artifactFileTitle.value
+))
 
 watch(directExecutionReady, (ready) => {
   if (ready) {
@@ -438,6 +456,14 @@ watch(processes, (newProcs) => {
 }, { deep: true })
 
 function selectNode(nodeId: string) { activeNodeId.value = nodeId }
+
+function handleWorkspaceTabChange(tab: TaskWorkspaceTab) {
+  if (tab === 'test-report') {
+    void openDeclarativeTestReport()
+    return
+  }
+  activeBottomTab.value = tab
+}
 
 function findNodeById(nodeId: string | null): PipelineNode | null {
   if (!nodeId || !task.value) return null
@@ -1071,13 +1097,15 @@ const statusBadgeStyle = computed(() => {
     </section>
 
     <TaskWorkspace
-      v-model:active-tab="activeBottomTab"
+      :active-tab="activeBottomTab"
       v-model:auto-scroll="autoScroll"
       v-model:sidebar-collapsed="sidebarCollapsed"
       :unread-logs="unreadLogCount"
       :active-node-id="activeNodeId"
       :show-sidebar="hasScenarioTestControls"
+      :show-test-report="hasDeclarativeTestReport"
       :agent-name="taskAgentName"
+      @update:active-tab="handleWorkspaceTabChange"
     >
 
         <!-- Tab content: Log -->
@@ -1753,15 +1781,19 @@ const statusBadgeStyle = computed(() => {
         </div>
 
         <!-- Tab content: Artifacts -->
-        <div v-show="activeBottomTab === 'artifact'" class="flex-1 overflow-hidden bg-white flex flex-col">
+        <div
+          v-show="activeBottomTab === 'artifact' || activeBottomTab === 'test-report'"
+          class="flex-1 overflow-hidden bg-white flex flex-col"
+        >
           <NodeOutputBrowser
             :task-id="task.id"
             :node-id="activeNodeId"
             :artifacts="activeArtifacts"
             :loading="artifactsLoading"
-            :title="artifactFileTitle"
+            :title="activeArtifactFileTitle"
             :empty-text="artifactEmptyText"
             :selected-path="selectedArtifactPath"
+            :show-list="activeBottomTab !== 'test-report'"
             @refresh="refreshArtifacts"
             @update:selected-path="selectedArtifactPath = $event"
           />
