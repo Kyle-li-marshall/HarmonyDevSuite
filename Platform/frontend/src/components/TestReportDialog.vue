@@ -169,8 +169,7 @@ function stopPolling() {
 
 function viewCaseHtml(caseResult: TestCaseResult) {
   if (!selectedExecId.value) return
-  const reportDir = caseResult.report_dir || ''
-  const caseDir = reportDir.split(/[\\/]/).pop() || ''
+  const caseDir = caseResult.case_dir || caseResult.report_dir.split(/[\\/]/).pop() || ''
   if (!caseDir) return
   htmlViewerUrl.value = getCaseHtmlUrl(props.taskId, selectedExecId.value, caseDir)
   htmlViewerTitle.value = caseResult.case_name || caseResult.uuid || t('testReport.title')

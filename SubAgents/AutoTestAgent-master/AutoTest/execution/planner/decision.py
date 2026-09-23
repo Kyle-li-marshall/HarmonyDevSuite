@@ -44,21 +44,26 @@ async def create_session_input_filter(session: CompressedSession):
     return session_aware_input_filter
 
 
-async def decision(task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol,
-                   memory_dir: str = "memory"):
+async def decision(
+    task: str, config: AppConfig, report_generator: ReporterAbs, device: DeviceProtocol, memory_dir: str = "memory"
+):
     task_result = None
+    report_generator.task_start()
 
     # Initialize Planner
-    logger.info(f"Initializing Planner ({config.decision_model_name})...")
-    planner = create_planner_agent(config, device, report_generator)
-    if not planner:
-        raise ValueError("Failed to create planner agent.Check configuration and logs")
+    try:
+        logger.info(f"Initializing Planner ({config.decision_model_name})...")
+        planner = create_planner_agent(config, device, report_generator)
+        if not planner:
+            raise ValueError("Failed to create planner agent.Check configuration and logs")
+    except Exception as e:
+        logger.exception(f"Planner initialization failed: {e}")
+        report_generator.task_end(task_result=f"Error: 任务结果: 不通过，Planner初始化失败: {e}")
+        return f"Error: 任务结果: 不通过，Planner初始化失败: {e}"
 
     # Run Task
     logger.info(f"\nTask: {task}")
     logger.info("Planner is thinking...")
-
-    report_generator.task_start()
 
     task_timeout = config.task_timeout
 

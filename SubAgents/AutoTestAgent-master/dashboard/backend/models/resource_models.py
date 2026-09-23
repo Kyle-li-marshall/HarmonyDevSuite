@@ -29,12 +29,12 @@ class LocalConfigUpdateRequest(BaseModel):
     用于更新本地配置（config.local.yaml），仅允许白名单中的键。
     
     Attributes:
-        agent_mode: 代理模式，可选
-        unified_model: 统一模型配置，可选
+        decision_model: 决策模型配置，可选
+        execute_model: 执行模型配置，可选
         device: 设备配置，可选
         agent: Agent 配置，可选
     """
-    agent_mode: Optional[str] = None
-    unified_model: Optional[dict] = None
+    decision_model: Optional[dict] = None
+    execute_model: Optional[dict] = None
     device: Optional[dict] = None
     agent: Optional[dict] = None

@@ -35,7 +35,7 @@ agent:
 
 ```python
 from AutoTest.preprocessor import split_task_async
-from AutoTest.config import config_manager
+from AutoTest.common.config import config_manager
 
 # 加载配置
 config_manager.load_file_config()
@@ -64,7 +64,7 @@ print(result.to_prompt_text())
 ### 方式二：集成到Agent流程
 
 ```python
-from AutoTest.config import config_manager
+from AutoTest.common.config import config_manager
 from AutoTest.preprocessor import split_task_async
 
 async def execute_task_with_preprocess(task: str):

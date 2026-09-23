@@ -5,7 +5,7 @@
 """
 
 from datetime import datetime
-from typing import Any, Dict, Optional, List
+from typing import Optional, List
 from pydantic import BaseModel
 
 
@@ -28,8 +28,6 @@ class TaskRequest(BaseModel):
     source_plans: Optional[List[str]] = None
     source_cases: Optional[List[str]] = None
     comparison_group_id: Optional[str] = None
-    config_overrides: Optional[Dict[str, Any]] = None
-    prompt_version: Optional[str] = None
 
 
 class TaskStatus(BaseModel):

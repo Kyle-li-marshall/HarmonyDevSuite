@@ -22,29 +22,33 @@ vi.mock('@/ui', async () => {
 })
 
 const defaultConfig = {
-  agent_mode: 'single',
-  unified_model: {
+  decision_model: {
     name: 'qwen3.5-plus',
     base_url: 'https://api.example.com',
     api_key: 'sk-test',
-    provider: 'openai',
+    api_version: 'v1',
     temperature: 0.1,
     top_p: 0.9,
     frequency_penalty: 0.5,
+    max_token: 8192,
+  },
+  execute_model: {
+    name: 'gui-plus',
+    base_url: 'https://api.example.com',
+    api_key: 'sk-test',
+    api_version: 'v1',
+    provider: 'openai',
   },
   device: {
     device_sn: null,
     ip: '127.0.0.1',
     port: 8710,
-    device_log_level: 'debug',
   },
   agent: {
     max_steps: 50,
     lang: 'zh',
     verbose: true,
-    enable_preprocess: false,
-    debug_mode: null,
-    default_task: '',
+    task_timeout: 1800,
   },
 }
 
@@ -90,7 +94,8 @@ describe('ConfigView', () => {
     await router.isReady()
     const wrapper = mount(ConfigView, { global: { plugins: [router] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('统一模型')
+    expect(wrapper.text()).toContain('决策模型')
+    expect(wrapper.text()).toContain('执行模型')
     expect(wrapper.text()).toContain('模型名称')
     expect(wrapper.text()).toContain('API 地址')
     expect(wrapper.text()).toContain('API Key')

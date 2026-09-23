@@ -60,6 +60,13 @@ export function createEnvironmentConfigForm(): EnvironmentConfig {
         provider: 'mai-ui',
         max_steps: 3,
       },
+      verify_model: {
+        name: '',
+        base_url: '',
+        api_key: '',
+        provider: 'openai',
+        video_enable: true,
+      },
     },
     paths: {
       runtime: '',
@@ -106,5 +113,6 @@ export function assignEnvironmentConfig(
   Object.assign(target.autotest.unified_model, source.autotest.unified_model)
   Object.assign(target.autotest.decision_model, source.autotest.decision_model)
   Object.assign(target.autotest.execute_model, source.autotest.execute_model)
+  Object.assign(target.autotest.verify_model, source.autotest.verify_model)
   if (source.paths) target.paths = { ...source.paths }
 }

@@ -1,648 +1,161 @@
 #!/usr/bin/env python3
-"""
-批量执行测试用例脚本
-用于执行testcases.jsonl中的测试用例并生成结果报告
+"""Run AutoTest batch cases and update testcase-manager records."""
 
-改进版本：
-- 定期进度报告
-- 更好的错误处理和日志记录
-- 优先从JSON报告的task_end事件判断pass/fail
-"""
+from __future__ import annotations
+
 import argparse
-import csv
 import json
-import os
-import re
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from AutoTest.batch import execute_batch
 
 UTF_8 = "utf-8"
-CASE_TIMEOUT = 60 * 20  # 单个case最长执行时间20分钟
-PROGRESS_REPORT_INTERVAL = 10  # 每10个用例打印进度汇总
-INVALID_FILENAME_CHARS = '/\\:*?"<>|'
 
 
-def sanitize_filename(name: str) -> str:
-    """将文件名中的非法字符替换为下划线，保留空格和中文"""
-    for ch in INVALID_FILENAME_CHARS:
-        name = name.replace(ch, '_')
-    return name
+def _read_json(path: Path) -> Any:
+    content = path.read_text(encoding=UTF_8)
+    if content.startswith("\ufeff"):
+        content = content[1:]
+    return json.loads(content)
 
 
-def determine_status_from_content(content: str) -> tuple[str, str]:
-    """根据 task_end 事件的 content 判断状态，与 html_template.py 的 _determine_status 保持一致"""
-    if content.startswith('Error:'):
-        return 'FAIL', content[:200]
-    if '通过' in content and '不通过' not in content:
-        return 'PASS', '任务结果: 通过'
-    if '不通过' in content:
-        reason_match = re.search(r"(?:发现Bug|原因)[：:].{0,300}", content)
-        if not reason_match:
-            reason_match = re.search(r"不通过\s*[-—]\s*.{0,200}", content)
-        reason = reason_match.group(0) if reason_match else content[:200]
-        return 'FAIL', reason
-    return 'UNKNOWN', content[:200]
+def _read_testcases(testset_root: str, category: str) -> list[dict[str, Any]]:
+    path = Path(testset_root) / f"{category}.json"
+    if not path.exists():
+        print(f"未找到原始用例文件: {path}")
+        return []
+    data = _read_json(path)
+    return data if isinstance(data, list) else []
 
 
-class AutoTestBackend:
-    """AutoTest执行后端"""
-    
-    def __init__(self, base_dir: str):
-        self.base_dir = base_dir
-        os.environ['PYTHONPATH'] = base_dir
-    
-    def execute_case(self, test_steps: str, report_dir: str):
-        """执行单个用例"""
-        cmd = [
-            sys.executable,
-            os.path.join(self.base_dir, 'main.py'),
-            '--task', test_steps,
-            '--report-dir', report_dir
-        ]
-        
-        result = subprocess.run(
-            cmd,
-            env=os.environ,
-            timeout=CASE_TIMEOUT,
-            cwd=self.base_dir
-        )
-        return result
-    
-    def _get_status_from_json(self, report_dir: str) -> tuple[str, str]:
-        """从JSON报告的task_end事件判断状态，返回(status, reason)"""
-        for root, dirs, files in os.walk(report_dir):
-            for f in files:
-                if f.endswith('.json') and not f.startswith('step_') and not f.startswith('layout'):
-                    filepath = os.path.join(root, f)
-                    try:
-                        with open(filepath, 'r', encoding=UTF_8) as file:
-                            data = json.load(file)
-                        events = data.get('events', [])
-                        if not events:
-                            continue
-                        for event in reversed(events):
-                            if event.get('event_type') == 'task_end':
-                                content = event.get('content', '')
-                                return determine_status_from_content(content)
-                    except (json.JSONDecodeError, IOError):
-                        continue
-        return '', ''
-    
-    def check_result(self, report_dir: str) -> tuple[str, str]:
-        """检查执行结果状态，返回(status, reason)，优先级：JSON → HTML → log"""
-        # 方法1（优先）：从JSON报告的task_end事件判断
-        status, reason = self._get_status_from_json(report_dir)
-        if status:
-            return status, reason
-        
-        # 方法2（后备）：递归检查HTML文件中的执行结果关键字PASS/FAIL
-        html_files = []
-        for root, dirs, files in os.walk(report_dir):
-            for f in files:
-                if f.endswith('.html') and not f.endswith('_optimize.html'):
-                    html_files.append(os.path.join(root, f))
-        
-        if html_files:
-            html_file = html_files[0]
-            with open(html_file, 'r', encoding=UTF_8) as f:
-                content = f.read()
-                if 'status-pass">PASS' in content or '>PASS<' in content:
-                    return 'PASS', 'HTML报告显示通过'
-                elif 'status-fail">FAIL' in content or '>FAIL<' in content:
-                    match = re.search(r'<div class="failure-reason[^"]*">.*?</div>', content, re.DOTALL)
-                    if match:
-                        reason = match.group(0)
-                    return 'FAIL', reason or 'HTML报告显示失败'
-        
-        # 方法3（后备）：检查日志文件中的任务结果
-        log_file = os.path.join(report_dir, 'agent.log')
-        if os.path.exists(log_file):
-            with open(log_file, 'r', encoding=UTF_8) as f:
-                content = f.read()
-                # 提取 Final Result 后的内容
-                final_match = re.search(r"Final Result:\s*(.*)", content, re.DOTALL)
-                if final_match:
-                    final_content = final_match.group(1)
-                    status, reason = determine_status_from_content(final_content)
-                    if status != 'UNKNOWN':
-                        return status, reason
-                # 如果 Final Result 无法判断，尝试全文子串匹配
-                if '通过' in content and '不通过' not in content:
-                    return 'PASS', '日志显示通过'
-                if '不通过' in content:
-                    reason_match = re.search(r"发现Bug[：:][^\n]{0,300}", content)
-                    if not reason_match:
-                        reason_match = re.search(r"原因[：:].{0,200}", content)
-                    reason = reason_match.group(0) if reason_match else '日志显示不通过'
-                    return 'FAIL', reason
-        
-        return 'UNKNOWN', '无法确定执行状态'
-
-
-
-
-
-def write_result(jsonl_file: str, csv_file: str, result_data: dict):
-    """将结果写入 JSONL 和 CSV 文件"""
-    # 写入JSONL
-    with open(jsonl_file, 'a', encoding=UTF_8) as f:
-        json.dump(result_data, f, ensure_ascii=False)
-        f.write('\n')
-    
-    # 写入CSV
-    csv_headers = ['exec_index', 'uuid', 'spec', 'case_name', 'category', 'test_steps', 
-                   'report_dir', 'start_time', 'end_time', 'duration_seconds', 
-                   'status', 'return_code', 'reason']
-    
-    csv_exists = os.path.exists(csv_file)
-    with open(csv_file, 'a', encoding=UTF_8, newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=csv_headers)
-        if not csv_exists:
-            writer.writeheader()
-        row = {k: result_data.get(k, '') for k in csv_headers}
-        writer.writerow(row)
-
-
-def read_report_metadata(report_dir: str) -> dict:
-    """从报告目录中读取 metadata + status（一次JSON读取同时获取）"""
-    result = {'total_tokens': 0, 'start_time': '', 'end_time': '', 'status': '', 'reason': ''}
-    if not os.path.exists(report_dir):
-        return result
-    
-    for root, dirs, files in os.walk(report_dir):
-        for f in files:
-            if f.endswith('.json') and not f.startswith('step_') and not f.startswith('layout'):
-                filepath = os.path.join(root, f)
-                try:
-                    with open(filepath, 'r', encoding=UTF_8) as file:
-                        data = json.load(file)
-                    # 读取 total_tokens
-                    total_tokens = data.get('total_tokens', {})
-                    if isinstance(total_tokens, dict):
-                        result['total_tokens'] = total_tokens.get('total', 0)
-                    elif isinstance(total_tokens, (int, float)):
-                        result['total_tokens'] = int(total_tokens)
-                    # 读取时间
-                    start_time = data.get('start_time', '')
-                    end_time = data.get('end_time', '')
-                    if start_time:
-                        result['start_time'] = start_time.split('T')[0] + ' ' + start_time.split('T')[1].split('.')[0]
-                    if end_time:
-                        result['end_time'] = end_time.split('T')[0] + ' ' + end_time.split('T')[1].split('.')[0]
-                    # 读取 status（从task_end事件）
-                    events = data.get('events', [])
-                    for event in reversed(events):
-                        if event.get('event_type') == 'task_end':
-                            content = event.get('content', '')
-                            status, reason = determine_status_from_content(content)
-                            result['status'] = status
-                            result['reason'] = reason
-                            break
-                    return result
-                except (json.JSONDecodeError, IOError):
-                    continue
-    return result
-
-
-def update_original_testcase(testset_root: str, category: str, uuid: str, status: str):
-    """更新原始测试用例文件中的 auto_result 字段"""
-    json_file = os.path.join(testset_root, f"{category}.json")
-    if not os.path.exists(json_file):
-        print(f"未找到原始用例文件: {json_file}")
-        return False
-    
-    # 读取所有用例（JSON数组格式）
-    try:
-        with open(json_file, 'r', encoding=UTF_8) as f:
-            content = f.read()
-            if content.startswith('\ufeff'):
-                content = content[1:]
-            testcases = json.loads(content)
-    except Exception as e:
-        print(f"[ERROR] 读取用例文件失败: {e}")
-        return False
-    
-    if not isinstance(testcases, list):
-        print(f"[ERROR] 用例文件格式异常，不是JSON数组")
-        return False
-    
-    # 更新用例
+def update_original_testcase(testset_root: str, category: str, uuid: str, status: str) -> bool:
+    """Update the managed testcase's auto_result field."""
+    path = Path(testset_root) / f"{category}.json"
+    testcases = _read_testcases(testset_root, category)
     updated = False
-    for tc in testcases:
-        if tc.get('uuid') == uuid:
-            tc['auto_result'] = status
-            # 移除不应存在于 json 的字段
-            for field in ['report_dir', 'start_time', 'end_time', 'duration_seconds', 'total_tokens']:
-                if field in tc:
-                    del tc[field]
+    for testcase in testcases:
+        if testcase.get("uuid") == uuid:
+            testcase["auto_result"] = status
+            for field in ("report_dir", "start_time", "end_time", "duration_seconds", "total_tokens"):
+                testcase.pop(field, None)
             updated = True
             break
-    
-    if updated:
-        with open(json_file, 'w', encoding=UTF_8) as f:
-            json.dump(testcases, f, ensure_ascii=False, indent=2)
-        print(f"已更新用例: {uuid} -> {status}")
-        return True
-    
-    return False
+    if not updated:
+        return False
+    path.write_text(json.dumps(testcases, ensure_ascii=False, indent=2) + "\n", encoding=UTF_8)
+    print(f"已更新用例: {uuid} -> {status}")
+    return True
 
 
-def update_reports_file(testset_root: str, category: str, uuid: str, report_dir: str, status: str, 
-                        start_time: str = '', end_time: str = '', duration_seconds: float = 0, total_tokens: int = 0):
-    """更新分类的 reports.json 文件（JSON数组格式）"""
-    reports_file = os.path.join(testset_root, f"{category}_reports.json")
-    old_reports_file_jsonl = os.path.join(testset_root, f"{category}_reports.jsonl")
-    old_reports_file_legacy = os.path.join(testset_root, 'result', f"{category}_reports.json")
-    
-    print(f"[INFO] 开始更新 reports 文件: {reports_file}, uuid={uuid}, status={status}")
-    
-    reports_dict = {}
-    
-    # 优先读取 .json 文件
-    if os.path.exists(reports_file):
-        try:
-            with open(reports_file, 'r', encoding=UTF_8) as f:
-                content = f.read()
-                if content.startswith('\ufeff'):
-                    content = content[1:]
-                data = json.loads(content)
-                if isinstance(data, list):
-                    for item in data:
-                        if 'uuid' in item:
-                            reports_dict[item['uuid']] = item
-                elif isinstance(data, dict):
-                    reports_dict = data
-            print(f"[INFO] 从 .json 读取到 {len(reports_dict)} 条记录")
-        except Exception as e:
-            print(f"[WARN] 读取 reports.json 失败: {e}")
-    
-    # 兼容旧 .jsonl 文件（首次使用时自动迁移）
-    elif os.path.exists(old_reports_file_jsonl):
-        try:
-            with open(old_reports_file_jsonl, 'r', encoding=UTF_8) as f:
-                for line in f:
-                    line = line.strip()
-                    if line:
-                        try:
-                            item = json.loads(line)
-                            if 'uuid' in item:
-                                reports_dict[item['uuid']] = item
-                        except:
-                            pass
-            print(f"[INFO] 从 .jsonl 读取到 {len(reports_dict)} 条记录，将迁移到 .json")
-        except Exception as e:
-            print(f"[WARN] 读取 reports.jsonl 失败: {e}")
-    
-    # 兼容旧路径 result/{category}_reports.json
-    elif os.path.exists(old_reports_file_legacy):
-        try:
-            with open(old_reports_file_legacy, 'r', encoding=UTF_8) as f:
-                content = f.read()
-                if content.startswith('\ufeff'):
-                    content = content[1:]
-                data = json.loads(content)
-                if isinstance(data, list):
-                    for item in data:
-                        if 'uuid' in item:
-                            reports_dict[item['uuid']] = item
-                elif isinstance(data, dict):
-                    reports_dict = data
-            print(f"[INFO] 从旧路径读取到 {len(reports_dict)} 条记录，将迁移到新路径")
-        except Exception as e:
-            print(f"[WARN] 读取旧路径 reports 失败: {e}")
-    
-    # 更新或添加该 uuid 的记录
-    reports_dict[uuid] = {
-        'uuid': uuid,
-        'report_dir': report_dir,
-        'status': status,
-        'start_time': start_time,
-        'end_time': end_time,
-        'duration_seconds': duration_seconds,
-        'total_tokens': total_tokens,
-        'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    }
-    print(f"[INFO] 更新记录: uuid={uuid}")
-    
-    # 写入 .json 文件（JSON数组格式）
-    try:
-        with open(reports_file, 'w', encoding=UTF_8) as f:
-            json.dump(list(reports_dict.values()), f, ensure_ascii=False, indent=2)
-        print(f"[SUCCESS] 已更新 reports 文件: {reports_file}")
-        return True
-    except Exception as e:
-        print(f"[ERROR] 写入 reports 文件失败: {e}")
+def _load_reports(testset_root: Path, category: str) -> dict[str, dict[str, Any]]:
+    reports_file = testset_root / f"{category}_reports.json"
+    if not reports_file.exists():
+        return {}
+    data = _read_json(reports_file)
+    if isinstance(data, dict):
+        return data
+    return {item["uuid"]: item for item in data if isinstance(item, dict) and item.get("uuid")}
+
+
+def update_reports_file(
+    testset_root: str,
+    category: str,
+    result: dict[str, Any],
+    project_root: Path,
+) -> bool:
+    """Persist testcase-manager's report metadata."""
+    uuid = str(result.get("uuid", ""))
+    if not uuid:
         return False
 
+    report_path = Path(str(result.get("report_dir", "")))
+    try:
+        relative_report_dir = report_path.resolve().relative_to(project_root).as_posix()
+    except ValueError:
+        relative_report_dir = report_path.as_posix()
 
-def generate_summary(task_dir: str, category: str, testset_root: str = ''):
-    """生成汇总报告"""
-    jsonl_file = os.path.join(task_dir, 'task_results.jsonl')
-    if not os.path.exists(jsonl_file):
-        print(f'未找到JSONL文件: {jsonl_file}')
-        return {}
-    
-    # 读取结果
-    results = []
-    with open(jsonl_file, 'r', encoding=UTF_8) as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                results.append(json.loads(line))
-    
-    if not results:
-        return {}
-    
-    # 计算统计信息
-    total_cases = len(results)
-    pass_count = sum(1 for r in results if r['status'] == 'PASS')
-    fail_count = sum(1 for r in results if r['status'] == 'FAIL')
-    unknown_count = total_cases - pass_count - fail_count
-    
-    durations = [r['duration_seconds'] for r in results]
-    avg_duration = sum(durations) / total_cases if total_cases > 0 else 0
-    max_duration = max(durations) if durations else 0
-    min_duration = min(durations) if durations else 0
-    
-    # 保存汇总报告
-    summary_data = {
-        'total_cases': total_cases,
-        'pass_count': pass_count,
-        'fail_count': fail_count,
-        'unknown_count': unknown_count,
-        'pass_rate': f"{pass_count/total_cases*100:.2f}%",
-        'avg_duration': round(avg_duration, 2),
-        'max_duration': round(max_duration, 2),
-        'min_duration': round(min_duration, 2),
-        'category': category,
-        'start_time': results[0]['start_time'] if results else '',
-        'end_time': results[-1]['end_time'] if results else '',
-        'task_dir': task_dir
+    root = Path(testset_root)
+    reports = _load_reports(root, category)
+    reports[uuid] = {
+        "uuid": uuid,
+        "report_dir": relative_report_dir,
+        "case_dir": result.get("case_dir", ""),
+        "html_path": result.get("html_path", ""),
+        "report_status": result.get("report_status", ""),
+        "status": result.get("status", "UNKNOWN"),
+        "start_time": result.get("start_time", ""),
+        "end_time": result.get("end_time", ""),
+        "duration_seconds": result.get("duration_seconds", 0),
+        "total_tokens": result.get("total_tokens", 0),
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
-    
-    summary_file = os.path.join(task_dir, 'summary.json').replace('\\', '/')
-    with open(summary_file, 'w', encoding=UTF_8) as f:
-        json.dump(summary_data, f, ensure_ascii=False, indent=4)
-    
-    print(f'已生成汇总报告: {summary_file}')
-    
-    return summary_data
-
-
-def print_progress_report(pass_count: int, fail_count: int, unknown_count: int, 
-                          executed_count: int, total_cases: int, start_time: datetime):
-    """打印阶段性进度报告"""
-    elapsed = datetime.now() - start_time
-    elapsed_seconds = elapsed.total_seconds()
-    
-    if executed_count > 0:
-        avg_time_per_case = elapsed_seconds / executed_count
-        remaining_cases = total_cases - executed_count
-        estimated_remaining_time = remaining_cases * avg_time_per_case
-        
-        print("\n" + "=" * 60)
-        print(f"阶段性进度报告 [已执行 {executed_count}/{total_cases}]")
-        print(f"  通过: {pass_count}, 失败: {fail_count}, 未知: {unknown_count}")
-        print(f"  已耗时: {elapsed_seconds:.0f}秒 ({elapsed_seconds/60:.1f}分钟)")
-        if estimated_remaining_time > 0:
-            print(f"  预计剩余: {estimated_remaining_time:.0f}秒 ({estimated_remaining_time/60:.1f}分钟)")
-        print("=" * 60 + "\n")
-
-
-def execute_batch(task_dir: str, testcases: str, category: str, 
-                  work_dir: str = '',
-                  testset_root: str = ''):
-    """
-    批量执行测试用例
-    
-    Args:
-        task_dir: 任务目录路径
-        testcases: testcases.jsonl文件路径
-        category: 测试分类名称
-        work_dir: AutoTest工作目录路径
-        testset_root: 测试集根目录，用于更新原始用例文件
-    """
-    base_dir = work_dir
-    backend = AutoTestBackend(base_dir)
-    
-    # 统一路径格式
-    task_dir = task_dir.replace('\\', '/')
-    
-    # 结果文件路径
-    csv_file = os.path.join(task_dir, 'task_results.csv').replace('\\', '/')
-    jsonl_file = os.path.join(task_dir, 'task_results.jsonl').replace('\\', '/')
-    
-    # 创建任务目录（如果不存在）
-    os.makedirs(task_dir, exist_ok=True)
-    
-    # 读取测试用例
-    with open(testcases, 'r', encoding=UTF_8) as f:
-        content = f.read()
-        # 处理 BOM
-        if content.startswith('\ufeff'):
-            content = content[1:]
-        test_cases = [json.loads(line) for line in content.split('\n') if line.strip()]
-    
-    total_cases = len(test_cases)
-    if total_cases == 0:
-        print("测试集无用例，退出执行")
-        return {}
-    
-    index_width = len(str(total_cases))  # 计算序号位数，用于补0排序
-    
-    print(f"总共需要执行 {total_cases} 个测试用例", flush=True)
-    print(f"测试分类: {category}", flush=True)
-    print(f"任务目录: {task_dir}", flush=True)
-    print("=" * 60, flush=True)
-    
-    pass_count = 0
-    fail_count = 0
-    unknown_count = 0
-    
-    batch_start_time = datetime.now()
-    
-    for idx in range(1, total_cases + 1):
-        test_case = test_cases[idx - 1]  # test_cases是0索引，idx是1索引
-        exec_index = idx
-        uuid = test_case.get('uuid', '')
-        spec = test_case.get('spec', '')
-        case_name = test_case.get('case_name', '')
-        test_steps = test_case.get('test_steps', '')
-        
-        # 创建 UUID 目录（清理旧的）
-        dirname = sanitize_filename(f"{uuid}_{case_name}") if uuid else sanitize_filename(f"{str(exec_index).zfill(index_width)}_{case_name}")
-        report_dir = os.path.join(task_dir, dirname).replace('\\', '/')
-        if os.path.exists(report_dir):
-            import shutil
-            shutil.rmtree(report_dir)
-        os.makedirs(report_dir, exist_ok=True)
-        
-        print("\n" + "-" * 60, flush=True)
-        print(f"[{category}][{str(idx).zfill(index_width)}/{total_cases}] 执行: {case_name}", flush=True)
-        print("-" * 60, flush=True)
-        
-        start_time = datetime.now()
-        start_time_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
-        
-        # 执行测试用例
-        try:
-            result = backend.execute_case(test_steps, report_dir)
-            return_code = result.returncode
-            
-            # 从JSON报告一次读取 metadata + status
-            metadata = read_report_metadata(report_dir)
-            if metadata.get('status'):
-                status = metadata['status']
-                reason = metadata['reason']
-            else:
-                status, reason = backend.check_result(report_dir)
-            if status == 'PASS':
-                pass_count += 1
-            elif status == 'FAIL':
-                fail_count += 1
-            else:
-                unknown_count += 1
-        
-        except subprocess.TimeoutExpired:
-            return_code = -1
-            status = 'FAIL'
-            reason = f'执行超时（超过{CASE_TIMEOUT}秒）'
-            metadata = {'total_tokens': 0, 'start_time': '', 'end_time': '', 'status': 'FAIL', 'reason': reason}
-            fail_count += 1
-        
-        except Exception as e:
-            return_code = -1
-            status = 'FAIL'
-            reason = f'执行异常：{str(e)}'
-            metadata = {'total_tokens': 0, 'start_time': '', 'end_time': '', 'status': 'FAIL', 'reason': reason}
-            fail_count += 1
-        
-        end_time = datetime.now()
-        end_time_str = end_time.strftime("%Y-%m-%d %H:%M:%S")
-        duration = (end_time - start_time).total_seconds()
-        
-        # 准备结果数据
-        result_data = {
-            'exec_index': exec_index,
-            'uuid': uuid,
-            'spec': spec,
-            'case_name': case_name,
-            'category': category,
-            'test_steps': test_steps,
-            'report_dir': report_dir,
-            'start_time': start_time_str,
-            'end_time': end_time_str,
-            'duration_seconds': round(duration, 2),
-            'status': status,
-            'return_code': return_code,
-            'reason': reason
-        }
-        
-        # 写入结果文件
-        write_result(jsonl_file, csv_file, result_data)
-        
-        # 更新原始用例文件和 reports 文件
-        print(f"[INFO] testset_root={testset_root}, uuid={uuid}, category={category}")
-        if testset_root and uuid:
-            # 计算相对路径：相对于项目根目录（work_dir 的父目录）
-            project_root = os.path.dirname(os.path.normpath(work_dir))
-            relative_report_dir = os.path.relpath(report_dir, project_root).replace('\\', '/')
-            print(f"[INFO] project_root={project_root}, relative_report_dir={relative_report_dir}")
-            print(f"[INFO] metadata: tokens={metadata['total_tokens']}, start={metadata['start_time']}, end={metadata['end_time']}, status={metadata['status']}")
-            # 从报告读取的时间计算耗时
-            report_duration = 0
-            if metadata['start_time'] and metadata['end_time']:
-                try:
-                    st = datetime.strptime(metadata['start_time'], '%Y-%m-%d %H:%M:%S')
-                    et = datetime.strptime(metadata['end_time'], '%Y-%m-%d %H:%M:%S')
-                    report_duration = round((et - st).total_seconds(), 2)
-                except:
-                    report_duration = round(duration, 2)
-            else:
-                report_duration = round(duration, 2)
-            # 更新原始用例文件（先更新）
-            jsonl_success = update_original_testcase(testset_root, category, uuid, status)
-            # 更新 reports 文件（后更新）
-            # 当 metadata 时间为空时（如超时情况），使用 batch_execute 自己计算的时间作为后备
-            final_start_time = metadata['start_time'] if metadata['start_time'] else start_time_str
-            final_end_time = metadata['end_time'] if metadata['end_time'] else end_time_str
-            reports_success = update_reports_file(testset_root, category, uuid, relative_report_dir, status, 
-                                final_start_time, final_end_time, report_duration, metadata['total_tokens'])
-            if not jsonl_success:
-                print(f"[ERROR] jsonl 更新失败！请检查用例文件是否存在")
-            if not reports_success:
-                print(f"[ERROR] reports 更新失败！")
-        else:
-            if not testset_root:
-                print(f"[WARN] testset_root 为空，跳过更新原始用例文件")
-            if not uuid:
-                print(f"[WARN] uuid 为空，跳过更新")
-        
-        # 打印结果
-        status_icon = '✓' if status == 'PASS' else '✗' if status == 'FAIL' else '?'
-        print(f"结果: {status_icon} {status} | 耗时: {duration:.2f}秒")
-        if reason and status == 'FAIL':
-            print(f"原因: {reason[:100]}")
-        print(f"报告: {report_dir}")
-        print("-" * 60)
-        
-        # 定期进度报告
-        executed_count = idx
-        if executed_count % PROGRESS_REPORT_INTERVAL == 0:
-            print_progress_report(pass_count, fail_count, unknown_count,
-                                  executed_count, total_cases, batch_start_time)
-    
-    # 生成汇总报告
-    summary_data = generate_summary(task_dir, category, testset_root)
-    
-    # 打印最终汇总
-    print("\n" + "=" * 60)
-    print("执行完成！")
-    print(f"总用例数: {total_cases}")
-    print(f"通过数: {pass_count}")
-    print(f"失败数: {fail_count}")
-    print(f"未知数: {unknown_count}")
-    print(f"通过率: {pass_count/total_cases*100:.2f}%")
-    
-    total_elapsed = (datetime.now() - batch_start_time).total_seconds()
-    print(f"本次耗时: {total_elapsed:.0f}秒 ({total_elapsed/60:.1f}分钟)")
-    print(f"结果文件: {jsonl_file}")
-    print(f"结果文件: {csv_file}")
-    print("=" * 60)
-    
-    return summary_data
-
-
-def main():
-    parser = argparse.ArgumentParser(description='批量执行测试用例')
-    parser.add_argument('--task-dir', required=True, help='任务目录路径')
-    parser.add_argument('--testcases', required=True, help='testcases.jsonl文件路径')
-    parser.add_argument('--category', required=True, help='测试分类名称')
-    parser.add_argument('--work-dir', required=True, help='AutoTest工作目录路径')
-    parser.add_argument('--testset-root', required=False, default='', help='测试集根目录，用于更新原始用例文件')
-    
-    args = parser.parse_args()
-    
-    summary_data = execute_batch(
-        task_dir=args.task_dir,
-        testcases=args.testcases,
-        category=args.category,
-        work_dir=args.work_dir,
-        testset_root=args.testset_root
+    reports_file = root / f"{category}_reports.json"
+    reports_file.write_text(
+        json.dumps(list(reports.values()), ensure_ascii=False, indent=2) + "\n",
+        encoding=UTF_8,
     )
-    
-    # 删除临时用例文件
-    if args.testcases and '.temp_' in args.testcases and os.path.exists(args.testcases):
-        try:
-            os.remove(args.testcases)
-            print(f"已删除临时文件: {args.testcases}")
-        except Exception as e:
-            print(f"删除临时文件失败: {e}")
-    
+    print(f"已更新报告记录: {uuid}")
+    return True
+
+
+def _update_manager(
+    testset_root: str,
+    category: str,
+    result: dict[str, Any],
+    project_root: Path,
+) -> None:
+    uuid = str(result.get("uuid", ""))
+    if not testset_root or not uuid:
+        return
+    if not update_original_testcase(testset_root, category, uuid, str(result.get("status", "UNKNOWN"))):
+        print(f"[ERROR] 用例更新失败: {uuid}")
+    if not update_reports_file(testset_root, category, result, project_root):
+        print(f"[ERROR] reports 更新失败: {uuid}")
+
+
+def run(
+    task_dir: str,
+    testcases: str,
+    category: str,
+    work_dir: str,
+    testset_root: str,
+) -> dict[str, Any]:
+    """Execute cases with the backend entry, then perform front-office updates."""
+    project_root = Path(work_dir).resolve().parent
+    execute_batch(
+        task_dir=task_dir,
+        testcases=testcases,
+        category=category,
+        work_dir=work_dir,
+        on_result=lambda result: _update_manager(testset_root, category, result, project_root),
+    )
+    result_file = Path(task_dir) / "task_results.jsonl"
+    if not result_file.exists():
+        return {}
+    return {"result_file": str(result_file)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="批量执行测试用例并同步管理器状态")
+    parser.add_argument("--task-dir", required=True)
+    parser.add_argument("--testcases", required=True)
+    parser.add_argument("--category", required=True)
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--testset-root", default="")
+    args = parser.parse_args()
+
+    run(args.task_dir, args.testcases, args.category, args.work_dir, args.testset_root)
+    if ".temp_" in args.testcases:
+        Path(args.testcases).unlink(missing_ok=True)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -7,7 +7,7 @@
         </div>
         <div>
           <h3>新建对比任务</h3>
-          <p class="dialog-sub">配置多个变体，对比不同提示词或模型参数的效果</p>
+          <p class="dialog-sub">为同一批用例创建多次执行，并按变体名称对比结果</p>
         </div>
       </div>
     </template>
@@ -30,45 +30,9 @@
               <UiInput v-model="variant.variant_name" placeholder="变体名称" />
               <span v-if="duplicateNames.has(variant.variant_name) && variant.variant_name" class="field-error">名称重复</span>
             </div>
-            <UiSelect
-              v-model="variant.prompt_version"
-              :options="promptVersionOptions"
-              placeholder="提示词版本（默认）"
-              clearable
-              size="small"
-              class="variant-select"
-            />
-            <UiButton size="small" text @click="toggleOverrides(idx)">
-              {{ expandedOverrides.has(idx) ? '收起参数' : '模型参数' }}
-            </UiButton>
             <UiButton size="small" text @click="removeVariant(idx)" :disabled="form.variants.length <= 2">
               删除
             </UiButton>
-          </div>
-          <div v-if="expandedOverrides.has(idx)" class="variant-overrides">
-            <div class="override-row">
-              <div class="override-field">
-                <label class="override-label">模型名称</label>
-                <UiInput v-model="variant.model_overrides.unified_model_name" placeholder="可选，留空使用默认" />
-              </div>
-            </div>
-            <div class="override-row">
-              <div class="override-field override-field-sm">
-                <label class="override-label">Temperature</label>
-                <input type="number" class="ui-input" v-model.number="variant.model_overrides.unified_temperature"
-                  placeholder="默认" min="0" max="2" step="0.1" />
-              </div>
-              <div class="override-field override-field-sm">
-                <label class="override-label">Top P</label>
-                <input type="number" class="ui-input" v-model.number="variant.model_overrides.unified_top_p"
-                  placeholder="默认" min="0" max="1" step="0.1" />
-              </div>
-              <div class="override-field override-field-sm">
-                <label class="override-label">Freq Penalty</label>
-                <input type="number" class="ui-input" v-model.number="variant.model_overrides.unified_frequency_penalty"
-                  placeholder="默认" min="-2" max="2" step="0.1" />
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -128,18 +92,11 @@
 <script setup lang="ts">
 import { ref, computed, watch, reactive } from 'vue'
 import { UiButton, UiInput, UiSelect, UiCheckbox, UiTag, UiModal, Toast } from '@/ui'
-import { listCases, listDomains, listApps, getPromptVersions, createComparisonGroup } from '@/api'
+import { listCases, listDomains, listApps, createComparisonGroup } from '@/api'
 import type { CaseItem, VariantConfig, ComparisonGroupRequest } from '@/types'
 
 interface VariantForm {
   variant_name: string
-  prompt_version: string
-  model_overrides: {
-    unified_model_name: string
-    unified_temperature: number | undefined
-    unified_top_p: number | undefined
-    unified_frequency_penalty: number | undefined
-  }
 }
 
 const props = defineProps<{
@@ -164,11 +121,6 @@ const form = reactive<{ group_name: string; variants: VariantForm[] }>({
   ],
 })
 
-const promptVersions = ref<string[]>([])
-const promptVersionOptions = computed(() =>
-  promptVersions.value.map(v => ({ label: v, value: v }))
-)
-
 const allCases = ref<CaseItem[]>([])
 const domains = ref<string[]>([])
 const apps = ref<string[]>([])
@@ -176,8 +128,6 @@ const domainFilter = ref('')
 const appFilter = ref('')
 const selectedKeys = ref<Set<string>>(new Set())
 const submitting = ref(false)
-const expandedOverrides = ref<Set<number>>(new Set())
-
 const filteredCases = computed(() => {
   return allCases.value.filter(c => {
     if (domainFilter.value && c.domain !== domainFilter.value) return false
@@ -209,16 +159,14 @@ watch(visible, async (v) => {
   if (v) {
     resetForm()
     try {
-      const [cases, doms, appList, versions] = await Promise.all([
+      const [cases, doms, appList] = await Promise.all([
         listCases(),
         listDomains(),
         listApps(),
-        getPromptVersions(),
       ])
       allCases.value = cases
       domains.value = doms
       apps.value = appList
-      promptVersions.value = versions
     } catch (err) {
       console.error('加载数据失败:', err)
       Toast.error('加载数据失败')
@@ -229,13 +177,6 @@ watch(visible, async (v) => {
 function createEmptyVariant(name: string = ''): VariantForm {
   return {
     variant_name: name,
-    prompt_version: '',
-    model_overrides: {
-      unified_model_name: '',
-      unified_temperature: undefined,
-      unified_top_p: undefined,
-      unified_frequency_penalty: undefined,
-    },
   }
 }
 
@@ -245,7 +186,6 @@ function resetForm() {
   domainFilter.value = ''
   appFilter.value = ''
   selectedKeys.value = new Set()
-  expandedOverrides.value = new Set()
 }
 
 function handleClose() {
@@ -260,16 +200,6 @@ function addVariant() {
 function removeVariant(idx: number) {
   if (form.variants.length <= 2) return
   form.variants.splice(idx, 1)
-  const next = new Set(expandedOverrides.value)
-  next.delete(idx)
-  expandedOverrides.value = next
-}
-
-function toggleOverrides(idx: number) {
-  const next = new Set(expandedOverrides.value)
-  if (next.has(idx)) next.delete(idx)
-  else next.add(idx)
-  expandedOverrides.value = next
 }
 
 function toggleRow(c: CaseItem) {
@@ -298,30 +228,7 @@ function onFilterChange() {
 }
 
 function buildVariantConfig(v: VariantForm): VariantConfig {
-  const config: VariantConfig = { variant_name: v.variant_name.trim() }
-  if (v.prompt_version) config.prompt_version = v.prompt_version
-
-  const overrides: VariantConfig['model_overrides'] = {}
-  let hasOverrides = false
-  if (v.model_overrides.unified_model_name) {
-    overrides.unified_model_name = v.model_overrides.unified_model_name
-    hasOverrides = true
-  }
-  if (v.model_overrides.unified_temperature !== undefined) {
-    overrides.unified_temperature = v.model_overrides.unified_temperature
-    hasOverrides = true
-  }
-  if (v.model_overrides.unified_top_p !== undefined) {
-    overrides.unified_top_p = v.model_overrides.unified_top_p
-    hasOverrides = true
-  }
-  if (v.model_overrides.unified_frequency_penalty !== undefined) {
-    overrides.unified_frequency_penalty = v.model_overrides.unified_frequency_penalty
-    hasOverrides = true
-  }
-  if (hasOverrides) config.model_overrides = overrides
-
-  return config
+  return { variant_name: v.variant_name.trim() }
 }
 
 async function handleSubmit() {
@@ -402,33 +309,6 @@ async function handleSubmit() {
   width: 180px;
   flex-shrink: 0;
 }
-.variant-overrides {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-}
-.override-row {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.override-row:last-child {
-  margin-bottom: 0;
-}
-.override-field {
-  flex: 1;
-  min-width: 0;
-}
-.override-field-sm {
-  flex: 0 0 140px;
-}
-.override-label {
-  display: block;
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-}
-
 .picker-section {
   margin-top: 8px;
 }

@@ -32,4 +32,18 @@ describe('environment configuration model', () => {
       form.platform.autotest.hypium_mcp_startup_timeout_seconds,
     ).toBe(60)
   })
+
+  it('applies a loaded verify model configuration', () => {
+    const form = createEnvironmentConfigForm()
+    const loaded = createEnvironmentConfigForm()
+    loaded.autotest.verify_model.name = 'verify-model'
+    loaded.autotest.verify_model.base_url = 'https://verify.example/v1'
+    loaded.autotest.verify_model.video_enable = false
+
+    assignEnvironmentConfig(form, loaded)
+
+    expect(form.autotest.verify_model.name).toBe('verify-model')
+    expect(form.autotest.verify_model.base_url).toBe('https://verify.example/v1')
+    expect(form.autotest.verify_model.video_enable).toBe(false)
+  })
 })

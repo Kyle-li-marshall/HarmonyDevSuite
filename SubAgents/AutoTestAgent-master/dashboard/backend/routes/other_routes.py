@@ -10,23 +10,6 @@ from logger import logger
 from constants import FRONTEND_DIST_DIR, VALID_DOMAINS
 from models.analyze_models import AnalyzeRequest, AnalyzeTaskRequest
 from models.resource_models import LocalConfigUpdateRequest
-from pathlib import Path
-import logging
-import logging.handlers
-
-# 前端调试日志文件
-FRONTEND_LOG_FILE = Path(__file__).resolve().parent.parent.parent / "logs" / "webui-frontend.log"
-FRONTEND_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-# 使用 RotatingFileHandler 实现自动轮转
-_frontend_logger = logging.getLogger("webui.frontend")
-_frontend_logger.setLevel(logging.DEBUG)
-_frontend_logger.propagate = False
-_frontend_handler = logging.handlers.RotatingFileHandler(
-    FRONTEND_LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
-)
-_frontend_handler.setFormatter(logging.Formatter("%(message)s"))
-_frontend_logger.addHandler(_frontend_handler)
 
 
 def register_config_routes(app, config_service):
@@ -121,60 +104,6 @@ def register_websocket_routes(app, ws_manager):
     _ws_manager_ref = ws_manager
     app.add_api_websocket_route("/ws", _websocket_endpoint)
     logger.info("WebSocket路由已注册（1个端点）")
-
-
-def register_debug_log_routes(app):
-    """注册调试日志路由"""
-
-    @app.post("/api/debug-logs")
-    async def post_debug_log(log: dict):
-        """接收前端调试日志，写入文件（自动轮转）"""
-        timestamp = log.get("timestamp", "")
-        message = log.get("message", "")
-        data = log.get("data", "")
-        log_line = f"[{timestamp}] {message}"
-        if data:
-            log_line += f" | {data}"
-        
-        _frontend_logger.info(log_line)
-        
-        return {"status": "ok"}
-    
-    @app.get("/api/debug-logs")
-    async def get_debug_logs():
-        """获取所有调试日志"""
-        if not FRONTEND_LOG_FILE.exists():
-            return []
-        with open(FRONTEND_LOG_FILE, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-        return [{"line": line.strip()} for line in lines[-100:]]
-    
-    @app.delete("/api/debug-logs")
-    async def clear_debug_logs():
-        """清空调试日志"""
-        try:
-            # 关闭并移除所有现有的 handler
-            for handler in _frontend_logger.handlers[:]:
-                handler.close()
-                _frontend_logger.removeHandler(handler)
-            
-            # 删除日志文件
-            if FRONTEND_LOG_FILE.exists():
-                FRONTEND_LOG_FILE.unlink()
-            
-            # 重新创建 handler
-            new_handler = logging.handlers.RotatingFileHandler(
-                FRONTEND_LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
-            )
-            new_handler.setFormatter(logging.Formatter("%(message)s"))
-            _frontend_logger.addHandler(new_handler)
-            
-            return {"status": "ok"}
-        except Exception as e:
-            logger.error(f"清空调试日志失败: {e}", exc_info=True)
-            return {"status": "error", "message": str(e)}
-    
-    logger.info("调试日志路由已注册（3个端点）")
 
 
 def register_spa_routes(app):

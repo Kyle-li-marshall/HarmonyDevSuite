@@ -9,10 +9,10 @@ import re
 import uuid
 from pathlib import Path
 from typing import Optional
-from openai import AsyncOpenAI, AsyncAzureOpenAI
 from logger import logger
 from constants import RESOURCES_CASES_DIR, RESOURCES_PLANS_DIR, VALID_DOMAINS, DOMAIN_FILE_MAP
-from AutoTest.config import config_manager
+from AutoTest.common.config import config_manager
+from AutoTest.common.model_factory import create_client_from_dict
 from models.case_models import CaseRequest, UpdateCaseRequest, BatchDeleteCasesRequest, AIParseCasesRequest
 from utils.report_utils import _strip_bom
 
@@ -184,24 +184,23 @@ class CaseService:
         config_manager.load_file_config()
         config = config_manager.get_effective_config()
         
-        model_name = config.unified_model_name
-        base_url = config.unified_base_url
-        api_key = config.unified_api_key
-        provider = config.unified_provider
+        model_name = config.decision_model_name
+        base_url = config.decision_base_url
+        api_key = config.decision_api_key
         
         if not model_name or not api_key:
-            raise ValueError("未配置模型，请在配置中设置 unified_model")
-        
-        from AutoTest.apirec.client_factory import create_llm_client
-        from AutoTest.apirec.source import RecordingSource
-        
-        client, _ = create_llm_client(
-            config=config,
-            source=RecordingSource.CASE_SERVICE.value,
-            sync=False,
-            timeout=300,
-            max_retries=1,
-        )
+            raise ValueError("未配置决策模型，请在配置中设置 decision_model")
+
+        client, _ = create_client_from_dict({
+            "name": model_name,
+            "base_url": base_url,
+            "api_key": api_key,
+            "api_version": config.decision_api_version,
+            "temperature": config.decision_temperature,
+            "top_p": config.decision_top_p,
+            "frequency_penalty": config.decision_frequency_penalty,
+            "max_token": config.decision_max_token,
+        })
         
         system_prompt = """你是一个测试用例解析专家。请将用户输入的任意文本内容解析为结构化的测试用例。
 

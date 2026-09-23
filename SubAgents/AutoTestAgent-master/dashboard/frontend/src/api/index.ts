@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { Toast } from '@/ui'
-import type { TaskRequest, TaskStatus, AppConfig, TaskLog, LocalConfig, BatchPlanRequest, BatchPlan, BatchPlanDetail, BatchCaseResult, CaseAnnotation, PlanResource, PlanResourceDetail, CreatePlanResourceRequest, CaseItem, CreateCaseRequest, AIParsedCase, ReportData, CaseExecutionHistory, PlanResourceUpdateRequest, ErrorAggregation, AnalyticsTrends, AnalyticsOverview, DeviceListResponse, AnalysisResult, PaginatedResponse, ComparisonGroupRequest, ComparisonGroup, AnalysisPrompt, ApiRecordSummary, ApiRecordDetail, ApiRecordListResponse } from '@/types'
+import type { TaskRequest, TaskStatus, AppConfig, TaskLog, LocalConfig, BatchPlanRequest, BatchPlan, BatchPlanDetail, BatchCaseResult, CaseAnnotation, PlanResource, PlanResourceDetail, CreatePlanResourceRequest, CaseItem, CreateCaseRequest, AIParsedCase, ReportData, CaseExecutionHistory, PlanResourceUpdateRequest, ErrorAggregation, AnalyticsTrends, AnalyticsOverview, DeviceListResponse, AnalysisResult, PaginatedResponse, ComparisonGroupRequest, ComparisonGroup, AnalysisPrompt } from '@/types'
 
 const api = axios.create({ baseURL: '/api', timeout: 30000 })
 
@@ -276,30 +276,6 @@ export async function batchDeleteCases(items: { _source: string; _index: number 
   return res.data
 }
 
-export async function checkBatchCaseDebugSession(taskId: string, execIndex: number): Promise<{ has_session: boolean; active: boolean }> {
-  const res = await api.get(`/tasks/${taskId}/cases/${execIndex}/debug/session`)
-  return res.data
-}
-
-export async function startBatchCaseDebugSession(taskId: string, execIndex: number): Promise<{ status: string }> {
-  const res = await api.post(`/tasks/${taskId}/cases/${execIndex}/debug/start`)
-  return res.data
-}
-
-export async function getBatchCaseDebugHistory(taskId: string, execIndex: number): Promise<{ history: { role: string; content: string }[] }> {
-  const res = await api.get(`/tasks/${taskId}/cases/${execIndex}/debug/history`)
-  return res.data
-}
-
-export async function stopBatchCaseDebugSession(taskId: string, execIndex: number): Promise<{ status: string }> {
-  const res = await api.post(`/tasks/${taskId}/cases/${execIndex}/debug/stop`)
-  return res.data
-}
-
-export function getBatchCaseDebugChatUrl(taskId: string, execIndex: number): string {
-  return `/api/tasks/${taskId}/cases/${execIndex}/debug/chat`
-}
-
 export async function getCasesExecutionHistory(): Promise<Record<string, CaseExecutionHistory>> {
   const res = await api.get<Record<string, CaseExecutionHistory>>('/cases/history')
   return res.data
@@ -380,15 +356,6 @@ export async function analyzeTask(taskId: string, signal?: AbortSignal): Promise
   })
 }
 
-export function debugLog(message: string, data?: any) {
-  const log = {
-    timestamp: new Date().toISOString(),
-    message,
-    data: data ? JSON.stringify(data).slice(0, 500) : null
-  }
-  api.post('/debug-logs', log, { __silent: true } as any).catch(() => {})
-}
-
 export async function createComparisonGroup(request: ComparisonGroupRequest): Promise<ComparisonGroup> {
   const res = await api.post<ComparisonGroup>('/comparison-groups', request)
   return res.data
@@ -411,67 +378,6 @@ export async function getComparisonReport(groupId: string): Promise<any> {
 
 export async function deleteComparisonGroup(groupId: string, cascade: boolean = true): Promise<{ group_id: string; deleted_tasks: string[] }> {
   const res = await api.delete<{ group_id: string; deleted_tasks: string[] }>(`/comparison-groups/${groupId}`, { params: { cascade } })
-  return res.data
-}
-
-export async function getPromptVersions(): Promise<string[]> {
-  const res = await api.get<{ versions: string[] }>('/prompts/versions')
-  return res.data.versions
-}
-
-// ===== 执行提示词管理 =====
-
-export async function getExecPromptContent(version: string): Promise<{ version: string; content: string; file_size: number; modified_at: number }> {
-  const res = await api.get(`/exec-prompts/${version}`)
-  return res.data
-}
-
-export async function updateExecPromptContent(version: string, content: string): Promise<{ version: string; message: string }> {
-  const res = await api.put(`/exec-prompts/${version}`, { content })
-  return res.data
-}
-
-export async function getActiveExecPromptVersion(): Promise<{ active_version: string; available_versions: string[] }> {
-  const res = await api.get('/exec-prompts/active')
-  return res.data
-}
-
-export async function setActiveExecPromptVersion(version: string): Promise<{ active_version: string; message: string }> {
-  const res = await api.put('/exec-prompts/active', { version })
-  return res.data
-}
-
-export interface SessionHistoryMessage {
-  role: string
-  content?: string
-  name?: string
-  arguments?: Record<string, unknown>
-}
-
-// TASK-3 (RC-5 修复): 添加分页参数支持，默认 limit=50
-export async function getTaskSessionHistory(
-  taskId: string,
-  execIndex?: number,
-  limit: number = 50,
-  offset: number = 0,
-): Promise<{ history: SessionHistoryMessage[] }> {
-  const params: Record<string, string | number> = { limit, offset }
-  if (execIndex != null) params.exec_index = execIndex
-  const res = await api.get<{ history: SessionHistoryMessage[] }>(`/debug/session/task/${taskId}/history`, { params })
-  return res.data
-}
-
-// TASK-3: 添加分页参数支持
-export async function readSessionFile(
-  dbPath: string,
-  limit: number = 50,
-  offset: number = 0,
-): Promise<{ history: SessionHistoryMessage[] }> {
-  const res = await api.post<{ history: SessionHistoryMessage[] }>('/debug/session/read-history', {
-    db_path: dbPath,
-    limit,
-    offset,
-  })
   return res.data
 }
 
@@ -501,25 +407,5 @@ export async function deleteAnalysisPrompt(id: string): Promise<void> {
 
 export async function setAnalysisPromptDefault(id: string): Promise<AnalysisPrompt> {
   const res = await api.put<AnalysisPrompt>(`/analysis-prompts/${id}/set-default`)
-  return res.data
-}
-
-// ===== API 录制记录 =====
-
-export async function getApiRecords(
-  taskId: string,
-  execIndex: number,
-  params?: { page?: number; page_size?: number; step_number?: number }
-): Promise<ApiRecordListResponse> {
-  const res = await api.get<ApiRecordListResponse>(`/tasks/${taskId}/cases/${execIndex}/api-records`, { params })
-  return res.data
-}
-
-export async function getApiRecordDetail(
-  taskId: string,
-  execIndex: number,
-  recordId: number
-): Promise<ApiRecordDetail> {
-  const res = await api.get<ApiRecordDetail>(`/tasks/${taskId}/cases/${execIndex}/api-records/${recordId}`)
   return res.data
 }

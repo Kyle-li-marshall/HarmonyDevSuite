@@ -1,6 +1,7 @@
 """Config package."""
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +116,9 @@ class AppConfig:
     verify_frequency_penalty: float = 1.0
     verify_video_enable: bool = False
     keep_raw_video: bool = False
-    device_serial: str = ""
+    device_sn: str = ""
+    ip: str = "127.0.0.1"
+    port: int = 8710
     hdc_path: str = "hdc"
     screenshot_quality: int = 70
     screenshot_max_width: int = 1024
@@ -147,6 +150,25 @@ class ScreenInfo:
     width: int = 0
     height: int = 0
     app: str = ""
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _apply_env_api_key(model: dict[str, Any]) -> None:
+    """Fall back to api_key_env when YAML keeps only a secret reference."""
+    if str(model.get("api_key") or "").strip():
+        return
+    env_name = str(model.get("api_key_env") or "").strip()
+    if env_name and os.environ.get(env_name):
+        model["api_key"] = os.environ[env_name]
 
 
 class ConfigManager:
@@ -233,6 +255,7 @@ class ConfigManager:
             data = self._load_config_data(config_file)
             if not data:
                 return
+            self._config = AppConfig()
             data = self._resolve_model_api_keys(data or {})
 
             # —— Load model config ——
@@ -243,6 +266,9 @@ class ConfigManager:
                     execute_models_list = execute_model_data
                 else:
                     execute_models_list = [execute_model_data]
+            for execute_model in execute_models_list:
+                if isinstance(execute_model, dict):
+                    _apply_env_api_key(execute_model)
 
             self._config.execute_models = execute_models_list
 
@@ -271,6 +297,9 @@ class ConfigManager:
                     decision_models_list = decision_model_data
                 else:
                     decision_models_list = [decision_model_data]
+            for decision_model in decision_models_list:
+                if isinstance(decision_model, dict):
+                    _apply_env_api_key(decision_model)
 
             self._config.decision_models = decision_models_list
 
@@ -295,6 +324,9 @@ class ConfigManager:
                     dom_models_list = dom_model_data
                 else:
                     dom_models_list = [dom_model_data]
+            for dom_model in dom_models_list:
+                if isinstance(dom_model, dict):
+                    _apply_env_api_key(dom_model)
 
             self._config.dom_models = dom_models_list
 
@@ -321,10 +353,15 @@ class ConfigManager:
                     self._config.xmind_convert_models = xmind_m
                 else:
                     self._config.xmind_convert_models = [xmind_m]
+            for xmind_model in self._config.xmind_convert_models:
+                if isinstance(xmind_model, dict):
+                    _apply_env_api_key(xmind_model)
 
             # Load verify model config
             if "verify_model" in data:
                 verify_model_data = data["verify_model"]
+                if isinstance(verify_model_data, dict):
+                    _apply_env_api_key(verify_model_data)
                 self._config.verify_model_name = verify_model_data.get("name", "")
                 self._config.verify_base_url = verify_model_data.get("base_url", "")
                 self._config.verify_api_key = verify_model_data.get("api_key", "")
