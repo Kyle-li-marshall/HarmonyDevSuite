@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import shlex
 import subprocess
 import sys
+from datetime import datetime
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,11 @@ PROMPT_TAIL_MARKERS = (
     "Progress file:",
     "Write a truthful JSON result to:",
 )
+
+if BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from tools.testcase_input import extract_case_name, parse_batch_test_cases  # noqa: E402
 
 
 def _resolve_autotest_python(autotest_dir: Path) -> Path:
@@ -133,6 +140,9 @@ def _extract_user_context(prompt: str) -> str:
 
 
 def _case_name(steps: str) -> str:
+    markdown_name = extract_case_name(steps)
+    if markdown_name:
+        return markdown_name[:80]
     lines = [line.strip() for line in steps.splitlines() if line.strip()]
     for line in lines:
         if "用例描述：" in line:
@@ -189,9 +199,11 @@ def _parse_prompt(prompt: str) -> dict[str, Any]:
         if steps.strip():
             cases.append(_make_testcase(steps, len(cases) + 1))
     if batch_start is not None:
-        for raw_line in lines[batch_start + 1 :]:
-            if raw_line.strip():
-                cases.append(_make_testcase(raw_line, len(cases) + 1))
+        prefix = lines[batch_start].split(":", 1)[1].strip()
+        value = "\n".join(lines[batch_start + 1 :])
+        batch_content = "\n".join(part for part in (prefix, value) if part)
+        for steps in parse_batch_test_cases(batch_content):
+            cases.append(_make_testcase(steps, len(cases) + 1))
     if not cases:
         raise ValueError("User context does not contain single_test_case or batch_test_cases")
 
@@ -226,6 +238,13 @@ def _load_testcases(path: Path) -> list[dict[str, Any]]:
         return parsed
     if not content.strip():
         return []
+    case_blocks = parse_batch_test_cases(content)
+    if any(extract_case_name(block) for block in case_blocks):
+        return [
+            _make_testcase(block, index)
+            for index, block in enumerate(case_blocks, 1)
+            if extract_case_name(block)
+        ]
     return [_make_testcase(content, 1)]
 
 
@@ -260,6 +279,127 @@ def _has_report_missing(report_dir: Path) -> bool:
         for row in rows
         if isinstance(row, dict)
     )
+
+
+def _read_task_results(report_dir: Path) -> list[dict[str, Any]]:
+    results_path = report_dir / "task_results.jsonl"
+    if not results_path.exists():
+        return []
+    try:
+        rows = [
+            json.loads(line)
+            for line in results_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    except (OSError, ValueError):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _relative_report_path(row: Mapping[str, Any], report_dir: Path) -> str:
+    html_path = str(row.get("html_path") or "").strip()
+    if not html_path:
+        return ""
+    candidate = Path(html_path)
+    resolved = candidate if candidate.is_absolute() else report_dir / candidate
+    try:
+        resolved = resolved.resolve()
+        return resolved.relative_to(report_dir.resolve()).as_posix()
+    except (OSError, ValueError):
+        return ""
+
+
+def _generate_summary_html(report_dir: Path, summary: Mapping[str, Any]) -> Path:
+    """Write the batch index from AutoTest's stable JSONL result contract."""
+    rows = _read_task_results(report_dir)
+    if not rows:
+        raise RuntimeError("AutoTest did not write readable task_results.jsonl")
+
+    case_rows: list[str] = []
+    total_duration = 0.0
+    for index, row in enumerate(rows, 1):
+        duration = float(row.get("duration_seconds") or 0)
+        total_duration += duration
+        status = str(row.get("status") or "UNKNOWN").upper()
+        result_class = {
+            "PASS": "status-pass",
+            "FAIL": "status-fail",
+        }.get(status, "status-unknown")
+        result_text = {"PASS": "通过", "FAIL": "不通过"}.get(status, "未知")
+        report_path = _relative_report_path(row, report_dir)
+        report_link = (
+            f'<a href="{html.escape(report_path)}" target="_blank" class="report-link">查看报告</a>'
+            if report_path
+            else '<span class="no-report">无报告</span>'
+        )
+        case_rows.append(
+            "<tr>"
+            f"<td>{index}</td>"
+            f"<td>{html.escape(str(row.get('case_name') or row.get('uuid') or index))}</td>"
+            f'<td><span class="status-badge {result_class}">{result_text}</span></td>'
+            f"<td>{duration:.2f}s</td>"
+            f"<td>{report_link}</td>"
+            "</tr>"
+        )
+
+    total_cases = int(summary.get("total_cases", len(rows)))
+    pass_count = int(summary.get("pass_count", sum(row.get("status") == "PASS" for row in rows)))
+    fail_count = int(summary.get("fail_count", sum(row.get("status") == "FAIL" for row in rows)))
+    unknown_count = int(summary.get("unknown_count", len(rows) - pass_count - fail_count))
+    pass_rate = (pass_count / total_cases * 100) if total_cases else 0
+    content = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>批量测试执行汇总报告</title>
+  <style>
+    body {{ margin:0; padding:24px; background:#f5f6f8; color:#1f2937; font-family:system-ui,sans-serif; }}
+    .container {{ max-width:1100px; margin:0 auto; background:#fff; padding:28px; border-radius:8px; box-shadow:0 2px 10px #00000012; }}
+    h1 {{ margin:0 0 18px; padding-bottom:12px; border-bottom:2px solid #4caf50; font-size:24px; }}
+    .overview {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin:24px 0; }}
+    .card {{ padding:18px; border-left:4px solid #2196f3; border-radius:6px; background:#f7f8fa; text-align:center; }}
+    .card.pass {{ border-color:#4caf50; }}
+    .card.fail {{ border-color:#f44336; }}
+    .card.rate {{ border-color:#ff9800; }}
+    .label {{ color:#6b7280; font-size:12px; }}
+    .value {{ margin-top:6px; font-size:28px; font-weight:700; }}
+    table {{ width:100%; border-collapse:collapse; }}
+    th,td {{ padding:12px 14px; border-bottom:1px solid #e5e7eb; text-align:left; font-size:13px; }}
+    th {{ background:#f7f8fa; color:#374151; }}
+    .status-badge {{ display:inline-block; border-radius:999px; padding:3px 10px; color:#fff; font-size:12px; font-weight:700; }}
+    .status-pass {{ background:#4caf50; }}
+    .status-fail {{ background:#f44336; }}
+    .status-unknown {{ background:#ff9800; }}
+    .report-link {{ display:inline-block; border-radius:4px; padding:5px 10px; background:#2196f3; color:#fff; font-size:12px; text-decoration:none; }}
+    .no-report {{ color:#9ca3af; font-size:12px; }}
+    .meta {{ padding:12px 14px; border-radius:6px; background:#f7f8fa; color:#6b7280; font-size:13px; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>批量测试执行汇总报告</h1>
+    <div class="meta">生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · 总耗时：{total_duration:.2f}s</div>
+    <div class="overview">
+      <div class="card"><div class="label">总用例数</div><div class="value">{total_cases}</div></div>
+      <div class="card pass"><div class="label">通过</div><div class="value">{pass_count}</div></div>
+      <div class="card fail"><div class="label">不通过</div><div class="value">{fail_count}</div></div>
+      <div class="card"><div class="label">未知</div><div class="value">{unknown_count}</div></div>
+      <div class="card rate"><div class="label">通过率</div><div class="value">{pass_rate:.1f}%</div></div>
+    </div>
+    <table>
+      <thead><tr><th>序号</th><th>用例名称</th><th>结果</th><th>耗时</th><th>操作</th></tr></thead>
+      <tbody>{''.join(case_rows)}</tbody>
+    </table>
+  </div>
+</body>
+</html>
+"""
+    output = report_dir / "index.html"
+    temporary = report_dir / "index.html.tmp"
+    temporary.write_text(content, encoding="utf-8", newline="\n")
+    temporary.replace(output)
+    return output
 
 
 def _finalize_batch_result(
@@ -447,6 +587,14 @@ def _execute(args: argparse.Namespace, result: dict[str, Any], progress_file: An
     exit_code = process.wait()
 
     summary = _read_summary(task_dir)
+    summary_html = _generate_summary_html(task_dir, summary)
+    result["summary_html"] = str(summary_html)
+    _emit(
+        progress_file,
+        "report",
+        f"Batch summary HTML generated: {summary_html}",
+        summary_html=result["summary_html"],
+    )
     exit_code = _finalize_batch_result(
         result,
         exit_code,

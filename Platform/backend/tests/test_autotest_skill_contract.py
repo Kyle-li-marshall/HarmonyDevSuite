@@ -29,6 +29,14 @@ class TestAutotestSkillContract(unittest.TestCase):
         self.assertIn("Do not inspect", content)
         self.assertNotIn("Platform/backend/services", content)
 
+    def test_skill_declares_one_shot_execution_contract(self) -> None:
+        content = SKILL_PATH.read_text(encoding="utf-8")
+        self.assertIn("Invoke the wrapper exactly once", content)
+        self.assertIn("Never invoke it a second time", content)
+        self.assertIn("After the wrapper returns, finish the node immediately", content)
+        self.assertIn("test_status: failed` is a valid completed test result", content)
+        self.assertIn("Do not install dependencies, edit configuration, retry", content)
+
     def test_scenario_prompt_exposes_wrapper_paths(self) -> None:
         scenario = yaml.safe_load(SCENARIO_PATH.read_text(encoding="utf-8"))
         nodes = scenario["scenario"]["pipeline"]["nodes"]
@@ -40,6 +48,24 @@ class TestAutotestSkillContract(unittest.TestCase):
             prompt,
         )
         self.assertIn("Task directory: ${workflow.inputs.task_dir}", prompt)
+
+    def test_scenario_declares_autotest_report_directory_output(self) -> None:
+        scenario = yaml.safe_load(SCENARIO_PATH.read_text(encoding="utf-8"))
+        nodes = scenario["scenario"]["pipeline"]["nodes"]
+        case_exec = next(node for node in nodes if node["id"] == "case-exec")
+        output = case_exec["outputs"]["test_report"]
+        skill_content = SKILL_PATH.read_text(encoding="utf-8")
+
+        self.assertEqual(
+            output["path"],
+            "nodes/case-exec/outputs/autotest",
+        )
+        self.assertEqual(output["type"], "directory")
+        self.assertTrue(output["required"])
+        self.assertIn(
+            "<Task directory>/nodes/case-exec/outputs/autotest",
+            skill_content,
+        )
 
 
 if __name__ == "__main__":

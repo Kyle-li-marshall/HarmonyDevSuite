@@ -26,7 +26,7 @@ import {
 import type { TaskArtifact } from '../types'
 
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   taskId: string
   nodeId: string | null
   artifacts: TaskArtifact[]
@@ -34,7 +34,10 @@ const props = defineProps<{
   title: string
   emptyText: string
   selectedPath: string | null
-}>()
+  showList?: boolean
+}>(), {
+  showList: true,
+})
 
 const emit = defineEmits<{
   refresh: []
@@ -185,9 +188,8 @@ function expandSelectedAncestors(path: string | null): void {
   expandedDirectories.value = next
 }
 
-async function selectArtifact(artifact: TaskArtifact): Promise<void> {
+function selectArtifact(artifact: TaskArtifact): void {
   emit('update:selectedPath', artifact.path)
-  await loadPreview(artifact)
 }
 
 async function loadPreview(artifact: TaskArtifact): Promise<void> {
@@ -258,7 +260,10 @@ watch(
       return
     }
     const selected = selectedArtifact.value
-    if (selected) loadPreview(selected)
+    if (selected) {
+      expandSelectedAncestors(selected.path)
+      loadPreview(selected)
+    }
     else {
       expandSelectedAncestors(props.artifacts[0].path)
       selectArtifact(props.artifacts[0])
@@ -269,8 +274,14 @@ watch(
 
 watch(
   () => props.selectedPath,
-  path => expandSelectedAncestors(path),
-  { immediate: true },
+  async (path) => {
+    expandSelectedAncestors(path)
+    if (!path) return
+    const artifact = props.artifacts.find(
+      candidate => candidate.path === path,
+    )
+    if (artifact) await loadPreview(artifact)
+  },
 )
 
 function onImageLoad(e: Event): void {
@@ -282,8 +293,12 @@ function onImageLoad(e: Event): void {
 </script>
 
 <template>
-  <div class="node-output-browser" data-testid="node-output-browser">
-    <aside class="output-list">
+  <div
+    class="node-output-browser"
+    :class="{ 'single-column': !showList }"
+    data-testid="node-output-browser"
+  >
+    <aside v-if="showList" class="output-list">
       <header class="output-header">
         <div>
           <strong>{{ title }}</strong>
@@ -347,7 +362,7 @@ function onImageLoad(e: Event): void {
         </div>
         <nav>
           <a
-            v-if="!selectedArtifact.is_directory"
+            v-if="showList && !selectedArtifact.is_directory"
             :href="artifactUrl(selectedArtifact.path)"
             :download="selectedArtifact.name"
           >{{ t('pipelineRun.artifactDownload') }}</a>
@@ -441,4 +456,5 @@ function onImageLoad(e: Event): void {
 .markdown-preview :deep(strong) { font-weight:700; }
 .markdown-preview :deep(em) { font-style:italic; }
 @media (max-width: 900px) { .node-output-browser { grid-template-columns:1fr; grid-template-rows:minmax(180px,35%) minmax(0,1fr); } .output-list { border-right:0; border-bottom:1px solid var(--border-subtle); } }
+.node-output-browser.single-column { grid-template-columns:minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); }
 </style>

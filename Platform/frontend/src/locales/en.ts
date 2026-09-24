@@ -478,6 +478,8 @@ export default {
     caseCount: '{count} cases',
     loadingCases: 'Loading cases...',
     viewReport: 'View Report',
+    viewSummaryReport: 'View Summary Report',
+    summaryReport: 'Summary Report',
     noCaseData: 'No case data',
   },
   deviceScreencast: {
@@ -641,6 +643,7 @@ export default {
     gatePassed: 'Passed',
     gateFailed: 'Failed',
     gateUnknown: 'Not evaluated',
+    testReport: 'Test Report',
     artifacts: 'Artifacts',
     selectNodeHint: 'No node selected',
     refresh: 'Refresh',

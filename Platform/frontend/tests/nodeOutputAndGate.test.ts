@@ -116,6 +116,75 @@ describe('generic node output and gate components', () => {
     expect(wrapper.find('[data-tree-path="outputs/evidence"]').exists()).toBe(false)
   })
 
+  it('renders a report-only preview without the artifact directory list', async () => {
+    const reportArtifact: TaskArtifact = {
+      ...resultArtifact,
+      label: 'test_report',
+      path: 'nodes/case-exec/outputs/autotest/index.html',
+      name: 'index.html',
+      type: 'report',
+    }
+    const wrapper = mount(NodeOutputBrowser, {
+      props: {
+        taskId: 'task-1',
+        nodeId: 'case-exec',
+        artifacts: [resultArtifact, reportArtifact],
+        loading: false,
+        title: 'Test Report',
+        emptyText: 'No outputs',
+        selectedPath: reportArtifact.path,
+        showList: false,
+      },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.output-list').exists()).toBe(false)
+    expect(wrapper.find('[data-artifact-path]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Download')
+    expect(wrapper.get('.node-output-browser').classes())
+      .toContain('single-column')
+    expect(wrapper.find('iframe').attributes('src')).toContain(
+      reportArtifact.path,
+    )
+  })
+
+  it('reloads the preview when the selected path changes externally', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => '{"passed":true}',
+    }))
+    const reportArtifact: TaskArtifact = {
+      ...resultArtifact,
+      label: 'test_report',
+      path: 'nodes/case-exec/outputs/autotest/index.html',
+      name: 'index.html',
+      type: 'report',
+    }
+    const wrapper = mount(NodeOutputBrowser, {
+      props: {
+        taskId: 'task-1',
+        nodeId: 'case-exec',
+        artifacts: [resultArtifact, reportArtifact],
+        loading: false,
+        title: 'Test Report',
+        emptyText: 'No outputs',
+        selectedPath: resultArtifact.path,
+        showList: false,
+      },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+    expect(wrapper.find('pre').text()).toContain('"passed": true')
+
+    await wrapper.setProps({ selectedPath: reportArtifact.path })
+    await flushPromises()
+
+    expect(wrapper.find('iframe').attributes('src')).toContain(
+      reportArtifact.path,
+    )
+  })
+
   it('renders persisted execution gate evidence', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,

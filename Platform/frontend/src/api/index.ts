@@ -268,6 +268,8 @@ export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(
 export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
 export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
   `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
+export const getSummaryHtmlUrl = (taskId: string, execId: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/summary/html`
 
 export interface DeviceInfo {
   device_sn: string

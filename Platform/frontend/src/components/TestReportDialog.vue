@@ -7,6 +7,7 @@ import {
   listTestReports,
   getTestReportDetail,
   getCaseHtmlUrl,
+  getSummaryHtmlUrl,
 } from '../api'
 import type {
   TestExecutionStatus,
@@ -174,6 +175,13 @@ function viewCaseHtml(caseResult: TestCaseResult) {
   htmlViewerVisible.value = true
 }
 
+function viewSummaryHtml() {
+  if (!selectedExecId.value || !reportDetail.value?.summary_html_available) return
+  htmlViewerUrl.value = getSummaryHtmlUrl(props.taskId, selectedExecId.value)
+  htmlViewerTitle.value = t('testReport.summaryReport')
+  htmlViewerVisible.value = true
+}
+
 function formatDuration(seconds: number | undefined | null): string {
   if (!seconds) return '-'
   if (seconds < 60) return `${seconds.toFixed(1)}s`
@@ -305,6 +313,13 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                   → {{ formatTimestamp(selectedSummary.end_time) }}
                 </span>
               </p>
+              <button
+                v-if="reportDetail?.summary_html_available"
+                class="summary-report-btn"
+                @click="viewSummaryHtml"
+              >
+                {{ t('testReport.viewSummaryReport') }}
+              </button>
             </div>
             <div class="pass-rate-ring">
               <svg width="120" height="120" viewBox="0 0 120 120">
@@ -686,6 +701,22 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   font-size: 13px;
   color: var(--text-muted, #9ca3af);
   font-family: 'JetBrains Mono', monospace;
+}
+
+.summary-report-btn {
+  margin-top: 10px;
+  background: rgba(79, 110, 255, 0.08);
+  color: #4f6ef;
+  border: 1px solid rgba(79, 110, 255, 0.2);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.summary-report-btn:hover {
+  background: rgba(79, 110, 255, 0.15);
 }
 
 .pass-rate-ring {

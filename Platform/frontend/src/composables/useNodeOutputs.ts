@@ -23,6 +23,7 @@ export function useNodeOutputs(
   const error = ref<string | null>(null)
   const selectedArtifactPath = ref<string | null>(null)
   const fetchArtifacts = options.fetchArtifacts ?? getTaskArtifacts
+  let refreshPromise: Promise<TaskArtifactsResponse | null> | null = null
 
   const activeArtifacts = computed(() => {
     if (!activeNodeId.value) return []
@@ -36,20 +37,28 @@ export function useNodeOutputs(
     ) ?? null
   })
 
-  async function refreshOutputs(): Promise<TaskArtifactsResponse | null> {
-    if (!task.value || loading.value) return null
+  function startRefresh(): Promise<TaskArtifactsResponse | null> {
     loading.value = true
     error.value = null
-    try {
-      const response = await fetchArtifacts(task.value.id)
-      artifactsByNode.value = response.data.artifacts ?? {}
-      return response.data
-    } catch (reason: any) {
-      error.value = reason?.message || 'Failed to load node outputs'
-      return null
-    } finally {
-      loading.value = false
-    }
+    refreshPromise = (async () => {
+      try {
+        const response = await fetchArtifacts(task.value!.id)
+        artifactsByNode.value = response.data.artifacts ?? {}
+        return response.data
+      } catch (reason: any) {
+        error.value = reason?.message || 'Failed to load node outputs'
+        return null
+      } finally {
+        loading.value = false
+        refreshPromise = null
+      }
+    })()
+    return refreshPromise
+  }
+
+  function refreshOutputs(): Promise<TaskArtifactsResponse | null> {
+    if (!task.value) return Promise.resolve(null)
+    return refreshPromise ?? startRefresh()
   }
 
   function selectArtifact(artifact: TaskArtifact | null): void {

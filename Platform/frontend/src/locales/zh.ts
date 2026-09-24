@@ -478,6 +478,8 @@ export default {
     caseCount: '{count} 条',
     loadingCases: '加载用例...',
     viewReport: '查看报告',
+    viewSummaryReport: '查看汇总报告',
+    summaryReport: '汇总报告',
     noCaseData: '暂无用例数据',
   },
   deviceScreencast: {
@@ -641,6 +643,7 @@ export default {
     gatePassed: '通过',
     gateFailed: '失败',
     gateUnknown: '未评估',
+    testReport: '测试报告',
     artifacts: '生成产物',
     selectNodeHint: '未选择节点',
     refresh: '刷新',
