@@ -13,7 +13,7 @@ import json
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +144,7 @@ def run_result_review(
     task_dir: str | Path | None = None,
     enabled: bool = True,
     config: str = "",
+    on_started: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Review the case-execution report and write the attribution node result."""
     output_candidate = Path(output_path).expanduser()
@@ -174,6 +175,8 @@ def run_result_review(
     else:
         case_result_path = result_path
 
+    if on_started is not None:
+        on_started()
     summary = review_batch.review_results(
         report_path,
         enabled=bool(enabled),
@@ -225,6 +228,18 @@ def main() -> int:
     parser.add_argument("--enabled", type=_parse_bool, default=True)
     parser.add_argument("--config", default="")
     args = parser.parse_args()
+
+    def announce_started() -> None:
+        print(
+            "[INFO] Intelligent attribution: invoking merged "
+            "AutoTest.result_reviewer",
+            flush=True,
+        )
+        print(
+            "[INFO] Intelligent attribution: reviewing AutoTest raw results",
+            flush=True,
+        )
+
     try:
         result = run_result_review(
             report_root=args.report_dir,
@@ -233,6 +248,7 @@ def main() -> int:
             task_dir=args.task_dir,
             enabled=args.enabled,
             config=args.config,
+            on_started=announce_started,
         )
     except (OSError, ValueError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr, flush=True)

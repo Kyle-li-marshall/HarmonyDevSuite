@@ -181,8 +181,113 @@ def _parse_emulator_list_output(stdout: str) -> list[dict]:
     return emulators
 
 
+_JVM_STATE = {"broken": False}
+
+
+def _read_java_release_version(java_home: str) -> str | None:
+    release_path = os.path.join(java_home, "release")
+    try:
+        with open(release_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("JAVA_VERSION"):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        return None
+    return None
+
+
+def _java_major(version: str) -> int:
+    parts = (version or "").split(".")
+    try:
+        return int(parts[1]) if parts[0] == "1" else int(parts[0])
+    except (IndexError, ValueError):
+        return 0
+
+
+def _jvm_home_from_library(jvmpath: str) -> str:
+    home = os.path.dirname(os.path.abspath(jvmpath))
+    if os.path.basename(home).lower() in {"server", "client"}:
+        home = os.path.dirname(home)
+    if os.path.basename(home).lower() == "bin":
+        home = os.path.dirname(home)
+    return home
+
+
+def _jvm_library_candidates() -> list[str]:
+    candidates: list[str] = []
+    explicit = os.environ.get("HOS_SCRCPY_JVM")
+    if explicit:
+        candidates.append(explicit)
+
+    deveco_roots: list[str] = []
+    env_deveco = os.environ.get("DEVECO_PATH") or ""
+    if env_deveco:
+        deveco_roots.append(env_deveco)
+    try:
+        tools = get_platform_config().get("tools", {}) or {}
+    except Exception:
+        tools = {}
+    configured = str(tools.get("deveco_path") or "").strip()
+    if configured:
+        deveco_roots.append(configured)
+    if sys.platform == "win32":
+        deveco_roots += [
+            r"D:\DevEco Studio",
+            r"C:\DevEco Studio",
+            r"C:\Program Files\Huawei\DevEco Studio",
+            r"D:\Program Files\Huawei\DevEco Studio",
+        ]
+    elif sys.platform == "darwin":
+        deveco_roots += ["/Applications/DevEco-Studio.app"]
+
+    for root in deveco_roots:
+        root = root.rstrip("\\/ ")
+        if sys.platform == "win32":
+            candidates.append(os.path.join(root, "jbr", "bin", "server", "jvm.dll"))
+        elif sys.platform == "darwin":
+            candidates.append(os.path.join(root, "Contents", "jbr", "Contents", "Home", "lib", "libjvm.dylib"))
+        else:
+            candidates.append(os.path.join(root, "jbr", "lib", "server", "libjvm.so"))
+
+    java_home = os.environ.get("JAVA_HOME") or ""
+    if java_home:
+        if sys.platform == "win32":
+            candidates.append(os.path.join(java_home, "bin", "server", "jvm.dll"))
+        elif sys.platform == "darwin":
+            candidates.append(os.path.join(java_home, "lib", "server", "libjvm.dylib"))
+        else:
+            candidates.append(os.path.join(java_home, "lib", "server", "libjvm.so"))
+    return candidates
+
+
+def _resolve_jvm_path() -> str | None:
+    """Pick a Java 9+ JVM library, preferring verified installations.
+
+    Loading a Java 8 jvm.dll poisons the process: JPype raises "Java version
+    too old" but the library stays mapped, and any later JNI call segfaults
+    the whole backend. Only JVMs verified as Java 9+ (or explicitly pinned by
+    the user) are returned.
+    """
+    verified: list[str] = []
+    unverified: list[str] = []
+    for candidate in _jvm_library_candidates():
+        if not candidate or not os.path.isfile(candidate):
+            continue
+        version = _read_java_release_version(_jvm_home_from_library(candidate))
+        if version is not None and _java_major(version) < 9:
+            logger.info(f"Skipping JVM candidate {candidate}: Java {version} is too old (Java 9+ required)")
+            continue
+        if version is None:
+            unverified.append(candidate)
+        else:
+            verified.append(candidate)
+    return (verified + unverified)[0] if (verified or unverified) else None
+
+
 def _ensure_jvm():
     if jpype is None:
+        return False
+    if _JVM_STATE["broken"]:
         return False
     if jpype.isJVMStarted():
         return True
@@ -191,20 +296,33 @@ def _ensure_jvm():
     if not os.path.isfile(hos_scrcpy_jar):
         logger.warning(f"hosScrcpy JAR not found: {hos_scrcpy_jar}")
         return False
-    try:
-        jars = [hos_scrcpy_jar]
-        if os.path.isdir(hos_scrcpy_libs_dir):
-            for f in os.listdir(hos_scrcpy_libs_dir):
-                if f.endswith(".jar"):
-                    full = os.path.join(hos_scrcpy_libs_dir, f)
-                    if full not in jars:
-                        jars.append(full)
-        jpype.startJVM(classpath=jars)
-        logger.info(f"JVM started with {len(jars)} JARs for hosScrcpy SDK")
-        return True
-    except Exception as e:
-        logger.warning(f"JVM start failed: {e}")
+    jars = [hos_scrcpy_jar]
+    if os.path.isdir(hos_scrcpy_libs_dir):
+        for f in os.listdir(hos_scrcpy_libs_dir):
+            if f.endswith(".jar"):
+                full = os.path.join(hos_scrcpy_libs_dir, f)
+                if full not in jars:
+                    jars.append(full)
+    jvmpath = _resolve_jvm_path()
+    if jvmpath is None:
+        _JVM_STATE["broken"] = True
+        logger.error(
+            "No usable JVM (Java 9+) found for hosScrcpy SDK; H.264 screencast "
+            "disabled, falling back to hdc screenshots. Set HOS_SCRCPY_JVM to a "
+            "JDK 9+ runtime library, e.g. DevEco Studio's bundled JBR at "
+            "<DevEco Studio>\\jbr\\bin\\server\\jvm.dll, or install JDK 11+."
+        )
         return False
+    try:
+        jpype.startJVM(jvmpath=jvmpath, classpath=jars)
+    except Exception as e:
+        # A failed startJVM may leave the JVM library mapped in-process;
+        # touching JPype again would segfault, so latch the failure.
+        _JVM_STATE["broken"] = True
+        logger.error(f"JVM start failed: {e}; H.264 screencast disabled for this process run")
+        return False
+    logger.info(f"JVM started ({jvmpath}) with {len(jars)} JARs for hosScrcpy SDK")
+    return True
 
 
 SCREENSHOT_METHODS = [

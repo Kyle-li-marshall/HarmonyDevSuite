@@ -72,7 +72,7 @@ class HdcDeviceTests(unittest.TestCase):
 
         self.assertEqual("ABCDEF0123456789", udid)
         self.assertEqual(
-            ["/sdk/hdc", "-t", "connection-serial", "shell", "bm", "get", "--udid"],
+            [str(Path("/sdk/hdc")), "-t", "connection-serial", "shell", "bm", "get", "--udid"],
             run.call_args.args[0],
         )
 
@@ -114,7 +114,7 @@ class HdcInstallTests(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 0, "success", "")
         result = install_hap(Path("/sdk/hdc"), "device-a", Path("/tmp/app.hap"))
         self.assertEqual(
-            ["/sdk/hdc", "-t", "device-a", "install", "-r", "/tmp/app.hap"],
+            [str(Path("/sdk/hdc")), "-t", "device-a", "install", "-r", str(Path("/tmp/app.hap"))],
             run.call_args.args[0],
         )
         self.assertEqual("success", result.stdout)
