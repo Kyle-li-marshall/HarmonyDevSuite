@@ -1,0 +1,419 @@
+scenario:
+  id: full-migration-android-to-rn
+  name: 安卓转RN（鸿蒙）
+  icon: ⚛️
+  color: '#087EA4'
+  description: 输入安卓工程，输出RN鸿蒙工程；规格驱动（SDD）四阶段——规格产出、按规格实施、完成度审计回边、转测改单收尾
+  category: 全量迁移
+  group: full-migration
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - android_project
+  outputs:
+  - rn_project
+  - migration_report
+  pipeline:
+    inputs:
+      android_project_path:
+        type: path
+        required: true
+        ui:
+          label: Android 源工程
+          description: 待迁移的 Android 工程绝对路径
+          placeholder: /absolute/path/to/android-project
+      target_project_path:
+        type: path
+        required: true
+        ui:
+          label: RN 目标工程
+          description: 接收 RN 代码的鸿蒙目标工程/工作区绝对路径
+          placeholder: /absolute/path/to/rn-harmony-project
+      requirement_description_file:
+        type: file
+        required: false
+        ui:
+          label: 需求/测试用例文件（可选）
+          description: 页面级功能描述或用户场景列表；不提供则从 Android 源码逆向生成
+          placeholder: /absolute/path/to/requirements.txt
+      requirement_csv:
+        type: file
+        required: false
+        ui:
+          label: 既有需求表 CSV（可选）
+          description: 提供后规格阶段只做核对与补全，不重新生成需求行
+          placeholder: /absolute/path/to/requirements.csv
+      feature_scope:
+        type: text
+        required: false
+        ui:
+          label: 迁移功能范围（可选）
+          description: 限定迁移的功能或页面描述，留空处理全部功能
+      defect_feedback_file:
+        type: file
+        required: false
+        ui:
+          label: 转测缺陷反馈文件（可选）
+          description: 测试反馈的现象描述清单；提供后改单节点会与审计缺口合并处理
+          placeholder: /absolute/path/to/defects.txt
+      validation_mode:
+        type: text
+        required: true
+        default: full
+        ui:
+          label: 验收模式
+          description: 完整模式包含构建与真机验证；仅生码模式不访问设备
+          component: select
+          options:
+          - label: 完整验收（含真机）
+            value: full
+          - label: 仅生码与构建
+            value: code-only
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      spec_skill:
+        type: text
+        required: true
+        default: harmony-migration-spec
+        ui:
+          component: skill-select
+          label: 规格产出 Skill
+      implement_skill:
+        type: text
+        required: true
+        default: harmony-migration-implement
+        ui:
+          component: skill-select
+          label: 按规格实施 Skill
+      audit_skill:
+        type: text
+        required: true
+        default: harmony-migration-audit
+        ui:
+          component: skill-select
+          label: 完成度审计 Skill
+      bugfix_skill:
+        type: text
+        required: true
+        default: harmony-migration-bugfix
+        ui:
+          component: skill-select
+          label: 转测改单 Skill
+    nodes:
+    - id: spec
+      name: 规格产出
+      description: 判定安卓功能真实形态，并行探索安卓工程，产出功能清单、SPEC行为契约、依赖关系、CSV需求表、可行性报告与方案文档；本阶段不改代码
+      depends_on: []
+      inputs:
+        manual_requirement:
+          path: ${workflow.inputs.requirement_description_file}
+          type: file
+          required: false
+        requirement_csv:
+          path: ${workflow.inputs.requirement_csv}
+          type: file
+          required: false
+      outputs:
+        specs:
+          path: nodes/spec/outputs/specs
+          type: directory
+          required: true
+        result:
+          path: nodes/spec/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.spec_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Execute the loaded harmony-migration-spec Skill (SDD stage 1).
+
+        android-project-path: ${workflow.inputs.android_project_path}
+        rn-target-workspace: ${workflow.inputs.target_project_path}
+        feature-scope: ${workflow.inputs.feature_scope}
+        manual-req-file: ${inputs.manual_requirement}
+        existing-requirement-csv: ${inputs.requirement_csv}
+        spec-output-dir: ${outputs.specs}
+        user-context: ${workflow.inputs.custom_prompt}
+
+        Follow the Skill completely: Step 0 真实形态判定（native/RN/H5），Step 1 并行探索
+        安卓工程并 pin git 基线，Step 2 功能清单，Step 3 SPEC 行为契约与依赖关系文档，
+        Step 4 CSV 需求总表（功能视角措辞，禁代码方法名），Step 5 可行性报告与方案文档。
+
+        If manual-req-file is non-empty, treat it as the requirement authority and only
+        ground it against the Android source. If existing-requirement-csv is non-empty,
+        audit and backfill it instead of regenerating requirement rows.
+        Write every produced document into ${outputs.specs} (including requirements CSV,
+        per-domain SPEC files, dependency document, feasibility report and plan document).
+        This stage must not modify any code.
+        Write a truthful JSON inventory (source, document list, confidence distribution,
+        open confirmations) to ${outputs.result}.
+      gates:
+        quick:
+        - type: directory_exists
+          path: ${outputs.specs}
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: implement
+      name: 按规格实施
+      description: 以CSV的P0为权威按规格实施转码：模块拆分排序、逐功能点实现、类型基线对照、独立提交并对照安卓源码独立审核修复
+      depends_on:
+      - spec
+      inputs:
+        spec_result:
+          path: ${nodes.spec.outputs.result}
+          type: json
+          required: true
+        specs:
+          path: ${nodes.spec.outputs.specs}
+          type: directory
+          required: true
+        remediation_feedback:
+          path: ${remediation.feedback}
+          type: json
+          required: false
+      outputs:
+        evidence:
+          path: nodes/implement/outputs/evidence
+          type: directory
+          required: true
+        result:
+          path: nodes/implement/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.implement_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Execute the loaded harmony-migration-implement Skill (SDD stage 2).
+
+        android-project-path: ${workflow.inputs.android_project_path}
+        rn-target-workspace: ${workflow.inputs.target_project_path}
+        spec-output-dir: ${inputs.specs}
+        validation_mode: ${workflow.inputs.validation_mode}
+        evidence-output-dir: ${outputs.evidence}
+        user-context: ${workflow.inputs.custom_prompt}
+
+        Treat the requirements CSV inside ${inputs.specs} as the P0 authority and the
+        dependency document as the module ordering. Run the per-module loop: read Android
+        source first, implement, type-check against the stash baseline, independent
+        commit, independent review against the Android source, then fix and re-review.
+        When remediation_feedback is non-empty it is the audit feedback from the previous
+        round; resolve its gaps first before continuing the module plan.
+        If validation_mode=full, run the build and on-device verification steps the Skill
+        requires. If validation_mode=code-only, never access a device and stop after the
+        type/build-artifact verification layers.
+        Preserve MIGRATION_PLAN.md, MIGRATION_LOG.md and commit/review evidence under
+        ${outputs.evidence}.
+        Write a truthful JSON outcome (module status table, commits, review findings,
+        deviations) to ${outputs.result}.
+      gates:
+        quick:
+        - type: directory_exists
+          path: ${outputs.evidence}
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: audit
+      name: 完成度审计
+      description: 以本地代码为唯一事实逐项审计每个需求项的实现程度并回填CSV，产出覆盖率报告与分级缺口清单；存在可收敛代码缺口时回到实施节点
+      depends_on:
+      - implement
+      inputs:
+        implement_result:
+          path: ${nodes.implement.outputs.result}
+          type: json
+          required: true
+        spec_result:
+          path: ${nodes.spec.outputs.result}
+          type: json
+          required: true
+        specs:
+          path: ${nodes.spec.outputs.specs}
+          type: directory
+          required: true
+      outputs:
+        evidence:
+          path: nodes/audit/outputs/evidence
+          type: directory
+          required: true
+        result:
+          path: nodes/audit/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.audit_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Execute the loaded harmony-migration-audit Skill (SDD stage 3).
+
+        android-project-path: ${workflow.inputs.android_project_path}
+        rn-target-workspace: ${workflow.inputs.target_project_path}
+        spec-output-dir: ${inputs.specs}
+        implement-result: ${inputs.implement_result}
+        evidence-output-dir: ${outputs.evidence}
+        user-context: ${workflow.inputs.custom_prompt}
+
+        Audit every requirement row against the local code as the only source of truth,
+        with file:line evidence per conclusion. Run the special checklists (mock residue,
+        stub inventory, dangling implementations, multi-entry coverage, lifecycle reset).
+        Backfill the 实现程度(%) and 待实现能力 columns of the requirements CSV with BOM/
+        CRLF fidelity plus a .bak backup, and write the coverage report and graded gap
+        list into ${outputs.evidence}.
+        Write a truthful JSON outcome to ${outputs.result} with a top-level `verdict`
+        field:
+        - PASSED: all P0 rows implemented, no release-blocking code gap remains
+        - NEEDS_MIGRATION_FIX: remaining gaps are code-side and can be converged by the
+          implement stage
+        - BLOCKED: remaining gaps are caused by external dependencies (server, assets,
+          engine) and cannot be fixed by code alone
+        - FAILED: the audit itself could not establish a code baseline
+      remediation:
+        back_to: implement
+        label: 修复审计缺口
+        max_rounds: 3
+        decision:
+          output: result
+          json_pointer: /verdict
+          outcomes:
+            succeeded:
+            - PASSED
+            remediate:
+            - NEEDS_MIGRATION_FIX
+            blocked:
+            - BLOCKED
+            failed:
+            - FAILED
+      gates:
+        quick:
+        - type: directory_exists
+          path: ${outputs.evidence}
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: bugfix
+      name: 转测改单收尾
+      description: 以审计遗留分级缺口和可选转测反馈为改单输入，按安卓尺子做最小化修复并回归验证，不越界改动
+      depends_on:
+      - audit
+      inputs:
+        audit_result:
+          path: ${nodes.audit.outputs.result}
+          type: json
+          required: true
+        defect_feedback:
+          path: ${workflow.inputs.defect_feedback_file}
+          type: file
+          required: false
+      outputs:
+        evidence:
+          path: nodes/bugfix/outputs/evidence
+          type: directory
+          required: true
+        result:
+          path: nodes/bugfix/outputs/result.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.bugfix_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |
+        Execute the loaded harmony-migration-bugfix Skill (SDD stage 4).
+
+        android-project-path: ${workflow.inputs.android_project_path}
+        rn-target-workspace: ${workflow.inputs.target_project_path}
+        audit-result: ${inputs.audit_result}
+        defect-feedback-file: ${inputs.defect_feedback}
+        validation_mode: ${workflow.inputs.validation_mode}
+        evidence-output-dir: ${outputs.evidence}
+        user-context: ${workflow.inputs.custom_prompt}
+
+        Treat the graded gap list in audit-result (P1/P2 and externally-blocked items
+        whose code side is convergable) as the defect queue, and merge
+        defect-feedback-file items when non-empty. For each defect: enumerate and verify
+        the chain, compare against the Android ruler down to the method body, run git
+        archaeology to classify the root cause, then apply the minimal fix and run the
+        regression verification from the Skill.
+        If validation_mode=code-only, never access a device and rely on static and
+        build-artifact verification only.
+        Keep fixes minimal and in-scope; record diagnosis evidence, fix commits and
+        regression results under ${outputs.evidence}.
+        Write a truthful JSON outcome (fixed items, remaining risks, unfinished items)
+        to ${outputs.result}.
+      gates:
+        quick:
+        - type: directory_exists
+          path: ${outputs.evidence}
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
+    - id: report
+      name: 迁移报告生成
+      description: 在规格、实施、审计与改单结束后确定性汇总证据与剩余外部阻塞
+      depends_on:
+      - bugfix
+      inputs:
+        bugfix_result:
+          path: ${nodes.bugfix.outputs.result}
+          type: json
+          required: true
+      outputs:
+        result:
+          path: nodes/report/outputs/result.json
+          type: json
+          required: true
+      type: command
+      command: '"${workflow.inputs.python_executable}" "${workflow.inputs.platform_root}/scripts/write_workflow_report.py" --task-dir "${workflow.inputs.task_dir}" --node-id "report" --output "${outputs.result}"'
+      prompt: 汇总安卓转RN迁移全流程证据
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.result}
+        - type: json_valid
+          path: ${outputs.result}
+        model:
+          enabled: false
