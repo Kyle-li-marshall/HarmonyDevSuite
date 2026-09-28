@@ -79,6 +79,10 @@ scenario:
           path: nodes/case-exec/outputs/progress.log
           type: file
           required: false
+        test_report:
+          path: nodes/case-exec/outputs/autotest
+          type: directory
+          required: true
       type: agent
       agent:
         adapter: ${workflow.inputs.agent_adapter}

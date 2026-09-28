@@ -657,6 +657,7 @@ export default {
     gatePassed: '通过',
     gateFailed: '失败',
     gateUnknown: '未评估',
+    testReport: '测试报告',
     artifacts: '生成产物',
     selectNodeHint: '未选择节点',
     refresh: '刷新',

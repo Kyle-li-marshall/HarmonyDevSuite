@@ -657,6 +657,7 @@ export default {
     gatePassed: 'Passed',
     gateFailed: 'Failed',
     gateUnknown: 'Not evaluated',
+    testReport: 'Test Report',
     artifacts: 'Artifacts',
     selectNodeHint: 'No node selected',
     refresh: 'Refresh',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 
@@ -10,6 +10,7 @@ export type TaskWorkspaceTab =
   | 'agent'
   | 'gate'
   | 'skill'
+  | 'test-report'
   | 'artifact'
 
 const props = defineProps<{
@@ -19,6 +20,7 @@ const props = defineProps<{
   autoScroll: boolean
   showSidebar: boolean
   sidebarCollapsed: boolean
+  showTestReport?: boolean
   agentName?: string
 }>()
 
@@ -32,15 +34,20 @@ const { t } = useI18n()
 const sidebarWidth = ref(420)
 let resizing = false
 
-const tabs: Array<{ id: TaskWorkspaceTab; label: string }> = [
+const allTabs: Array<{ id: TaskWorkspaceTab; label: string }> = [
   { id: 'log', label: 'pipelineRun.logOutput' },
   { id: 'event', label: 'pipelineRun.events' },
   { id: 'trace', label: 'pipelineRun.trace' },
   { id: 'agent', label: 'pipelineRun.subagents' },
   { id: 'gate', label: 'pipelineRun.gates' },
   { id: 'skill', label: 'pipelineRun.skills' },
+  { id: 'test-report', label: 'pipelineRun.testReport' },
   { id: 'artifact', label: 'pipelineRun.artifacts' },
 ]
+
+const tabs = computed(() => allTabs.filter(tab => (
+  tab.id !== 'test-report' || props.showTestReport
+)))
 
 function resize(event: MouseEvent): void {
   if (!resizing) return

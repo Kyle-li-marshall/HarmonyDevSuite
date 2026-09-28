@@ -738,6 +738,22 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   font-family: 'JetBrains Mono', monospace;
 }
 
+.summary-report-btn {
+  margin-top: 10px;
+  background: rgba(79, 110, 255, 0.08);
+  color: #4f6ef;
+  border: 1px solid rgba(79, 110, 255, 0.2);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.summary-report-btn:hover {
+  background: rgba(79, 110, 255, 0.15);
+}
+
 .pass-rate-ring {
   position: relative;
   width: 120px;

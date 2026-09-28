@@ -70,6 +70,27 @@ class TestRunAutotestBatch(unittest.TestCase):
             ["case one", "case two"],
         )
 
+    def test_parses_markdown_batch_case_prompt(self) -> None:
+        wrapper = _load_wrapper()
+        prompt = (
+            "User context:\ndevice_sn: DEVICE-1\nbatch_test_cases:\n"
+            "## 用例描述：会员only顶部提示文案\n\n"
+            "测试步骤：\n1、启动腾讯视频\n预期结果：显示会员提示\n\n"
+            "---\n\n"
+            "## 用例描述：包月单点顶部提示文案\n\n"
+            "测试步骤：\n1、启动腾讯视频\n预期结果：显示包月提示\n\n"
+            "Memory playback: false\n"
+        )
+        parsed = wrapper._parse_prompt(prompt)
+
+        self.assertEqual(len(parsed["cases"]), 2)
+        self.assertEqual(
+            [case["case_name"] for case in parsed["cases"]],
+            ["会员only顶部提示文案", "包月单点顶部提示文案"],
+        )
+        self.assertIn("预期结果：显示会员提示", parsed["cases"][0]["test_steps"])
+        self.assertIn("预期结果：显示包月提示", parsed["cases"][1]["test_steps"])
+
     def test_case_name_uses_description_without_path_suffix(self) -> None:
         wrapper = _load_wrapper()
         steps = (
@@ -93,6 +114,47 @@ class TestRunAutotestBatch(unittest.TestCase):
             results.write_text("{invalid json}\n", encoding="utf-8")
             self.assertFalse(wrapper._has_report_missing(report_dir))
 
+    def test_generates_batch_summary_html_from_task_results(self) -> None:
+        wrapper = _load_wrapper()
+        with tempfile.TemporaryDirectory() as temp:
+            report_dir = Path(temp)
+            first_report = report_dir / "user-case-1" / "run-1.html"
+            second_report = report_dir / "user-case-2" / "run-2.html"
+            first_report.parent.mkdir(parents=True)
+            second_report.parent.mkdir(parents=True)
+            first_report.write_text("first", encoding="utf-8")
+            second_report.write_text("second", encoding="utf-8")
+            (report_dir / "task_results.jsonl").write_text(
+                json.dumps({
+                    "uuid": "user-case-1",
+                    "case_name": "会员only顶部提示文案",
+                    "html_path": "user-case-1/run-1.html",
+                    "duration_seconds": 1.5,
+                    "status": "FAIL",
+                }, ensure_ascii=False) + "\n"
+                + json.dumps({
+                    "uuid": "user-case-2",
+                    "case_name": "包月单点顶部提示文案",
+                    "html_path": "user-case-2/run-2.html",
+                    "duration_seconds": 2.5,
+                    "status": "PASS",
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+
+            output = wrapper._generate_summary_html(
+                report_dir,
+                {"total_cases": 2, "pass_count": 1, "fail_count": 1, "unknown_count": 0},
+            )
+
+            self.assertEqual(output, report_dir / "index.html")
+            content = output.read_text(encoding="utf-8")
+            self.assertIn("总用例数", content)
+            self.assertIn("会员only顶部提示文案", content)
+            self.assertIn("包月单点顶部提示文案", content)
+            self.assertIn('href="user-case-1/run-1.html"', content)
+            self.assertIn('href="user-case-2/run-2.html"', content)
+
     def test_loads_jsonl_and_raw_test_case_file(self) -> None:
         wrapper = _load_wrapper()
         with tempfile.TemporaryDirectory() as temp:
@@ -109,6 +171,28 @@ class TestRunAutotestBatch(unittest.TestCase):
                 wrapper._load_testcases(raw)[0]["test_steps"],
                 "step one\nstep two",
             )
+
+    def test_loads_markdown_test_case_file_as_blocks(self) -> None:
+        wrapper = _load_wrapper()
+        with tempfile.TemporaryDirectory() as temp:
+            markdown = Path(temp) / "cases.md"
+            markdown.write_text(
+                "## 用例描述：会员only顶部提示文案\n\n"
+                "测试步骤：\n1、启动腾讯视频\n预期结果：显示会员提示\n\n"
+                "---\n\n"
+                "## 用例描述：包月单点顶部提示文案\n\n"
+                "测试步骤：\n1、启动腾讯视频\n预期结果：显示包月提示\n",
+                encoding="utf-8",
+            )
+
+            cases = wrapper._load_testcases(markdown)
+
+            self.assertEqual(len(cases), 2)
+            self.assertEqual(
+                [case["case_name"] for case in cases],
+                ["会员only顶部提示文案", "包月单点顶部提示文案"],
+            )
+            self.assertIn("预期结果：显示包月提示", cases[1]["test_steps"])
 
     def test_injects_declared_api_keys_without_command_exposure(self) -> None:
         wrapper = _load_wrapper()

@@ -51,7 +51,7 @@ describe('useNodeOutputs', () => {
     expect(outputs.selectedArtifact.value).toBeNull()
   })
 
-  it('does not issue concurrent duplicate loads', async () => {
+  it('shares one in-flight load with concurrent callers', async () => {
     let resolveRequest!: (value: unknown) => void
     const fetchArtifacts = vi.fn().mockReturnValue(
       new Promise(resolve => { resolveRequest = resolve }),
@@ -61,8 +61,8 @@ describe('useNodeOutputs', () => {
     })
 
     const first = outputs.refreshOutputs()
-    const second = await outputs.refreshOutputs()
-    expect(second).toBeNull()
+    const second = outputs.refreshOutputs()
+    expect(second).toBe(first)
     expect(fetchArtifacts).toHaveBeenCalledTimes(1)
 
     resolveRequest({
@@ -73,6 +73,8 @@ describe('useNodeOutputs', () => {
         artifacts: {},
       },
     })
-    await first
+    const [firstResponse, secondResponse] = await Promise.all([first, second])
+    expect(firstResponse).toEqual(secondResponse)
+    expect(outputs.loading.value).toBe(false)
   })
 })
