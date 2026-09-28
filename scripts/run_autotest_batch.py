@@ -113,7 +113,7 @@ def _inject_api_keys(
             value = resolver.resolve(env_name)
             if value:
                 env[env_name] = value
-            elif section in {"execute_model", "decision_model"} and index == 0:
+            elif section in {"execute_model", "decision_model", "verify_model"} and index == 0:
                 missing.append(env_name)
     return missing
 
@@ -625,6 +625,20 @@ def main() -> int:
     parser.add_argument("--device", default="", help="HDC device serial number")
     parser.add_argument("--config", default="", help="AutoTest config override file")
     parser.add_argument("--memory-playback", action="store_true")
+    review_group = parser.add_mutually_exclusive_group()
+    review_group.add_argument(
+        "--disable-result-review",
+        dest="result_review",
+        action="store_false",
+        help="Disable AutoTest result review (owned by a separate node)",
+    )
+    review_group.add_argument(
+        "--enable-result-review",
+        dest="result_review",
+        action="store_true",
+        help="Enable AutoTest result review (default)",
+    )
+    parser.set_defaults(result_review=True)
     parser.add_argument("--progress-file", required=True)
     parser.add_argument("--result", required=True)
     args = parser.parse_args()

@@ -16,7 +16,7 @@ import type {
   TestCaseResult,
 } from '../types'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { originalFailureReason, reviewObservation } from '../features/tasks/testResultReview'
+import CaseAttributionDetail from './CaseAttributionDetail.vue'
 
 const { t } = useI18n()
 const props = defineProps<{ modelValue: boolean; taskId: string }>()
@@ -27,6 +27,7 @@ const reports = ref<TestReportSummary[]>([])
 const selectedExecId = ref<string | null>(null)
 const reportDetail = ref<TestReportDetail | null>(null)
 const detailLoading = ref(false)
+const selectedCaseUuid = ref<string | null>(null)
 
 const currentStatus = ref<TestExecutionStatus | null>(null)
 const isRunning = ref(false)
@@ -44,6 +45,11 @@ const progressPercent = computed(() => {
 
 const selectedSummary = computed(() => {
   return reports.value.find((r) => r.exec_id === selectedExecId.value) || null
+})
+
+const selectedCase = computed(() => {
+  if (!reportDetail.value || !selectedCaseUuid.value) return null
+  return reportDetail.value.cases.find((c) => c.uuid === selectedCaseUuid.value) || null
 })
 
 const passRateNum = computed(() => {
@@ -101,6 +107,7 @@ async function loadReportDetail(execId: string) {
   try {
     const res = await getTestReportDetail(props.taskId, execId)
     reportDetail.value = res.data
+    selectedCaseUuid.value = res.data.cases.length > 0 ? res.data.cases[0].uuid : null
   } catch (e) {
     console.error(e)
   } finally {
@@ -410,62 +417,50 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
               <span class="ml-2 text-[var(--text-muted)] text-sm">{{ t('testReport.loadingCases') }}</span>
             </div>
 
-            <div v-else-if="reportDetail && reportDetail.cases.length > 0" class="cases-list">
-              <div
-                v-for="caseResult in reportDetail.cases"
-                :key="caseResult.uuid || caseResult.exec_index"
-                class="case-item"
-              >
+            <div v-else-if="reportDetail && reportDetail.cases.length > 0" class="cases-md-layout">
+              <!-- 左侧：用例导航列表 -->
+              <div class="cases-nav">
                 <div
-                  class="case-status-bar"
-                  :style="{ background: getStatusColor(caseResult.status) }"
-                ></div>
-                <div class="case-info">
-                  <div class="case-name-row">
-                    <span class="case-index">#{{ caseResult.exec_index }}</span>
-                    <span class="case-name">{{ caseResult.case_name || caseResult.uuid }}</span>
-                  </div>
-                  <div class="case-meta">
-                    <span
-                      class="case-badge"
-                      :style="{
-                        background: getStatusColor(caseResult.status) + '20',
-                        color: getStatusColor(caseResult.status),
-                      }"
-                    >
-                      {{ getStatusLabel(caseResult.status) }}
-                    </span>
-                    <span class="case-duration">
-                      ⏱ {{ formatDuration(caseResult.duration_seconds) }}
-                    </span>
-                  </div>
-                  <div v-if="caseResult.status === 'FAIL'" class="case-reason" data-testid="original-failure-reason">
-                    <span class="reason-label">{{ t('testReport.originalFailureReason') }}</span>
-                    <span>{{ originalFailureReason(caseResult) || t('testReport.executionFailedReason') }}</span>
-                  </div>
-                  <div v-if="caseResult.review_status || caseResult.review_reason" class="case-review">
-                    <span class="reason-label">{{ t('testReport.reviewReason') }}</span>
-                    <span>{{ reviewObservation(caseResult) || reviewStatusLabel(caseResult.review_status) }}</span>
+                  v-for="caseResult in reportDetail.cases"
+                  :key="caseResult.uuid || caseResult.exec_index"
+                  class="case-nav-item"
+                  :class="{ active: caseResult.uuid === selectedCaseUuid }"
+                  @click="selectedCaseUuid = caseResult.uuid"
+                >
+                  <div
+                    class="case-nav-status"
+                    :style="{ background: getStatusColor(caseResult.status) }"
+                  ></div>
+                  <div class="case-nav-info">
+                    <div class="case-nav-name-row">
+                      <span class="case-nav-index">#{{ caseResult.exec_index }}</span>
+                      <span class="case-nav-name">{{ caseResult.case_name || caseResult.uuid }}</span>
+                    </div>
+                    <div class="case-nav-meta">
+                      <span
+                        class="case-nav-badge"
+                        :style="{
+                          background: getStatusColor(caseResult.status) + '20',
+                          color: getStatusColor(caseResult.status),
+                        }"
+                      >{{ getStatusLabel(caseResult.status) }}</span>
+                      <span v-if="caseResult.root_cause_category_level2" class="case-nav-category">
+                        {{ caseResult.root_cause_category_level2 }}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div class="case-actions">
-                  <button v-if="caseResult.report_dir" class="view-report-btn" @click="viewCaseHtml(caseResult)">
-                    {{ t('testReport.viewReport') }}
-                  </button>
-                  <a
-                    v-if="caseResult.review_report_path"
-                    class="view-report-btn review-link-button"
-                    :href="reviewArtifactUrl(caseResult.review_report_path)"
-                    target="_blank"
-                    rel="noopener"
-                  >{{ t('testReport.viewReviewReport') }}</a>
-                  <a
-                    v-if="caseResult.evidence_package_path"
-                    class="view-report-btn review-link-button"
-                    :href="reviewArtifactUrl(caseResult.evidence_package_path)"
-                    target="_blank"
-                    rel="noopener"
-                  >{{ t('testReport.viewEvidence') }}</a>
+              </div>
+
+              <!-- 右侧：归因详情面板 -->
+              <div class="cases-detail-panel">
+                <CaseAttributionDetail
+                  v-if="selectedCase"
+                  :case-result="selectedCase"
+                  :review-artifact-url="reviewArtifactUrl"
+                />
+                <div v-else class="cases-detail-empty">
+                  <span class="text-[var(--text-muted)] text-sm">{{ t('testReport.selectCaseHint') }}</span>
                 </div>
               </div>
             </div>
@@ -972,65 +967,113 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
   padding: 32px 0;
 }
 
-.cases-list {
-  max-height: 400px;
-  overflow-y: auto;
+.cases-md-layout {
+  display: flex;
+  min-height: 0;
 }
 
-.case-item {
+/* === 用例导航列表 === */
+.cases-nav {
+  width: 280px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-subtle, #e5e7eb);
+  overflow-y: auto;
+  max-height: 520px;
+}
+
+.case-nav-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border-subtle, #e5e7eb);
-  transition: background 0.15s;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-subtle, #f0f0f0);
+  transition: all 0.15s;
 }
 
-.case-item:last-child {
-  border-bottom: none;
+.case-nav-item:hover {
+  background: rgba(79, 110, 255, 0.03);
 }
 
-.case-item:hover {
-  background: rgba(79, 110, 255, 0.02);
+.case-nav-item.active {
+  background: rgba(79, 110, 255, 0.08);
 }
 
-.case-status-bar {
+.case-nav-status {
   width: 4px;
-  height: 32px;
+  height: 36px;
   border-radius: 2px;
   flex-shrink: 0;
 }
 
-.case-info {
+.case-nav-info {
   flex: 1;
   min-width: 0;
 }
 
-.case-actions {
+.case-nav-name-row {
   display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.case-nav-index {
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-muted, #9ca3af);
   flex-shrink: 0;
+}
+
+.case-nav-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary, #111827);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.case-nav-meta {
+  display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.case-reason,
-.case-review {
+.case-nav-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.case-nav-category {
+  font-size: 10px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.1);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* === 归因详情面板 === */
+.cases-detail-panel {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  max-height: 520px;
+  padding: 16px;
+}
+
+.cases-detail-empty {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
-  color: var(--text-secondary, #4b5563);
-  font-size: 11px;
-  line-height: 1.45;
-  word-break: break-word;
-}
-
-.case-review {
-  color: #7c5ce0;
-}
-
-.reason-label {
-  flex-shrink: 0;
-  color: var(--text-muted, #9ca3af);
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 200px;
 }
 
 .review-summary-bar {
@@ -1060,71 +1103,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
 
 .review-link:hover {
   text-decoration: underline;
-}
-
-.case-name-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.case-index {
-  font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
-  color: var(--text-muted, #9ca3af);
-  flex-shrink: 0;
-}
-
-.case-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary, #111827);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.case-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.case-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: 4px;
-}
-
-.case-duration {
-  font-size: 11px;
-  color: var(--text-muted, #9ca3af);
-  font-family: 'JetBrains Mono', monospace;
-}
-
-.view-report-btn {
-  background: rgba(79, 110, 255, 0.08);
-  color: #4f6ef;
-  border: 1px solid rgba(79, 110, 255, 0.2);
-  border-radius: 6px;
-  padding: 4px 12px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.review-link-button {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
-}
-
-.view-report-btn:hover {
-  background: rgba(79, 110, 255, 0.15);
 }
 
 .html-iframe {

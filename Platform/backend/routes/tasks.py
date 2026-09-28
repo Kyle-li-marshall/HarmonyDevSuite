@@ -1786,6 +1786,46 @@ async def get_review_artifact(
     return Response(content=data, media_type=mime)
 
 
+_EVIDENCE_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+
+
+@router.get("/{task_id}/test-execution/evidence-asset")
+async def get_evidence_asset(
+    task_id: str,
+    path: str = Query(...),
+    ps: PipelineService = Depends(get_pipeline_service),
+):
+    """Serve an evidence image (e.g. AutoTest screenshots) by absolute or task-relative path.
+
+    Screenshot paths recorded in evidence packages are backend-local filesystem
+    paths. This endpoint maps them to HTTP without exposing arbitrary files:
+    the resolved path must stay inside the task root and be an image file.
+    """
+    task = ps.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    if _is_declarative_task(task):
+        target_root = _declarative_task_root(task)
+    else:
+        target_root = (
+            Path(task.assets_output_path).expanduser().resolve()
+            if task.assets_output_path
+            else Path(task.target_project_path).expanduser().resolve()
+        )
+    candidate = Path(path).expanduser()
+    file_path = candidate.resolve() if candidate.is_absolute() else (target_root / path).resolve()
+    if not _is_inside(file_path, target_root):
+        print(f"[WARN] evidence-asset escapes task dir: {path}", flush=True)
+        raise HTTPException(status_code=400, detail="Evidence path escapes task directory")
+    if not file_path.is_file():
+        print(f"[WARN] evidence-asset not found: {path} (resolved: {file_path})", flush=True)
+        raise HTTPException(status_code=404, detail="Evidence asset not found")
+    if file_path.suffix.lower() not in _EVIDENCE_IMAGE_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Not an evidence image")
+    media_type = ARTIFACT_MEDIA_TYPES.get(file_path.suffix.lower(), "application/octet-stream")
+    return FileResponse(str(file_path), filename=file_path.name, media_type=media_type)
+
+
 # ── Vibe Coding (opencode web embed) ──
 
 import subprocess

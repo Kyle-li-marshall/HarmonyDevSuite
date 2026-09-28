@@ -380,6 +380,70 @@ export interface TestReportCase {
   [key: string]: any
 }
 
+export interface MultiCauseChainItem {
+  signal_type: string
+  observation: string
+  evidence_ref: string
+}
+
+export interface RootCause {
+  observation: string
+  attribution: string
+  multi_cause_chain?: MultiCauseChainItem[]
+}
+
+export interface CandidateDeviation {
+  step: number
+  summary: string
+  deviation_type: string
+  evidence_refs: string[]
+}
+
+export interface FailureLocalization {
+  failed_business_step: number | null
+  first_deviation_step: number
+  blocking_step: number
+  first_deviation_summary: string
+  expected_state: string
+  actual_state: string
+  deviation_type: string
+  candidate_deviations: CandidateDeviation[]
+  evidence_refs: string[]
+}
+
+export interface EvidenceChainItem {
+  source_type: string
+  source_trust: string
+  source_purpose: string
+  key: string
+  description: string
+}
+
+export interface MacroJudgment {
+  page_identity_match: boolean
+  blocking_dialog: boolean
+  abnormal_state: boolean
+}
+
+export interface AgentOperationFindings {
+  step_skipped: boolean
+  wrong_target_steps: number[]
+  recovery_steps: number[]
+  pairing_anomaly: boolean
+  reasoning_sound: boolean
+  final_judgment_corroborated: boolean
+  false_pass_suspected: boolean
+  false_fail_suspected: boolean
+  notes: string
+}
+
+export interface T95SpotCheck {
+  step: number
+  anchor: string
+  found: string
+  matches_t7_claim: boolean
+}
+
 export interface TestCaseResult {
   exec_index: number
   uuid: string
@@ -407,6 +471,16 @@ export interface TestCaseResult {
   evidence_package_path?: string
   review_summary_path?: string
   review_report_path?: string
+  root_cause?: RootCause
+  disposition?: string
+  root_cause_category_level2?: string
+  failure_localization?: FailureLocalization
+  evidence_chain?: EvidenceChainItem[]
+  macro_judgment?: MacroJudgment
+  agent_operation_findings?: AgentOperationFindings
+  t95_spot_checks?: T95SpotCheck[]
+  t95_flags?: Array<string | { code?: string; message?: string } | Record<string, unknown>>
+  escalate_to_human?: boolean
 }
 
 export interface TestReportDetail {

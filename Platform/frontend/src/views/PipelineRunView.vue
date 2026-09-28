@@ -46,6 +46,9 @@ const NodeOutputBrowser = defineAsyncComponent(
 const NodeGatePanel = defineAsyncComponent(
   () => import('../components/NodeGatePanel.vue'),
 )
+const IntelligentAttributionPanel = defineAsyncComponent(
+  () => import('../components/IntelligentAttributionPanel.vue'),
+)
 
 const { t, te } = useI18n()
 const route = useRoute()
@@ -1129,7 +1132,15 @@ const statusBadgeStyle = computed(() => {
             >{{ pattern }}</code>
             <p class="mt-1 text-amber-800">{{ t('pipelineRun.permissionStopped') }}</p>
           </div>
+          <IntelligentAttributionPanel
+            v-if="activeNodeId === 'intelligent-attribution'"
+            :task-id="task.id"
+            :node-id="activeNodeId"
+            :artifacts="activeArtifacts"
+            :all-artifacts="artifactsByNode"
+          />
           <StdoutTerminal
+            v-else
             :lines="getStdoutForNode(activeNodeId || '')"
             :auto-scroll="autoScroll"
             :node-id="activeNodeId || ''"
