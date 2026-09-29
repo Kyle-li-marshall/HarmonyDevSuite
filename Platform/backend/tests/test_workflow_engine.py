@@ -208,7 +208,7 @@ class TestScenarioCatalog(unittest.TestCase):
 
         catalog = ScenarioCatalog(config_dir)
         scenarios = catalog.list_all()
-        self.assertEqual(24, len(scenarios))
+        self.assertEqual(28, len(scenarios))
         self.assertEqual(
             len(scenarios),
             len({catalog.source_for(scenario["id"]) for scenario in scenarios}),
@@ -219,7 +219,9 @@ class TestScenarioCatalog(unittest.TestCase):
             {scenario["id"] for scenario in scenarios},
         )
 
-        skill_manager = SkillManager(BACKEND_ROOT.parents[1] / "Skills")
+        # Resolve against the production skill catalog (.skills/, the
+        # authoritative SKILLS_DIR used by SkillManager at runtime).
+        skill_manager = SkillManager(BACKEND_ROOT.parents[1] / ".skills")
         for scenario in scenarios:
             source = catalog.source_for(scenario["id"])
             self.assertIsNotNone(source)
