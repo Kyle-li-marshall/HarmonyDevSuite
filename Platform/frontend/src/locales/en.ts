@@ -271,6 +271,8 @@ export default {
     traceFilePlaceholder: '/path/to/trace.htrace',
     traceFileRequired: 'Please select or enter a trace file path',
     traceFileHint: 'Supports .htrace, .ftrace format HarmonyOS trace files',
+    traceAnalysisHint: 'Supports .htrace, .ftrace, .db format HarmonyOS trace files for jank, root cause and CPU analysis',
+    traceAnalysisAppPackageHint: 'Optional, specify main thread name (e.g. app package) for precise analysis',
     memoryPeakHint: 'Skill will auto-capture 60s memory data in event mode for peak analysis, attribution analysis and leak detection',
     memoryPeakPackageRequired: 'Please enter the app package name',
   },

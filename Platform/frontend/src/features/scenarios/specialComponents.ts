@@ -18,6 +18,7 @@ export type ScenarioSpecialComponentKey =
   | 'app-freeze-input'
   | 'cold-start-input'
   | 'trace-convert-input'
+  | 'trace-analysis-input'
   | 'memory-peak-input'
 
 const scenarioSpecialComponents: Readonly<
@@ -36,6 +37,7 @@ const scenarioSpecialComponents: Readonly<
   'dfx-appfreeze': ['app-freeze-input'],
   'dfx-cold-start': ['cold-start-input'],
   'dfx-trace-convert': ['trace-convert-input'],
+  'dfx-trace-analysis': ['trace-analysis-input'],
   'dfx-memory-peak': ['memory-peak-input'],
 }
 
