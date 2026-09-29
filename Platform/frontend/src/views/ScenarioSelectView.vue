@@ -267,6 +267,7 @@ const cppCrashFileInput = ref<HTMLInputElement | null>(null)
 const appFreezeFileInput = ref<HTMLInputElement | null>(null)
 const coldStartFileInput = ref<HTMLInputElement | null>(null)
 const traceConvertFileInput = ref<HTMLInputElement | null>(null)
+const traceAnalysisFileInput = ref<HTMLInputElement | null>(null)
 const sourceCodeFileInput = ref<HTMLInputElement | null>(null)
 const sourcemapFileInput = ref<HTMLInputElement | null>(null)
 const folderPickerVisible = ref(false)
@@ -453,6 +454,10 @@ const isColdStartScenario = computed(() => hasScenarioSpecialComponent(
 const isTraceConvertScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
   'trace-convert-input',
+))
+const isTraceAnalysisScenario = computed(() => hasScenarioSpecialComponent(
+  selectedScenario.value?.id,
+  'trace-analysis-input',
 ))
 const isMemoryPeakScenario = computed(() => hasScenarioSpecialComponent(
   selectedScenario.value?.id,
@@ -1386,6 +1391,29 @@ async function onTraceConvertFileChange(event: Event) {
   }
 }
 
+async function onTraceAnalysisFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if ((file as any).path) {
+    form.value.trace_file_path = (file as any).path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+    return
+  }
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await api.post('/upload/fidelity', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    form.value.trace_file_path = res.data.path
+    ElMessage.success(t('scenarios.imported', { name: file.name }))
+  } catch (e: any) {
+    ElMessage.error(t('scenarios.importFailed') || `Upload failed: ${e.response?.data?.detail || e.message}`)
+  }
+}
+
 async function onSourceCodeFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -1574,6 +1602,14 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
+  const traceAnalysisPrompt = isTraceAnalysisScenario.value
+    ? [
+        'TRACE_ANALYSIS_INPUT:',
+        `TRACE_FILE_PATH: ${form.value.trace_file_path}`,
+        form.value.app_package ? `APP_PACKAGE: ${form.value.app_package}` : null,
+        '',
+      ].filter(Boolean).join('\n') + '\n'
+    : ''
   const memoryPeakPrompt = isMemoryPeakScenario.value
     ? [
         'MEMORY_PEAK_ANALYSIS_INPUT:',
@@ -1583,7 +1619,7 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${memoryPeakPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${traceAnalysisPrompt}${memoryPeakPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -1863,7 +1899,7 @@ async function submitTask() {
     form.value.target_project_path = deriveSnapshotWorkDir(form.value.appfreeze_log_path?.trim() || '')
     form.value.assets_output_path = ''
   }
-  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && !isTraceConvertScenario.value && !isMemoryPeakScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
+  if (!usesGenericWorkflowForm.value && !isTestExecutionScenario.value && !isUiFidelityScenario.value && !isD2cFigmaToArkuiScenario.value && !isArktsOomLikeScenario.value && !isNativeOomScenario.value && !isJsCrashScenario.value && !isCppCrashScenario.value && !isAppFreezeScenario.value && !isColdStartScenario.value && !isTraceConvertScenario.value && !isTraceAnalysisScenario.value && !isMemoryPeakScenario.value && (!form.value.android_project_path || !form.value.target_project_path)) {
     ElMessage.warning(t('scenarios.fillPathsWarn')); return
   }
   if (isArktsOomLikeScenario.value && !form.value.heap_snapshot_path) {
@@ -1885,6 +1921,9 @@ async function submitTask() {
     ElMessage.warning(t('scenarios.coldStartInputRequired')); return
   }
   if (isTraceConvertScenario.value && !form.value.trace_file_path) {
+    ElMessage.warning(t('scenarios.traceFileRequired')); return
+  }
+  if (isTraceAnalysisScenario.value && !form.value.trace_file_path) {
     ElMessage.warning(t('scenarios.traceFileRequired')); return
   }
   if (isMemoryPeakScenario.value && !form.value.memory_app_package) {
@@ -1976,7 +2015,12 @@ async function submitTask() {
                 ? {
                     trace_file_path: form.value.trace_file_path || '',
                   }
-                : isMemoryPeakScenario.value
+                : isTraceAnalysisScenario.value
+                  ? {
+                      trace_file_path: form.value.trace_file_path || '',
+                      app_package: form.value.app_package || '',
+                    }
+                  : isMemoryPeakScenario.value
                   ? {
                       app_package: form.value.memory_app_package || '',
                     }
@@ -2354,6 +2398,20 @@ async function submitTask() {
               <el-button size="small" @click="traceConvertFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
             </div>
             <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.traceFileHint') }}</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="isTraceAnalysisScenario">
+          <input ref="traceAnalysisFileInput" type="file" accept=".htrace,.ftrace,.trace,.db" class="hidden" @change="onTraceAnalysisFileChange" />
+          <el-form-item :label="t('scenarios.traceFilePath')" required>
+            <div class="w-full flex gap-2 items-center">
+              <el-input v-model="form.trace_file_path" class="flex-1" :placeholder="t('scenarios.traceFilePlaceholder')" />
+              <el-button size="small" @click="traceAnalysisFileInput?.click()">{{ t('scenarios.selectFile') }}</el-button>
+            </div>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.traceAnalysisHint') }}</p>
+          </el-form-item>
+          <el-form-item :label="t('scenarios.appPackage')">
+            <el-input v-model="form.app_package" class="w-full" :placeholder="t('scenarios.appPackagePlaceholder')" />
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('scenarios.traceAnalysisAppPackageHint') }}</p>
           </el-form-item>
         </template>
         <template v-else-if="isMemoryPeakScenario">
