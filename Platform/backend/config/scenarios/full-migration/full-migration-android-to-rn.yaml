@@ -117,7 +117,7 @@ scenario:
     nodes:
     - id: spec
       name: 规格产出
-      description: 判定安卓功能真实形态，并行探索安卓工程，产出功能清单、SPEC行为契约、依赖关系、CSV需求表、可行性报告与方案文档；本阶段不改代码
+      description: 按Skill确认参考形态、目标行为与验收范围，产出可追溯规格和交接资料；本阶段不改产品代码
       depends_on: []
       inputs:
         manual_requirement:
@@ -155,16 +155,12 @@ scenario:
         spec-output-dir: ${outputs.specs}
         user-context: ${workflow.inputs.custom_prompt}
 
-        Follow the Skill completely: Step 0 真实形态判定（native/RN/H5），Step 1 并行探索
-        安卓工程并 pin git 基线，Step 2 功能清单，Step 3 SPEC 行为契约与依赖关系文档，
-        Step 4 CSV 需求总表（功能视角措辞，禁代码方法名），Step 5 可行性报告与方案文档。
-
-        If manual-req-file is non-empty, treat it as the requirement authority and only
-        ground it against the Android source. If existing-requirement-csv is non-empty,
-        audit and backfill it instead of regenerating requirement rows.
-        Write every produced document into ${outputs.specs} (including requirements CSV,
-        per-domain SPEC files, dependency document, feasibility report and plan document).
-        This stage must not modify any code.
+        Follow the loaded Skill's shared contract and specification artifact contract.
+        Use non-empty requirement inputs to establish scope and stable requirement IDs;
+        retain approved decisions, exclusions and unresolved conflicts. Keep the supplied
+        requirement table unchanged; place any proposed revisions in the output directory.
+        Write the minimum necessary specification documents into ${outputs.specs}.
+        This stage must not modify product code.
         Write a truthful JSON inventory (source, document list, confidence distribution,
         open confirmations) to ${outputs.result}.
       gates:
@@ -179,7 +175,7 @@ scenario:
           enabled: false
     - id: implement
       name: 按规格实施
-      description: 以CSV的P0为权威按规格实施转码：模块拆分排序、逐功能点实现、类型基线对照、独立提交并对照安卓源码独立审核修复
+      description: 按已确认行为规格实施迁移，遵循Skill的依赖、基线验证和交付规则，并保留需求到验证的追溯证据
       depends_on:
       - spec
       inputs:
@@ -221,17 +217,14 @@ scenario:
         evidence-output-dir: ${outputs.evidence}
         user-context: ${workflow.inputs.custom_prompt}
 
-        Treat the requirements CSV inside ${inputs.specs} as the P0 authority and the
-        dependency document as the module ordering. Run the per-module loop: read Android
-        source first, implement, type-check against the stash baseline, independent
-        commit, independent review against the Android source, then fix and re-review.
+        Follow the loaded Skill's implementation, baseline verification and Git rules.
+        Approved behavior specifications and decisions define the target; requirement
+        tables track scope and progress without overriding those decisions.
         When remediation_feedback is non-empty it is the audit feedback from the previous
         round; resolve its gaps first before continuing the module plan.
-        If validation_mode=full, run the build and on-device verification steps the Skill
-        requires. If validation_mode=code-only, never access a device and stop after the
-        type/build-artifact verification layers.
-        Preserve MIGRATION_PLAN.md, MIGRATION_LOG.md and commit/review evidence under
-        ${outputs.evidence}.
+        Apply the Skill's validation rules for the supplied validation_mode.
+        Write requirement traceability, verification and commit evidence under
+        ${outputs.evidence}; use only the documentation needed for this scope.
         Write a truthful JSON outcome (module status table, commits, review findings,
         deviations) to ${outputs.result}.
       gates:
@@ -246,7 +239,7 @@ scenario:
           enabled: false
     - id: audit
       name: 完成度审计
-      description: 以本地代码为唯一事实逐项审计每个需求项的实现程度并回填CSV，产出覆盖率报告与分级缺口清单；存在可收敛代码缺口时回到实施节点
+      description: 按目标行为和验收模式逐项审计实现与验证证据，产出状态分布及缺口；可修复缺口回到实施，外部或验证阻塞单独报告
       depends_on:
       - implement
       inputs:
@@ -285,23 +278,26 @@ scenario:
         rn-target-workspace: ${workflow.inputs.target_project_path}
         spec-output-dir: ${inputs.specs}
         implement-result: ${inputs.implement_result}
+        validation_mode: ${workflow.inputs.validation_mode}
         evidence-output-dir: ${outputs.evidence}
         user-context: ${workflow.inputs.custom_prompt}
 
-        Audit every requirement row against the local code as the only source of truth,
-        with file:line evidence per conclusion. Run the special checklists (mock residue,
-        stub inventory, dangling implementations, multi-entry coverage, lifecycle reset).
-        Backfill the 实现程度(%) and 待实现能力 columns of the requirements CSV with BOM/
-        CRLF fidelity plus a .bak backup, and write the coverage report and graded gap
-        list into ${outputs.evidence}.
-        Write a truthful JSON outcome to ${outputs.result} with a top-level `verdict`
-        field:
-        - PASSED: all P0 rows implemented, no release-blocking code gap remains
-        - NEEDS_MIGRATION_FIX: remaining gaps are code-side and can be converged by the
-          implement stage
-        - BLOCKED: remaining gaps are caused by external dependencies (server, assets,
-          engine) and cannot be fixed by code alone
-        - FAILED: the audit itself could not establish a code baseline
+        Follow the loaded Skill's shared contract, audit rubric and validation_mode rules.
+        Keep the specification inputs unchanged and write the status table, coverage
+        report and graded gap list into ${outputs.evidence}. A dry-run CSV change list
+        is permitted; writing back a source requirement table requires explicit user
+        authorization naming the allowed columns.
+        Write a truthful JSON outcome to ${outputs.result}, including validation_mode,
+        acceptance_scope, requirement statuses and evidence, unverified_items, external
+        blockers, and a top-level verdict according to the Skill's audit rubric:
+        - PASSED: all required checks for the declared acceptance_scope passed
+        - NEEDS_MIGRATION_FIX: the implement stage can resolve remaining in-scope gaps
+        - BLOCKED: required acceptance is blocked by external dependencies or unavailable
+          validation evidence, with no remaining code-side action available this round
+        - FAILED: the audit could not establish a reliable baseline or conclusion
+        For full mode, PASSED requires the prescribed behavior and device evidence.
+        For code-only mode, PASSED covers code-and-build only; never access a device or
+        label omitted runtime/device verification as verified. Preserve unverified_items.
       remediation:
         back_to: implement
         label: 修复审计缺口
@@ -369,14 +365,9 @@ scenario:
         evidence-output-dir: ${outputs.evidence}
         user-context: ${workflow.inputs.custom_prompt}
 
-        Treat the graded gap list in audit-result (P1/P2 and externally-blocked items
-        whose code side is convergable) as the defect queue, and merge
-        defect-feedback-file items when non-empty. For each defect: enumerate and verify
-        the chain, compare against the Android ruler down to the method body, run git
-        archaeology to classify the root cause, then apply the minimal fix and run the
-        regression verification from the Skill.
-        If validation_mode=code-only, never access a device and rely on static and
-        build-artifact verification only.
+        Use actionable in-scope audit gaps and non-empty defect feedback as the defect
+        queue. Follow the loaded Skill's diagnosis, repair and validation_mode rules;
+        approved target behavior and decisions remain the acceptance authority.
         Keep fixes minimal and in-scope; record diagnosis evidence, fix commits and
         regression results under ${outputs.evidence}.
         Write a truthful JSON outcome (fixed items, remaining risks, unfinished items)

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 
@@ -10,8 +13,10 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from models.models import PipelineNode
+from services.execution_types import NodeRunResult, NodeRunStatus
 from services.scenario_catalog import ScenarioCatalog
 from services.workflow_compiler import WorkflowCompiler
+from services.workflow_engine import WorkflowEngine, WorkflowNodeStatus
 
 
 SCENARIO_ID = "full-migration-android-to-rn"
@@ -186,6 +191,119 @@ class AndroidToRnScenarioContractTests(unittest.TestCase):
             schema_path=BACKEND_ROOT / "config" / "workflow.schema.json"
         ).compile(workflow)
         self.assertEqual([], errors)
+
+
+class _RecordingMigrationExecutor:
+    """Record real workflow requests; supply outputs without invoking an agent."""
+
+    def __init__(self, verdicts):
+        self.verdicts = iter(verdicts)
+        self.calls = []
+
+    def supports_capability(self, _adapter, _capability):
+        return False
+
+    async def execute(self, *args, node_id, output_paths=None, **kwargs):
+        if len(args) == 5:
+            _, skill, prompt, _, output_paths = args
+            self.calls.append((node_id, skill, prompt))
+        else:
+            self.calls.append((node_id, None, args[0]))
+        payload = {"verdict": next(self.verdicts)} if node_id == "audit" else {}
+        for name, raw_path in output_paths.items():
+            path = Path(raw_path)
+            if name == "result":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(payload), encoding="utf-8")
+            else:
+                path.mkdir(parents=True, exist_ok=True)
+        now = datetime.now()
+        return NodeRunResult(
+            NodeRunStatus.SUCCEEDED, now, now, 0, dict(output_paths), None
+        )
+
+
+class AndroidToRnWorkflowExecutionTests(unittest.IsolatedAsyncioTestCase):
+    async def run_workflow(self, mode, verdicts):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        scenario = ScenarioCatalog(BACKEND_ROOT / "config").get(SCENARIO_ID)
+        workflow = {
+            "inputs": scenario["pipeline"]["inputs"],
+            "nodes": [_serialize_node(node) for node in scenario["pipeline"]["nodes"]],
+        }
+        source, target = root / "android", root / "rn"
+        source.mkdir()
+        target.mkdir()
+        task_dir = root / "task"
+        task_dir.mkdir()
+        inputs = {
+            key: value.get("default", "")
+            for key, value in workflow["inputs"].items()
+        }
+        inputs.update({
+            "android_project_path": str(source),
+            "target_project_path": str(target),
+            "agent_adapter": "recording",
+            "validation_mode": mode,
+            "python_executable": sys.executable,
+            "platform_root": str(BACKEND_ROOT.parents[1]),
+            "task_dir": str(task_dir),
+        })
+        executor = _RecordingMigrationExecutor(verdicts)
+        engine = WorkflowEngine(WorkflowCompiler(), executor, executor)
+        result = await engine.execute(
+            workflow, task_id="rn-contract", task_dir=task_dir,
+            workflow_inputs=inputs,
+        )
+        return result, executor.calls
+
+    async def test_validation_mode_reaches_implementation_audit_and_bugfix(self):
+        for mode in ("full", "code-only"):
+            with self.subTest(mode=mode):
+                result, calls = await self.run_workflow(mode, ["PASSED"])
+                self.assertTrue(result.succeeded, result.errors)
+                requests = {node_id: (skill, prompt) for node_id, skill, prompt in calls}
+                for node_id in ("implement", "audit", "bugfix"):
+                    skill, prompt = requests[node_id]
+                    self.assertEqual(EXPECTED_SKILLS[node_id], skill)
+                    self.assertIn(f"validation_mode: {mode}\n", prompt)
+                    self.assertNotIn("${", prompt)
+                audit_prompt = requests["audit"][1]
+                self.assertIn("acceptance_scope", audit_prompt)
+                self.assertIn("unverified_items", audit_prompt)
+                self.assertIn("PASSED requires the prescribed behavior and device evidence", audit_prompt)
+                self.assertIn("PASSED covers code-and-build only", audit_prompt)
+                self.assertIn("source requirement table requires explicit user", audit_prompt)
+                for _, _, prompt in calls:
+                    self.assertNotIn("stash baseline", prompt)
+                    self.assertNotIn("local code as the only source of truth", prompt)
+                    self.assertNotIn("MIGRATION_LOG.md", prompt)
+
+    async def test_missing_validation_evidence_blocks_without_repeating_implementation(self):
+        result, calls = await self.run_workflow("full", ["BLOCKED"])
+        self.assertEqual(WorkflowNodeStatus.BLOCKED, result.statuses["audit"])
+        self.assertEqual(WorkflowNodeStatus.SKIPPED, result.statuses["bugfix"])
+        self.assertEqual(WorkflowNodeStatus.SKIPPED, result.statuses["report"])
+        self.assertEqual(["spec", "implement", "audit"], [call[0] for call in calls])
+
+    async def test_code_gap_remediates_then_runs_downstream(self):
+        result, calls = await self.run_workflow("code-only", ["NEEDS_MIGRATION_FIX", "PASSED"])
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertEqual(
+            ["spec", "implement", "audit", "implement", "audit", "bugfix", "report"],
+            [call[0] for call in calls],
+        )
+        for node_id, _, prompt in calls:
+            if node_id in {"implement", "audit"}:
+                self.assertIn("validation_mode: code-only\n", prompt)
+
+    async def test_failed_audit_does_not_start_bugfix(self):
+        result, calls = await self.run_workflow("full", ["FAILED"])
+        self.assertEqual(WorkflowNodeStatus.FAILED, result.statuses["audit"])
+        self.assertEqual(WorkflowNodeStatus.SKIPPED, result.statuses["bugfix"])
+        self.assertEqual(["spec", "implement", "audit"], [call[0] for call in calls])
 
 
 if __name__ == "__main__":
