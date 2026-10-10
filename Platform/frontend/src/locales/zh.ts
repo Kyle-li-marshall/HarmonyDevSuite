@@ -271,6 +271,8 @@ export default {
     traceFilePlaceholder: '/path/to/trace.htrace',
     traceFileRequired: '请选择或填写 Trace 文件路径',
     traceFileHint: '支持 .htrace、.ftrace 格式的 HarmonyOS trace 文件',
+    traceAnalysisHint: '支持 .htrace、.ftrace、.db 格式的 HarmonyOS trace 文件，分析卡顿帧、根因和CPU状态',
+    traceAnalysisAppPackageHint: '可选，指定主线程名（如应用包名）用于精准分析',
     memoryPeakHint: 'Skill将自动以事件模式抓取60秒内存数据，进行峰值分析、归因分析和泄漏检测',
     memoryPeakPackageRequired: '请填写应用包名',
   },
