@@ -369,7 +369,7 @@ def _collect_multi_round_messages(
     has_root = root_protocol.is_file()
 
     if not round_dirs and not has_root:
-        return [], {}
+        return [], {}, {}
 
     # Build a list of (round_num, proto_path, proto_records, proto_timings)
     # Each attempt's protocol.jsonl contains ALL accumulated data up to that

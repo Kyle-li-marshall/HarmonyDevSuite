@@ -189,6 +189,11 @@ export function buildEnvironmentReadiness(input: EnvironmentReadinessInput) {
     '完整视觉验收必须配置独立视觉模型',
     'vision',
   )
+  const reviewModelReady = [
+    input.config.autotest.unified_model,
+    input.config.autotest.decision_model,
+    input.config.autotest.execute_model,
+  ].some(configuredModel)
   const e2eModelReady = input.config.autotest.agent_mode === 'layered'
     ? [
         input.config.autotest.unified_model,

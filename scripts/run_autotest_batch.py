@@ -41,18 +41,18 @@ from tools.testcase_input import extract_case_name, parse_batch_test_cases  # no
 
 
 def _resolve_autotest_python(autotest_dir: Path) -> Path:
+    candidates = []
     if sys.platform == "win32":
-        candidates = [
+        candidates.extend([
             autotest_dir / ".venv" / "Scripts" / "python.exe",
             autotest_dir / "venv" / "Scripts" / "python.exe",
-        ]
-    else:
-        candidates = [
-            autotest_dir / ".venv" / "bin" / "python",
-            autotest_dir / ".venv" / "bin" / "python3",
-            autotest_dir / "venv" / "bin" / "python",
-            autotest_dir / "venv" / "bin" / "python3",
-        ]
+        ])
+    candidates.extend([
+        autotest_dir / ".venv" / "bin" / "python",
+        autotest_dir / ".venv" / "bin" / "python3",
+        autotest_dir / "venv" / "bin" / "python",
+        autotest_dir / "venv" / "bin" / "python3",
+    ])
     for candidate in candidates:
         if candidate.exists():
             return candidate
@@ -65,7 +65,6 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     with path.open(encoding="utf-8") as file:
         data = yaml.safe_load(file) or {}
     return data if isinstance(data, dict) else {}
-
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
@@ -114,7 +113,7 @@ def _inject_api_keys(
             value = resolver.resolve(env_name)
             if value:
                 env[env_name] = value
-            elif section in {"execute_model", "decision_model"} and index == 0:
+            elif section in {"execute_model", "decision_model", "verify_model"} and index == 0:
                 missing.append(env_name)
     return missing
 
@@ -626,6 +625,20 @@ def main() -> int:
     parser.add_argument("--device", default="", help="HDC device serial number")
     parser.add_argument("--config", default="", help="AutoTest config override file")
     parser.add_argument("--memory-playback", action="store_true")
+    review_group = parser.add_mutually_exclusive_group()
+    review_group.add_argument(
+        "--disable-result-review",
+        dest="result_review",
+        action="store_false",
+        help="Disable AutoTest result review (owned by a separate node)",
+    )
+    review_group.add_argument(
+        "--enable-result-review",
+        dest="result_review",
+        action="store_true",
+        help="Enable AutoTest result review (default)",
+    )
+    parser.set_defaults(result_review=True)
     parser.add_argument("--progress-file", required=True)
     parser.add_argument("--result", required=True)
     args = parser.parse_args()
@@ -667,6 +680,16 @@ def main() -> int:
         _write_result(result_path, result)
 
     return exit_code
+
+
+def _read_json(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 if __name__ == "__main__":

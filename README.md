@@ -188,7 +188,7 @@ npm i -g @deveco/deveco-code
 | 使用能力 | 需要配置 | 说明 |
 | --- | --- | --- |
 | 文本用例 E2E 测试（Single） | `autotest.agent_mode: single`、`unified_model` | 单 Agent 完成测试决策与执行，必须填写模型名称、Base URL 和 API Key |
-| 文本用例 E2E 测试（Layered） | `autotest.agent_mode: layered`、`decision_model`、`execute_model` | Decision Agent 负责规划，Execute Agent 负责 GUI 操作；两个模型都需要可用的 API Key |
+| 文本用例 E2E 测试（Layered） | `autotest.agent_mode: layered`、`decision_model`、`execute_model`；可选 `unified_model` | 结果审查优先使用 `unified_model`，未单独配置时复用已有规划/执行模型；Decision Agent 负责规划，Execute Agent 负责 GUI 操作 |
 | UI 视觉对齐/截图分析 | `ui_visual_alignment.multimodal_model` | 独立配置支持图片输入的多模态模型 |
 | HomeTrans 真机自测 | `autotest.unified_model` | 与平台 Single 模式 AutoTest 共用同一套 E2E 模型配置 |
 | Figma URL 自动取图 | `figma.token` | 填写有目标设计文件读取权限的 Figma Personal Access Token |
@@ -573,12 +573,12 @@ cp -r .skills/jscrash-analysis ~/.config/deveco/skills/
 <!-- BEGIN GENERATED SCENARIO CAPABILITIES -->
 ## 当前场景能力
 
-当前 Catalog 共声明 **28** 个静态场景，其中 **20** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
+当前 Catalog 共声明 **29** 个静态场景，其中 **21** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
 
 | 场景组 | 场景数 |
 | --- | ---: |
 | `d2c` | 2 |
-| `dfx-performance` | 3 |
+| `dfx-performance` | 4 |
 | `dfx-stability` | 6 |
 | `e2e-test` | 3 |
 | `evaluation` | 5 |

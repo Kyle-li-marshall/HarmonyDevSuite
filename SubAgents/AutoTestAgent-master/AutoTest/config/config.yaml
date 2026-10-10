@@ -5,6 +5,7 @@ verify_model:
   name: "qwen3.7-plus"
   base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
   api_key: ""
+  api_key_env: "DASHSCOPE_API_KEY"
   video_enable: true
 
 # 可配置多个模型，调用异常时会顺序切换重试（需要使用多模态大模型，未配置base_url或api_key时不生效）

@@ -257,10 +257,11 @@ export interface TestExecutionModelOverride {
   frequency_penalty?: number
 }
 
-export const startTestExecution = (taskId: string, selectedIds?: string[], modelOverride?: TestExecutionModelOverride, lang?: string) =>
+export const startTestExecution = (taskId: string, selectedIds?: string[], modelOverride?: TestExecutionModelOverride, lang?: string, enableResultReview = true) =>
   api.post<{ status: string; total_cases: number; stats: any }>(`/tasks/${taskId}/test-execution/start`, {
     selected_ids: selectedIds,
     model_override: modelOverride ? { unified_model: modelOverride } : undefined,
+    enable_result_review: enableResultReview,
   }, { params: lang ? { lang } : {} })
 export const getTestExecutionStatus = (taskId: string) => api.get<TestExecutionStatus>(`/tasks/${taskId}/test-execution/status`)
 export const cancelTestExecution = (taskId: string) => api.post(`/tasks/${taskId}/test-execution/cancel`)
@@ -268,8 +269,12 @@ export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(
 export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
 export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
   `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
-export const getSummaryHtmlUrl = (taskId: string, execId: string) =>
-  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/summary/html`
+export const getCaseAssetUrl = (taskId: string, execId: string, caseDir: string, p: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/asset?p=${encodeURIComponent(p)}`
+export const getTestReviewArtifactUrl = (taskId: string, execId: string, artifactPath: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/review/${artifactPath.replace(/^review\//, '').split('/').map(encodeURIComponent).join('/')}`
+export const getEvidenceAssetUrl = (taskId: string, path: string) =>
+  `${api.defaults.baseURL}/tasks/${taskId}/test-execution/evidence-asset?path=${encodeURIComponent(path)}`
 
 export interface DeviceInfo {
   device_sn: string

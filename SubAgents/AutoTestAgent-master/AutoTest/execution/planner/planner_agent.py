@@ -9,24 +9,33 @@ from AutoTest.common.logger import logger
 from AutoTest.common.model_factory import create_multi_model
 from AutoTest.common.runtime import runtime as agent_registry
 from AutoTest.execution.executors.agents_factory import create_agent
-from AutoTest.execution.executors.skill_sub_agent import delegate_skill  # noqa: F401  # 触发 delegate_skill 工具注册
+from AutoTest.execution.executors.skill_sub_agent import (  # noqa: F401
+    delegate_skill,  # 触发 delegate_skill 工具注册
+)
 from AutoTest.execution.prompts.loader import load_prompt_by_key
 from AutoTest.execution.skill.skill_manager import SkillManager
 from AutoTest.execution.tools.mcp_tools import get_registered_tools
 
 from .planner_model import PlannerSensitiveContentFallbackModel
 
+_SKILL_DELEGATION_EXECUTOR = "hypium_mcp_agent"
+
+
+def _supports_skill_delegation(executor: Any) -> bool:
+    """Return whether an executor exposes the MCP tools used by delegate_skill."""
+    return getattr(executor, "tool_executor", None) is not None
+
 
 def _is_same_case_executor(executor: Any, report_generator: Any) -> bool:
-    """判定 registry 中的 executor 是否属于当前用例（构造时注入同一 report_generator 实例）。
+    """Return whether the registry executor is MCP-capable and bound to this case."""
+    return (
+        _supports_skill_delegation(executor)
+        and getattr(executor, "report_generator", None) is report_generator
+    )
 
-    批量模式每个用例都新建 ReportGenerator，身份不一致即跨用例。
-    """
-    return getattr(executor, "report_generator", None) is report_generator
 
-
-def _register_new_executor(config: AppConfig, device, report_generator) -> None:
-    """构建新 executor agent 并注册到 registry（execute/delegate_skill 等工具每次调用现取）。"""
+def _register_new_executor(config: AppConfig, device, report_generator: Any) -> None:
+    """Build and register the MCP executor used by execute and delegate_skill."""
     executor_model_config = ModelConfig(
         model_name=config.execute_model_name,
         base_url=config.execute_base_url,
@@ -44,8 +53,10 @@ def _register_new_executor(config: AppConfig, device, report_generator) -> None:
         dom_node_min_count=config.dom_node_min_count,
         execute_models=config.execute_models,
     )
-    ExecuteAgent = create_agent(executor_model_config.provider)
-    executor = ExecuteAgent(
+    # The provider identifies the model API, whereas delegate_skill requires
+    # the Hypium MCP executor implementation to expose its tool executor.
+    execute_agent = create_agent(_SKILL_DELEGATION_EXECUTOR)
+    executor = execute_agent(
         model_config=executor_model_config,
         agent_config=executor_agent_config,
         device=device,
@@ -100,17 +111,19 @@ def create_planner_agent(config: AppConfig, device, report_generator) -> Agent |
             logger.error(str(e))
             raise e
 
-        # 3. Executor agent：仅同一用例内（report_generator 身份一致）复用 registry 实例；
-        #    跨用例必须重建——引擎构造时固定持有 report_generator/device 引用，
-        #    复用旧实例会把后续用例的 execute 子步骤/截图/token 写入上个用例的报告
+        # Reuse only the MCP-capable executor associated with this exact case.
+        # The nested engine holds report_generator/device at construction time,
+        # so cross-case reuse must rebuild rather than mutate the outer agent.
         existing_executor = agent_registry.get_executor_agent()
         if existing_executor is not None and _is_same_case_executor(existing_executor, report_generator):
             logger.info("[PlannerAgent] Using existing executor_agent from registry (same case)")
         else:
-            if existing_executor is not None:
-                logger.info("[PlannerAgent] executor_agent bound to a previous case, rebuilding")
-            else:
+            if existing_executor is None:
                 logger.info("[PlannerAgent] No executor_agent found in registry, creating new one")
+            elif not _supports_skill_delegation(existing_executor):
+                logger.info("[PlannerAgent] Existing executor lacks MCP tools, rebuilding")
+            else:
+                logger.info("[PlannerAgent] executor_agent bound to a previous case, rebuilding")
             _register_new_executor(config, device, report_generator)
 
         # 4. Create Planner

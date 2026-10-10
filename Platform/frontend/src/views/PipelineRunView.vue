@@ -35,6 +35,7 @@ import TaskHeaderActions from '../components/TaskHeaderActions.vue'
 import TaskWorkspace from '../components/TaskWorkspace.vue'
 import type { TaskWorkspaceTab } from '../components/TaskWorkspace.vue'
 import { migrationArtifactFamily } from '../features/tasks/artifactPresentation'
+import { isDeclarativeWorkflow } from '../features/tasks/pipelineTopology'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
@@ -44,6 +45,9 @@ const NodeOutputBrowser = defineAsyncComponent(
 )
 const NodeGatePanel = defineAsyncComponent(
   () => import('../components/NodeGatePanel.vue'),
+)
+const IntelligentAttributionPanel = defineAsyncComponent(
+  () => import('../components/IntelligentAttributionPanel.vue'),
 )
 
 const { t, te } = useI18n()
@@ -361,8 +365,12 @@ const flowCollapsed = ref(false)
 
 const hasTestDesignNode = computed(() => task.value?.pipeline.nodes.some(node => node.id === 'test-design' || node.id === 'intent-generation') || false)
 const hasTestExecutionNode = computed(() => task.value?.pipeline.nodes.some(
-  node => !node.type && (node.id === 'test-execution' || node.id === 'case-exec'),
+  node => node.id === 'test-execution' || node.id === 'case-exec',
 ) || false)
+const hasLegacyTestExecutionAction = computed(() => (
+  hasTestExecutionNode.value
+  && !isDeclarativeWorkflow(task.value?.pipeline.nodes || [])
+))
 const hasScenarioTestControls = computed(() => task.value?.scenario_id === 'intent-test' || hasTestDesignNode.value || hasTestExecutionNode.value)
 const isTestDesignScenario = computed(() => task.value?.scenario_id === 'e2e-test-design')
 const isFidelityScenario = computed(() => task.value?.scenario_id === 'eval-ui-fidelity')
@@ -1004,7 +1012,7 @@ const statusBadgeStyle = computed(() => {
       :can-resume="canResumeFromFailed"
       :resuming="resumingFromFailed"
       :has-test-controls="hasScenarioTestControls"
-      :has-test-execution="hasTestExecutionNode"
+      :has-test-execution="hasLegacyTestExecutionAction"
       @refresh="refreshTask"
       @intents="showIntentsDialog = true"
       @report="showReportDialog = true"
@@ -1102,7 +1110,7 @@ const statusBadgeStyle = computed(() => {
       v-model:sidebar-collapsed="sidebarCollapsed"
       :unread-logs="unreadLogCount"
       :active-node-id="activeNodeId"
-      :show-sidebar="hasScenarioTestControls"
+      :show-sidebar="hasScenarioTestControls && liveStatus !== 'completed'"
       :show-test-report="hasDeclarativeTestReport"
       :agent-name="taskAgentName"
       @update:active-tab="handleWorkspaceTabChange"
@@ -1124,7 +1132,15 @@ const statusBadgeStyle = computed(() => {
             >{{ pattern }}</code>
             <p class="mt-1 text-amber-800">{{ t('pipelineRun.permissionStopped') }}</p>
           </div>
+          <IntelligentAttributionPanel
+            v-if="activeNodeId === 'intelligent-attribution'"
+            :task-id="task.id"
+            :node-id="activeNodeId"
+            :artifacts="activeArtifacts"
+            :all-artifacts="artifactsByNode"
+          />
           <StdoutTerminal
+            v-else
             :lines="getStdoutForNode(activeNodeId || '')"
             :auto-scroll="autoScroll"
             :node-id="activeNodeId || ''"

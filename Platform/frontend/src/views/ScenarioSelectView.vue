@@ -364,6 +364,7 @@ const form = ref({
   target_project_path: '',
   assets_output_path: '',
   report_output_path: '',
+  enable_result_review: true,
   single_test_case: '',
   batch_test_cases: '',
   device_sn: '',
@@ -1534,6 +1535,9 @@ function buildStructuredPrompt() {
   const testExecPrompt = isTestExecutionScenario.value && form.value.report_output_path
     ? `report_output_path: ${form.value.report_output_path}\n`
     : ''
+  const resultReviewPrompt = isTestExecutionScenario.value
+    ? `enable_result_review: ${form.value.enable_result_review !== false}\n`
+    : ''
   const devicePrompt = isTestExecutionScenario.value
     ? (form.value.device_sns.length > 1
         ? `devices: ${form.value.device_sns.join(',')}\n`
@@ -1619,7 +1623,7 @@ function buildStructuredPrompt() {
         '',
       ].filter(Boolean).join('\n') + '\n'
     : ''
-  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${traceAnalysisPrompt}${memoryPeakPrompt}${testExecPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
+  return `${benchmarkPrompt}${visualAlignPrompt}${d2cFigmaToArkuiPrompt}${arktsOomPrompt}${nativeOomPrompt}${jsCrashPrompt}${cppCrashPrompt}${appFreezePrompt}${coldStartPrompt}${traceConvertPrompt}${traceAnalysisPrompt}${memoryPeakPrompt}${testExecPrompt}${resultReviewPrompt}${devicePrompt}${testCasePromptWithNewline}${buildFeatureSelectionPrompt()}`
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null
@@ -2024,7 +2028,11 @@ async function submitTask() {
                   ? {
                       app_package: form.value.memory_app_package || '',
                     }
-                  : {}),
+                  : isTestExecutionScenario.value
+                    ? {
+                        enable_result_review: form.value.enable_result_review !== false,
+                      }
+                    : {}),
         // 测试执行场景：记忆回放开关（YAML 声明的 memory_playback 输入）
         ...(isTestExecutionScenario.value
           ? { memory_playback: form.value.memory_playback ? 'true' : 'false' }
@@ -2508,6 +2516,12 @@ async function submitTask() {
           </el-form-item>
           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.reportOutputPath')">
             <el-input v-model="form.report_output_path" :placeholder="t('scenarios.reportOutputPathPlaceholder')" />
+          </el-form-item>
+          <el-form-item v-if="isTestExecutionScenario" :label="t('testExecution.resultReview')">
+            <el-checkbox v-model="form.enable_result_review">
+              {{ t('testExecution.enableResultReview') }}
+            </el-checkbox>
+            <p class="text-[12px] text-[var(--text-muted)] mt-1">{{ t('testExecution.resultReviewHint') }}</p>
           </el-form-item>
           <el-form-item v-if="isTestExecutionScenario" :label="t('scenarios.singleTestCase')">
             <el-input

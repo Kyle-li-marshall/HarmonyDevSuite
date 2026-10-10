@@ -301,6 +301,7 @@ class TaskSummary(BaseModel):
     duration_seconds: Optional[float] = None
     completed_nodes: int = 0
     total_nodes: int = 0
+    execution_outcome: Optional[str] = None  # "passed" | "failed" | None
 
 
 class ProcessInfo(BaseModel):

@@ -347,6 +347,7 @@ This retries from the failed node, skipping successful nodes.
 - **Description**: 输入测试用例，输出测试报告
 - **Supported Agents**: opencode, jiuwenswarm, deveco-coder
 - **Pipeline Inputs:**
+  - `test_cases`: type=file, optional（可选 JSON/JSONL；未提供时使用任务中的单条或批量用例）
   - `android_project_path`: type=path, required
   - `target_project_path`: type=path, required
   - `agent_adapter`: type=text, required
@@ -354,8 +355,9 @@ This retries from the failed node, skipping successful nodes.
   - `python_executable`: type=file, required
   - `platform_root`: type=directory, required
   - `task_dir`: type=directory, required
+  - `device_sn`: type=text, optional
+  - `enable_result_review`: type=boolean, optional, default=true
   - `case-exec_skill`: type=text, required, default=autotest-agent
-  - `intelligent-attribution_skill`: type=text, required, default=workflow-generalist
 - **Nodes**: case-exec, intelligent-attribution, report
 
 ### `eval-functional-completeness`
