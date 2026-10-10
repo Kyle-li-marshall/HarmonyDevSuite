@@ -336,6 +336,8 @@ export default {
     actions: '操作',
     view: '查看',
     noTasks: '暂无任务',
+    passed: '通过',
+    failed: '不通过',
     delete: '删除',
     deleteTitle: '删除历史任务',
     deleteConfirm: '确定删除“{name}”（{id}）吗？任务记录和该任务输出将一并删除，此操作无法撤销。',

@@ -8,6 +8,7 @@ TaskSupervisor/TaskRuntimeRegistry.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import uuid
@@ -1010,6 +1011,7 @@ class PipelineService:
                 duration = (
                     task.ended_at - task.started_at
                 ).total_seconds()
+            execution_outcome = self._extract_execution_outcome(task)
             summaries.append(
                 TaskSummary(
                     id=task.id,
@@ -1020,6 +1022,7 @@ class PipelineService:
                     duration_seconds=duration,
                     completed_nodes=completed,
                     total_nodes=len(task.pipeline.nodes),
+                    execution_outcome=execution_outcome,
                 )
             )
         return sorted(
@@ -1027,6 +1030,39 @@ class PipelineService:
             key=lambda item: item.created_at,
             reverse=True,
         )
+
+    def _extract_execution_outcome(self, task: TaskExecution) -> Optional[str]:
+        """Scan node JSON outputs for a ``test_status`` field.
+
+        This is a generic check across all nodes — it does not branch on
+        scenario ID or node ID.  Returns ``"passed"`` or ``"failed"`` if
+        a test_status field is found, otherwise ``None``.
+        """
+        if task.status not in {TaskStatus.COMPLETED, TaskStatus.FAILED}:
+            return None
+        try:
+            task_dir = self._task_repository.task_dir(task.id)
+        except Exception:
+            return None
+        for node in task.pipeline.nodes:
+            for output_spec in (node.outputs or {}).values():
+                path = output_spec.get("path") if isinstance(output_spec, dict) else None
+                if not path or output_spec.get("type") != "json":
+                    continue
+                full_path = task_dir / path
+                if not full_path.exists():
+                    continue
+                try:
+                    data = json.loads(full_path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        test_status = data.get("test_status")
+                        if test_status == "passed":
+                            return "passed"
+                        if test_status == "failed":
+                            return "failed"
+                except (json.JSONDecodeError, OSError):
+                    continue
+        return None
 
     def delete_task(self, task_id: str) -> None:
         task = self._task_repository.get(task_id)

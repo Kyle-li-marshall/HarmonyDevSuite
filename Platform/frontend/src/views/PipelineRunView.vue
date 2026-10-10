@@ -1110,7 +1110,7 @@ const statusBadgeStyle = computed(() => {
       v-model:sidebar-collapsed="sidebarCollapsed"
       :unread-logs="unreadLogCount"
       :active-node-id="activeNodeId"
-      :show-sidebar="hasScenarioTestControls"
+      :show-sidebar="hasScenarioTestControls && liveStatus !== 'completed'"
       :show-test-report="hasDeclarativeTestReport"
       :agent-name="taskAgentName"
       @update:active-tab="handleWorkspaceTabChange"

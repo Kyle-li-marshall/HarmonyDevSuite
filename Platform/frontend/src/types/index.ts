@@ -212,6 +212,7 @@ export interface TaskSummary {
   duration_seconds: number | null
   completed_nodes: number
   total_nodes: number
+  execution_outcome: string | null  // "passed" | "failed" | null
 }
 
 export interface WsMessage {

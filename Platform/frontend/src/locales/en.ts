@@ -336,6 +336,8 @@ export default {
     actions: 'Actions',
     view: 'View',
     noTasks: 'No tasks yet',
+    passed: 'Passed',
+    failed: 'Failed',
     delete: 'Delete',
     deleteTitle: 'Delete Task History',
     deleteConfirm: 'Delete “{name}” ({id})? The task record and its task output will be permanently removed.',

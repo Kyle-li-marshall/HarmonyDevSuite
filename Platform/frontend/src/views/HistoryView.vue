@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, CircleCheckFilled, CircleCloseFilled, WarningFilled, Clock, Loading } from '@element-plus/icons-vue'
 import { getTasks, deleteTask as deleteTaskApi } from '../api'
 import type { TaskSummary, TaskStatus } from '../types'
 
@@ -75,29 +75,42 @@ function scenarioName(task: TaskSummary): string {
   return task.scenario_name || task.id
 }
 
-function statusDotClass(s: TaskStatus): string {
-  return {
-    running: 'bg-[var(--accent-cyan)] animate-pulse',
-    completed: 'bg-[var(--accent-green)]',
-    failed: 'bg-[var(--accent-red)]',
-    cancelled: 'bg-gray-300',
-    created: 'bg-[var(--accent-orange)]',
-    paused: 'bg-gray-300',
-    interrupted: 'bg-[var(--accent-orange)]',
-  }[s] || 'bg-gray-300'
+/** Determine the effective pass/fail for display.
+ *  - completed + execution_outcome "passed" → "passed"
+ *  - completed + execution_outcome "failed" → "failed"
+ *  - failed / interrupted → "failed"
+ *  - cancelled → "cancelled"
+ *  - running / created → the raw status
+ */
+function effectiveOutcome(task: TaskSummary): string {
+  if (task.execution_outcome) return task.execution_outcome
+  if (task.status === 'failed' || task.status === 'interrupted') return 'failed'
+  if (task.status === 'cancelled') return 'cancelled'
+  if (task.status === 'completed') return 'passed'
+  return task.status
 }
 
-function statusBadgeClass(s: TaskStatus): string {
-  const map: Record<string, string> = {
-    running: 'bg-cyan-50 text-[var(--accent-cyan)]',
-    completed: 'bg-green-50 text-[var(--accent-green)]',
-    failed: 'bg-red-50 text-[var(--accent-red)]',
-    cancelled: 'bg-gray-50 text-gray-500',
-    created: 'bg-orange-50 text-[var(--accent-orange)]',
-    paused: 'bg-gray-50 text-gray-500',
-    interrupted: 'bg-orange-50 text-[var(--accent-orange)]',
-  }
-  return map[s] || 'bg-gray-50 text-gray-500'
+const OUTCOME_COLORS: Record<string, { color: string; bg: string }> = {
+  passed:    { color: '#22c55e', bg: '#f0fdf4' },
+  failed:    { color: '#ef4444', bg: '#fef2f2' },
+  running:   { color: '#06b6d4', bg: '#ecfeff' },
+  cancelled: { color: '#9ca3af', bg: '#f9fafb' },
+  created:   { color: '#f97316', bg: '#fff7ed' },
+}
+
+function outcomeColor(task: TaskSummary): string {
+  return OUTCOME_COLORS[effectiveOutcome(task)]?.color ?? '#9ca3af'
+}
+
+function outcomeBg(task: TaskSummary): string {
+  return OUTCOME_COLORS[effectiveOutcome(task)]?.bg ?? '#ffffff'
+}
+
+function outcomeLabel(task: TaskSummary): string {
+  const outcome = effectiveOutcome(task)
+  if (outcome === 'passed') return t('history.passed')
+  if (outcome === 'failed') return t('history.failed')
+  return statusLabel(task.status)
 }
 
 const filterOptions = ['all', 'completed', 'running', 'failed'] as const
@@ -139,12 +152,23 @@ const filterOptions = ['all', 'completed', 'running', 'failed'] as const
     <div v-else-if="filteredTasks.length === 0" class="text-center py-16 text-[var(--text-muted)] bg-white rounded-xl border border-[var(--border-card)]">{{ t('history.noTasks') }}</div>
     <div v-else class="space-y-3">
       <div v-for="task in filteredTasks" :key="task.id" @click="goToTask(task.id)"
-        class="bg-white rounded-xl border border-[var(--border-card)] shadow-[var(--shadow-sm)] p-4 cursor-pointer hover:shadow-[var(--shadow-md)] hover:border-[var(--text-muted)] transition-all duration-150">
+        class="rounded-xl border border-[var(--border-card)] shadow-[var(--shadow-sm)] p-4 cursor-pointer hover:shadow-[var(--shadow-md)] hover:border-[var(--text-muted)] transition-all duration-150"
+        :style="{ borderLeftWidth: '4px', borderLeftColor: outcomeColor(task), backgroundColor: outcomeBg(task) }"
+      >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <span :class="['w-2.5 h-2.5 rounded-full', statusDotClass(task.status)]" />
+            <el-icon :style="{ color: outcomeColor(task), fontSize: '20px' }" class="flex-shrink-0">
+              <Loading v-if="task.status === 'running'" />
+              <CircleCheckFilled v-else-if="effectiveOutcome(task) === 'passed'" />
+              <CircleCloseFilled v-else-if="effectiveOutcome(task) === 'failed'" />
+              <WarningFilled v-else-if="effectiveOutcome(task) === 'cancelled'" />
+              <Clock v-else />
+            </el-icon>
             <span class="text-[14px] font-medium text-[var(--text-primary)]">{{ scenarioName(task) }}</span>
-            <span :class="['px-2 py-0.5 rounded-[4px] text-[11px] font-medium', statusBadgeClass(task.status)]">{{ statusLabel(task.status) }}</span>
+            <span
+              class="px-2 py-0.5 rounded-[4px] text-[11px] font-medium"
+              :style="{ backgroundColor: outcomeColor(task) + '20', color: outcomeColor(task) }"
+            >{{ outcomeLabel(task) }}</span>
           </div>
           <div class="flex items-center gap-5 text-[12px] text-[var(--text-muted)]">
             <span class="font-mono">{{ task.completed_nodes }}/{{ task.total_nodes }}</span>
