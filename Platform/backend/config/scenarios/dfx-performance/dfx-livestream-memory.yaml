@@ -1,0 +1,200 @@
+scenario:
+  id: dfx-livestream-memory
+  name: 直播场景内存分析
+  icon: 🎬
+  color: '#E11D48'
+  description: 输入包名，选择直播场景模式（看直播、反复进出直播间、半手动before/after对比、定时监控），自动采集hidumper/smaps/ion/dma内存快照与NativeMemory trace，生成内存趋势图并分析泄漏趋势
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - app_package
+  - scene_mode
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      app_package:
+        type: text
+        required: true
+        default: com.ss.hm.ugc.aweme
+        ui:
+          label: 应用包名
+          description: 目标鸿蒙应用包名，默认为抖音
+          example: com.ss.hm.ugc.aweme
+      scene_mode:
+        type: text
+        required: true
+        default: livestream
+        ui:
+          label: 场景模式
+          description: 选择直播内存采集场景
+          component: select
+          options:
+          - label: 看直播（进直播间→下滑×N→退出）
+            value: livestream
+          - label: 反复进出直播间（检测累积泄漏）
+            value: enter_exit
+          - label: 半手动before/after对比（+trace定位调用链）
+            value: semi_manual
+          - label: 定时采样监控（长时间趋势）
+            value: periodic
+      scroll_count:
+        type: text
+        required: false
+        default: '5'
+        ui:
+          label: 下滑次数
+          description: livestream模式下滑次数，默认5
+      enter_exit_count:
+        type: text
+        required: false
+        default: '10'
+        ui:
+          label: 进出次数
+          description: enter_exit模式进出直播间次数，默认10
+      capture_interval:
+        type: text
+        required: false
+        default: '30'
+        ui:
+          label: 采样间隔（秒）
+          description: periodic模式采样间隔，默认30秒
+      enable_trace:
+        type: text
+        required: false
+        default: 'false'
+        ui:
+          label: 是否开启NativeMemory trace
+          description: 开启后采集trace用于调用链定位（文件较大）
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      livestream-memory_skill:
+        type: text
+        required: true
+        default: HMOS-Live-Memory-Analyzer-main
+        ui:
+          component: skill-select
+          label: 直播内存分析 Skill
+    nodes:
+    - id: livestream-memory
+      name: 直播场景内存采集与趋势分析
+      description: 场景脚本驱动采集hidumper/smaps/ion/dma快照→trace转memory.db→趋势图生成→泄漏类型判定→调用链下钻→报告输出
+      depends_on: []
+      inputs: {}
+      outputs:
+        diagnostic_report:
+          path: nodes/livestream-memory/outputs/diagnostic_report.md
+          type: text
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.livestream-memory_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |-
+
+        Node objective:
+
+        使用已加载的直播场景内存分析 Skill，根据用户选择的场景模式采集内存数据，分析泄漏趋势并输出结构化报告
+
+        App package: ${workflow.inputs.app_package}
+
+        Scene mode: ${workflow.inputs.scene_mode}
+
+        Scroll count: ${workflow.inputs.scroll_count}
+
+        Enter/exit count: ${workflow.inputs.enter_exit_count}
+
+        Capture interval (s): ${workflow.inputs.capture_interval}
+
+        Enable trace: ${workflow.inputs.enable_trace}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        根据场景模式选择对应的 scene/ 脚本执行：
+
+        1. livestream → scene/douyin_livestream.sh（看直播，下滑 N 次，生成趋势图）
+           参数：--package ${workflow.inputs.app_package} --scroll-count ${workflow.inputs.scroll_count}
+           若 enable_trace=true 追加 --trace
+
+        2. enter_exit → scene/douyin_enter_exit_livestream.sh（反复进出直播间 N 次）
+           参数：--package ${workflow.inputs.app_package} --count ${workflow.inputs.enter_exit_count}
+
+        3. semi_manual → scene/semi_manual_capture.sh（半手动 before/after + trace 定位调用链）
+           参数：${workflow.inputs.app_package}
+           若 enable_trace=false 追加 --no-trace
+
+        4. periodic → scene/periodic_capture.sh（定时采样监控）
+           参数：${workflow.inputs.capture_interval} ${workflow.inputs.app_package}
+
+        采集完成后执行分析：
+        - 读取 memory_trend.svg 趋势图，判断哪类内存（PSS/Native Heap/ArkTS/Graph/GL/ion）随采集点单调增长不回落
+        - 对比 before/after 或各采集点 hidumper.csv 各类别差值，定位操作引入的内存持有
+        - 若有 memory.db（事件模式 trace），用 SQL 下钻未释放调用链
+        - 可选使用 mem-analyzer 将 htrace 转为交互式 HTML（TOP10 泄漏栈可视化）
+        - 根据增长字段判定泄漏类型并给出优化方向
+
+        将结构化分析报告以 Markdown 格式写入: ${outputs.diagnostic_report}
+
+        报告格式要求:
+
+        # 直播场景内存分析报告
+
+        ## 1. 分析概述
+        - 应用包名:
+        - 场景模式:
+        - 采集点数量:
+        - 是否采集trace:
+
+        ## 2. 内存趋势总览
+        （memory_trend.svg 趋势描述，六条折线 PSS/Native Heap/ArkTS/Graph/GL/ion 的走势特征）
+
+        ## 3. 泄漏趋势分析
+        （各采集点 hidumper.csv 类别差值，判断哪类内存持续增长不回落）
+        - PSS 总量变化:
+        - Native Heap 变化:
+        - ArkTS Heap 变化:
+        - GPU/Graph/GL 变化:
+        - ion/dma 变化:
+
+        ## 4. 泄漏类型判定与优化方向
+        （根据增长字段映射到泄漏类型，给出具体优化方向）
+        - 泄漏类型:
+        - 根因分析:
+        - 优化建议:
+
+        ## 5. 调用链下钻（若采集了trace）
+        （memory.db SQL 查询未释放调用链 Top-N，栈帧详情，泄漏函数定位）
+
+        ## 6. before/after 对比（若为 semi_manual 模式）
+        （before vs after 各类别内存差值，操作引入的内存持有分析）
+
+        ## 7. 优化建议
+        （针对泄漏类型和调用链的具体优化方案，含预期收益）'
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
+        model:
+          enabled: false
