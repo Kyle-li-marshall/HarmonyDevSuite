@@ -141,8 +141,8 @@ def main() -> int:
             return 1
         print(f"capability matrix is current ({len(scenarios)} scenarios)")
         return 0
-    MATRIX_PATH.write_text(matrix, encoding="utf-8")
-    README_PATH.write_text(expected_readme, encoding="utf-8")
+    MATRIX_PATH.write_text(matrix, encoding="utf-8", newline="\n")
+    README_PATH.write_text(expected_readme, encoding="utf-8", newline="\n")
     print(f"generated capability matrix for {len(scenarios)} scenarios")
     return 0
 

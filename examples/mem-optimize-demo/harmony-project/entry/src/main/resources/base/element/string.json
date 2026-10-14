@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "app_name", "value": "MemOptimize Demo" },
+    { "name": "module_desc", "value": "Synthetic memory optimization demo" },
+    { "name": "EntryAbility_desc", "value": "MemOptimize Demo Ability" },
+    { "name": "EntryAbility_label", "value": "MemOptimize Demo" }
+  ]
+}

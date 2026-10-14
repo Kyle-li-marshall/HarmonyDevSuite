@@ -1,0 +1,118 @@
+scenario:
+  id: dfx-memory-optimize
+  name: MemOptimize内存优化
+  icon: 🧠
+  color: '#0F766E'
+  description: 使用独立MemOptimize Skill分析内存快照、分配记录或对比结果，输出可追溯的优化项、收益估算和验证方法
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - memory_evidence
+  - source_project
+  outputs:
+  - optimization_report
+  - optimization_items
+  pipeline:
+    inputs:
+      memory_evidence_path:
+        type: directory
+        required: true
+        ui:
+          label: 内存证据目录
+          description: 选择包含内存快照、分配记录、对象报告或对比结果的目录
+      source_project_path:
+        type: directory
+        required: false
+        ui:
+          label: 鸿蒙源码工程
+          description: 可选；用于将内存证据定位到具体业务代码和可修改范围
+      optimization_scope:
+        type: text
+        required: false
+        ui:
+          label: 优化范围
+          description: 可选；说明目标场景、组件、内存指标或本次不允许修改的范围
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      memory-optimize_skill:
+        type: text
+        required: true
+        default: mem-optimize
+        ui:
+          component: skill-select
+          label: MemOptimize内存优化 Skill
+    nodes:
+    - id: memory-optimize
+      name: MemOptimize内存优化
+      description: 证据核验→物理占用与重复对象分析→业务调用路径与EPR分析→优化项与收益估算→复测方案
+      depends_on: []
+      inputs:
+        memory_evidence:
+          path: ${workflow.inputs.memory_evidence_path}
+          type: directory
+          required: true
+        source_project:
+          path: ${workflow.inputs.source_project_path}
+          type: directory
+          required: false
+      outputs:
+        optimization_report:
+          path: nodes/memory-optimize/outputs/memory_optimization_report.md
+          type: text
+          required: true
+        optimization_items:
+          path: nodes/memory-optimize/outputs/optimization_items.json
+          type: json
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.memory-optimize_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |-
+        Node objective:
+
+        使用已加载的独立 mem-optimize Skill，对给定内存证据进行优化分析。本节点不得调用或假设已运行harmonyos-memory-analyzer，也不得把其他场景的结果当作必需依赖。
+
+        Memory evidence: ${inputs.memory_evidence}
+        Optional source project: ${inputs.source_project}
+        Optimization scope: ${workflow.inputs.optimization_scope}
+        User context: ${workflow.inputs.custom_prompt}
+
+        核验实际存在的快照、分配记录、对象报告和对比结果，按Skill要求区分物理占用、逻辑容量、累计分配、still-held、换出和理论收益。只有证据支持时才关联源码或量化收益。
+
+        将完整Markdown报告写入: ${outputs.optimization_report}
+        将结构化优化项写入: ${outputs.optimization_items}
+
+        optimization_items.json必须是JSON对象，至少包含evidence_summary、confirmed_findings、validation_needed、recommendations和verification_plan。每个recommendation包含evidence、change、estimated_benefit、assumptions、risk和validation；未知值使用null，不得虚构证据。
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.optimization_report}
+        - type: non_empty_file
+          path: ${outputs.optimization_report}
+        - type: file_exists
+          path: ${outputs.optimization_items}
+        - type: json_valid
+          path: ${outputs.optimization_items}
+        model:
+          enabled: false

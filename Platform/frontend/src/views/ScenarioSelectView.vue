@@ -108,6 +108,7 @@ const matrixSkillSeeds = [
   { name: 'hmos-appfreeze-analysis', description: '自动分析 HarmonyOS Freeze 故障日志和线程堆栈，输出卡死问题的完整证据链。', homepage: 'https://gitcode.com/openharmony-skills/hmos-appfreeze-analysis' },
   { name: 'deveco-studio-codelinter', description: '运行 DevEco Studio CodeLinter，解读 HarmonyOS 静态检查结果并提供修复建议。', homepage: 'https://gitcode.com/openharmony-skills/deveco-studio-codelinter' },
   { name: 'hypersnap-stage2', description: '分析冷启动性能trace数据，定位启动各阶段瓶颈并输出优化建议。', homepage: 'https://gitcode.com/openharmony-skills/hypersnap-stage2' },
+  { name: 'hmos-hyperstartup-adaptation', description: '执行 HarmonyOS HyperStartup 快启适配，覆盖风险分析、代码适配、构建验证和收益评估。', homepage: 'https://gitcode.com/openharmony-skills/hmos-hyperstartup-adaptation' },
 ]
 
 async function loadSkills() {
