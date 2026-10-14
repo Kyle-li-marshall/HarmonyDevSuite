@@ -488,6 +488,7 @@ export interface TestReportDetail {
   exec_id: string
   summary: any
   cases: TestCaseResult[]
+  summary_html_available?: boolean
   review_enabled?: boolean
   review_status?: string | null
   review_summary?: Record<string, unknown> | null
