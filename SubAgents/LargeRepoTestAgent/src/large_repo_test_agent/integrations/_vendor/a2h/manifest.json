@@ -1,0 +1,19 @@
+{
+  "schema": "lrta.a2h-native-bundle/v1",
+  "upstream_project": "A2HTestAgentSkills",
+  "upstream_commit": "e8ae27cdefb9ef6fd5081eab04e3ad646c4e7a0a",
+  "upstream_modified_files": [],
+  "files": {
+    "skills/source-locator/SKILL.md": "95bb9afd25e10a636ed64c5d3160182fbd651f1531a8b9b0709353a54755a2ee",
+    "skills/source-locator/scripts/source_locator.py": "b4287cec43bef8af5b02dc367d61dd36e70adc5ad0deb60f2922703edd4cf390",
+    "skills/source-locator/scripts/ledger_writer.py": "55eb2b28d7fc15329bd31ba8a6a4cd605d23000835946a997f56f2fc1d3a52b1"
+  },
+  "capabilities": [
+    "source_anchoring"
+  ],
+  "source_locator_commands": [
+    "ledger-init",
+    "batch-append",
+    "mark-unmatched"
+  ]
+}

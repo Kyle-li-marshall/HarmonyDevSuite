@@ -1,0 +1,4 @@
+<resources>
+    <string name="PinMessage">Pin message</string>
+    <string name="UnpinMessage">Unpin message</string>
+</resources>

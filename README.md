@@ -327,6 +327,21 @@ HarmonyAINativeSUITE
 └── .gitignore          # Git版本忽略配置
 ```
 
+## 源码检索与手工用例绑定
+
+[LargeRepoTestAgent（LRTA）](SubAgents/LargeRepoTestAgent/README.md) 提供独立 CLI：输入源码目录和手工用例，建立或复用索引，通过 CodeSearch 检索和 A2H Skill 绑定，按缺口补查，输出逐测试点结果与耗时报告。
+
+在 SUITE 根目录安装并激活统一环境，然后进入 LRTA 目录操作：
+
+```bash
+uv sync --group lrta --locked --inexact
+source .venv/bin/activate
+cd SubAgents/LargeRepoTestAgent
+lrta --help
+```
+
+CodeSearch 安装、宿主配置和完整运行步骤见 [LRTA 快速上手](SubAgents/LargeRepoTestAgent/docs/quickstart.md)。当前 CLI 支持 Linux/WSL2；模型服务与认证由使用者配置。索引、日志及任务报告留在本地，完整源码绑定与设备执行结果分别判断。该入口独立于平台场景调度。
+
 ## Skill方式集成
 支持基于场景一件打包下载Skill，并支持接入各类Code Agent，按如下方式放置Skill
 | 工具 | 检测方式 | Skills 目录 |

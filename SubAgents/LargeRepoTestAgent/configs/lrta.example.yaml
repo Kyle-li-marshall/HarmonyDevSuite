@@ -1,0 +1,27 @@
+name: user-repository
+repo_path: ../source-repository
+runtime_dir: ../runtime/user-repository
+build_target: static-source-binding
+
+retrieval_backend: codesearch
+backend_fallback: false
+# Executable/script paths are relative to this configuration file.
+codesearch_command: [node, ../.tools/codesearch/node_modules/codesearch/dist/cli/index.js]
+backend_timeout_seconds: 1800
+graph_mode: on_demand
+shard_count: 16
+modules: {}
+aliases: {}
+
+require_source_checks: true
+max_context_rounds: 0
+max_total_context_tokens: 0
+metrics_enabled: true
+experiment_id: binding-run
+
+claude_command: claude
+# null uses the model configured in the user's Claude Code environment.
+model: null
+permission_mode: default
+# Optional path to a user-owned Claude settings file.
+claude_settings: null

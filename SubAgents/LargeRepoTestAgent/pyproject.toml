@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "large-repo-test-agent"
+version = "0.1.0"
+description = "Version-consistent code retrieval, context recovery and A2H manual case binding"
+readme = "README.md"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+requires-python = ">=3.11"
+dependencies = [
+  "PyYAML>=6.0.2,<7",
+  "jsonschema>=4.23,<5",
+  "tree-sitter>=0.25,<0.26",
+  "tree-sitter-java>=0.23,<0.24",
+  "tree-sitter-kotlin>=1.1,<2",
+  "tree-sitter-typescript>=0.23,<0.24",
+  "tree-sitter-javascript>=0.23,<0.26",
+  "tree-sitter-python>=0.23,<0.26",
+  "tree-sitter-c>=0.23,<0.25",
+  "tree-sitter-cpp>=0.23,<0.24",
+  "mcp>=1.28,<2",
+]
+
+[project.scripts]
+lrta = "large_repo_test_agent.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/large_repo_test_agent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+".claude/skills" = "large_repo_test_agent/_skills"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "configs", "examples", "scripts", "docs", ".claude", "README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "THIRD_PARTY.md", "lrta.example.yaml", "pyproject.toml", ".gitattributes", ".gitignore"]
+exclude = [
+  "**/__pycache__",
+  "**/*.pyc",
+  ".claude/settings*.json",
+  "runtime",
+  "experiments",
+  "configs/*.local.yaml",
+  "configs/*.local.yml",
+  "configs/*.local.json",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["runtime", "experiments", ".tools", "tests/fixtures", "src/large_repo_test_agent/integrations/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
