@@ -1,0 +1,45 @@
+{
+  "schema": "lrta.cases/v1",
+  "cases": [
+    {
+      "id": "TASK-001",
+      "domain": "任务管理",
+      "title": "完成任务后更新状态与展示标签",
+      "preconditions": ["TaskController 使用有效的 TaskStore 和 TaskView 实例。"],
+      "steps": ["调用 TaskController.complete(\"task-1\")。"],
+      "query_hints": ["TaskController complete", "TaskStore isCompleted", "TaskView update"],
+      "test_points": [
+        {
+          "id": "TASK-001/TP-1",
+          "description": "完成操作将指定任务保存为已完成。",
+          "expected": "TaskStore.isCompleted(\"task-1\") 返回 true。"
+        },
+        {
+          "id": "TASK-001/TP-2",
+          "description": "完成操作根据保存后的状态更新该任务的展示标签。",
+          "expected": "TaskView.labelFor(\"task-1\") 返回 Done。"
+        }
+      ]
+    },
+    {
+      "id": "TASK-002",
+      "domain": "任务管理",
+      "title": "重新打开任务后清除完成状态并更新标签",
+      "preconditions": ["使用同一组有效的 TaskController、TaskStore 和 TaskView 实例，task-1 已经完成。"],
+      "steps": ["调用 TaskController.reopen(\"task-1\")。"],
+      "query_hints": ["TaskController reopen", "TaskStore reopen isCompleted", "TaskView update"],
+      "test_points": [
+        {
+          "id": "TASK-002/TP-1",
+          "description": "重新打开操作清除指定任务的完成状态。",
+          "expected": "TaskStore.isCompleted(\"task-1\") 返回 false。"
+        },
+        {
+          "id": "TASK-002/TP-2",
+          "description": "重新打开操作根据保存后的状态更新该任务的展示标签。",
+          "expected": "TaskView.labelFor(\"task-1\") 返回 Open。"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# 复制到项目根目录的 lrta.yaml 后使用；下面的路径相对 lrta.yaml 解析。
+name: task-board
+repo_path: ./examples/task-board/repository
+runtime_dir: ./runtime/quickstart
+build_target: static-source-binding
+retrieval_backend: codesearch
+backend_fallback: false
+codesearch_command: [node, ./.tools/codesearch/node_modules/codesearch/dist/cli/index.js]
+backend_timeout_seconds: 120
+graph_mode: on_demand
+shard_count: 2
+modules:
+  src/: tasks
+require_source_checks: true
+max_context_rounds: 0
+max_total_context_tokens: 0
+metrics_enabled: true
+experiment_id: quickstart
+
+# 使用自己的 Claude Code 环境；null 表示继承宿主模型。
+claude_command: claude
+model: null
+# 按快速上手说明选择权限；全权限需要显式改为 bypassPermissions。
+permission_mode: default
+claude_settings: null

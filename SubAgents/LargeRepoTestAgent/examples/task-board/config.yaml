@@ -1,0 +1,21 @@
+name: task-board
+repo_path: ./repository
+runtime_dir: ../../runtime/task-board
+build_target: static-source-binding
+retrieval_backend: codesearch
+backend_fallback: false
+codesearch_command: [node, ../../.tools/codesearch/node_modules/codesearch/dist/cli/index.js]
+backend_timeout_seconds: 120
+graph_mode: on_demand
+shard_count: 2
+modules:
+  src/: tasks
+require_source_checks: true
+max_context_rounds: 0
+max_total_context_tokens: 0
+metrics_enabled: true
+experiment_id: task-board-example
+claude_command: claude
+model: null
+permission_mode: default
+claude_settings: null

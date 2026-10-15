@@ -1,0 +1,2 @@
+# Preserve the pinned upstream files exactly as recorded in their manifest.
+src/large_repo_test_agent/integrations/_vendor/** -whitespace

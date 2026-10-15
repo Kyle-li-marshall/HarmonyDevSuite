@@ -1,0 +1,19 @@
+{
+  "schema": "lrta.cases/v1",
+  "note": "Pilot input only. No binding or runtime result has been prefilled.",
+  "cases": [
+    {
+      "id": "TG-PIN-001",
+      "domain": "chat-pinned-messages",
+      "title": "置顶一条已有消息并检查当前会话的置顶栏",
+      "query_hints": ["OPTION_PIN", "pinMessage", "didLoadPinnedMessages"],
+      "preconditions": ["已登录测试账号", "当前会话包含可置顶消息且账号具备置顶权限"],
+      "steps": ["打开目标会话", "长按一条可置顶消息", "选择置顶并确认", "检查当前会话顶部的置顶栏"],
+      "expected_results": ["所选消息出现在当前会话的置顶栏"],
+      "test_points": [
+        {"id": "TG-PIN-001/TP-1", "description": "确认置顶后发送对应的置顶请求", "expected": "请求目标为所选会话与消息"},
+        {"id": "TG-PIN-001/TP-2", "description": "成功处理置顶更新后刷新当前会话的置顶栏", "expected": "不错误刷新其他会话的置顶展示"}
+      ]
+    }
+  ]
+}

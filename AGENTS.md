@@ -459,7 +459,9 @@ scenario:
 
 ## 11. 质量门与常用命令
 
-Python 的唯一依赖源是根 `pyproject.toml` 和 `uv.lock`；应用版本的唯一事实是 `pyproject.toml` 中的 `[project].version`；前端使用 `Platform/frontend/package-lock.json`。不要同时维护另一套独立依赖或版本事实源。
+Python 应用依赖组与本地包入口统一在根 `pyproject.toml` 注册，整个 uv workspace 只使用根 `uv.lock` 和 `.venv`；应用版本的唯一事实是根 `pyproject.toml` 中的 `[project].version`；前端使用 `Platform/frontend/package-lock.json`。
+
+独立 CLI 子系统可作为显式 workspace 成员，在自己的 `pyproject.toml` 声明包元数据和运行依赖，由根依赖组引入并统一解析。子目录不得维护第二份锁文件或开发环境；子包版本只描述该独立工具，不作为 SUITE 应用版本。平台依赖继续由根项目维护，不拆入工具包。
 
 安装：
 

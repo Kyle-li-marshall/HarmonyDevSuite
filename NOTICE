@@ -6,6 +6,12 @@ The complete license text is in the root LICENSE file.
 
 Third-party components retain their own copyright and license terms:
 
+- `SubAgents/LargeRepoTestAgent/` integrates the A2HTestAgentSkills
+  source-locator subset and an installer for the pinned CodeSearch backend.
+  Upstream files retain their original statements. Provenance, fixed commits,
+  hashes, and redistribution scope are recorded in
+  `SubAgents/LargeRepoTestAgent/THIRD_PARTY.md`.
+
 - HomeTrans-derived Skills under `Skills/android-to-arkts-official/` are
   licensed under the MIT License. The preserved license text is in
   `third_party/licenses/HomeTrans-MIT.txt`.

@@ -1,0 +1,18 @@
+{
+  "schema": "lrta.cases/v1",
+  "cases": [
+    {
+      "id": "PIN-001",
+      "domain": "chat",
+      "title": "置顶消息后展示置顶栏",
+      "query_hints": ["pinMessage", "didLoadPinnedMessages"],
+      "preconditions": ["Open a dialog containing an existing message"],
+      "steps": ["Open the message actions", "Choose Stick message"],
+      "expected_results": ["The pinned message is visible in this dialog"],
+      "test_points": [
+        {"id": "PIN-001/TP-1", "description": "The pin action updates pinned-message storage", "expected": "The selected message is stored as pinned"},
+        {"id": "PIN-001/TP-2", "description": "The notification refreshes the matching dialog", "expected": "The pinned-message view becomes visible only in the matching dialog"}
+      ]
+    }
+  ]
+}

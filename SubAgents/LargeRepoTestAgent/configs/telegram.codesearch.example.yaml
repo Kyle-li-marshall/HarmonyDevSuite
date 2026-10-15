@@ -1,0 +1,30 @@
+name: telegram-codesearch
+repo_path: ../../Telegram
+runtime_dir: ../runtime/telegram-codesearch
+build_target: android-java-static-review-not-a-build
+shard_count: 32
+graph_mode: on_demand
+search_shard_limit: 8
+retrieval_backend: codesearch
+backend_fallback: false
+# Script paths are relative to this configuration file.
+codesearch_command: [node, ../.tools/codesearch/node_modules/codesearch/dist/cli/index.js]
+backend_timeout_seconds: 1800
+max_file_bytes: 16777216
+max_ast_nodes: 1000000
+chunk_lines: 60
+chunk_chars: 6000
+context_tokens: 12000
+max_context_rounds: 8
+max_total_context_tokens: 64000
+lease_seconds: 1800
+modules:
+  TMessagesProj/src/main/java/org/telegram/ui: telegram-ui
+  TMessagesProj/src/main/java/org/telegram/messenger: telegram-messenger
+  TMessagesProj/src/main/java/org/telegram/tgnet: telegram-network
+  TMessagesProj/src/main/res: telegram-resources
+  TMessagesProj/jni: telegram-native
+aliases:
+  "置顶": [pinMessage, updatePinnedMessages, didLoadPinnedMessages, PinMessage]
+  "取消置顶": [unpinMessage, updatePinnedMessages, UnpinMessage]
+  "回复": [replyMessageObject, reply_to_msg_id, showReplyPanel]
