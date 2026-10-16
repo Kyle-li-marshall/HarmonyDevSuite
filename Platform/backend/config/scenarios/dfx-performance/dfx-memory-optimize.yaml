@@ -36,6 +36,7 @@ scenario:
         ui:
           label: 优化范围
           description: 可选；说明目标场景、组件、内存指标或本次不允许修改的范围
+      # 以下运行参数由平台注入，不由用户表单填写。
       agent_adapter:
         type: text
         required: true

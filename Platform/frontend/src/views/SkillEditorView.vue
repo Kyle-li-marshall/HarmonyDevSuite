@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
 import { isTrustedExternalSkillSource } from '../features/skills/trustedSources'
+import { combineCatalogSkills, mergeMatrixCatalog } from '../features/skills/catalogMerge'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bashLang from 'highlight.js/lib/languages/bash'
@@ -706,13 +707,7 @@ const matrixSkillSeeds: SkillWithMeta[] = [
 const externalSkills = ref<SkillWithMeta[]>([...matrixSkillSeeds])
 
 function mergeMatrixSkills(remoteSkills: SkillWithMeta[]): SkillWithMeta[] {
-  const skillsByName = new Map(
-    matrixSkillSeeds.map(skill => [skill.name.toLowerCase(), skill]),
-  )
-  for (const skill of remoteSkills) {
-    skillsByName.set(skill.name.toLowerCase(), skill)
-  }
-  return [...skillsByName.values()]
+  return mergeMatrixCatalog(matrixSkillSeeds, remoteSkills)
 }
 
 function modelScopeSkillToCatalog(skill: ModelScopeSkill): SkillWithMeta {
@@ -962,13 +957,7 @@ const lastExternalSyncLabel = computed(() => {
 })
 
 const catalogSkills = computed<SkillWithMeta[]>(() => {
-  const externalKeys = new Set(
-    externalSkills.value.map(skill => `${skill.source}:${skill.name.toLowerCase()}`),
-  )
-  const localOnlySkills = allSkillsWithTags.value.filter(skill =>
-    !externalKeys.has(`${skill.source}:${skill.name.toLowerCase()}`),
-  )
-  return [...localOnlySkills, ...externalSkills.value]
+  return combineCatalogSkills(allSkillsWithTags.value, externalSkills.value)
 })
 
 // Tag counts

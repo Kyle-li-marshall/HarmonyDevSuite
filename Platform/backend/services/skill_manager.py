@@ -47,15 +47,17 @@ def _filesystem_path(path: Path) -> str:
     """Return a path that supports deep remote Skill trees on Windows."""
     resolved = str(Path(path).resolve())
     if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        if resolved.startswith("\\\\"):
+            return f"\\\\?\\UNC\\{resolved[2:]}"
         return f"\\\\?\\{resolved}"
     return resolved
 
 
 def _remove_tree(path: Path, *, ignore_errors: bool = False) -> None:
     """Remove a Skill tree, including read-only Git files on Windows."""
-    def _make_writable_and_retry(function, item, _exc_info) -> None:
+    def _make_writable_and_retry(function, item, _exc) -> None:
         try:
-            os.chmod(item, stat.S_IWRITE)
+            os.chmod(item, os.stat(item).st_mode | stat.S_IWRITE)
             function(item)
         except OSError:
             if not ignore_errors:
@@ -64,7 +66,7 @@ def _remove_tree(path: Path, *, ignore_errors: bool = False) -> None:
     shutil.rmtree(
         _filesystem_path(path),
         ignore_errors=False,
-        onerror=_make_writable_and_retry,
+        onexc=_make_writable_and_retry,
     )
 
 

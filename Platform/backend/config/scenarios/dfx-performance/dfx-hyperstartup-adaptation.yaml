@@ -29,6 +29,7 @@ scenario:
         ui:
           label: 测试设备ID
           description: 可选；未填写时由Skill从当前在线设备中选择
+      # 以下运行参数由平台注入，不由用户表单填写。
       agent_adapter:
         type: text
         required: true

@@ -19,11 +19,30 @@ from services.skill_manager import (
     SkillPullError,
     SOURCE_METADATA_FILE,
     _filesystem_path,
+    _remove_tree,
 )
 from routes import skills as skill_routes
 
 
 class TestSkillManager(unittest.TestCase):
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows path format")
+    def test_filesystem_path_converts_unc_for_long_paths(self):
+        with mock.patch("services.skill_manager.Path.resolve", return_value=r"\\server\share\Skills"):
+            self.assertEqual(
+                r"\\?\UNC\server\share\Skills",
+                _filesystem_path(Path("unused")),
+            )
+
+    def test_remove_tree_retries_read_only_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "read-only-tree"
+            tree.mkdir()
+            item = tree / "SKILL.md"
+            item.write_text("# Test\n", encoding="utf-8")
+            item.chmod(0o444)
+            _remove_tree(tree)
+            self.assertFalse(tree.exists())
 
     def test_load_and_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:

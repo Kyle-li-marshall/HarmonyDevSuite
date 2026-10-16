@@ -8,7 +8,8 @@ struct Index {
 
   private createDemoPressure(): void {
     const chunk: string = 'MEMOPT-DEMO-PAYLOAD-';
-    const payload: string = chunk.repeat(220000);
+    // 20 ASCII characters per chunk: 209715 * 20 + 4 = 4 MiB of source text.
+    const payload: string = chunk.repeat(209715) + 'MEMO';
     this.service.loadSessionCopies(payload);
     this.service.allocatePreviewBuffer();
     this.service.populateTileCache();

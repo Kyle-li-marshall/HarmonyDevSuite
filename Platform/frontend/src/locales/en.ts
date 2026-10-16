@@ -494,6 +494,8 @@ export default {
     reviewDisabled: 'Disabled',
     reviewNotAvailable: 'No review result',
     viewReviewReport: 'View review report',
+    viewSummaryReport: 'View summary report',
+    summaryReport: 'Summary Report',
     viewEvidence: 'View evidence',
     originalFailureReason: 'Original failure reason',
     executionFailedReason: 'Test execution failed (no reason provided)',

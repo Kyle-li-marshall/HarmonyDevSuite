@@ -5,6 +5,8 @@ import { nextTick } from 'vue'
 
 import TestReportDialog from '../src/components/TestReportDialog.vue'
 import * as api from '../src/api'
+import en from '../src/locales/en'
+import zh from '../src/locales/zh'
 
 vi.mock('../src/api', () => ({
   getTestExecutionStatus: vi.fn(),
@@ -46,6 +48,13 @@ const i18n = createI18n({
 })
 
 describe('TestReportDialog', () => {
+  it('has translated labels for the summary report in both locales', () => {
+    expect(en.testReport.viewSummaryReport).toBe('View summary report')
+    expect(en.testReport.summaryReport).toBe('Summary Report')
+    expect(zh.testReport.viewSummaryReport).toBe('查看汇总报告')
+    expect(zh.testReport.summaryReport).toBe('汇总报告')
+  })
+
   beforeEach(() => {
     vi.mocked(api.getTestExecutionStatus).mockResolvedValue({
       data: { status: 'completed', total_cases: 2, progress: { executed: 2 } },

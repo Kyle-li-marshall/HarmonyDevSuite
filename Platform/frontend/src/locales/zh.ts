@@ -494,6 +494,8 @@ export default {
     reviewDisabled: '未启用',
     reviewNotAvailable: '暂无审查结果',
     viewReviewReport: '查看审查报告',
+    viewSummaryReport: '查看汇总报告',
+    summaryReport: '汇总报告',
     viewEvidence: '查看证据包',
     originalFailureReason: '原始失败原因',
     executionFailedReason: '测试执行失败（未提供原因）',
