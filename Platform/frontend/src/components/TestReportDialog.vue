@@ -7,7 +7,6 @@ import {
   listTestReports,
   getTestReportDetail,
   getCaseHtmlUrl,
-  getSummaryHtmlUrl,
   getTestReviewArtifactUrl,
 } from '../api'
 import type {
@@ -184,13 +183,6 @@ function viewCaseHtml(caseResult: TestCaseResult) {
   htmlViewerVisible.value = true
 }
 
-function viewSummaryHtml() {
-  if (!selectedExecId.value || !reportDetail.value?.summary_html_available) return
-  htmlViewerUrl.value = getSummaryHtmlUrl(props.taskId, selectedExecId.value)
-  htmlViewerTitle.value = t('testReport.summaryReport')
-  htmlViewerVisible.value = true
-}
-
 function reviewArtifactUrl(path: string | null | undefined): string {
   if (!selectedExecId.value || !path) return '#'
   return getTestReviewArtifactUrl(props.taskId, selectedExecId.value, path)
@@ -346,13 +338,6 @@ function getReportStatusInfo(status: string): { label: string; color: string; bg
                   rel="noopener"
                 >{{ t('testReport.viewReviewReport') }}</a>
               </div>
-              <button
-                v-if="reportDetail?.summary_html_available"
-                class="summary-report-btn"
-                @click="viewSummaryHtml"
-              >
-                {{ t('testReport.viewSummaryReport') }}
-              </button>
             </div>
             <div class="pass-rate-ring">
               <svg width="120" height="120" viewBox="0 0 120 120">

@@ -1389,7 +1389,6 @@ class TestExecutionService:
             "exec_id": exec_id,
             "summary": summary,
             "cases": merged_cases,
-            "summary_html_available": (exec_dir / "index.html").is_file(),
             **self._review_status_fields(exec_dir),
         }
 

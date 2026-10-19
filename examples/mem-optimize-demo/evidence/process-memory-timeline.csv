@@ -1,6 +1,0 @@
-timestamp_s,event,pss_bytes,rss_bytes,arkts_heap_bytes,notes
-0,application_started,48234496,72171520,9437184,synthetic baseline
-10,page_opened,51380224,76546048,12582912,session not loaded
-25,memory_pressure_created,80530636,108003328,41943040,three demo allocations created
-60,page_left,79482060,106954752,40894464,releasePageResources called but tileCache remains held
-75,idle_after_page_left,79272345,106745036,40684748,no material return to baseline in this synthetic observation

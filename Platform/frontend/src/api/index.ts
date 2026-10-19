@@ -269,8 +269,6 @@ export const listTestReports = (taskId: string) => api.get<TestReportSummary[]>(
 export const getTestReportDetail = (taskId: string, execId: string) => api.get<TestReportDetail>(`/tasks/${taskId}/test-execution/reports/${execId}`)
 export const getCaseHtmlUrl = (taskId: string, execId: string, caseDir: string) =>
   `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/html`
-export const getSummaryHtmlUrl = (taskId: string, execId: string) =>
-  `${api.defaults.baseURL}/tasks/${encodeURIComponent(taskId)}/test-execution/reports/${encodeURIComponent(execId)}/summary/html`
 export const getCaseAssetUrl = (taskId: string, execId: string, caseDir: string, p: string) =>
   `${api.defaults.baseURL}/tasks/${taskId}/test-execution/reports/${execId}/cases/${encodeURIComponent(caseDir)}/asset?p=${encodeURIComponent(p)}`
 export const getTestReviewArtifactUrl = (taskId: string, execId: string, artifactPath: string) =>
