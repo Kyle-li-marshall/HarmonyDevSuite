@@ -1,0 +1,214 @@
+scenario:
+  id: dfx-network-analysis
+  name: 网络日志交叉分析
+  icon: 🌐
+  color: '#0EA5E9'
+  description: 输入hilog系统日志、tcpdump pcap抓包和屏幕录屏，通过OSI分层切片、错误码聚合、五元组流级解剖和三信源交叉验证，定位网络类问题（断网、超时、白屏、加载失败、连接失败、流量异常）根因
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  - jiuwenswarm
+  - deveco-coder
+  inputs:
+  - hilog_path
+  - pcap_path
+  outputs:
+  - diagnostic_report
+  pipeline:
+    inputs:
+      hilog_path:
+        type: text
+        required: true
+        ui:
+          label: hilog日志路径
+          description: 鸿蒙/OpenHarmony系统日志文件或目录路径（.txt）
+          example: /data/log/hilog.397.20260824-123703
+      pcap_path:
+        type: text
+        required: false
+        ui:
+          label: pcap抓包文件路径
+          description: tcpdump抓包文件路径（.pcap），可选
+          example: /data/capture.pcap
+      recording_path:
+        type: text
+        required: false
+        ui:
+          label: 屏幕录屏文件路径
+          description: 问题复现时的屏幕录屏文件路径（.mp4），可选
+          example: /data/SVID_20260824_123754.mp4
+      app_package:
+        type: text
+        required: false
+        ui:
+          label: 应用包名
+          description: 出现网络问题的目标应用包名，可选
+      problem_description:
+        type: text
+        required: false
+        ui:
+          label: 问题描述
+          description: 用户对网络问题的描述（如白屏、转圈、加载失败、超时等），可选
+          component: textarea
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      network-analysis_skill:
+        type: text
+        required: true
+        default: log-network-analysis
+        ui:
+          component: skill-select
+          label: 网络日志分析 Skill
+    nodes:
+    - id: network-analysis
+      name: 网络日志交叉分析与根因定位
+      description: hilog全局统计→OSI分层切片→错误码聚合→pcap流级解剖→三信源交叉验证→根因收敛
+      depends_on: []
+      inputs: {}
+      outputs:
+        diagnostic_report:
+          path: nodes/network-analysis/outputs/diagnostic_report.md
+          type: text
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.network-analysis_skill}
+        requires:
+        - skill
+        - structured_events
+      prompt: |-
+
+        Node objective:
+
+        使用已加载的网络日志交叉分析 Skill，对 hilog/pcap/录屏三信源进行交叉验证，定位网络问题根因并输出结构化报告
+
+        hilog path: ${workflow.inputs.hilog_path}
+
+        pcap path: ${workflow.inputs.pcap_path}
+
+        recording path: ${workflow.inputs.recording_path}
+
+        App package: ${workflow.inputs.app_package}
+
+        Problem description: ${workflow.inputs.problem_description}
+
+        User context: ${workflow.inputs.custom_prompt}
+
+        按照网络日志交叉分析法执行以下步骤：
+
+        1. 识别素材与基准时刻
+           - 确认 hilog 文件时间范围（文件名通常带起始时间）
+           - 若有 pcap，解析 24 字节头（magic/linktype/snaplen），建立 epoch↔日志时间换算
+           - 若有录屏，从文件名/首帧推断起始时刻
+           - 先抛出初步结论让用户确认问题
+
+        2. 全局统计定基调
+           - 写脚本解析 hilog 行格式，统计总行数、级别分布(I/W/E/F)、TOP模块及E/W数
+           - 判断有无Fatal、E/W集中在哪个模块、系统是稳定运行带噪音还是雪崩式报错
+
+        3. 按OSI分层做水平切片
+           - 物理/数据链路(WiFi)：wpa_*、wifi_manager_service/Scan*
+           - 蜂窝承载：riladapter_host、BRIL
+           - 承载聚合/连接管理：netmanager/NetConnManager
+           - IP/策略：netmanager/NetMgrEnhanced
+           - 传输/应用：域C015B0(netstack)、NETSTACK_RCP
+           - 应用层：目标应用tag
+
+        4. 错误码聚合（按码归因）
+           - 聚合鸿蒙错误码：2300028(超时)/2300055(发送失败)/2300056(接收失败)/osErr:101(路由不可达)/httpVer:0(TLS未完成)/tryConnV4:0(连接池问题)
+           - 按错误码→sport/daddr/时间聚合，判断间歇性还是系统性
+
+        5. pcap流级精确解剖（若有pcap）
+           - 按归一化五元组聚合双向包
+           - 对端ACK冻结检测：客户端seq增长+对端ack冻结+无RST/FIN→对端静默死亡
+           - 连接生命周期分类：SYN建立→双向ACK推进(健康)/单测ACK冻结(半开)/RST/短连接
+           - 解析client hello和http GET内容
+           - 统计关联连接的数据上下行字节数排名
+
+        6. 三信源交叉验证
+           - hilog http_exec错误sport ⇄ pcap流sport
+           - hilog lastHttpIn ⇄ pcap ack冻结时刻（毫秒级吻合=铁证）
+           - 成功请求基线：同IP/同域名下其他成功流→排除整体不可达
+           - 错误码演进：2300028→2300055/56说明连接池最终放弃
+           - 录屏转圈时刻 ⇄ 超时窗口
+           - 分析默认网络（蜂窝/WiFi）是什么及网络质量好坏
+
+        7. 收敛结论与建议
+           - 结论格式：哪条流/五元组/什么时刻/什么现象/根因链/责任方
+           - 按错误码出现时段划分多阶段问题
+           - 给出应用侧和网络侧优化建议
+
+        将结构化分析报告以 Markdown 格式写入: ${outputs.diagnostic_report}
+
+        报告格式要求:
+
+        # 网络日志交叉分析报告
+
+        ## 1. 分析概述
+        - 输入素材: hilog/pcap/录屏（列出各文件路径和时间范围）
+        - 目标应用:
+        - 问题描述:
+        - 基准时刻对齐结果:
+
+        ## 2. 全局统计
+        （hilog总行数、级别分布I/W/E/F、TOP模块及每模块E/W数、系统状态判定）
+
+        ## 3. OSI分层切片
+        （各网络层级的异常分布：物理/数据链路、蜂窝承载、连接管理、IP/策略、传输/应用、应用层）
+
+        ## 4. 默认网络与网络质量分析
+        - 当前默认网络: 蜂窝/WiFi
+        - WiFi质量指标: rsi/noise/chload/rtt等
+        - 蜂窝质量指标: rsrp/rsrq/SNR/BFC/dIBler等
+        - 默认网切换事件: （若有切换，列出切换时间和方向）
+
+        ## 5. 错误码聚合
+        （按错误码→sport/daddr/时间聚合，判断间歇性还是系统性，集中在哪条流）
+
+        ## 6. pcap流级分析（若有pcap）
+        - 五元组流列表与生命周期分类
+        - 对端ACK冻结检测: （冻结流、冻结时刻、半开连接证据）
+        - 数据上下行字节数排名
+
+        ## 7. 三信源交叉验证
+        - hilog错误sport ⇄ pcap流sport 关联结果
+        - lastHttpIn ⇄ pcap ack冻结时刻 吻合度
+        - 成功请求基线对比
+        - 错误码演进分析
+        - 录屏转圈时刻 ⇄ 超时窗口（若有录屏）
+
+        ## 8. 根因结论
+        - 问题流/五元组:
+        - 冻结点时刻:
+        - 现象:
+        - 根因链: （从服务器/中间设备→客户端TCP→连接池→应用→用户体验的完整链路）
+        - 责任方:
+        - 多阶段问题划分: （按错误码出现时段）
+
+        ## 9. 优化建议
+        - 应用侧: （keepalive/超时后destroy重建/连接池策略等）
+        - 网络侧: （NAT表老化/中间设备/网络质量优化等）
+        - 预期收益:
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.diagnostic_report}
+        - type: non_empty_file
+          path: ${outputs.diagnostic_report}
+        model:
+          enabled: false
