@@ -70,6 +70,7 @@ def render_matrix(scenarios: list[dict]) -> str:
         "",
         "> 此文件由 `scripts/generate_capability_matrix.py` 从",
         "> `Platform/backend/config/scenarios/**/*.yaml` 自动生成。",
+        "> Nodes 统计流程中的所有 agent 和 command 节点；Skills 只列出 agent 节点引用的 Skill，二者数量不必相等。",
         "",
         "| Group | Scenario | Status | Nodes | Skills | Source |",
         "| --- | --- | --- | ---: | --- | --- |",
@@ -141,8 +142,8 @@ def main() -> int:
             return 1
         print(f"capability matrix is current ({len(scenarios)} scenarios)")
         return 0
-    MATRIX_PATH.write_text(matrix, encoding="utf-8")
-    README_PATH.write_text(expected_readme, encoding="utf-8")
+    MATRIX_PATH.write_text(matrix, encoding="utf-8", newline="\n")
+    README_PATH.write_text(expected_readme, encoding="utf-8", newline="\n")
     print(f"generated capability matrix for {len(scenarios)} scenarios")
     return 0
 

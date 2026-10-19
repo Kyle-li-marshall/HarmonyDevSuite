@@ -588,12 +588,12 @@ cp -r .skills/jscrash-analysis ~/.config/deveco/skills/
 <!-- BEGIN GENERATED SCENARIO CAPABILITIES -->
 ## 当前场景能力
 
-当前 Catalog 共声明 **29** 个静态场景，其中 **21** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
+当前 Catalog 共声明 **32** 个静态场景，其中 **24** 个可执行、**8** 个因缺少浏览器端到端验收而禁用。
 
 | 场景组 | 场景数 |
 | --- | ---: |
 | `d2c` | 2 |
-| `dfx-performance` | 4 |
+| `dfx-performance` | 7 |
 | `dfx-stability` | 6 |
 | `e2e-test` | 3 |
 | `evaluation` | 5 |

@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Refresh, Download, Edit, View, Search, Link, Close } from '@element-plus/icons-vue'
 import { isTrustedExternalSkillSource } from '../features/skills/trustedSources'
+import { combineCatalogSkills, mergeMatrixCatalog } from '../features/skills/catalogMerge'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bashLang from 'highlight.js/lib/languages/bash'
@@ -310,7 +311,7 @@ interface ExternalCatalogCache {
   skills: SkillWithMeta[]
 }
 
-const EXTERNAL_CACHE_VERSION = 6
+const EXTERNAL_CACHE_VERSION = 7
 const EXTERNAL_CACHE_DB = 'harmony-suite-skill-catalog'
 const EXTERNAL_CACHE_STORE = 'catalogs'
 const EXTERNAL_CACHE_KEY = 'external-skills'
@@ -397,6 +398,7 @@ const capabilityRules: CapabilityRule[] = [
     name: 'DFX Skills',
     strong: [
       /\bdfx\b|crash|\banr\b|app[ -]?freeze|faultlog|fault[ -]?analysis|mem(ory)?[ -]?leak|\boom\b/i,
+      /hyper[ -]?startup|(?:mem|memory)[ -]?(?:optimi[sz](?:e|ation)|profil(?:e|ing))/i,
       /diagnos|troubleshoot|root[ -]?cause|stability|reliability/i,
       /profiler|profiling|performance[ -]?(analysis|optimization)|trace[ -]?analysis|observability/i,
       /vulnerab|security[ -]?(scan|audit|analysis)/i,
@@ -683,9 +685,30 @@ const matrixSkillSeeds: SkillWithMeta[] = [
     viewCount: 870,
     remoteDownloads: 668,
   },
+  {
+    name: 'hmos-hyperstartup-adaptation',
+    description: '执行 HarmonyOS HyperStartup 快启适配，覆盖风险分析、代码适配、构建验证和收益评估。',
+    has_skill_md: true,
+    has_workflow: false,
+    has_roles: false,
+    categoryName: 'HarmonyOS',
+    categoryKey: 'matrix:hmos-hyperstartup-adaptation',
+    address: 'https://matrix.openharmony.cn/#/skillSquare',
+    homepage: 'https://gitcode.com/openharmony-skills/hmos-hyperstartup-adaptation',
+    tags: ['DFX', '性能优化'],
+    capability: 'DFX Skills',
+    source: 'matrix',
+    sourceLabel: 'Matrix',
+    isExternal: true,
+    developer: 'OpenHarmony',
+  },
 ]
 
 const externalSkills = ref<SkillWithMeta[]>([...matrixSkillSeeds])
+
+function mergeMatrixSkills(remoteSkills: SkillWithMeta[]): SkillWithMeta[] {
+  return mergeMatrixCatalog(matrixSkillSeeds, remoteSkills)
+}
 
 function modelScopeSkillToCatalog(skill: ModelScopeSkill): SkillWithMeta {
   const name = skill.display_name || skill.id.split('/').pop() || skill.id
@@ -865,7 +888,7 @@ async function refreshExternalSkills(showMessage = false) {
     const cachedMatrixSkills = externalSkills.value.filter(skill => skill.source === 'matrix')
     const cachedModelScopeSkills = externalSkills.value.filter(skill => skill.source === 'modelscope')
     const matrixSkills = matrixResult
-      ? matrixResult.skills.map(matrixSkillToCatalog)
+      ? mergeMatrixSkills(matrixResult.skills.map(matrixSkillToCatalog))
       : cachedMatrixSkills
     const modelScopeSkills = modelScopeResult
       ? modelScopeResult.skills.map(modelScopeSkillToCatalog)
@@ -873,7 +896,7 @@ async function refreshExternalSkills(showMessage = false) {
 
     externalLoadFailed.value = !matrixResult || !modelScopeResult
     externalTotals.value = {
-      matrix: matrixResult?.total || externalTotals.value.matrix || matrixSkills.length,
+      matrix: matrixResult ? matrixSkills.length : externalTotals.value.matrix || matrixSkills.length,
       modelscope: modelScopeResult?.total || externalTotals.value.modelscope || modelScopeSkills.length,
     }
     externalSkills.value = [...matrixSkills, ...modelScopeSkills]
@@ -933,10 +956,9 @@ const lastExternalSyncLabel = computed(() => {
   })
 })
 
-const catalogSkills = computed<SkillWithMeta[]>(() => [
-  ...allSkillsWithTags.value,
-  ...externalSkills.value,
-])
+const catalogSkills = computed<SkillWithMeta[]>(() => {
+  return combineCatalogSkills(allSkillsWithTags.value, externalSkills.value)
+})
 
 // Tag counts
 const tagCounts = computed(() => {

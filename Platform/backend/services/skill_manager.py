@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -39,6 +41,33 @@ class SkillPullError(RuntimeError):
 
 _COMPANION_AGENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 _SAFE_SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def _filesystem_path(path: Path) -> str:
+    """Return a path that supports deep remote Skill trees on Windows."""
+    resolved = str(Path(path).resolve())
+    if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        if resolved.startswith("\\\\"):
+            return f"\\\\?\\UNC\\{resolved[2:]}"
+        return f"\\\\?\\{resolved}"
+    return resolved
+
+
+def _remove_tree(path: Path, *, ignore_errors: bool = False) -> None:
+    """Remove a Skill tree, including read-only Git files on Windows."""
+    def _make_writable_and_retry(function, item, _exc) -> None:
+        try:
+            os.chmod(item, os.stat(item).st_mode | stat.S_IWRITE)
+            function(item)
+        except OSError:
+            if not ignore_errors:
+                raise
+
+    shutil.rmtree(
+        _filesystem_path(path),
+        ignore_errors=False,
+        onexc=_make_writable_and_retry,
+    )
 
 
 @dataclass(frozen=True)
@@ -275,7 +304,7 @@ class SkillManager:
                 )
             logger.info("Force pull: removing existing %s", target_dir)
             _report(8, "正在删除旧版本...")
-            shutil.rmtree(target_dir)
+            _remove_tree(target_dir)
 
         temp_clone = Path(
             tempfile.mkdtemp(prefix="skill-pull-")
@@ -309,8 +338,8 @@ class SkillManager:
             _report(65, "正在复制文件到本地目录")
             target_dir.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(
-                str(source_dir),
-                str(target_dir),
+                _filesystem_path(source_dir),
+                _filesystem_path(target_dir),
                 dirs_exist_ok=False,
             )
             logger.info("Skill files copied to %s", target_dir)
@@ -331,7 +360,7 @@ class SkillManager:
             # Remove any .git directory copied from the clone.
             git_dir = target_dir / ".git"
             if git_dir.exists():
-                shutil.rmtree(git_dir, ignore_errors=True)
+                _remove_tree(git_dir, ignore_errors=True)
 
             _report(90, "正在重新加载 Skill 目录")
             self.load()
@@ -352,7 +381,7 @@ class SkillManager:
             _report(100, f"拉取完成: {name}")
             return pulled
         finally:
-            shutil.rmtree(temp_clone, ignore_errors=True)
+            _remove_tree(temp_clone, ignore_errors=True)
 
     @staticmethod
     def _validate_repository_url(platform: str, url: str) -> None:
@@ -385,7 +414,7 @@ class SkillManager:
         try:
             process = subprocess.Popen(
                 [
-                    "git", "clone", "--depth", "1",
+                    "git", "-c", "core.longpaths=true", "clone", "--depth", "1",
                     "--progress",
                     repository, str(dest),
                 ],
@@ -433,7 +462,7 @@ class SkillManager:
                 "Git clone timed out after 120 seconds"
             ) from None
 
-        if not dest.is_dir() or not (dest / ".git").exists():
+        if process.returncode != 0 or not dest.is_dir() or not (dest / ".git").exists():
             logger.error(
                 "git clone failed for %s: exit code %s",
                 repository, process.returncode,

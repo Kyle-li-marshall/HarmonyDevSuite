@@ -1,0 +1,117 @@
+scenario:
+  id: dfx-hyperstartup-adaptation
+  name: HyperStartup快启适配
+  icon: 🚀
+  color: '#7C3AED'
+  description: 对鸿蒙应用执行独立的HyperStartup快启适配，完成基线采集、风险分析、代码适配、构建验证、快启收益评估和报告生成
+  category: DFX智能定位&修复（性能）
+  group: dfx-performance
+  supported_agents:
+  - opencode
+  inputs:
+  - harmony_project
+  - device_id
+  outputs:
+  - adaptation_report
+  - adaptation_summary
+  - process_log
+  pipeline:
+    inputs:
+      harmony_project_path:
+        type: directory
+        required: true
+        ui:
+          label: 鸿蒙应用工程
+          description: 选择允许HyperStartup Skill分析和修改的鸿蒙应用工程目录
+      device_id:
+        type: text
+        required: false
+        ui:
+          label: 测试设备ID
+          description: 可选；未填写时由Skill从当前在线设备中选择
+      # 以下运行参数由平台注入，不由用户表单填写。
+      agent_adapter:
+        type: text
+        required: true
+      custom_prompt:
+        type: text
+        required: false
+      python_executable:
+        type: file
+        required: true
+      platform_root:
+        type: directory
+        required: true
+      task_dir:
+        type: directory
+        required: true
+      hyperstartup-adaptation_skill:
+        type: text
+        required: true
+        default: hmos-hyperstartup-adaptation
+        ui:
+          component: skill-select
+          label: HyperStartup快启适配 Skill
+    nodes:
+    - id: hyperstartup-adaptation
+      name: HyperStartup快启适配
+      description: 基线构建与采集→动静态风险分析→代码适配→构建与稳定性验证→快启收益评估→报告生成
+      depends_on: []
+      inputs:
+        project:
+          path: ${workflow.inputs.harmony_project_path}
+          type: directory
+          required: true
+      outputs:
+        adaptation_report:
+          path: nodes/hyperstartup-adaptation/outputs/hyperstartup_adaptation_report.html
+          type: file
+          required: true
+        adaptation_summary:
+          path: nodes/hyperstartup-adaptation/outputs/adaptation_summary.json
+          type: json
+          required: true
+        process_log:
+          path: nodes/hyperstartup-adaptation/outputs/process_log.md
+          type: text
+          required: true
+      type: agent
+      agent:
+        adapter: ${workflow.inputs.agent_adapter}
+        skill: ${workflow.inputs.hyperstartup-adaptation_skill}
+        requires:
+        - skill
+        - mcp
+        - structured_events
+      prompt: |-
+        Node objective:
+
+        使用已加载的 hmos-hyperstartup-adaptation Skill，对用户明确授权的鸿蒙应用工程执行独立的HyperStartup快启适配完整流程。
+
+        Authorized project: ${inputs.project}
+        Preferred device: ${workflow.inputs.device_id}
+        User context: ${workflow.inputs.custom_prompt}
+
+        严格遵循Skill定义的环境检查、基线采集、动静态检测、适配、构建、稳定性验证和收益评估流程。工程源码修改只能发生在Authorized project内。
+
+        将最终HTML适配报告复制到: ${outputs.adaptation_report}
+        将完整过程日志复制或汇总到: ${outputs.process_log}
+        将结构化摘要写入: ${outputs.adaptation_summary}
+
+        adaptation_summary.json至少包含project、bundle_name、device_id、status、baseline_metrics、optimized_metrics、resolved_issues、remaining_issues、report_path和process_log_path。没有真实证据的指标使用null并说明原因，不得编造成功结果。
+      gates:
+        quick:
+        - type: file_exists
+          path: ${outputs.adaptation_report}
+        - type: non_empty_file
+          path: ${outputs.adaptation_report}
+        - type: file_exists
+          path: ${outputs.adaptation_summary}
+        - type: json_valid
+          path: ${outputs.adaptation_summary}
+        - type: file_exists
+          path: ${outputs.process_log}
+        - type: non_empty_file
+          path: ${outputs.process_log}
+        model:
+          enabled: false

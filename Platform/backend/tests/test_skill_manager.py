@@ -18,11 +18,31 @@ from services.skill_manager import (
     SkillManager,
     SkillPullError,
     SOURCE_METADATA_FILE,
+    _filesystem_path,
+    _remove_tree,
 )
 from routes import skills as skill_routes
 
 
 class TestSkillManager(unittest.TestCase):
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows path format")
+    def test_filesystem_path_converts_unc_for_long_paths(self):
+        with mock.patch("services.skill_manager.Path.resolve", return_value=r"\\server\share\Skills"):
+            self.assertEqual(
+                r"\\?\UNC\server\share\Skills",
+                _filesystem_path(Path("unused")),
+            )
+
+    def test_remove_tree_retries_read_only_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "read-only-tree"
+            tree.mkdir()
+            item = tree / "SKILL.md"
+            item.write_text("# Test\n", encoding="utf-8")
+            item.chmod(0o444)
+            _remove_tree(tree)
+            self.assertFalse(tree.exists())
 
     def test_load_and_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,6 +338,22 @@ class TestSkillManager(unittest.TestCase):
 
     # --- Pull with mocked git clone ---
 
+    def test_clone_rejects_failed_checkout_even_when_git_directory_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "partial-clone"
+            (dest / ".git").mkdir(parents=True)
+            process = mock.Mock()
+            process.stderr = iter(["fatal: Filename too long\n"])
+            process.returncode = 1
+            with mock.patch(
+                "services.skill_manager.subprocess.Popen", return_value=process
+            ) as popen:
+                with self.assertRaisesRegex(SkillPullError, "Git clone failed"):
+                    SkillManager._clone_repository(
+                        "https://gitcode.com/org/repo", dest
+                    )
+            self.assertIn("core.longpaths=true", popen.call_args.args[0])
+
     def test_pull_copies_skill_and_writes_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             sd = Path(tmp) / "Skills"
@@ -334,6 +370,10 @@ class TestSkillManager(unittest.TestCase):
             (skill_content / "references" / "guide.md").write_text(
                 "# Guide\n", encoding="utf-8"
             )
+            git_object = skill_content / ".git" / "objects" / "read-only"
+            git_object.parent.mkdir(parents=True)
+            git_object.write_text("git object", encoding="utf-8")
+            git_object.chmod(0o444)
 
             def fake_clone(repo, dest, **kwargs):
                 import shutil
@@ -363,6 +403,53 @@ class TestSkillManager(unittest.TestCase):
                 "https://gitcode.com/org/repo", meta["repository"]
             )
             self.assertFalse((target / ".git").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows long-path behavior")
+    def test_pull_copies_deep_remote_skill_tree_on_windows(self):
+        import shutil
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            sd = tmp / "Skills"
+            sm = SkillManager(sd)
+            sm.load()
+
+            fake_repo = tmp / "fake-repo"
+            skill_content = fake_repo / "deep-skill"
+            skill_content.mkdir(parents=True)
+            (skill_content / "SKILL.md").write_text("# Deep\n", encoding="utf-8")
+            deep_file = skill_content
+            for index in range(9):
+                deep_file /= f"dependency-segment-{index:02d}-with-a-long-name"
+            deep_file /= "payload.txt"
+            Path(_filesystem_path(deep_file.parent)).mkdir(parents=True)
+            Path(_filesystem_path(deep_file)).write_text("payload", encoding="utf-8")
+            self.assertGreater(len(str(deep_file)), 260)
+
+            def fake_clone(repo, dest, **kwargs):
+                import shutil
+                shutil.copytree(
+                    _filesystem_path(fake_repo),
+                    _filesystem_path(dest),
+                    dirs_exist_ok=True,
+                )
+
+            with mock.patch.object(
+                SkillManager, "_clone_repository", staticmethod(fake_clone)
+            ):
+                pulled = sm.pull_skill(
+                    "matrix",
+                    "deep-skill",
+                    "https://gitcode.com/org/repo",
+                )
+
+            installed = pulled.path.relative_to(sd) / deep_file.relative_to(skill_content)
+            self.assertEqual(
+                "payload",
+                Path(_filesystem_path(sd / installed)).read_text(encoding="utf-8"),
+            )
+        finally:
+            shutil.rmtree(_filesystem_path(tmp), ignore_errors=True)
 
     def test_pull_returns_existing_if_already_pulled(self):
         with tempfile.TemporaryDirectory() as tmp:
