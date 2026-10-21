@@ -208,7 +208,7 @@ class TestScenarioCatalog(unittest.TestCase):
 
         catalog = ScenarioCatalog(config_dir)
         scenarios = catalog.list_all()
-        self.assertEqual(32, len(scenarios))
+        self.assertEqual(34, len(scenarios))
         self.assertEqual(
             len(scenarios),
             len({catalog.source_for(scenario["id"]) for scenario in scenarios}),

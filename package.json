@@ -14,6 +14,7 @@
     "harmony-skills-intent-test": "^1.0.0",
     "harmony-skills-performance": "^1.0.4",
     "harmony-skills-stability": "^1.0.0",
-    "harmony-skills-standalone": "^1.0.1"
+    "harmony-skills-standalone": "^1.0.1",
+    "harmony-skills-x-to-dsl": "^1.0.0"
   }
 }
