@@ -39,6 +39,20 @@ lrta a2h batch --cases cases.local.json --id run-002
 
 “完整绑定”表示在原始前置条件成立时，测试点所需的源码要求和引用通过完整性检查。模型对源码的业务解释、运行环境和设备行为仍需按实际需求另行验收。LRTA 不要求额外的模型终审，也不执行设备测试或修改业务源码。
 
+## 用例局部关系图谱
+
+已有源码绑定结果可通过 [lrta-case-graph Skill](.claude/skills/lrta-case-graph/SKILL.md) 生成离线交互图谱，查看用例关联的模块、文件、函数、共享单元与静态调用候选。支持模块图和用例图、逐层展开、画布平移、节点拖动、缩放以及完整绑定引文。
+
+在本目录使用根共享环境执行，输入为已有 `lrta.case-lens/v2` 数据，输出必须是尚不存在的新目录：
+
+```bash
+../../.venv/bin/python .claude/skills/lrta-case-graph/scripts/build_graph.py \
+  --dataset /absolute/path/to/case-lens.json \
+  --output /absolute/path/to/new-case-graph
+```
+
+也可从固定快照的已验收绑定和导出源码片段构建，参数及输入要求见 Skill。直接打开输出的 `index.html`，交付时保留同目录的 CSS、JS、图标与数据，无需 Web 服务或联网。该能力不重新绑定、不调用模型，也不修改索引或历史结果；指标表示源码关联范围，不表示设备执行覆盖率。
+
 ## 文档入口
 
 | 阅读目标 | 文档 |
@@ -46,6 +60,7 @@ lrta a2h batch --cases cases.local.json --id run-002
 | 安装并跑通第一个示例 | [快速上手](docs/quickstart.md) |
 | 换成自己的源码、用例，接入业务平台 | [项目接入指南](docs/integration.md)、[用例格式](docs/case-format.md) |
 | 复用索引、观察进度、恢复失败任务 | [运行维护](docs/operations.md) |
+| 查看已有用例绑定的局部关系与量化指标 | [用例关系图谱](.claude/skills/lrta-case-graph/SKILL.md) |
 | 查询配置或命令参数 | [配置参考](configs/README.md)、[命令参考](docs/cli-reference.md) |
 | 理解实现或参与开发 | [架构](docs/design.md)、[贡献说明](CONTRIBUTING.md)、[开发验证](docs/testing.md) |
 | 查看依赖来源与目录边界 | [第三方说明](THIRD_PARTY.md)、[仓库管理](docs/repository-layout.md) |

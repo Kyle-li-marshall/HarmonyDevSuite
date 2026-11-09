@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LRTA · 用例关系图谱</title>
+  <link rel="stylesheet" href="case-graph.css">
+  <script src="data/case-lens.data.js" defer></script>
+  <script src="case-graph.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="brand-mark"><img src="icons/network.svg" alt=""></span><strong>LRTA</strong><span class="brand-divider"></span><h1>用例关系图谱</h1></div>
+    <div class="identity" id="identity"></div><span class="offline"><i></i>离线快照</span>
+  </header>
+  <div class="app" id="app">
+    <aside class="left" aria-label="用例选择">
+      <div class="pane-head">
+        <div class="pane-title"><h2>绑定用例 <span id="case-count" class="count"></span></h2><button id="close-left" class="icon" title="收起用例栏" aria-label="收起用例栏"><img src="icons/panel-left-close.svg" alt=""></button></div>
+        <label class="search-box"><img src="icons/search.svg" alt=""><input id="search" type="search" placeholder="搜索用例名称或 ID" aria-label="搜索用例"></label>
+        <div class="filter-row"><select id="status-filter" aria-label="绑定状态"><option value="all">全部状态</option><option value="complete">完整绑定</option><option value="partial">部分绑定</option></select><button id="select-visible" class="text-button">全选结果</button><button id="clear" class="text-button">清空</button></div>
+      </div>
+      <div id="cases" class="case-list"></div><div class="sidebar-footer"><span class="status-dot"></span><span id="selection-note">未选择用例</span></div>
+    </aside>
+    <main class="work">
+      <div class="toolbar">
+        <button id="toggle-left" class="icon" title="切换用例栏" aria-label="切换用例栏"><img src="icons/panel-left.svg" alt=""></button>
+        <div class="modes" aria-label="图谱视图"><button data-view="map" aria-pressed="true"><img src="icons/blocks.svg" alt="">模块图</button><button data-view="case" aria-pressed="false"><img src="icons/route.svg" alt="">用例图</button></div>
+        <span class="spacer"></span>
+        <button id="reset" class="icon" title="重置选择与布局" aria-label="重置选择与布局"><img src="icons/rotate-ccw.svg" alt=""></button>
+        <button id="toggle-top" class="icon" title="切换专注模式" aria-label="切换专注模式"><img src="icons/maximize.svg" alt=""></button>
+        <a id="download" class="icon" href="data/case-lens.json" download="case-lens.json" title="下载图谱数据" aria-label="下载图谱数据"><img src="icons/download.svg" alt=""></a>
+        <button id="toggle-right" class="icon" title="切换详情栏" aria-label="切换详情栏"><img src="icons/panel-right.svg" alt=""></button>
+      </div>
+      <section class="metrics" aria-label="已选用例的源码关联">
+        <div class="metric"><span class="label">已选用例</span><strong id="m-cases">0</strong><small id="d-cases"></small></div>
+        <div class="metric"><span class="label">关联文件</span><strong id="m-files">0</strong><small id="d-files"></small></div>
+        <div class="metric"><span class="label">绑定函数</span><strong id="m-functions">0</strong><small id="d-functions"></small></div>
+        <div class="metric"><span class="label">绑定单元</span><strong id="m-units">0</strong><small id="d-units"></small></div>
+      </section>
+      <div class="graph-options"><span class="scope-label" id="scope-label">全仓模块</span><span class="spacer"></span><label class="budget">每模块上限 <select id="limit" aria-label="每模块展开上限"><option>12</option><option selected>28</option><option>60</option><option>120</option></select></label><label title="显示额外静态调用候选"><input type="checkbox" id="candidates">候选</label><label title="标记多条已选用例共享的单元"><input type="checkbox" id="shared" checked>共享</label></div>
+      <div class="canvas" id="canvas">
+        <svg id="graph" role="group" aria-label="交互关系图谱"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10" fill="#718b87"/></marker></defs><g id="world"><g id="groups"></g><g id="edges"></g><g id="nodes"></g></g></svg>
+        <div id="graph-empty" class="graph-empty" hidden><img src="icons/route.svg" alt=""><h2>尚未选择用例</h2><button id="pick-cases">选择用例</button></div>
+        <div class="canvas-toolbar"><button id="zoom-out" class="icon" title="缩小" aria-label="缩小"><img src="icons/minus.svg" alt=""></button><button id="zoom-value" title="恢复 100% 缩放" aria-label="恢复 100% 缩放">100%</button><button id="zoom-in" class="icon" title="放大" aria-label="放大"><img src="icons/plus.svg" alt=""></button><span class="tool-divider"></span><button id="fit" class="icon" title="适应全部节点" aria-label="适应全部节点"><img src="icons/scan.svg" alt=""></button></div>
+      </div>
+      <div class="legend"><span><i class="swatch"></i>静态调用候选</span><span><i class="swatch anchor"></i>模型锚点顺序</span><span><i class="swatch belongs"></i>归属关系</span><span class="scope-note">源码关联 · 非运行覆盖率</span></div>
+      <div id="statusbar" class="statusbar" aria-live="polite"></div>
+    </main>
+    <aside class="right" aria-label="源码与关系详情"><div class="pane-head"><div class="pane-title"><h2>源码与关系</h2><button id="close-right" class="icon" title="收起详情栏" aria-label="收起详情栏"><img src="icons/panel-right-close.svg" alt=""></button></div></div><div id="detail" class="detail"></div></aside>
+  </div>
+</body>
+</html>
