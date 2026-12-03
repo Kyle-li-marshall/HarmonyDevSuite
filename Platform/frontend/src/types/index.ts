@@ -567,6 +567,14 @@ export interface EnvironmentConfig {
 export type McpTransport = 'stdio' | 'sse' | 'streamable-http'
 export type McpHealthStatus = 'unknown' | 'ready' | 'configured' | 'unavailable'
 
+export interface AndroidStudioMcpStatus {
+  running: boolean
+  endpoint: string
+  transport: 'sse' | 'streamable-http'
+  detail: string
+  diagnostics: string[]
+}
+
 export interface McpTemplate {
   id: string
   name: string

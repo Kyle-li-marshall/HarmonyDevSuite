@@ -1,8 +1,9 @@
 """MCP template, instance, and scenario binding management."""
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import json
-import http.client
 import os
 import re
 import shutil
@@ -22,6 +23,8 @@ from tools.deveco import (
     probe_cli_compatibility,
 )
 from tools.files import atomic_write_json_object
+from tools.mcp_http import RemoteMcpTransport, probe_mcp_endpoint
+from tools.opencode import opencode_environment
 from utils.which import which as _which
 
 _IS_WIN = os.name == "nt"
@@ -123,6 +126,12 @@ class DevecoInstallPayload(BaseModel):
 
 class AndroidStudioInstallPayload(DevecoInstallPayload):
     endpoint: str = ""
+    transport: RemoteMcpTransport = "sse"
+
+
+class AndroidStudioProbePayload(BaseModel):
+    endpoint: str = Field(min_length=1)
+    transport: RemoteMcpTransport = "sse"
 
 
 class DeveloperKnowledgeInstallPayload(DevecoInstallPayload):
@@ -216,6 +225,7 @@ def _probe_instance(instance: dict[str, Any]) -> tuple[str, str]:
         probe = subprocess.run(
             [executable, "mcp", "list"],
             cwd=instance.get("projectPath") or None,
+            env=opencode_environment() if agent_type == "opencode" else None,
             capture_output=True,
             text=True,
             timeout=40,
@@ -233,35 +243,20 @@ def _probe_instance(instance: dict[str, Any]) -> tuple[str, str]:
     return "ready", f"{spec['name']} loaded deveco-mcp successfully"
 
 
-def _android_studio_server_status(endpoint: str) -> tuple[bool, str]:
-    if not endpoint:
-        return False, "Android Studio MCP endpoint has not been detected"
-    match = re.match(r"^https?://([^/:]+)(?::(\d+))?", endpoint)
-    if not match:
-        return False, "Android Studio MCP URL is invalid"
-    host = match.group(1)
-    port = int(match.group(2) or (443 if endpoint.startswith("https://") else 80))
-    try:
-        connection = http.client.HTTPConnection(host, port, timeout=1.0)
-        connection.request("GET", "/sse", headers={"Accept": "text/event-stream"})
-        response = connection.getresponse()
-        content_type = response.getheader("Content-Type", "").lower()
-        connection.close()
-    except (OSError, http.client.HTTPException) as exc:
-        return False, f"Android Studio MCP service is not reachable at {endpoint}: {exc}"
-    if response.status != 200 or "text/event-stream" not in content_type:
-        return False, f"The service at {endpoint} is not an Android Studio SSE MCP endpoint"
-    return True, f"Android Studio MCP service detected at {endpoint}"
+async def _android_studio_server_status(
+    endpoint: str, transport: RemoteMcpTransport = "sse",
+) -> tuple[bool, str]:
+    return await probe_mcp_endpoint(endpoint, transport)
 
 
-def _discover_android_studio_mcp() -> tuple[bool, str, str]:
-    """Discover once; callers persist the returned endpoint for later checks."""
+def _android_studio_listeners() -> tuple[list[str], list[str]]:
     try:
         import psutil
     except ImportError:
-        return False, "", "Automatic detection requires psutil"
+        return [], ["自动发现需要 psutil，请同步项目依赖"]
 
-    candidate_ports: set[int] = set()
+    listeners: set[str] = set()
+    diagnostics: list[str] = []
     try:
         processes = psutil.process_iter(["pid", "name", "exe", "cmdline"])
         for process in processes:
@@ -273,30 +268,68 @@ def _discover_android_studio_mcp() -> tuple[bool, str, str]:
                 continue
             try:
                 connections = process.net_connections(kind="tcp")
-            except (psutil.AccessDenied, psutil.NoSuchProcess):
+            except psutil.AccessDenied:
+                diagnostics.append(f"无权读取 Android Studio 相关进程 {info['pid']} 的监听端口")
+                continue
+            except psutil.NoSuchProcess:
                 continue
             for item in connections:
                 if item.status != psutil.CONN_LISTEN or not item.laddr:
                     continue
-                host = str(item.laddr.ip).lower()
-                if host in {"127.0.0.1", "::1", "::127.0.0.1"}:
-                    candidate_ports.add(int(item.laddr.port))
+                address = ipaddress.ip_address(item.laddr.ip)
+                mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+                address = mapped or address
+                if address.is_unspecified:
+                    address = ipaddress.ip_address("127.0.0.1" if address.version == 4 else "::1")
+                # macOS also reports IPv4 loopback as IPv4-compatible IPv6.
+                if str(address) == "::7f00:1":
+                    address = ipaddress.ip_address("127.0.0.1")
+                if address.is_loopback:
+                    host = f"[{address}]" if address.version == 6 else str(address)
+                    listeners.add(f"http://{host}:{item.laddr.port}")
     except (psutil.AccessDenied, psutil.Error) as exc:
-        return False, "", f"Unable to inspect Android Studio network listeners: {exc}"
+        diagnostics.append(f"读取 Android Studio 监听端口失败：{exc}")
+    return sorted(listeners), diagnostics
 
-    if not candidate_ports:
-        return False, "", "Android Studio is not running or has no local MCP listener"
-    for port in sorted(candidate_ports):
-        endpoint = f"http://127.0.0.1:{port}/sse"
-        running, _ = _android_studio_server_status(endpoint)
+
+async def _discover_android_studio_mcp() -> dict[str, Any]:
+    listeners, diagnostics = await asyncio.to_thread(_android_studio_listeners)
+    candidates: list[tuple[str, RemoteMcpTransport]] = [
+        (f"{listener}/{path}", transport)
+        for listener in listeners
+        for path, transport in (
+            ("sse", "sse"), ("mcp", "streamable-http"), ("stream", "streamable-http"),
+        )
+    ]
+    results = await asyncio.gather(*(
+        _android_studio_server_status(endpoint, transport)
+        for endpoint, transport in candidates
+    ))
+    for (endpoint, transport), (running, detail) in zip(candidates, results):
         if running:
-            return True, endpoint, f"Detected Android Studio MCP at {endpoint}"
-    return False, "", "Android Studio is running, but its MCP Server is not enabled"
+            return {
+                "running": True, "endpoint": endpoint, "transport": transport,
+                "detail": detail, "diagnostics": diagnostics,
+            }
+        diagnostics.append(f"{endpoint} ({transport})：{detail}")
+    return {
+        "running": False, "endpoint": "", "transport": "sse",
+        "detail": (
+            "已发现 Android Studio 监听端口，但未验证到可供外部 Agent 使用的 MCP 服务。"
+            "这不代表 MCP 开关未开启；服务可能使用其他路径、协议或要求内部会话。"
+            if listeners else
+            "未发现可读取的 Android Studio 本机监听端口；请确认 IDE 已运行，或手动验证服务地址。"
+        ),
+        "diagnostics": diagnostics,
+    }
 
 
-def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
+async def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
     endpoint = instance.get("url") or ""
-    reachable, detail = _android_studio_server_status(endpoint)
+    transport = instance.get("transport", "sse")
+    if transport not in {"sse", "streamable-http"}:
+        return "unavailable", f"Unsupported Android Studio MCP transport: {transport}"
+    reachable, detail = await _android_studio_server_status(endpoint, transport)
     if not reachable:
         return "unavailable", detail
     agent_type = instance.get("agentType")
@@ -305,9 +338,11 @@ def _probe_android_studio_instance(instance: dict[str, Any]) -> tuple[str, str]:
     if not executable:
         return "unavailable", f"{spec['name'] if spec else agent_type} is not installed"
     try:
-        probe = subprocess.run(
+        probe = await asyncio.to_thread(
+            subprocess.run,
             [executable, "mcp", "list"],
             cwd=instance.get("projectPath") or None,
+            env=opencode_environment() if agent_type == "opencode" else None,
             capture_output=True,
             text=True,
             timeout=40,
@@ -338,6 +373,7 @@ def _probe_homegraph_instance(instance: dict[str, Any]) -> tuple[str, str]:
     try:
         probe = subprocess.run(
             [executable, "mcp", "list"], capture_output=True, text=True, timeout=40,
+            env=opencode_environment() if agent_type == "opencode" else None,
             **_SUBPROCESS_KW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -581,8 +617,16 @@ async def install_deveco_mcp(payload: DevecoInstallPayload):
 
 @router.get("/android-studio/status")
 async def android_studio_status():
-    running, endpoint, detail = _discover_android_studio_mcp()
-    return {"running": running, "endpoint": endpoint, "detail": detail}
+    return await _discover_android_studio_mcp()
+
+
+@router.post("/android-studio/probe")
+async def probe_android_studio_mcp(payload: AndroidStudioProbePayload):
+    running, detail = await _android_studio_server_status(payload.endpoint, payload.transport)
+    return {
+        "running": running, "endpoint": payload.endpoint if running else "",
+        "transport": payload.transport, "detail": detail, "diagnostics": [],
+    }
 
 
 @router.post("/templates/harmonyos-developer-knowledge/install")
@@ -659,7 +703,7 @@ async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
         raise HTTPException(status_code=400, detail=f"{spec['name']} is not installed")
     if not payload.endpoint or not re.match(r"^https?://", payload.endpoint):
         raise HTTPException(status_code=400, detail="Detect an active Android Studio MCP endpoint before configuring the Agent")
-    endpoint_ready, endpoint_detail = _android_studio_server_status(payload.endpoint)
+    endpoint_ready, endpoint_detail = await _android_studio_server_status(payload.endpoint, payload.transport)
     if not endpoint_ready:
         raise HTTPException(status_code=400, detail=endpoint_detail)
     project_path = ""
@@ -691,7 +735,7 @@ async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
     now = time.time()
     values = {
         "templateId": "android-studio", "name": f"Android Studio IDE MCP · {spec['name']}",
-        "description": f"Connected for {spec['name']} ({payload.scope})", "transport": "sse",
+        "description": f"Connected for {spec['name']} ({payload.scope})", "transport": payload.transport,
         "command": "", "args": [], "url": payload.endpoint, "env": {}, "enabled": True,
         "scope": payload.scope, "agentType": payload.agent, "projectPath": project_path,
         "configPath": str(config_path), "deploymentKey": deployment_key, "healthStatus": "unknown",
@@ -703,7 +747,7 @@ async def install_android_studio_mcp(payload: AndroidStudioInstallPayload):
     else:
         instance = {"id": f"mcp-{uuid.uuid4().hex[:8]}", **values, "createdAt": now}
         data["instances"].append(instance)
-    status, detail = _probe_android_studio_instance(instance)
+    status, detail = await _probe_android_studio_instance(instance)
     instance.update({"healthStatus": status, "healthDetail": detail, "lastCheckedAt": time.time()})
     _save(data)
     return _mask_instance(instance)
@@ -888,7 +932,7 @@ async def check_instance_health(instance_id: str):
         if instance["id"] != instance_id:
             continue
         if instance.get("templateId") == "android-studio":
-            status, detail = _probe_android_studio_instance(instance)
+            status, detail = await _probe_android_studio_instance(instance)
         elif instance.get("templateId") == "homegraph":
             status, detail = _probe_homegraph_instance(instance)
         elif instance["transport"] == "stdio":

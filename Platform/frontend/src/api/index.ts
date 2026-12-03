@@ -3,7 +3,7 @@ import axios, {
   type AxiosError,
   type InternalAxiosRequestConfig,
 } from 'axios'
-import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget, NodeTrace } from '../types'
+import type { Scenario, ScenarioGroup, TaskExecution, TaskSummary, CodingAgentType, AgentStatus, ProcessInfo, TaskArtifactsResponse, IntentsSummary, TestExecutionStatus, TestReportDetail, TestReportSummary, EnvironmentConfig, McpLibraryData, McpInstance, McpAgentTarget, AndroidStudioMcpStatus, NodeTrace } from '../types'
 import {
   getSessionToken,
   refreshSessionToken,
@@ -313,8 +313,10 @@ export const installDevecoMcp = (data: { agent: 'opencode' | 'deveco-code'; scop
   api.post<McpInstance>('/mcp-library/templates/deveco-cli/install', data)
 export const installDeveloperKnowledgeMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/harmonyos-developer-knowledge/install', data)
-export const getAndroidStudioMcpStatus = () => api.get<{ running: boolean; endpoint: string; detail: string }>('/mcp-library/android-studio/status')
-export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; endpoint?: string; force?: boolean }) =>
+export const getAndroidStudioMcpStatus = () => api.get<AndroidStudioMcpStatus>('/mcp-library/android-studio/status')
+export const probeAndroidStudioMcp = (data: { endpoint: string; transport: AndroidStudioMcpStatus['transport'] }) =>
+  api.post<AndroidStudioMcpStatus>('/mcp-library/android-studio/probe', data)
+export const installAndroidStudioMcp = (data: { agent: 'opencode' | 'deveco-code'; scope: 'global' | 'project'; projectPath?: string; endpoint?: string; transport?: AndroidStudioMcpStatus['transport']; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/android-studio/install', data)
 export const installHomeGraphMcp = (data: { agent: 'opencode' | 'deveco-code'; force?: boolean }) =>
   api.post<McpInstance>('/mcp-library/templates/homegraph/install', data)

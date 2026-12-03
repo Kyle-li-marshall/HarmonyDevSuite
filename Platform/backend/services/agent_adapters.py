@@ -19,6 +19,7 @@ from tools.agent_session_store import (
     load_agent_session_conversation,
 )
 from tools.files import atomic_write_json_object, atomic_write_text, read_jsonc_object
+from tools.opencode import opencode_environment
 from utils.secret_resolver import SecretResolver
 
 
@@ -1015,7 +1016,9 @@ class OpenCodeAdapter(AgentAdapter):
             command.extend(["--model", str(model)])
         self._materialize_companion_agents(request, ".opencode")
         self._materialize_mcp_config(request)
-        environment = self._base_env(request)
+        environment = opencode_environment(
+            self._base_env(request), resolver=self._secrets
+        )
         prompt = self._prompt_with_skill(request)
         if request.options.get("visual_verification", True):
             visual_agent_available = self._inject_ui_verification_agent(
@@ -1050,10 +1053,14 @@ class OpenCodeAdapter(AgentAdapter):
         return "opencode"
 
     def session_database_path(self) -> Optional[Path]:
+        environment = opencode_environment(resolver=self._secrets)
         data_home = Path(
-            os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+            environment.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
         )
-        return data_home / "opencode" / "opencode.db"
+        database = environment.get("OPENCODE_DB") or "opencode.db"
+        if database == ":memory:":
+            return None
+        return data_home / "opencode" / database
 
     def _log_path(self) -> Optional[Path]:
         data_home = Path(
@@ -1190,7 +1197,9 @@ class OpenCodeAdapter(AgentAdapter):
         )
         for origin in request.options.get("cors") or ():
             command.extend(["--cors", str(origin)])
-        env = dict(request.options.get("env") or os.environ)
+        env = opencode_environment(
+            request.options.get("env") or os.environ, resolver=self._secrets
+        )
         return AgentInvocation(
             tuple(command),
             request.working_dir,

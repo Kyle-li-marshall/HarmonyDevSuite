@@ -238,6 +238,41 @@ figma:
 
 ![视觉模型与 Figma Token 配置](img/config-visual-figma.jpg)
 
+### Android Studio IDE MCP 连接
+
+在 MCP 市场中选择 Android Studio 后，平台会发现 IDE 的本机监听端口，并分别对
+`/sse`（SSE）、`/mcp` 和 JetBrains 的 `/stream`（Streamable HTTP）执行真实 MCP 初始化握手。
+未发现标准入口时，可填写 IDE 服务端提供的完整本机地址、选择协议并点击“验证地址”；
+只有验证通过后才允许写入 OpenCode / DevEco Code 配置。支持 IPv4、IPv6 回环地址和
+HTTPS；不支持远程地址、URL 内的凭据或会话查询参数。
+
+Android Studio 的 **Tools → AI → MCP Servers → Enable MCP Servers** 和
+**Agent Permissions → Use MCP** 是 IDE 内部 Agent 的客户端设置，不会把 IDE 开放给
+外部 Agent。必须另有兼容当前 IDE 的 MCP 服务端。内部 Agent 的会话服务、Android CLI
+端口和 IDE 内置 Web 服务都不能直接当作通用 MCP 入口。若没有外部服务端，应先按
+其官方说明安装或启用兼容服务；平台无法仅凭“IDE 已打开”创建该服务。
+例如 JetBrains 官方 [MCP Server 插件](https://plugins.jetbrains.com/plugin/26071-mcp-server)
+安装并重启 IDE 后，会提供独立的 **Tools → MCP Server** 页面；
+请使用插件管理器为当前 IDE 匹配的兼容版本，并保留命令执行确认。
+
+检测失败时，界面会展示诊断信息，而不会把所有失败都解释成“服务未启用”。
+界面的工具列表是模板示例，实际能力取决于服务端。
+
+若出现 `Database is not empty and has no session table`，可能是系统 OpenCode
+与 IDE 内置 OpenCode 的数据库格式不兼容。不要删除数据库或手动补表。
+确认版本冲突后，可在仓库根目录的 `.env` 中显式指定 SUITE 专用数据库：
+
+```dotenv
+OPENCODE_DB=/absolute/path/to/opencode-suite-v1.db
+```
+
+重启 SUITE 后，OpenCode 任务、会话读取及 MCP 健康检查统一使用该数据库；
+MCP 配置仍使用原配置文件。原数据库和历史会话不迁移、不删除，新会话独立保存。
+此设置只作用于 SUITE，不改变 Android Studio 内置 Agent 或其他终端的默认数据库。
+也可通过启动 SUITE 的进程环境指定 `OPENCODE_DB`，优先级高于 `.env`；
+相对文件名按 OpenCode 的规则位于 `$XDG_DATA_HOME/opencode/`（默认
+`~/.local/share/opencode/`）下。
+
 ### 测试 Agent 配置示例
 
 测试 Agent 的本地覆盖文件为：

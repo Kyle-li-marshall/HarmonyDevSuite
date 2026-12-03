@@ -1,8 +1,11 @@
+import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import psutil
+import pytest
 from fastapi.testclient import TestClient
-
 from main import app
 from routes import mcp_library
 
@@ -203,8 +206,8 @@ def test_install_deveco_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
 def test_install_android_studio_mcp_for_opencode_project(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
     monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
-    monkeypatch.setattr(mcp_library, "_android_studio_server_status", lambda endpoint: (True, "detected"))
-    monkeypatch.setattr(mcp_library, "_probe_android_studio_instance", lambda instance: ("ready", "connected"))
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", AsyncMock(return_value=(True, "detected")))
+    monkeypatch.setattr(mcp_library, "_probe_android_studio_instance", AsyncMock(return_value=("ready", "connected")))
     project = tmp_path / "AndroidApp"
     project.mkdir()
     (project / "settings.gradle.kts").write_text("", encoding="utf-8")
@@ -237,7 +240,7 @@ def test_install_android_studio_mcp_for_opencode_project(tmp_path, monkeypatch):
 def test_android_studio_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
     monkeypatch.setattr(mcp_library.shutil, "which", lambda command: f"/bin/{command}")
-    monkeypatch.setattr(mcp_library, "_android_studio_server_status", lambda endpoint: (True, "detected"))
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", AsyncMock(return_value=(True, "detected")))
     project = tmp_path / "AndroidApp"
     config_path = project / ".deveco/deveco.jsonc"
     config_path.parent.mkdir(parents=True)
@@ -255,6 +258,139 @@ def test_android_studio_mcp_does_not_overwrite_conflict(tmp_path, monkeypatch):
     assert response.status_code == 409
     config = json.loads(config_path.read_text(encoding="utf-8"))
     assert config["mcp"]["android-studio"]["url"] == "http://example.test"
+
+
+def test_android_studio_listeners_preserve_ipv6_and_report_permissions(monkeypatch):
+    def listener(host, port):
+        return SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip=host, port=port))
+
+    studio = SimpleNamespace(
+        info={"pid": 1, "name": "studio", "exe": "", "cmdline": []},
+        net_connections=lambda **kwargs: [
+            listener("::1", 1234), listener("::127.0.0.1", 1235),
+            listener("0.0.0.0", 1236), listener("::ffff:127.0.0.1", 1237),
+        ],
+    )
+
+    def denied(**kwargs):
+        raise psutil.AccessDenied(pid=2)
+
+    protected = SimpleNamespace(
+        info={"pid": 2, "name": "studio", "exe": "", "cmdline": []},
+        net_connections=denied,
+    )
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [studio, protected])
+    endpoints, diagnostics = mcp_library._android_studio_listeners()
+
+    assert set(endpoints) == {
+        "http://[::1]:1234", "http://127.0.0.1:1235",
+        "http://127.0.0.1:1236", "http://127.0.0.1:1237",
+    }
+    assert "无权读取" in diagnostics[0]
+
+
+@pytest.mark.asyncio
+async def test_android_studio_discovery_supports_streamable_http(monkeypatch):
+    monkeypatch.setattr(mcp_library, "_android_studio_listeners", lambda: (["http://[::1]:1234"], []))
+
+    async def probe(endpoint, transport):
+        return (endpoint.endswith("/stream"), "initialized" if endpoint.endswith("/stream") else "HTTP 404")
+
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", probe)
+    result = await mcp_library._discover_android_studio_mcp()
+
+    assert result["running"] is True
+    assert result["endpoint"] == "http://[::1]:1234/stream"
+    assert result["transport"] == "streamable-http"
+
+
+@pytest.mark.asyncio
+async def test_android_studio_discovery_does_not_infer_disabled_server(monkeypatch):
+    monkeypatch.setattr(mcp_library, "_android_studio_listeners", lambda: (["http://127.0.0.1:1234"], []))
+    monkeypatch.setattr(
+        mcp_library, "_android_studio_server_status",
+        AsyncMock(return_value=(False, "HTTP 400: Missing or invalid conversation ID")),
+    )
+    result = await mcp_library._discover_android_studio_mcp()
+
+    assert result["running"] is False
+    assert result["endpoint"] == ""
+    assert "不代表 MCP 开关未开启" in result["detail"]
+    assert len(result["diagnostics"]) == 3
+    assert all("conversation ID" in detail for detail in result["diagnostics"])
+
+
+def test_android_studio_manual_probe_passes_exact_endpoint_and_transport(monkeypatch):
+    probe = AsyncMock(return_value=(True, "initialized"))
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", probe)
+
+    response = _client().post("/api/mcp-library/android-studio/probe", json={
+        "endpoint": "http://[::1]:1234/custom/mcp",
+        "transport": "streamable-http",
+    })
+
+    assert response.status_code == 200
+    assert response.json()["endpoint"] == "http://[::1]:1234/custom/mcp"
+    assert response.json()["transport"] == "streamable-http"
+    probe.assert_awaited_once_with("http://[::1]:1234/custom/mcp", "streamable-http")
+
+
+def test_android_studio_install_preserves_http_transport(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "DATA_FILE", tmp_path / "mcp_library.json")
+    monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(mcp_library, "_which", lambda command: f"/bin/{command}")
+    probe = AsyncMock(return_value=(True, "initialized"))
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", probe)
+    monkeypatch.setattr(mcp_library, "_probe_android_studio_instance", AsyncMock(return_value=("ready", "connected")))
+
+    response = _client().post("/api/mcp-library/templates/android-studio/install", json={
+        "agent": "opencode", "scope": "global",
+        "endpoint": "http://127.0.0.1:1234/custom/mcp", "transport": "streamable-http",
+    })
+
+    assert response.status_code == 200
+    assert response.json()["transport"] == "streamable-http"
+    config = json.loads((tmp_path / "home/.config/opencode/opencode.json").read_text(encoding="utf-8"))
+    assert config["mcp"]["android-studio"]["url"] == "http://127.0.0.1:1234/custom/mcp"
+    probe.assert_awaited_once_with("http://127.0.0.1:1234/custom/mcp", "streamable-http")
+
+
+def test_android_studio_install_rejects_failed_handshake_before_writing(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_library, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(mcp_library, "_which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", AsyncMock(return_value=(False, "HTTP 400")))
+
+    response = _client().post("/api/mcp-library/templates/android-studio/install", json={
+        "agent": "opencode", "scope": "global", "endpoint": "http://127.0.0.1:1234/mcp",
+    })
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "HTTP 400"
+    assert not (tmp_path / "home").exists()
+
+
+@pytest.mark.parametrize("template", ["android-studio", "deveco-mcp", "homegraph"])
+def test_opencode_mcp_health_uses_configured_database(tmp_path, monkeypatch, template):
+    database = str(tmp_path / "suite.db")
+    monkeypatch.setenv("OPENCODE_DB", database)
+    monkeypatch.setattr(mcp_library, "_which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(mcp_library, "_probe_deveco_compatibility", lambda path: (True, "compatible"))
+    monkeypatch.setattr(mcp_library, "_android_studio_server_status", AsyncMock(return_value=(True, "connected")))
+
+    def fake_run(command, **kwargs):
+        assert command == ["/bin/opencode", "mcp", "list"]
+        assert kwargs["env"]["OPENCODE_DB"] == database
+        return SimpleNamespace(returncode=0, stdout=f"{template} connected", stderr="")
+
+    monkeypatch.setattr(mcp_library.subprocess, "run", fake_run)
+    instance = {"agentType": "opencode", "url": "http://127.0.0.1:1234/sse"}
+    if template == "android-studio":
+        status, _ = asyncio.run(mcp_library._probe_android_studio_instance(instance))
+    elif template == "deveco-mcp":
+        status, _ = mcp_library._probe_instance(instance)
+    else:
+        status, _ = mcp_library._probe_homegraph_instance(instance)
+    assert status == "ready"
 
 
 def test_install_homegraph_mcp_configures_agent_globally(tmp_path, monkeypatch):

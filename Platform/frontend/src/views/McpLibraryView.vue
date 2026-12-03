@@ -3,8 +3,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Refresh, Connection, Delete, Edit, CircleCheck, Warning, WarningFilled, Upload } from '@element-plus/icons-vue'
-import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDeveloperKnowledgeMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, updateMcpBinding, updateMcpInstance } from '../api'
-import type { McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'
+import { checkMcpHealth, createMcpInstance, deleteMcpInstance, getAndroidStudioMcpStatus, getHomeGraphStatus, getMcpAgentTargets, getMcpLibrary, getProjects, getScenarios, importMcpInstances, installAndroidStudioMcp, installDeveloperKnowledgeMcp, installDevecoCli, installDevecoMcp, installHomeGraph, installHomeGraphMcp, probeAndroidStudioMcp, updateMcpBinding, updateMcpInstance } from '../api'
+import type { AndroidStudioMcpStatus, McpAgentTarget, McpBinding, McpInstance, McpTemplate, McpTransport, Scenario } from '../types'
 
 const activeTab = ref('market')
 const loading = ref(false)
@@ -19,7 +19,8 @@ const knowledgeDialogVisible = ref(false)
 const knowledgeInstalling = ref(false)
 const androidDialogVisible = ref(false)
 const androidInstalling = ref(false)
-const androidStatus = ref({ running: false, endpoint: '', detail: '' })
+const androidStatus = ref<AndroidStudioMcpStatus>({ running: false, endpoint: '', transport: 'sse', detail: '', diagnostics: [] })
+const androidConnection = reactive<{ endpoint: string; transport: AndroidStudioMcpStatus['transport'] }>({ endpoint: '', transport: 'streamable-http' })
 const homegraphDialogVisible = ref(false)
 const homegraphInstalling = ref(false)
 const homegraphStatus = ref({ installed: false, compatible: false, version: null as string | null, detail: '' as string | null })
@@ -192,28 +193,54 @@ function handleHomeGraphPrimaryAction() {
 
 async function openAndroidSetup() {
   androidDialogVisible.value = true
+  androidInstalling.value = true
   try {
     const [agents, projects, status] = await Promise.all([getMcpAgentTargets(), getProjects(), getAndroidStudioMcpStatus()])
     agentTargets.value = agents.data
     projectOptions.value = projects.data
-    androidStatus.value = status.data
+    applyAndroidStatus(status.data)
     const preferred = agentTargets.value.find(item => item.id === 'opencode' && item.installed)
       || agentTargets.value.find(item => item.installed)
     if (preferred) androidForm.agent = preferred.id
     if (!androidForm.projectPath && androidProjectOptions.value.length) androidForm.projectPath = androidProjectOptions.value[0].path
   } catch {
     ElMessage.error('自动检测 Android Studio MCP、Agent 或项目失败')
+  } finally { androidInstalling.value = false }
+}
+
+function applyAndroidStatus(status: AndroidStudioMcpStatus) {
+  androidStatus.value = status
+  if (status.running) {
+    androidConnection.endpoint = status.endpoint
+    androidConnection.transport = status.transport
   }
+}
+
+function invalidateAndroidConnection() {
+  androidStatus.value = { ...androidStatus.value, running: false, endpoint: '', detail: '地址或协议已变更，请重新验证', diagnostics: [] }
 }
 
 async function detectAndroidStudioMcp() {
   androidInstalling.value = true
   try {
-    androidStatus.value = (await getAndroidStudioMcpStatus()).data
+    applyAndroidStatus((await getAndroidStudioMcpStatus()).data)
     if (androidStatus.value.running) ElMessage.success('已检测到 Android Studio MCP 服务')
     else ElMessage.warning(androidStatus.value.detail || '未检测到 Android Studio MCP 服务')
   } catch {
     ElMessage.error('Android Studio MCP 检测失败')
+  } finally { androidInstalling.value = false }
+}
+
+async function verifyAndroidStudioMcp() {
+  if (!androidConnection.endpoint.trim()) return ElMessage.warning('请填写 IDE 服务端提供的 MCP 地址')
+  androidInstalling.value = true
+  invalidateAndroidConnection()
+  try {
+    applyAndroidStatus((await probeAndroidStudioMcp({ ...androidConnection, endpoint: androidConnection.endpoint.trim() })).data)
+    if (androidStatus.value.running) ElMessage.success(androidStatus.value.detail)
+    else ElMessage.warning(androidStatus.value.detail)
+  } catch {
+    ElMessage.error('MCP 地址验证失败，请检查后端连接后重试')
   } finally { androidInstalling.value = false }
 }
 
@@ -224,7 +251,7 @@ async function installAndroidStudio() {
   if (androidForm.scope === 'project' && !androidForm.projectPath) return ElMessage.warning('请选择 Android 项目')
   androidInstalling.value = true
   try {
-    const result = await installAndroidStudioMcp({ ...androidForm, endpoint: androidStatus.value.endpoint })
+    const result = await installAndroidStudioMcp({ ...androidForm, endpoint: androidStatus.value.endpoint, transport: androidStatus.value.transport })
     androidDialogVisible.value = false
     if (result.data.healthStatus === 'ready') ElMessage.success(`已配置到 ${target.name}，连接检查通过`)
     else ElMessage.warning(`配置已写入，但 MCP 尚不可用：${result.data.healthDetail}`)
@@ -529,9 +556,30 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
 
       <div v-if="!androidStatus.running" class="compatibility-card">
         <span class="compatibility-icon"><el-icon><WarningFilled /></el-icon></span>
-        <div class="compatibility-copy"><strong>未检测到 Android Studio MCP 服务</strong><p>请先打开 Android Studio 工程，并在 IDE 设置中启用 MCP Server，然后重新检测。</p></div>
-        <el-button text type="warning" @click="detectAndroidStudioMcp">重新检测</el-button>
+        <div class="compatibility-copy"><strong>尚未验证到外部 IDE MCP 服务</strong><p>{{ androidStatus.detail || '正在检查 Android Studio 的本机服务地址…' }}</p></div>
+        <el-button text type="warning" :loading="androidInstalling" @click="detectAndroidStudioMcp">重新检测</el-button>
       </div>
+
+      <section class="setup-section">
+        <div class="section-heading"><strong>IDE 服务连接</strong><span>自动发现 /sse、/mcp 和 /stream</span></div>
+        <p class="android-connection-help">AI → MCP Servers / Use MCP 是 IDE 内部 Agent 的客户端设置，不会开启外部 IDE 服务。需要兼容当前 IDE 的 MCP 服务端，并使用其提供的连接地址；内部会话服务不能直接替代。</p>
+        <el-form label-position="top">
+          <el-form-item label="服务端提供的本机 MCP 地址">
+            <el-input v-model="androidConnection.endpoint" :disabled="androidInstalling" placeholder="http://127.0.0.1:端口/mcp" @input="invalidateAndroidConnection"/>
+          </el-form-item>
+          <el-form-item label="连接协议">
+            <el-radio-group v-model="androidConnection.transport" :disabled="androidInstalling" @change="invalidateAndroidConnection">
+              <el-radio-button value="streamable-http">Streamable HTTP</el-radio-button>
+              <el-radio-button value="sse">SSE</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-button :loading="androidInstalling" :disabled="!androidConnection.endpoint.trim()" @click="verifyAndroidStudioMcp">验证地址</el-button>
+        </el-form>
+        <details v-if="androidStatus.diagnostics?.length" class="android-diagnostics">
+          <summary>查看检测详情</summary>
+          <ul><li v-for="detail in androidStatus.diagnostics" :key="detail">{{ detail }}</li></ul>
+        </details>
+      </section>
 
       <section class="setup-section">
         <div class="section-heading"><strong>目标 Agent</strong><span>选择要写入 MCP 配置的客户端</span></div>
@@ -556,15 +604,15 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
         </div>
       </section>
 
-      <div class="setup-summary android-summary"><span><small>检测到的 IDE 服务</small><code>{{ androidStatus.endpoint || '未检测到' }}</code></span><span><small>连接状态</small><code :class="{ 'status-offline': !androidStatus.running }">{{ androidStatus.running ? '运行中' : '未启动' }}</code></span><span><small>保存策略</small><code>检测后固定</code></span></div>
+      <div class="setup-summary android-summary"><span><small>验证通过的 IDE 服务</small><code>{{ androidStatus.endpoint || '未验证' }}</code></span><span><small>协议握手</small><code :class="{ 'status-offline': !androidStatus.running }">{{ androidStatus.running ? '已通过' : '未通过' }}</code></span><span><small>保存策略</small><code>验证后固定</code></span></div>
 
       <section class="tool-section">
-        <div class="section-heading"><strong>IDE 工具</strong><span>当前服务提供 21 个工具</span></div>
+        <div class="section-heading"><strong>IDE 工具示例</strong><span>以下为模板示例，实际工具由连接的服务端决定</span></div>
         <div class="android-tools">
           <span v-for="tool in androidTools" :key="tool.name"><code>{{ tool.name }}</code><small>{{ tool.description }}</small></span>
         </div>
       </section>
-      <template #footer><el-button @click="androidDialogVisible=false">取消</el-button><el-button type="primary" :loading="androidInstalling" :disabled="!androidStatus.running" @click="installAndroidStudio">配置并启用</el-button></template>
+      <template #footer><el-button @click="androidDialogVisible=false">取消</el-button><el-button type="primary" :loading="androidInstalling" :disabled="androidInstalling || !androidStatus.running" @click="installAndroidStudio">配置并启用</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="homegraphDialogVisible" title="配置 HomeGraph MCP" width="640px" class="quick-setup-dialog">
@@ -702,6 +750,7 @@ function statusType(status: string) { return ['ready', 'configured'].includes(st
 </template>
 
 <style scoped>
+.android-connection-help,.android-diagnostics{font-size:12px;line-height:1.6;color:var(--text-secondary)}.android-diagnostics{margin-top:12px;overflow-wrap:anywhere}.android-summary code{white-space:normal;overflow-wrap:anywhere}
 .page{padding:28px 32px;min-height:100%;background:var(--bg-page)}.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}.header-actions{display:flex;gap:10px}.header h1{font-size:24px;margin:0;color:var(--text-primary)}.header p,.binding-head p{margin:6px 0 0;color:var(--text-muted);font-size:13px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}.stat{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center}.stat span{font-size:13px;color:var(--text-muted)}.stat strong{font-size:22px}.green{color:var(--accent-green)}.tabs{background:white;border:1px solid var(--border-subtle);border-radius:10px;padding:0 20px 22px}.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}.template-card{border:1px solid var(--border-subtle);border-radius:9px;padding:17px;display:flex;flex-direction:column;min-height:195px}.card-top{display:flex;justify-content:space-between}.template-icon{font-size:25px}.template-card h3{margin:13px 0 6px;font-size:15px}.template-card p{font-size:12px;color:var(--text-secondary);line-height:1.5;flex:1}.meta{display:flex;gap:12px;color:var(--text-muted);font-size:11px;margin-bottom:13px}.instance-list{display:flex;flex-direction:column;gap:10px}.instance-row{display:flex;align-items:center;border:1px solid var(--border-subtle);border-radius:9px;padding:14px}.instance-icon{width:38px;height:38px;border-radius:9px;background:var(--bg-active);color:var(--accent-blue);display:flex;align-items:center;justify-content:center;margin-right:13px}.instance-main{flex:1;min-width:0}.instance-title{display:flex;align-items:center;gap:8px}.instance-main p{margin:5px 0;color:var(--text-secondary);font-size:12px}.instance-main code{font-size:11px;color:var(--text-muted)}.instance-actions{display:flex;align-items:center;gap:8px}.binding-panel{border:1px solid var(--border-subtle);border-radius:9px}.binding-head,.binding-row{display:flex;align-items:center;justify-content:space-between;padding:16px 18px}.binding-head{background:var(--bg-hover);border-bottom:1px solid var(--border-subtle)}.binding-head h3{margin:0;font-size:15px}.binding-row{border-bottom:1px solid var(--border-subtle)}.binding-row:last-child{border-bottom:0}.binding-row p{margin:4px 0 0;font-size:11px;color:var(--text-muted)}.form-grid{display:grid;grid-template-columns:2fr 1fr;gap:14px}.env-list{width:100%}.env-row{display:grid;grid-template-columns:1fr 1.5fr auto;gap:8px;margin-bottom:8px}
 .dialog-subtitle{margin:-8px 0 18px;color:var(--text-muted);font-size:13px}.compatibility-card{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:20px;border:1px solid #f3d2a6;background:#fff9f0;border-radius:10px}.compatibility-icon{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#fff0d6;color:#d97706;font-size:17px}.compatibility-copy{flex:1;min-width:0}.compatibility-copy strong{display:block;font-size:14px;color:#7c4a03;margin-bottom:3px}.compatibility-copy p{margin:0;color:#8a6330;font-size:12px;line-height:1.5}.compatibility-card a{flex:none;color:#b86400;font-size:12px;text-decoration:none;font-weight:600}.compatibility-card a:hover{text-decoration:underline}.setup-section{margin-bottom:20px}.section-heading{display:flex;align-items:baseline;gap:10px;margin-bottom:10px}.section-heading strong{font-size:14px;color:var(--text-primary)}.section-heading span{font-size:12px;color:var(--text-muted)}.agent-options{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:10px}.agent-options :deep(.el-radio){margin:0;height:50px;padding:0 14px;border-radius:9px}.agent-options :deep(.el-radio__label){display:flex;align-items:center;justify-content:space-between;width:100%;padding-left:10px}.agent-name{font-weight:600}.agent-status{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#40916c}.agent-status i{width:6px;height:6px;border-radius:50%;background:#52b788}.agent-status.offline{color:var(--text-muted)}.agent-status.offline i{background:#b5b8bf}.scope-options :deep(.el-radio-button__inner){padding:9px 18px}.scope-options small{margin-left:4px;font-size:10px;opacity:.8}.project-picker{margin-top:10px}.project-path{float:right;margin-left:18px;color:var(--text-muted);font-size:11px}.field-hint{font-size:12px;color:var(--text-muted);margin-top:6px}.setup-summary{display:grid;grid-template-columns:1.5fr .8fr 1fr;gap:0;background:#f7f8fa;border:1px solid var(--border-subtle);border-radius:9px;padding:11px 14px}.setup-summary span{display:flex;flex-direction:column;gap:4px;padding:0 13px;border-right:1px solid var(--border-subtle)}.setup-summary span:first-child{padding-left:0}.setup-summary span:last-child{border-right:0;padding-right:0}.setup-summary small{font-size:10px;color:var(--text-muted)}.setup-summary code{font-size:11px;color:var(--text-primary);white-space:nowrap}.health-error{color:var(--el-color-danger)!important;white-space:normal;max-width:760px}
 .tool-section{margin:18px 0 0}.tool-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}.tool-row>div{display:flex;align-items:center;gap:10px;min-width:0}.tool-row code{font-size:12px;font-weight:600;color:var(--text-primary)}.tool-row span{font-size:12px;color:var(--text-secondary)}.tool-row small{flex:none;font-size:10px;color:var(--text-muted)}

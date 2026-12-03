@@ -621,6 +621,79 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentAdapterContractTests(unittest.TestCase):
+    def test_opencode_uses_configured_database_for_execution_and_session_reads(self):
+        for use_absolute_path in (False, True):
+            with self.subTest(absolute=use_absolute_path), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                data_home = root / "data"
+                default_database = data_home / "opencode" / "opencode.db"
+                default_database.parent.mkdir(parents=True)
+                with sqlite3.connect(default_database) as connection:
+                    connection.execute("CREATE TABLE session_v2 (id TEXT)")
+                database = (
+                    root / "suite.db"
+                    if use_absolute_path
+                    else default_database.with_name("suite.db")
+                )
+                with sqlite3.connect(database) as connection:
+                    connection.execute(
+                        "CREATE TABLE session (id TEXT, parent_id TEXT, title TEXT, "
+                        "agent TEXT, time_created INTEGER, time_updated INTEGER)"
+                    )
+                    connection.execute(
+                        "INSERT INTO session VALUES ('ses_suite', NULL, 'Suite', "
+                        "'build', 1, 2)"
+                    )
+                configured_path = str(database) if use_absolute_path else "suite.db"
+                env_path = root / ".env"
+                env_path.write_text(f"OPENCODE_DB={configured_path}\n", encoding="utf-8")
+                adapter = OpenCodeAdapter(
+                    executable_resolver=lambda name: name,
+                    secret_resolver=SecretResolver(env_path),
+                )
+                with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home)}):
+                    os.environ.pop("OPENCODE_DB", None)
+                    invocation = adapter.prepare(
+                        AgentRequest(
+                            prompt="Inspect project",
+                            working_dir=root,
+                            skill=None,
+                            mcp_configs=(),
+                            options={},
+                        )
+                    )
+                    self.assertEqual(configured_path, invocation.env["OPENCODE_DB"])
+                    server = adapter.prepare_server(AgentServerRequest(root, 1234, {}))
+                    self.assertEqual(configured_path, server.env["OPENCODE_DB"])
+                    self.assertEqual(
+                        ["ses_suite"],
+                        [item["session_id"] for item in adapter.list_sessions()],
+                    )
+
+    def test_opencode_process_database_override_takes_priority_over_dotenv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_path = root / ".env"
+            env_path.write_text("OPENCODE_DB=dotenv.db\n", encoding="utf-8")
+            adapter = OpenCodeAdapter(
+                executable_resolver=lambda name: name,
+                secret_resolver=SecretResolver(env_path),
+            )
+            database = root / "process.db"
+            with mock.patch.dict(os.environ, {"OPENCODE_DB": str(database)}):
+                invocation = adapter.prepare(
+                    AgentRequest("Inspect project", root, None, (), {})
+                )
+                self.assertEqual(str(database), invocation.env["OPENCODE_DB"])
+                self.assertEqual(database, adapter.session_database_path())
+            with mock.patch.dict(
+                os.environ, {"OPENCODE_DB": "", "XDG_DATA_HOME": str(root)}
+            ):
+                self.assertEqual(
+                    root / "opencode" / "opencode.db",
+                    adapter.session_database_path(),
+                )
+
     def test_opencode_protocol_text_and_noise_are_normalized(self):
         adapter = OpenCodeAdapter(executable_resolver=lambda name: name)
         text = adapter.parse_output(
