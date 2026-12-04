@@ -30,15 +30,16 @@ HarmonyAI Native SUITE 是面向鸿蒙生态的本地化 AI Native 开发中台�
 
 ### 2.2 运行时
 
-| 层次 | 技术 | 用途 |
-|---|---|---|
-| 平台后端 | Python 3.13–3.14、FastAPI、Uvicorn、Pydantic 2 | API、工作流编排、进程与任务生命周期 |
-| 前端 | Vue 3、TypeScript 5.7、Vite 6、Vue Router、Element Plus、Tailwind CSS 4、Vue Flow | 单页工作台和流程可视化 |
-| 数据 | JSON 文件、SQLite、YAML、`.env` | 任务快照、工程空间、场景与运行配置 |
-| 实时通信 | WebSocket、SSE、HTTP streaming | 任务事件、stdout、设备投屏 |
-| 自动化代理 | OpenCode、JiuwenSwarm、DevEco Coder、AutoTestAgent | 编码、规划、GUI 自动化与会话续跑 |
-| 工具集成 | HDC、ADB、MCP、Figma、DevEco/Android Studio、Playwright、Hypium | 设备操控、IDE 集成、D2C 和 E2E |
-| 测试 | unittest、pytest、pytest-asyncio、Vitest、Vue Test Utils、Playwright | 后端、前端和浏览器回归 |
+
+| 层次       | 技术                                                                              | 用途                                |
+| ---------- | --------------------------------------------------------------------------------- | ----------------------------------- |
+| 平台后端   | Python 3.13–3.14、FastAPI、Uvicorn、Pydantic 2                                   | API、工作流编排、进程与任务生命周期 |
+| 前端       | Vue 3、TypeScript 5.7、Vite 6、Vue Router、Element Plus、Tailwind CSS 4、Vue Flow | 单页工作台和流程可视化              |
+| 数据       | JSON 文件、SQLite、YAML、`.env`                                                   | 任务快照、工程空间、场景与运行配置  |
+| 实时通信   | WebSocket、SSE、HTTP streaming                                                    | 任务事件、stdout、设备投屏          |
+| 自动化代理 | OpenCode、JiuwenSwarm、DevEco Coder、AutoTestAgent                                | 编码、规划、GUI 自动化与会话续跑    |
+| 工具集成   | HDC、ADB、MCP、Figma、DevEco/Android Studio、Playwright、Hypium                   | 设备操控、IDE 集成、D2C 和 E2E      |
+| 测试       | unittest、pytest、pytest-asyncio、Vitest、Vue Test Utils、Playwright              | 后端、前端和浏览器回归              |
 
 后端依赖通过根目录 `uv.lock` 和 `pyproject.toml` 管理；前端依赖由 `Platform/frontend/package.json` 管理；Skill 包由根目录 `package.json` 管理并安装到 `.skills/`。
 
@@ -66,28 +67,30 @@ HarmonyAINativeSUITE/
 
 ### 3.1 后端关键目录
 
-| 目录 | 职责 |
-|---|---|
-| `application.py` | 应用工厂、依赖容器、生命周期、安全中间件、SPA 挂载 |
-| `routes/` | FastAPI REST、SSE、WebSocket、设备与 Vibe Coding 接口 |
-| `services/` | 场景、任务、工作流、Agent、设备、测试和产物业务逻辑 |
-| `models/` | Pydantic 工作流、任务、工程、节点与状态模型 |
-| `tools/` | HDC、ADB、MCP、文件、Git、OpenCode 等执行工具 |
-| `utils/` | 本地安全、秘密解析、进程监督、安全路径和任务清理 |
-| `config/scenarios/` | 仓库级静态场景 YAML |
-| `tests/` | 后端功能、契约、安全、持久化和工作流测试 |
+
+| 目录                | 职责                                                  |
+| ------------------- | ----------------------------------------------------- |
+| `application.py`    | 应用工厂、依赖容器、生命周期、安全中间件、SPA 挂载    |
+| `routes/`           | FastAPI REST、SSE、WebSocket、设备与 Vibe Coding 接口 |
+| `services/`         | 场景、任务、工作流、Agent、设备、测试和产物业务逻辑   |
+| `models/`           | Pydantic 工作流、任务、工程、节点与状态模型           |
+| `tools/`            | HDC、ADB、MCP、文件、Git、OpenCode 等执行工具         |
+| `utils/`            | 本地安全、秘密解析、进程监督、安全路径和任务清理      |
+| `config/scenarios/` | 仓库级静态场景 YAML                                   |
+| `tests/`            | 后端功能、契约、安全、持久化和工作流测试              |
 
 ### 3.2 前端关键目录
 
-| 目录 | 职责 |
-|---|---|
-| `src/views/` | 仪表盘、工程、场景、任务、技能、MCP、历史、配置、Vibe Coding 页面 |
-| `src/components/` | 流程图、节点日志、产物、测试、设备、遥测和终端组件 |
-| `src/composables/` | 任务生命周期、日志、节点事件、流式消息与状态组合逻辑 |
-| `src/features/` | 场景可用性、任务请求、产物展示、测试报告等领域特性 |
-| `src/api/` | Axios 接口封装、会话令牌重试和 SSE/文件访问 |
-| `src/locales/` | 中英文界面文案 |
-| `src/router/` | SPA 路由 |
+
+| 目录               | 职责                                                              |
+| ------------------ | ----------------------------------------------------------------- |
+| `src/views/`       | 仪表盘、工程、场景、任务、技能、MCP、历史、配置、Vibe Coding 页面 |
+| `src/components/`  | 流程图、节点日志、产物、测试、设备、遥测和终端组件                |
+| `src/composables/` | 任务生命周期、日志、节点事件、流式消息与状态组合逻辑              |
+| `src/features/`    | 场景可用性、任务请求、产物展示、测试报告等领域特性                |
+| `src/api/`         | Axios 接口封装、会话令牌重试和 SSE/文件访问                       |
+| `src/locales/`     | 中英文界面文案                                                    |
+| `src/router/`      | SPA 路由                                                          |
 
 ## 4. 整体架构
 
@@ -397,20 +400,21 @@ Vibe Coding 页面允许在已有工程或任务中启动编码 Agent 会话、�
 
 主要路由域：
 
-| 路由域 | 能力 |
-|---|---|
-| `/api/scenarios` | 场景列表、分组、详情 |
-| `/api/tasks` | 任务、节点、产物、日志、trace、恢复、取消 |
-| `/api/skills` | Skill 列表、读取、编辑、拉取、打包 |
-| `/api/subagents` | SubAgent 文件浏览 |
-| `/api/agents` | 编码 Agent 状态、安装、校验 |
-| `/api/projects` | 工程空间、分析、功能树、架构图 |
-| `/api/devices` | HDC 设备发现和屏幕投流 |
-| `/api/config` | 平台运行配置、Figma、模型和秘密状态 |
-| `/api/mcp-library` | MCP 实例、绑定、健康检查、IDE 模板 |
-| `/api/vibe-coding` | Agent 对话、服务启动、停止和会话历史 |
-| `/api/health` | 后端健康和版本 |
-| `/api/session` | 本地会话令牌 |
+
+| 路由域             | 能力                                      |
+| ------------------ | ----------------------------------------- |
+| `/api/scenarios`   | 场景列表、分组、详情                      |
+| `/api/tasks`       | 任务、节点、产物、日志、trace、恢复、取消 |
+| `/api/skills`      | Skill 列表、读取、编辑、拉取、打包        |
+| `/api/subagents`   | SubAgent 文件浏览                         |
+| `/api/agents`      | 编码 Agent 状态、安装、校验               |
+| `/api/projects`    | 工程空间、分析、功能树、架构图            |
+| `/api/devices`     | HDC 设备发现和屏幕投流                    |
+| `/api/config`      | 平台运行配置、Figma、模型和秘密状态       |
+| `/api/mcp-library` | MCP 实例、绑定、健康检查、IDE 模板        |
+| `/api/vibe-coding` | Agent 对话、服务启动、停止和会话历史      |
+| `/api/health`      | 后端健康和版本                            |
+| `/api/session`     | 本地会话令牌                              |
 
 实时接口包括：
 
@@ -500,10 +504,11 @@ python suite.py --install
 
 默认端口：
 
-| 服务 | 地址 |
-|---|---|
-| 前端 | `127.0.0.1:21001` |
-| 后端 | `127.0.0.1:21002` |
+
+| 服务     | 地址                                |
+| -------- | ----------------------------------- |
+| 前端     | `127.0.0.1:21001`                   |
+| 后端     | `127.0.0.1:21002`                   |
 | 健康检查 | `http://127.0.0.1:21002/api/health` |
 
 端口定义在 `Platform/backend/config/ports.yaml`。
@@ -607,18 +612,19 @@ uv run python scripts/scan_secrets.py
 
 ### 14.1 数据所有权
 
-| 数据 | 所有者 |
-|---|---|
-| 场景目录 | 静态 YAML + ScenarioCatalog |
-| Task 状态 | FileTaskRepository |
-| 任务运行句柄和日志缓冲 | TaskRuntimeRegistry |
-| 进程生命周期 | TaskSupervisor |
-| Agent 会话 | AgentAdapter 与 Agent 自身数据库 |
-| Skill 内容 | `.skills/` 和 SkillManager |
-| 工程信息 | SQLite project database |
-| MCP 实例 | `Platform/backend/data/mcp_library.json` |
-| 密钥 | 根目录 `.env` |
-| 非密钥运行配置 | `runtime.yaml` / `config.local.yaml` |
+
+| 数据                   | 所有者                                   |
+| ---------------------- | ---------------------------------------- |
+| 场景目录               | 静态 YAML + ScenarioCatalog              |
+| Task 状态              | FileTaskRepository                       |
+| 任务运行句柄和日志缓冲 | TaskRuntimeRegistry                      |
+| 进程生命周期           | TaskSupervisor                           |
+| Agent 会话             | AgentAdapter 与 Agent 自身数据库         |
+| Skill 内容             | `.skills/` 和 SkillManager               |
+| 工程信息               | SQLite project database                  |
+| MCP 实例               | `Platform/backend/data/mcp_library.json` |
+| 密钥                   | 根目录`.env`                             |
+| 非密钥运行配置         | `runtime.yaml` / `config.local.yaml`     |
 
 ### 14.2 产物类别
 
@@ -725,23 +731,23 @@ npm --prefix Platform/frontend run build
 6. 进一步统一 Agent 日志、trace、artifact 和 session 统计格式。
 7. 为 MCP 实例健康状态增加可观测性指标和历史趋势。
 8. 将浏览器端验收从人工禁用机制提升为自动化可用性门禁。
-9. 将本地安全策略做成可测试的配置策略包，而不是散落在中间件和路由内。
+9. 将本地安全策略做成可测试的配置策略包，而不是散落在中间件和路由内。1
 
 ## 18. 快速定位源码
 
-| 问题 | 优先查阅 |
-|---|---|
-| 应用如何启动 | `Platform/backend/main.py`、`Platform/backend/application.py` |
-| 场景从哪里加载 | `services/scenario_catalog.py`、`config/scenarios.yaml` |
-| 工作流如何校验 | `services/workflow_compiler.py`、`config/workflow.schema.json` |
-| 节点如何调度 | `services/workflow_engine.py` |
-| 任务状态如何保存 | `services/file_task_repository.py`、`services/task_directory_service.py` |
-| Agent 如何启动 | `services/agent_executor.py`、`services/agent_adapters.py` |
-| 子进程如何监督 | `utils/task_supervisor.py`、`services/task_runtime_registry.py` |
-| Skill 如何发现 | `services/skill_manager.py`、`.skills/` |
-| 模型与密钥如何配置 | `services/environment_config_service.py`、根目录 `.env` |
-| REST 接口在哪里 | `Platform/backend/routes/` |
-| 前端页面入口 | `Platform/frontend/src/router/index.ts`、`src/views/` |
-| CLI 与 Web 是否共用能力 | `Platform/backend/cli/container.py`、`services/pipeline_service.py` |
-| 发布能力矩阵 | `scripts/generate_capability_matrix.py`、`docs/capability-matrix.md` |
 
+| 问题                    | 优先查阅                                                                 |
+| ----------------------- | ------------------------------------------------------------------------ |
+| 应用如何启动            | `Platform/backend/main.py`、`Platform/backend/application.py`            |
+| 场景从哪里加载          | `services/scenario_catalog.py`、`config/scenarios.yaml`                  |
+| 工作流如何校验          | `services/workflow_compiler.py`、`config/workflow.schema.json`           |
+| 节点如何调度            | `services/workflow_engine.py`                                            |
+| 任务状态如何保存        | `services/file_task_repository.py`、`services/task_directory_service.py` |
+| Agent 如何启动          | `services/agent_executor.py`、`services/agent_adapters.py`               |
+| 子进程如何监督          | `utils/task_supervisor.py`、`services/task_runtime_registry.py`          |
+| Skill 如何发现          | `services/skill_manager.py`、`.skills/`                                  |
+| 模型与密钥如何配置      | `services/environment_config_service.py`、根目录 `.env`                  |
+| REST 接口在哪里         | `Platform/backend/routes/`                                               |
+| 前端页面入口            | `Platform/frontend/src/router/index.ts`、`src/views/`                    |
+| CLI 与 Web 是否共用能力 | `Platform/backend/cli/container.py`、`services/pipeline_service.py`      |
+| 发布能力矩阵            | `scripts/generate_capability_matrix.py`、`docs/capability-matrix.md`     |
