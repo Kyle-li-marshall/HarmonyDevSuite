@@ -71,7 +71,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 │  Port: 21002                                  │
 ├─────────────────────────────────────────────┤
 │              Agent Layer                      │
-│  opencode / claude / deveco-coder / jiuwenswarm │
+│  opencode / copilot / claude / deveco-coder / jiuwenswarm │
 │  + Skills (.claude/skills + .deveco/skills + .opencode/) │
 ├─────────────────────────────────────────────┤
 │           Target Projects                     │
@@ -88,7 +88,7 @@ Harmony AI Native SUITE 以多场景Skill工具集\+智能SubAgent代理为核�
 - Node.js 18+（推荐 22.5+）
 - npm
 - [uv](https://docs.astral.sh/uv/)（统一 Python 依赖与虚拟环境）
-- opencode CLI（`npm install -g opencode-ai`）或 jiuwenswarm CLI
+- OpenCode CLI（`npm install -g opencode-ai`）、GitHub Copilot CLI（`npm install -g @github/copilot`）、DeepSeek Harness CLI（`npm install -g @deepseek-ai/dsh`）或 JiuwenSwarm CLI
 
 ### 安装与启动
 
@@ -161,10 +161,26 @@ https://developer.android.google.cn/studio?hl=zh-cn
 npm i -g opencode-ai@latest
 ```
 
-4、安装Devecocode
+4、安装 GitHub Copilot CLI（npm 安装要求 Node.js 22+）
+```bash
+npm i -g @github/copilot
+copilot login
+```
+
+5、安装Devecocode
 ```bash
 npm i -g @deveco/deveco-code
 ```
+
+SUITE 会以非交互 JSONL 模式启动 Copilot CLI，使用 `copilot login` 完成认证。默认允许在工作区内读写文件和运行 shell 命令，不默认放开 URL 或全路径访问；工作流声明的外部目录会单独传给 CLI。工作流节点可在 `agent.options.permissions` 中用 `allow_tools`、`deny_tools`、`allow_urls`、`deny_urls`、`allow_all_tools`、`allow_all_paths`、`allow_all_urls` 或 `assisted_approval` 调整权限。
+
+6、安装 DeepSeek Harness（当前发布版本要求 Node.js 24.9+）
+```bash
+npm i -g @deepseek-ai/dsh
+dsh --version
+```
+
+DSH 是开发预览版。SUITE 使用 `dsh headless --json`；在启动 SUITE 后端前配置 `DEEPSEEK_API_KEY` 等所选模型提供商的凭据，headless 默认不使用 Web 界面保存的登录凭据。状态检测只确认 CLI 可执行，不验证凭据。默认使用 `workspace-write` 和 `never` 审批策略：工作区和流程授权的外部目录可写，需要人工审批的操作会被拒绝；可通过节点 `agent.options.permission_mode: read-only` 切换为只读。DSH 的沙箱有平台限制，不能作为唯一安全边界。当前适配器不注入工作流 MCP 或 Skill companion agents，要求这些能力的场景未开放 DSH；如加载的 Skill 附带 companion agents，执行会明确报错。模型需在 DSH headless 配置中设置，不能通过节点 `model` 参数设置。详情见 [DSH headless 文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md)。
 
 ## 环境配置
 

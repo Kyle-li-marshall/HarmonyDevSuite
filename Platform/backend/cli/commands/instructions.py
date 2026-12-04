@@ -123,7 +123,10 @@ def _generate_agents_md(container, version: str) -> str:
     lines.append("")
     lines.append("**Required parameters:**")
     lines.append("- `--scenario`: scenario ID from step 1")
-    lines.append("- `--agent`: your agent name (e.g., `opencode`, `jiuwenswarm`, `deveco-coder`)")
+    lines.append(
+        "- `--agent`: your agent name (e.g., `opencode`, `copilot`, "
+        "`dsh`, `jiuwenswarm`, `deveco-coder`)"
+    )
     lines.append("- `--source`: path to the source Android/HarmonyOS project")
     lines.append("- `--target`: path to the output directory")
     lines.append("")

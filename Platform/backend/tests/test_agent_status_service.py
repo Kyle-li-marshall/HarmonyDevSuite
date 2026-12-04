@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from models.models import CodingAgentType
 from services.agent_status_service import AgentStatusInfo, AgentStatusService
@@ -19,6 +19,12 @@ class _FakeAgentStatusService(AgentStatusService):
     async def _fast_check_opencode(self) -> AgentStatusInfo:
         self.refresh_calls += 1
         return AgentStatusInfo(CodingAgentType.OPENCODE, True, True)
+
+    async def _fast_check_copilot(self) -> AgentStatusInfo:
+        return AgentStatusInfo(CodingAgentType.COPILOT, False, False)
+
+    async def _fast_check_dsh(self) -> AgentStatusInfo:
+        return AgentStatusInfo(CodingAgentType.DSH, False, False)
 
     async def _fast_check_jiuwenswarm(self) -> AgentStatusInfo:
         return AgentStatusInfo(CodingAgentType.JIUWENSWARM, False, False)
@@ -43,6 +49,12 @@ class _InstallCaptureService(_FakeAgentStatusService):
     async def _fast_check_deveco_coder(self) -> AgentStatusInfo:
         return AgentStatusInfo(CodingAgentType.DEVECO_CODER, True, True)
 
+    async def _fast_check_copilot(self) -> AgentStatusInfo:
+        return AgentStatusInfo(CodingAgentType.COPILOT, True, True)
+
+    async def _fast_check_dsh(self) -> AgentStatusInfo:
+        return AgentStatusInfo(CodingAgentType.DSH, True, True)
+
 
 class AgentStatusServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_instances_do_not_share_cache_or_refresh_state(self):
@@ -66,7 +78,7 @@ class AgentStatusServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         returned = await service.check_all()
-        self.assertEqual(3, len(returned))
+        self.assertEqual(5, len(returned))
         await supervisor.wait(service._SUPERVISOR_TASK_ID, timeout=2)
         self.assertEqual(2, service.refresh_calls)
 
@@ -115,6 +127,61 @@ class AgentStatusServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(service.install_commands))
         self.assertIn("opencode-ai", service.install_commands[0])
         self.assertNotIn("opencode", service.install_commands[0])
+
+    async def test_copilot_status_checks_the_installed_cli(self):
+        service = AgentStatusService(TaskSupervisor(TaskRuntimeRegistry()))
+        with (
+            patch(
+                "services.agent_status_service.shutil.which",
+                return_value="/usr/local/bin/copilot",
+            ),
+            patch.object(
+                service,
+                "_run_command",
+                new=AsyncMock(
+                    return_value=(0, b"GitHub Copilot CLI 1.0.0", b"")
+                ),
+            ),
+        ):
+            status = await service.check_status(CodingAgentType.COPILOT)
+
+        self.assertTrue(status.installed)
+        self.assertTrue(status.ready)
+        self.assertEqual("GitHub Copilot CLI 1.0.0", status.version)
+
+    async def test_dsh_status_reports_nonzero_version_probe(self):
+        service = AgentStatusService(TaskSupervisor(TaskRuntimeRegistry()))
+        with (
+            patch("services.agent_status_service.shutil.which", return_value="/bin/dsh"),
+            patch.object(service, "_run_command", new=AsyncMock(return_value=(1, b"", b"bad runtime"))),
+        ):
+            status = await service.check_status(CodingAgentType.DSH)
+        self.assertTrue(status.installed)
+        self.assertFalse(status.ready)
+        self.assertEqual("bad runtime", status.error)
+
+    async def test_dsh_install_uses_official_package(self):
+        service = _InstallCaptureService(TaskSupervisor(TaskRuntimeRegistry()))
+        with patch("services.agent_status_service.shutil.which", return_value="/bin/npm"):
+            status = await service.install_agent(CodingAgentType.DSH)
+        self.assertTrue(status.ready)
+        self.assertIn("@deepseek-ai/dsh", service.install_commands[0])
+
+    async def test_copilot_install_uses_the_official_npm_package(self):
+        service = _InstallCaptureService(
+            TaskSupervisor(TaskRuntimeRegistry())
+        )
+        with patch(
+            "services.agent_status_service.shutil.which",
+            return_value="/usr/local/bin/npm",
+        ):
+            status = await service.install_agent(CodingAgentType.COPILOT)
+
+        self.assertTrue(status.ready)
+        self.assertEqual(1, len(service.install_commands))
+        self.assertIn("@github/copilot", service.install_commands[0])
+        self.assertIn("--no-audit", service.install_commands[0])
+        self.assertIn("--no-fund", service.install_commands[0])
 
     async def test_deveco_install_uses_noninteractive_npm_flags(self):
         service = _InstallCaptureService(

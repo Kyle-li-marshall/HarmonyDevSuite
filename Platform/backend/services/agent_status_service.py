@@ -98,6 +98,10 @@ class AgentStatusService:
     async def check_status(self, agent_type: CodingAgentType) -> AgentStatusInfo:
         if agent_type == CodingAgentType.OPENCODE:
             result = await self._fast_check_opencode()
+        elif agent_type == CodingAgentType.COPILOT:
+            result = await self._fast_check_copilot()
+        elif agent_type == CodingAgentType.DSH:
+            result = await self._fast_check_dsh()
         elif agent_type == CodingAgentType.JIUWENSWARM:
             result = await self._fast_check_jiuwenswarm()
         elif agent_type == CodingAgentType.DEVECO_CODER:
@@ -136,6 +140,8 @@ class AgentStatusService:
         async with self._refresh_lock:
             results = await asyncio.gather(
                 self._fast_check_opencode(),
+                self._fast_check_copilot(),
+                self._fast_check_dsh(),
                 self._fast_check_jiuwenswarm(),
                 self._fast_check_deveco_coder(),
             )
@@ -312,6 +318,55 @@ class AgentStatusService:
             return AgentStatusInfo(CodingAgentType.OPENCODE, installed=True, ready=False,
                                    path=opencode_path, error=str(e))
 
+    async def _fast_check_copilot(self) -> AgentStatusInfo:
+        copilot_path = shutil.which("copilot")
+        if not copilot_path:
+            return AgentStatusInfo(CodingAgentType.COPILOT, installed=False, ready=False)
+        try:
+            _, stdout, _ = await self._run_command(
+                copilot_path,
+                "--version",
+                timeout=5,
+            )
+            version = stdout.decode("utf-8", errors="replace").strip()
+            return AgentStatusInfo(
+                CodingAgentType.COPILOT,
+                installed=True,
+                ready=True,
+                version=version or None,
+                path=copilot_path,
+            )
+        except Exception as e:
+            return AgentStatusInfo(
+                CodingAgentType.COPILOT,
+                installed=True,
+                ready=False,
+                path=copilot_path,
+                error=str(e),
+            )
+
+    async def _fast_check_dsh(self) -> AgentStatusInfo:
+        path = shutil.which("dsh")
+        if not path:
+            return AgentStatusInfo(CodingAgentType.DSH, installed=False, ready=False)
+        try:
+            returncode, stdout, stderr = await self._run_command(path, "--version", timeout=5)
+            if returncode:
+                return AgentStatusInfo(
+                    CodingAgentType.DSH, installed=True, ready=False, path=path,
+                    error=stderr.decode("utf-8", errors="replace").strip()
+                    or f"dsh --version exited with code {returncode}",
+                )
+            return AgentStatusInfo(
+                CodingAgentType.DSH, installed=True, ready=True, path=path,
+                version=stdout.decode("utf-8", errors="replace").strip() or None,
+            )
+        except (OSError, asyncio.TimeoutError) as exc:
+            return AgentStatusInfo(
+                CodingAgentType.DSH, installed=True, ready=False, path=path,
+                error=str(exc) or type(exc).__name__,
+            )
+
     # ------------------------------------------------------------------ #
     # jiuwenswarm: check via conda env jiuwenclaw
     #   1. jiuwenswarm-start --help  (exit 0 → installed & ready)
@@ -402,6 +457,10 @@ class AgentStatusService:
     async def install_agent(self, agent_type: CodingAgentType) -> AgentStatusInfo:
         if agent_type == CodingAgentType.OPENCODE:
             result = await self._install_opencode()
+        elif agent_type == CodingAgentType.COPILOT:
+            result = await self._install_copilot()
+        elif agent_type == CodingAgentType.DSH:
+            result = await self._install_dsh()
         elif agent_type == CodingAgentType.JIUWENSWARM:
             result = await self._install_jiuwenswarm()
         elif agent_type == CodingAgentType.DEVECO_CODER:
@@ -410,6 +469,70 @@ class AgentStatusService:
             result = AgentStatusInfo(agent_type, installed=False, ready=False, error="Unknown agent type")
         self._cache.pop("all", None)
         return result
+
+    async def _install_dsh(self) -> AgentStatusInfo:
+        npm_path = shutil.which("npm")
+        if not npm_path:
+            return AgentStatusInfo(CodingAgentType.DSH, False, False, error="npm not found")
+        try:
+            returncode, stdout = await self._run_install_command(
+                npm_path, "install", "-g", "--no-audit", "--no-fund",
+                "@deepseek-ai/dsh", timeout=180,
+            )
+            if returncode == 0:
+                return await self._fast_check_dsh()
+            return AgentStatusInfo(
+                CodingAgentType.DSH, False, False,
+                error=f"Install failed: {stdout.decode('utf-8', errors='replace')[-200:]}",
+            )
+        except (OSError, asyncio.TimeoutError) as exc:
+            return AgentStatusInfo(
+                CodingAgentType.DSH, False, False,
+                error=str(exc) or type(exc).__name__,
+            )
+
+    async def _install_copilot(self) -> AgentStatusInfo:
+        try:
+            npm_path = shutil.which("npm")
+            if not npm_path:
+                return AgentStatusInfo(
+                    CodingAgentType.COPILOT,
+                    installed=False,
+                    ready=False,
+                    error="npm not found",
+                )
+            returncode, stdout = await self._run_install_command(
+                npm_path,
+                "install",
+                "-g",
+                "--no-audit",
+                "--no-fund",
+                "@github/copilot",
+                timeout=120,
+            )
+            output = stdout.decode("utf-8", errors="replace")
+            if returncode == 0:
+                return await self._fast_check_copilot()
+            return AgentStatusInfo(
+                CodingAgentType.COPILOT,
+                installed=False,
+                ready=False,
+                error=f"Install failed: {output[-200:]}",
+            )
+        except asyncio.TimeoutError:
+            return AgentStatusInfo(
+                CodingAgentType.COPILOT,
+                installed=False,
+                ready=False,
+                error="Install timed out",
+            )
+        except Exception as e:
+            return AgentStatusInfo(
+                CodingAgentType.COPILOT,
+                installed=False,
+                ready=False,
+                error=str(e),
+            )
 
     async def _install_opencode(self) -> AgentStatusInfo:
         try:

@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field, field_validator
 
 class CodingAgentType(str, Enum):
     OPENCODE = "opencode"
+    COPILOT = "copilot"
+    DSH = "dsh"
     JIUWENSWARM = "jiuwenswarm"
     DEVECO_CODER = "deveco-coder"
     CLAUDE = "claude"

@@ -22,7 +22,9 @@ def register(subparsers) -> None:
     p_create.add_argument("--scenario", required=True, help="Scenario ID")
     p_create.add_argument(
         "--agent", required=True,
-        help="Coding agent: opencode|jiuwenswarm|deveco-coder|claude",
+        help=(
+            "Coding agent: opencode|copilot|dsh|jiuwenswarm|deveco-coder|claude"
+        ),
     )
     p_create.add_argument("--source", required=True, help="Source project path")
     p_create.add_argument("--target", required=True, help="Target project path")

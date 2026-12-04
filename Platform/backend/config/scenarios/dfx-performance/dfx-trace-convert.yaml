@@ -8,6 +8,8 @@ scenario:
   group: dfx-performance
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - jiuwenswarm
   - deveco-coder
   inputs:

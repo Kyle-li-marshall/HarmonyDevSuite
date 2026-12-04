@@ -8,6 +8,7 @@ scenario:
   group: dfx-performance
   supported_agents:
   - opencode
+  - copilot
   inputs:
   - harmony_project
   - device_id

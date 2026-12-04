@@ -10,6 +10,8 @@ scenario:
   availability_reason: 尚未完成浏览器端到端验收
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - deveco-coder
   inputs:
   - android_reference_screenshot

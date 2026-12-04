@@ -8,6 +8,8 @@ scenario:
   group: e2e-test
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - jiuwenswarm
   - deveco-coder
   inputs:

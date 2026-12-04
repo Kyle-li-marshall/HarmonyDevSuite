@@ -500,6 +500,8 @@ const activeResourceName = computed(() => activeSkillName.value || activeSubagen
 
 const codingAgentDisplayNames: Record<string, string> = {
   'opencode': 'OpenCode',
+  'copilot': 'GitHub Copilot CLI',
+  'dsh': 'DeepSeek Harness',
   'jiuwenswarm': 'JiuwenSwarm',
   'deveco-coder': 'DevEco Code',
   'claude': 'Claude',

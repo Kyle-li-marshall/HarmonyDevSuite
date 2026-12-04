@@ -6,8 +6,9 @@ import type { AgentStatus, CodingAgentType } from '../types'
 
 const agentStatuses = ref<AgentStatus[]>([])
 const statusLoading = ref(true)
-const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
-const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, jiuwenswarm: false, 'deveco-coder': false })
+const statusError = ref(false)
+const loading = ref<Record<CodingAgentType, boolean>>({ opencode: false, copilot: false, dsh: false, jiuwenswarm: false, 'deveco-coder': false })
+const installing = ref<Record<CodingAgentType, boolean>>({ opencode: false, copilot: false, dsh: false, jiuwenswarm: false, 'deveco-coder': false })
 
 const emit = defineEmits<{
   (e: 'select', agentType: CodingAgentType): void
@@ -22,14 +23,13 @@ async function refreshStatus() {
   statusLoading.value = true
   try {
     const res = await getAgentStatusAll()
+    statusError.value = false
     agentStatuses.value = res.data
     emit('status-updated', agentStatuses.value)
   } catch {
-    agentStatuses.value = [
-      { agent_type: 'opencode', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
-      { agent_type: 'jiuwenswarm', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
-      { agent_type: 'deveco-coder', installed: false, ready: false, version: null, path: null, error: 'Failed to check' },
-    ]
+    statusError.value = true
+    agentStatuses.value = []
+    emit('status-updated', agentStatuses.value)
   } finally {
     statusLoading.value = false
   }
@@ -76,18 +76,22 @@ async function handleValidate(agentType: CodingAgentType) {
   }
 }
 
-function getStatus(status: AgentStatus | undefined): AgentStatus {
-  return status || { agent_type: 'opencode', installed: false, ready: false, version: null, path: null, error: null }
+function getStatus(type: CodingAgentType): AgentStatus | undefined {
+  return agentStatuses.value.find(s => s.agent_type === type)
 }
 
 function agentIcon(type: CodingAgentType): string {
   if (type === 'opencode') return '⚡'
+  if (type === 'copilot') return '✦'
+  if (type === 'dsh') return '🔷'
   if (type === 'jiuwenswarm') return '🐝'
   return '🔧'
 }
 
 function agentLabel(type: CodingAgentType): string {
   if (type === 'opencode') return 'OpenCode'
+  if (type === 'copilot') return 'GitHub Copilot CLI'
+  if (type === 'dsh') return 'DeepSeek Harness'
   if (type === 'jiuwenswarm') return 'JiuwenSwarm'
   return 'DevEco Code'
 }
@@ -112,9 +116,9 @@ onMounted(() => {
       </button>
     </div>
     <!-- Skeleton loading -->
-    <div v-if="statusLoading" class="p-3 grid grid-cols-3 gap-2.5">
+    <div v-if="statusLoading" class="p-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5">
       <div
-        v-for="i in 3"
+        v-for="i in 5"
         :key="i"
         class="relative rounded-lg border border-[var(--border-card)] p-3 animate-pulse"
       >
@@ -135,9 +139,9 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-else class="p-3 grid grid-cols-3 gap-2.5">
+    <div v-else class="p-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5">
       <div
-        v-for="type in (['opencode', 'jiuwenswarm', 'deveco-coder'] as CodingAgentType[])"
+        v-for="type in (['opencode', 'copilot', 'dsh', 'jiuwenswarm', 'deveco-coder'] as CodingAgentType[])"
         :key="type"
         @click="emit('select', type)"
         :class="[
@@ -153,22 +157,28 @@ onMounted(() => {
           </div>
           <div class="flex-1 min-w-0">
             <div class="text-[12px] font-semibold text-[var(--text-primary)]">{{ agentLabel(type) }}</div>
-            <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).version"
-              class="text-[9px] text-[var(--text-muted)] font-mono">v{{ getStatus(agentStatuses.find(s => s.agent_type === type)).version }}</div>
+            <div v-if="getStatus(type)?.version"
+              class="text-[9px] text-[var(--text-muted)] font-mono">v{{ getStatus(type)?.version }}</div>
           </div>
         </div>
 
         <!-- Status badge -->
         <div class="mb-1.5">
           <span
-            v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).ready"
+            v-if="!getStatus(type)"
+            class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-orange)]"
+          >
+            Status unknown
+          </span>
+          <span
+            v-else-if="getStatus(type)?.ready"
             class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-green)]"
           >
             <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-green)]" />
             Ready
           </span>
           <span
-            v-else-if="getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
+            v-else-if="getStatus(type)?.installed"
             class="inline-flex items-center gap-1 text-[10px] text-[var(--accent-orange)]"
           >
             <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-orange)]" />
@@ -185,19 +195,19 @@ onMounted(() => {
 
         <!-- Actions -->
         <div class="flex items-center gap-1.5">
-          <el-button v-if="!getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
+          <el-button v-if="getStatus(type) && !getStatus(type)?.installed"
             size="small" type="primary"
             :loading="installing[type]"
             @click.stop="handleInstall(type)">
             Install
           </el-button>
-          <el-button v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).installed && !getStatus(agentStatuses.find(s => s.agent_type === type)).ready"
+          <el-button v-if="getStatus(type)?.installed && !getStatus(type)?.ready"
             size="small" type="warning"
             :loading="installing[type]"
             @click.stop="handleInstall(type)">
             Reinstall
           </el-button>
-          <el-button v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).installed"
+          <el-button v-if="getStatus(type)?.installed"
             size="small"
             :loading="loading[type]"
             @click.stop="handleValidate(type)">
@@ -205,14 +215,17 @@ onMounted(() => {
           </el-button>
         </div>
 
-        <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).path"
+        <div v-if="getStatus(type)?.path"
           class="text-[9px] text-[var(--text-muted)] truncate mt-1.5 font-mono">
-          {{ getStatus(agentStatuses.find(s => s.agent_type === type)).path }}
+          {{ getStatus(type)?.path }}
         </div>
 
-        <div v-if="getStatus(agentStatuses.find(s => s.agent_type === type)).error"
+        <div v-if="!getStatus(type)" class="text-[10px] text-[var(--accent-red)] mt-1">
+          {{ statusError ? 'Failed to check agent status. Try refreshing.' : 'Agent status missing from backend. Restart the backend and refresh.' }}
+        </div>
+        <div v-else-if="getStatus(type)?.error"
           class="text-[10px] text-[var(--accent-red)] mt-1">
-          {{ getStatus(agentStatuses.find(s => s.agent_type === type)).error }}
+          {{ getStatus(type)?.error }}
         </div>
       </div>
     </div>

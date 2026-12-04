@@ -200,7 +200,7 @@ class TestRegistryDiagnosticsFallback(unittest.TestCase):
 
     def test_other_adapters_return_empty(self):
         registry = AgentAdapterRegistry.with_defaults()
-        for name in ("deveco-coder", "jiuwenswarm"):
+        for name in ("copilot", "deveco-coder", "jiuwenswarm"):
             adapter = registry.get(name)
             result = adapter.extract_diagnostics("ses_test")
             self.assertEqual(result, [], f"{name} should return empty")

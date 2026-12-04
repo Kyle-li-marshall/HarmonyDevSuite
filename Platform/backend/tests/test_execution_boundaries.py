@@ -22,7 +22,9 @@ from services.agent_adapters import (
     AgentInvocation,
     AgentRequest,
     AgentServerRequest,
+    CopilotAdapter,
     DevEcoCoderAdapter,
+    DshAdapter,
     JiuwenSwarmAdapter,
     OpenCodeAdapter,
     build_agent_environment,
@@ -621,6 +623,61 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentAdapterContractTests(unittest.TestCase):
+    def test_dsh_headless_invocation_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            extra = root / "extra"
+            extra.mkdir()
+            adapter = DshAdapter(executable_resolver=lambda name: f"/bin/{name}")
+            with mock.patch.dict(os.environ, {"DSH_PERMISSION_MODE": "danger-full-access"}):
+                invocation = adapter.prepare(AgentRequest(
+                    "Inspect", root, None, (), {}, "session-123", (extra,)
+                ))
+            self.assertEqual(
+                ("/bin/dsh", "headless", "--json", "--permission-mode",
+                 "workspace-write", "--approval-policy", "never",
+                 "--session-id", "session-123", "--add-dir", str(extra.resolve()), "-"),
+                invocation.command,
+            )
+            self.assertEqual("workspace-write", invocation.env["DSH_PERMISSION_MODE"])
+            self.assertEqual("Inspect", invocation.stdin)
+            readonly = adapter.prepare(AgentRequest(
+                "Inspect", root, None, (), {"permission_mode": "read-only"},
+                allowed_external_directories=(extra,),
+            ))
+            self.assertNotIn("--add-dir", readonly.command)
+            with self.assertRaisesRegex(AgentAdapterError, "permission_mode"):
+                adapter.prepare(AgentRequest(
+                    "Inspect", root, None, (), {"permission_mode": "danger-full-access"},
+                ))
+            with self.assertRaisesRegex(AgentAdapterError, "MCP"):
+                adapter.prepare(AgentRequest("Inspect", root, None, ({"name": "mcp"},), {}))
+            skill = LoadedSkill(
+                name="skill", path=root, instructions="instructions",
+                companion_agents=(LoadedCompanionAgent(name="worker", instructions="work"),),
+            )
+            with self.assertRaisesRegex(AgentAdapterError, "companion agents"):
+                adapter.prepare(AgentRequest("Inspect", root, skill, (), {}))
+            with self.assertRaisesRegex(AgentAdapterError, "model"):
+                adapter.prepare(AgentRequest("Inspect", root, None, (), {"model": "x"}))
+
+    def test_dsh_json_protocol_final_tools_and_session(self):
+        adapter = DshAdapter(executable_resolver=lambda name: name)
+        session = json.dumps({"type": "session", "sessionId": "session-123"})
+        self.assertEqual("session-123", adapter.parse_session_id(session))
+        self.assertIsNone(adapter.parse_session_id('{"type":"session","sessionId":"--flag"}'))
+        self.assertEqual(
+            "final answer",
+            adapter.parse_output('{"type":"final","text":"final answer"}').user_line,
+        )
+        self.assertIsNone(adapter.parse_output('{"type":"text","text":"partial"}').user_line)
+        tool = adapter.parse_output('{"type":"tool_call","tool":"bash","input":{"secret":"private"}}')
+        self.assertEqual("→ bash", tool.user_line)
+        self.assertNotIn("private", tool.user_line)
+        failed = adapter.parse_output('{"type":"tool_result","status":"error"}')
+        self.assertEqual("failed", failed.event["status"])
+        self.assertIn("[ERROR]", adapter.parse_output('{"type":"error","message":"bad"}').user_line)
+
     def test_opencode_uses_configured_database_for_execution_and_session_reads(self):
         for use_absolute_path in (False, True):
             with self.subTest(absolute=use_absolute_path), tempfile.TemporaryDirectory() as tmp:
@@ -732,6 +789,126 @@ class AgentAdapterContractTests(unittest.TestCase):
             "[THINKING] Done (input: 100, output: 20, reasoning: 50 tokens)",
             step_done.user_line,
         )
+
+    def test_copilot_invocation_maps_jsonl_permissions_mcp_and_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            external = root / "external"
+            external.mkdir()
+            adapter = CopilotAdapter(
+                executable_resolver=lambda name: f"/bin/{name}"
+            )
+            request = AgentRequest(
+                prompt="Inspect the project",
+                working_dir=root,
+                skill=None,
+                mcp_configs=(
+                    {
+                        "name": "local-tools",
+                        "command": ["node", "server.js"],
+                        "env": {"ACCESS_TOKEN": "private-token"},
+                    },
+                ),
+                options={
+                    "model": "gpt-5.3-codex",
+                    "permissions": {
+                        "allow_tools": ["read", "write"],
+                        "deny_tools": ["shell(git push)"],
+                        "allow_urls": ["example.test"],
+                        "assisted_approval": True,
+                    },
+                },
+                session_id="session-123",
+                allowed_external_directories=(external,),
+            )
+            with mock.patch.dict(os.environ, {"COPILOT_ALLOW_ALL": ""}):
+                invocation = adapter.prepare(request)
+
+            self.assertEqual(root, invocation.cwd)
+            self.assertEqual("Inspect the project", invocation.stdin)
+            self.assertIn("--output-format", invocation.command)
+            self.assertIn("json", invocation.command)
+            self.assertIn("--no-ask-user", invocation.command)
+            self.assertIn("--no-auto-update", invocation.command)
+            self.assertIn("--model", invocation.command)
+            self.assertIn("--resume=session-123", invocation.command)
+            self.assertIn("--add-dir", invocation.command)
+            self.assertIn(str(external.resolve()), invocation.command)
+            self.assertIn("--allow-tool", invocation.command)
+            self.assertIn("read,write", invocation.command)
+            self.assertIn("--deny-tool", invocation.command)
+            self.assertIn("shell(git push)", invocation.command)
+            self.assertIn("--allow-url", invocation.command)
+            self.assertIn("example.test", invocation.command)
+            self.assertIn("--assisted-approval", invocation.command)
+            mcp_config = json.loads(
+                invocation.command[
+                    invocation.command.index("--additional-mcp-config") + 1
+                ]
+            )
+            mcp_server = mcp_config["mcpServers"]["local-tools"]
+            self.assertEqual("node", mcp_server["command"])
+            self.assertEqual(["server.js"], mcp_server["args"])
+            self.assertNotIn("private-token", invocation.command)
+            injected_env = next(
+                key
+                for key in invocation.env
+                if key.startswith("HARMONY_SUITE_COPILOT_MCP_")
+            )
+            self.assertEqual("private-token", invocation.env[injected_env])
+            self.assertEqual(
+                f"${{{injected_env}}}",
+                mcp_server["env"]["ACCESS_TOKEN"],
+            )
+
+    def test_copilot_normalizes_jsonl_messages_tools_and_session_id(self):
+        adapter = CopilotAdapter(executable_resolver=lambda name: name)
+        session_line = json.dumps(
+            {"type": "session.start", "data": {"sessionId": "session-123"}}
+        )
+        assistant = adapter.parse_output(
+            json.dumps(
+                {
+                    "type": "assistant.message",
+                    "data": {"content": "Task complete."},
+                }
+            )
+        )
+        tool = adapter.parse_output(
+            json.dumps(
+                {
+                    "type": "tool.execution_complete",
+                    "data": {"toolName": "shell", "success": True},
+                }
+            )
+        )
+
+        self.assertEqual("session-123", adapter.parse_session_id(session_line))
+        self.assertEqual("Task complete.", assistant.user_line)
+        self.assertEqual("✓ shell", tool.user_line)
+        self.assertEqual("completed", tool.event["status"])
+        self.assertIsNotNone(assistant.raw_protocol)
+
+    def test_copilot_defaults_to_scoped_permissions(self):
+        adapter = CopilotAdapter(executable_resolver=lambda name: name)
+        invocation = adapter.prepare(
+            AgentRequest("Inspect project", Path.cwd(), None, (), {})
+        )
+
+        allow_index = invocation.command.index("--allow-tool")
+        self.assertEqual("read,write,shell", invocation.command[allow_index + 1])
+        self.assertNotIn("--allow-all-tools", invocation.command)
+        self.assertNotIn("--allow-all-paths", invocation.command)
+        self.assertNotIn("--allow-all-urls", invocation.command)
+
+    def test_copilot_rejects_ambient_allow_all_permission_bypass(self):
+        adapter = CopilotAdapter(executable_resolver=lambda name: name)
+        request = AgentRequest("Inspect project", Path.cwd(), None, (), {})
+        with (
+            mock.patch.dict(os.environ, {"COPILOT_ALLOW_ALL": "true"}),
+            self.assertRaisesRegex(AgentAdapterError, "COPILOT_ALLOW_ALL"),
+        ):
+            adapter.prepare(request)
 
     def test_subagent_task_protocol_becomes_safe_structured_event(self):
         adapter = OpenCodeAdapter(executable_resolver=lambda name: name)

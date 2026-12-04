@@ -47,7 +47,7 @@ export interface TaskWorkspace {
   ended_at: string | null
 }
 
-export type CodingAgentType = 'opencode' | 'jiuwenswarm' | 'deveco-coder'
+export type CodingAgentType = 'opencode' | 'copilot' | 'dsh' | 'jiuwenswarm' | 'deveco-coder'
 
 export interface AgentStatus {
   agent_type: CodingAgentType

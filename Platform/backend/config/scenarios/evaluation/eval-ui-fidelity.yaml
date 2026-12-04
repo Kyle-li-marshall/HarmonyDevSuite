@@ -8,6 +8,8 @@ scenario:
   group: evaluation
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - jiuwenswarm
   - deveco-coder
   inputs:

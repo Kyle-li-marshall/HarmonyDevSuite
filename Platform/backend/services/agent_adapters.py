@@ -895,6 +895,7 @@ class AgentAdapter:
         request: AgentRequest,
         config_directory: str,
         *,
+        filename_suffix: str = ".md",
         instructions_transform: Optional[Callable[[str], str]] = None,
     ) -> None:
         skill = request.skill
@@ -910,7 +911,7 @@ class AgentAdapter:
                 f"companion agent directory escapes working directory: {agents_dir}"
             ) from exc
         for agent in skill.companion_agents:
-            target = agents_dir / f"{agent.name}.md"
+            target = agents_dir / f"{agent.name}{filename_suffix}"
             expected = (
                 instructions_transform(agent.instructions)
                 if instructions_transform is not None
@@ -1243,6 +1244,433 @@ class OpenCodeAdapter(AgentAdapter):
         os.replace(temporary, config_path)
 
 
+class CopilotAdapter(AgentAdapter):
+    name = "copilot"
+    display_name = "GitHub Copilot CLI"
+    capabilities = frozenset(
+        {
+            "skill",
+            "mcp",
+            "structured_events",
+            "session_continue",
+            "companion_agents",
+        }
+    )
+
+    def prepare(self, request: AgentRequest) -> AgentInvocation:
+        executable = self._require_executable("copilot")
+        environment = self._base_env(request)
+        if environment.get("COPILOT_ALLOW_ALL", "").strip().lower() == "true":
+            raise AgentAdapterError(
+                "COPILOT_ALLOW_ALL=true bypasses the configured Copilot "
+                "permission policy; remove it or configure permissions on the agent node"
+            )
+        command = [
+            executable,
+            "--output-format",
+            "json",
+            "--no-ask-user",
+            "--no-auto-update",
+        ]
+        model = request.options.get("model")
+        if model:
+            command.extend(["--model", str(model)])
+        if request.session_id:
+            command.append(f"--resume={request.session_id}")
+
+        raw_permissions = request.options.get("permissions")
+        permissions = {} if raw_permissions is None else raw_permissions
+        if not isinstance(permissions, Mapping):
+            raise AgentAdapterError("Copilot permissions must be an object")
+        supported_permission_options = {
+            "allow_all_tools",
+            "allow_all_paths",
+            "allow_all_urls",
+            "assisted_approval",
+            "allow_tools",
+            "deny_tools",
+            "allow_urls",
+            "deny_urls",
+        }
+        unknown_permissions = set(permissions) - supported_permission_options
+        if unknown_permissions:
+            raise AgentAdapterError(
+                "Unsupported Copilot permission options: "
+                + ", ".join(sorted(map(str, unknown_permissions)))
+            )
+
+        mcp_config, secret_env_vars = self._mcp_configuration(
+            request.mcp_configs,
+            environment,
+        )
+        allow_all_tools = self._permission_flag(permissions, "allow_all_tools")
+        for key, flag in (
+            ("allow_all_tools", "--allow-all-tools"),
+            ("allow_all_paths", "--allow-all-paths"),
+            ("allow_all_urls", "--allow-all-urls"),
+            ("assisted_approval", "--assisted-approval"),
+        ):
+            if self._permission_flag(permissions, key):
+                command.append(flag)
+
+        allow_tools = self._permission_values(
+            permissions,
+            "allow_tools",
+            default=(
+                ()
+                if allow_all_tools
+                else (
+                    "read",
+                    "write",
+                    "shell",
+                    *(mcp_config or {}).get("mcpServers", {}).keys(),
+                )
+            ),
+        )
+        for key, flag, values in (
+            ("allow_tools", "--allow-tool", allow_tools),
+            (
+                "deny_tools",
+                "--deny-tool",
+                self._permission_values(permissions, "deny_tools"),
+            ),
+            (
+                "allow_urls",
+                "--allow-url",
+                self._permission_values(permissions, "allow_urls"),
+            ),
+            (
+                "deny_urls",
+                "--deny-url",
+                self._permission_values(permissions, "deny_urls"),
+            ),
+        ):
+            if values:
+                command.extend([flag, ",".join(values)])
+
+        self._materialize_companion_agents(
+            request,
+            ".github",
+            filename_suffix=".agent.md",
+        )
+        allowed_directories = {
+            path.expanduser().resolve(strict=False)
+            for path in request.allowed_external_directories
+        }
+        if request.skill and request.skill.companion_agents:
+            allowed_directories.add(request.working_dir.resolve())
+        for directory in sorted(allowed_directories, key=str):
+            command.extend(["--add-dir", str(directory)])
+
+        if mcp_config:
+            command.extend(
+                [
+                    "--additional-mcp-config",
+                    json.dumps(mcp_config, separators=(",", ":")),
+                ]
+            )
+        if secret_env_vars:
+            command.extend(["--secret-env-vars", ",".join(secret_env_vars)])
+
+        return AgentInvocation(
+            tuple(command),
+            request.working_dir,
+            environment,
+            self._prompt_with_skill(request),
+        )
+
+    def executable_name(self) -> str:
+        return "copilot"
+
+    @staticmethod
+    def _permission_flag(
+        permissions: Mapping[str, Any],
+        name: str,
+    ) -> bool:
+        value = permissions.get(name, False)
+        if not isinstance(value, bool):
+            raise AgentAdapterError(f"Copilot permission {name} must be a boolean")
+        return value
+
+    @staticmethod
+    def _permission_values(
+        permissions: Mapping[str, Any],
+        name: str,
+        *,
+        default: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:
+        value = permissions.get(name, default)
+        if not isinstance(value, (list, tuple)) or any(
+            not isinstance(item, str) or not item.strip() or "\n" in item
+            for item in value
+        ):
+            raise AgentAdapterError(
+                f"Copilot permission {name} must be a list of non-empty strings"
+            )
+        return tuple(item.strip() for item in value)
+
+    @staticmethod
+    def _mcp_configuration(
+        mcp_configs: Iterable[Mapping[str, Any]],
+        environment: dict[str, str],
+    ) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
+        servers: dict[str, dict[str, Any]] = {}
+        secret_env_vars: list[str] = []
+        for index, raw in enumerate(mcp_configs):
+            if raw.get("enabled", True) is False:
+                continue
+            name = str(raw.get("name") or raw.get("key") or f"mcp-{index}")
+            command = raw.get("command")
+            args = raw.get("args")
+            if args is None:
+                args = []
+            if not isinstance(args, (list, tuple)):
+                raise AgentAdapterError(f"Copilot MCP server {name} args must be a list")
+            if isinstance(command, list):
+                command_parts = [str(part) for part in command]
+                if not command_parts:
+                    raise AgentAdapterError(f"Copilot MCP server {name} has no command")
+                executable, command_args = command_parts[0], command_parts[1:]
+                command_args.extend(str(part) for part in args)
+            elif isinstance(command, str) and command.strip():
+                executable = command.strip()
+                command_args = [str(part) for part in args]
+            else:
+                raise AgentAdapterError(f"Copilot MCP server {name} has no command")
+            if name in servers:
+                raise AgentAdapterError(f"Duplicate Copilot MCP server: {name}")
+
+            server: dict[str, Any] = {
+                "type": "local",
+                "command": executable,
+                "args": command_args,
+                "tools": ["*"],
+            }
+            raw_env = raw.get("env")
+            if raw_env is None:
+                raw_env = {}
+            if not isinstance(raw_env, Mapping):
+                raise AgentAdapterError(f"Copilot MCP server {name} env must be an object")
+            if raw_env:
+                server_env: dict[str, str] = {}
+                for env_key, raw_value in raw_env.items():
+                    if not isinstance(raw_value, str):
+                        raise AgentAdapterError(
+                            f"Copilot MCP server {name} env values must be strings"
+                        )
+                    reference = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_value)
+                    if reference:
+                        server_env[str(env_key)] = raw_value
+                        continue
+                    variable = (
+                        f"HARMONY_SUITE_COPILOT_MCP_{index}_"
+                        f"{re.sub(r'[^A-Za-z0-9_]', '_', str(env_key)).upper()}"
+                    )
+                    environment[variable] = raw_value
+                    server_env[str(env_key)] = f"${{{variable}}}"
+                    secret_env_vars.append(variable)
+                server["env"] = server_env
+            servers[name] = server
+        if not servers:
+            return None, ()
+        return {"mcpServers": servers}, tuple(secret_env_vars)
+
+    def parse_session_id(self, line: str) -> str | None:
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(value, Mapping):
+            return None
+        data = value.get("data")
+        if not isinstance(data, Mapping):
+            data = {}
+        session_id = value.get("sessionId") or data.get("sessionId")
+        if not isinstance(session_id, str):
+            return None
+        session_id = session_id.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", session_id):
+            return None
+        return session_id
+
+    def parse_output(self, line: str) -> AgentOutput:
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return AgentOutput(user_line=line)
+        if not isinstance(value, Mapping):
+            return AgentOutput(user_line=line)
+
+        event_type = str(value.get("type") or "").strip().lower()
+        data = value.get("data")
+        if not isinstance(data, Mapping):
+            data = {}
+
+        if event_type == "assistant.message":
+            content = data.get("content") or data.get("message") or data.get("text")
+            if isinstance(content, list):
+                content = "\n".join(
+                    str(item.get("text") or "")
+                    for item in content
+                    if isinstance(item, Mapping)
+                )
+            text = self.redact_sensitive_text(str(content or "").strip())
+            return AgentOutput(user_line=text or None, raw_protocol=line)
+
+        if event_type in {"tool.execution_start", "tool.execution_complete"}:
+            tool = str(data.get("toolName") or data.get("tool") or "tool").strip()
+            started = event_type == "tool.execution_start"
+            status = "running" if started else (
+                "completed"
+                if data.get("success", not data.get("error"))
+                else "failed"
+            )
+            marker = "→" if started else ("✓" if status == "completed" else "✗")
+            error = data.get("error")
+            message = f"{marker} {tool}"
+            if error and status == "failed":
+                message = f"{message}: {self.redact_sensitive_text(str(error))}"
+            event = {
+                "type": "copilot_tool",
+                "phase": "tool",
+                "message": f"{tool} {status}",
+                "tool": tool,
+                "status": status,
+            }
+            return AgentOutput(user_line=message, event=event, raw_protocol=line)
+
+        if event_type in {"error", "session.error"}:
+            message = data.get("message") or value.get("message") or "Copilot CLI error"
+            return AgentOutput(
+                user_line=f"[ERROR] {self.redact_sensitive_text(str(message))}",
+                raw_protocol=line,
+            )
+
+        return AgentOutput(raw_protocol=line)
+
+
+class DshAdapter(AgentAdapter):
+    name = "dsh"
+    display_name = "DeepSeek Harness"
+    capabilities = frozenset({"skill", "structured_events", "session_continue"})
+
+    def executable_name(self) -> str:
+        return "dsh"
+
+    def prepare(self, request: AgentRequest) -> AgentInvocation:
+        executable = self._require_executable("dsh")
+        if any(config.get("enabled", True) is not False for config in request.mcp_configs):
+            raise AgentCapabilityError("DSH adapter does not support workflow MCP servers")
+        if request.skill and request.skill.companion_agents:
+            raise AgentCapabilityError("DSH adapter does not support Skill companion agents")
+        if request.options.get("model"):
+            raise AgentAdapterError(
+                "DSH headless has no model flag; configure its headless profile instead"
+            )
+        mode = request.options.get("permission_mode", "workspace-write")
+        if mode not in ("workspace-write", "read-only"):
+            raise AgentAdapterError(
+                "DSH permission_mode must be workspace-write or read-only"
+            )
+        environment = self._base_env(request)
+        environment["DSH_PERMISSION_MODE"] = mode
+        command = [
+            executable,
+            "headless",
+            "--json",
+            "--permission-mode",
+            mode,
+            "--approval-policy",
+            "never",
+        ]
+        if request.session_id:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}", request.session_id):
+                raise AgentAdapterError("Invalid DSH session id")
+            command.extend(["--session-id", request.session_id])
+        if mode == "workspace-write":
+            skill_root = request.skill.path.resolve() if request.skill else None
+            for directory in sorted(set(request.allowed_external_directories), key=str):
+                resolved = directory.expanduser().resolve()
+                if resolved == skill_root:
+                    continue
+                if not resolved.is_dir():
+                    raise AgentAdapterError(
+                        f"DSH external directory does not exist: {resolved}"
+                    )
+                command.extend(["--add-dir", str(resolved)])
+        command.append("-")
+        return AgentInvocation(
+            tuple(command),
+            request.working_dir,
+            environment,
+            self._prompt_with_skill(request),
+        )
+
+    def parse_session_id(self, line: str) -> Optional[str]:
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(value, Mapping) or value.get("type") != "session":
+            return None
+        session_id = value.get("sessionId")
+        if isinstance(session_id, str) and re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_-]{0,159}", session_id
+        ):
+            return session_id
+        return None
+
+    def parse_output(self, line: str) -> AgentOutput:
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            return AgentOutput(user_line=line)
+        if not isinstance(value, Mapping):
+            return AgentOutput(user_line=line)
+        event_type = value.get("type")
+        if event_type == "final":
+            text = value.get("text")
+            return AgentOutput(
+                user_line=(
+                    self.redact_sensitive_text(text)
+                    if isinstance(text, str) and text
+                    else None
+                ),
+                raw_protocol=line,
+            )
+        if event_type == "tool_call":
+            tool = str(value.get("tool") or "tool")
+            return AgentOutput(
+                user_line=f"→ {tool}",
+                event={
+                    "type": "dsh_tool",
+                    "phase": "tool",
+                    "message": f"{tool} running",
+                    "tool": tool,
+                    "status": "running",
+                },
+                raw_protocol=line,
+            )
+        if event_type == "tool_result":
+            failed = value.get("status") == "error"
+            return AgentOutput(
+                user_line="✗ tool failed" if failed else "✓ tool completed",
+                event={
+                    "type": "dsh_tool",
+                    "phase": "tool",
+                    "message": "tool failed" if failed else "tool completed",
+                    "status": "failed" if failed else "completed",
+                },
+                raw_protocol=line,
+            )
+        if event_type == "error":
+            message = self.redact_sensitive_text(
+                str(value.get("message") or "DSH error")
+            )
+            return AgentOutput(user_line=f"[ERROR] {message}", raw_protocol=line)
+        return AgentOutput(raw_protocol=line)
+
+
 class DevEcoCoderAdapter(AgentAdapter):
     name = "deveco-coder"
     display_name = "DevEco Code"
@@ -1515,6 +1943,8 @@ class AgentAdapterRegistry:
         return cls(
             (
                 OpenCodeAdapter(**kwargs),
+                CopilotAdapter(**kwargs),
+                DshAdapter(**kwargs),
                 DevEcoCoderAdapter(**kwargs),
                 JiuwenSwarmAdapter(**kwargs),
             )

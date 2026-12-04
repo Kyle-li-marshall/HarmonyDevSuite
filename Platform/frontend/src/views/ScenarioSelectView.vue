@@ -325,6 +325,8 @@ const groupLabels = computed<Record<string, string>>(() => ({
 
 const agentLabels = computed<Record<string, string>>(() => ({
   'opencode': t('agentLabels.opencode'),
+  'copilot': t('agentLabels.copilot'),
+  'dsh': t('agentLabels.dsh'),
   'jiuwenswarm': t('agentLabels.jiuwenswarm'),
   'deveco-coder': t('agentLabels.deveco-coder'),
 }))

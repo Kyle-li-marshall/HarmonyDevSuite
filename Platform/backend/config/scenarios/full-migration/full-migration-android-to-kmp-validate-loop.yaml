@@ -11,6 +11,8 @@ scenario:
   availability_reason: 暂时下架
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - jiuwenswarm
   - deveco-coder
   inputs:

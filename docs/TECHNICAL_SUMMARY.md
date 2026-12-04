@@ -744,3 +744,4 @@ npm --prefix Platform/frontend run build
 | 前端页面入口 | `Platform/frontend/src/router/index.ts`、`src/views/` |
 | CLI 与 Web 是否共用能力 | `Platform/backend/cli/container.py`、`services/pipeline_service.py` |
 | 发布能力矩阵 | `scripts/generate_capability_matrix.py`、`docs/capability-matrix.md` |
+

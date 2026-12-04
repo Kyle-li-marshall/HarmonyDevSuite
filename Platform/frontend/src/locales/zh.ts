@@ -662,6 +662,8 @@ export default {
   },
   agentLabels: {
     'opencode': '⚡ OpenCode',
+    'copilot': 'GitHub Copilot CLI',
+    'dsh': 'DeepSeek Harness',
     'jiuwenswarm': '🐝 JiuwenSwarm',
     'deveco-coder': '🔧 DevEco Code',
   },

@@ -91,8 +91,30 @@ def scenario_by_id(scenario_id: str) -> dict:
 
 
 class HomeTransPipelineContractTests(unittest.TestCase):
+    def test_dsh_is_not_offered_for_scenarios_requiring_unsupported_capabilities(self):
+        scenarios = ScenarioCatalog(BACKEND_ROOT / "config").list_all()
+        offered = [s for s in scenarios if "dsh" in s.get("supported_agents", [])]
+        self.assertTrue(offered)
+        for scenario in offered:
+            for node in scenario.get("pipeline", {}).get("nodes", []):
+                agent = node.get("agent") or {}
+                self.assertFalse(
+                    {"mcp", "companion_agents"} & set(agent.get("requires") or ()),
+                    scenario["id"],
+                )
+                self.assertFalse(agent.get("mcp"), scenario["id"])
+        self.assertNotIn(
+            "dsh", scenario_by_id("full-migration-android-to-arkts")["supported_agents"]
+        )
+        self.assertNotIn(
+            "dsh", scenario_by_id("dfx-hyperstartup-adaptation")["supported_agents"]
+        )
+
     def _assert_common_contract(self, scenario: dict) -> None:
-        self.assertEqual(["opencode", "deveco-coder"], scenario["supported_agents"])
+        self.assertEqual(
+            ["opencode", "copilot", "deveco-coder"],
+            scenario["supported_agents"],
+        )
         workflow = scenario["pipeline"]
         inputs = workflow["inputs"]
         requirement_ui = inputs["requirement_description_file"]["ui"]
@@ -268,7 +290,7 @@ class HomeTransPipelineContractTests(unittest.TestCase):
                 "testcase-generate_skill": "hmos-test-case-generation",
                 "migrate_skill": "hmos-convert-pipeline",
             }
-            for adapter in ("opencode", "deveco-coder"):
+            for adapter in ("opencode", "copilot", "deveco-coder"):
                 self.assertEqual(
                     [],
                     compiler.compile(

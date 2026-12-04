@@ -8,6 +8,8 @@ scenario:
   group: full-migration
   supported_agents:
   - opencode
+  - copilot
+  - dsh
   - jiuwenswarm
   - deveco-coder
   inputs:
